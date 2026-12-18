@@ -286,15 +286,33 @@ class MachineFolderTest(unittest.TestCase):
             with self.assertRaises(paths.EditInFile):
                 edits.apply(str(target), edits.read_version(target), {"prompt": "hello"})
 
-    def test_a_file_called_as_the_disk_spells_it_is_not_its_own_twin(self):
+    def test_a_file_is_given_to_the_dashboard_under_the_spelling_the_disk_has_and_no_other(self):
+        """The dashboard compares names letter for letter: under another spelling it would not find this file, and could find another."""
         with fixture_home() as home:
             target = home / "agents" / "File-Name.json"
             target.write_text('{"name": "file-name", "prompt": "hi"}', encoding="utf-8")
+            answer = edits.apply(str(target), edits.read_version(target), {"prompt": "hello"})
+            self.assertEqual(answer["ask_dashboard"]["name"], "file-name")
             other_spelling = home / "agents" / "file-name.json"
             if not other_spelling.exists():
                 self.skipTest("this disk tells capitals from small letters, so that is another file")
-            answer = edits.apply(str(other_spelling), edits.read_version(other_spelling), {"prompt": "hello"})
-            self.assertEqual(answer["ask_dashboard"]["name"], "file-name")
+            with self.assertRaises(paths.EditInFile):
+                edits.apply(str(other_spelling), edits.read_version(other_spelling), {"prompt": "hello"})
+
+    def test_a_file_named_with_dots_alone_is_not_given_to_the_dashboard(self):
+        """`..json` is called `.` and `...json` is called `..`: in an address those are folders, not names.
+
+        An older Python reads the name that way; a newer one does not read such a file as `.json` at all.
+        Either way the save is refused and the dashboard is not asked.
+        """
+        for file_name in ("..json", "...json"):
+            with self.subTest(file=file_name), fixture_home() as home:
+                target = home / "agents" / file_name
+                target.write_text('{"prompt": "hi"}', encoding="utf-8")
+                with self.assertRaises(paths.BadRequest):
+                    edits.apply(str(target), edits.read_version(target), {"prompt": "hello"})
+                self.assertEqual(target.read_text(encoding="utf-8"), '{"prompt": "hi"}')
+                self.assertFalse((paths.app_data_dir() / "backups").exists())
 
     def test_a_file_that_names_itself_kirocrew_is_not_given_to_the_dashboard(self):
         with fixture_home() as home:

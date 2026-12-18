@@ -89,8 +89,11 @@ is in Japanese and in English and follows the dashboard's language.
   (fewer, where a policy of the machine withholds some).
   The page shows it as unfinished, and installing again fills it in. A kit
   file that is there and does not read as an agent is not overwritten from
-  the page: the dashboard could not find it by its name. Nothing
-  is written outside `~/.kiro/agents/`.
+  the page: the dashboard could not find it by its name. Neither is one the
+  disk spells another way (`AHK-Product.json`). After the dashboard saves,
+  the page reads each file again and counts it as written only when it holds
+  what the kit defines; otherwise it says so and tells you to look in the
+  folder. Nothing is written outside `~/.kiro/agents/`.
 
 ## How it is put together
 
@@ -103,16 +106,17 @@ is in Japanese and in English and follows the dashboard's language.
 | Records | `backend/activity.py` | Reads the first line of each `~/.kiro/crew/sessions/*.jsonl` (at most 256 KB of it) and each `~/.kiro/crew/subagents/*/state.json` (whole, at most 1 MB), decides what is running, and counts runs per agent. No session file is read past its first line, so no message of a chat is read. A record that cannot be read, or holds a number that is not a time, is listed as a problem or shown without that time; the others still show. |
 | Inventory and graph | `backend/inventory.py`, `backend/graph.py` | Join definitions and records into the list and the graph; filter by project. The graph answers what is recent (or everything, with `show=all`), at most 40 nodes, with the totals of what it left out. |
 | Run ledger | `backend/ledger.py` | `runs.json` under the app's data folder: which agent ran as which subagent, kept after Kiro Crew removes the record. Written by a timer in `server.py` (at start and every 600 seconds), never by a request. |
-| Edits | `backend/edits.py` | Changes description, model, prompt and tools in a project's definition file; for one in `~/.kiro/agents` it makes the same checks and the backup, and the page has the dashboard save it. The dashboard finds an agent by name, so the edit is refused when the name is not a plain one, when another entry in the folder answers to it (a hidden file and a link count), or when the file is one the dashboard would not read by that name (a link, one file under two names, a file in a folder below). After the save the page reads the agent again and reports a difference. There is a version check so a stale page cannot overwrite a newer file (409). Before anything is written the result is read back: it must be the file as it was plus exactly what was asked. A value with a line break in a Markdown definition is written quoted on one line, so it cannot become a second field. A Markdown definition whose frontmatter is not one field a line (YAML allows more) is shown but not edited here. |
+| Edits | `backend/edits.py` | Changes description, model, prompt and tools in a project's definition file; for one in `~/.kiro/agents` it makes the same checks and the backup, and the page has the dashboard save it. The dashboard finds an agent by name, so the edit is refused when the name is not a plain one, when another entry in the folder answers to it (a hidden file and a link count), or when the file is one the dashboard would not read by that name (a link, one file under two names, a file in a folder below, a file the disk spells another way than it was asked for: the dashboard compares names letter for letter). After the save the page reads the agent again and reports a difference. There is a version check so a stale page cannot overwrite a newer file (409). Before anything is written the result is read back: it must be the file as it was plus exactly what was asked. A value with a line break in a Markdown definition is written quoted on one line, so it cannot become a second field. A Markdown definition whose frontmatter is not one field a line (YAML allows more) is shown but not edited here. |
 | Kit | `backend/kit.py`, `kit/agents/` | The ten specs, their install state, the preview plan, and what to ask the dashboard to save. A kit agent that is there already is handed to the dashboard only when its name means that one file; otherwise it is reported and left as it is. |
-| App data | `backend/store.py` | `settings.json`, `tags.json` and `backups/` under the app's data folder; atomic writes that keep the replaced file's permissions. A backup is the whole file as it was, so it holds whatever the definition held, a key in an MCP server's settings included. It can be read by you alone, the next backup of the same file replaces it, and it is removed after 30 days. Only files named the way the app names a backup are removed; a `backups` folder that is a link is not used. |
+| App data | `backend/store.py` | `settings.json`, `tags.json` and `backups/` under the app's data folder; atomic writes that keep the replaced file's permissions. A backup is the whole file as it was, so it holds whatever the definition held, a key in an MCP server's settings included. It can be read by you alone, and so can the `backups` folder; the next backup of the same file replaces it, and it is removed after 30 days. Backups are made one at a time, so two saves at once do not remove each other's copy. Only files named the way the app names a backup are removed; a `backups` folder that is a link is not used. |
 | Caller check | `backend/proxy_auth.py` | Accepts only requests Kiro Crew signed. Every route but `/api/status` (the app's name and version) also needs the person's own dashboard session, to read as much as to write: an agent, a cron job or another app can neither read the agents and records through the app nor edit or install. |
 
 The page gets `@kirocrew/app-sdk` and React from the dashboard at run time; they are not installed from npm.
 
 Two environment variables exist for tests and for trying the app against other
 records: `AHK_KIRO_HOME` (default `~/.kiro`) and `AHK_DATA_DIR` (default
-`<app>/data`).
+`<app>/data`). The app reads `~/.kiro`: if you moved Kiro's folders with
+`KIRO_HOME` or `KIROCREW_HOME`, this version does not follow them.
 
 ## Check
 
@@ -206,16 +210,19 @@ The page may call its own backend and five addresses of the dashboard.
 
 - `/api/agents/templates` and `/api/agents/detail` make an agent in
   `~/.kiro/agents/` and change one. The page calls them only when you press
-  install or save. The dashboard would also delete an agent at the second
-  address; the page never asks for that.
+  install or save, to make an agent and to change one. The permission
+  for the second address covers everything under it: there the dashboard
+  (Kiro Crew 0.15.0) would also delete an agent, copy one, publish one and
+  reset one. The page asks for none of those.
 - `/api/browse-dirs`, `/api/recent-projects` and `/api/favorite-projects` are
   what the dashboard's own project picker uses to list folders, make a new
   folder, and show and star projects. The page calls them only through that
   picker, when you press the button that opens it.
 
 Kiro Crew runs no code of a third-party app until you trust the app. Trusting
-this one app is enough; the setting "Trust every third-party app" is not
-needed.
+this one app is enough. The setting "Trust every third-party app" (Settings →
+Security → Third-party apps, `agent.apps_allow_third_party`) admits it as
+well, and every other app with it; this app does not need it.
 
 ## Store art
 

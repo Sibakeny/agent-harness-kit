@@ -97,9 +97,9 @@ export function KitPanel({ client, onInstalled }: KitPanelProps) {
   // Two files of one name: said for each, with the other file's name. The rest: each different sentence once.
   const twins = failed.filter((f) => f.other)
   const reasons = Array.from(new Set(failed.filter((f) => !f.other).map((f) => failure(f.thrown, words).message)))
-  // What to do next depends on how the row stands now, after the list was read again. One the dashboard
-  // was never asked about is not helped by installing again.
-  const failedAs = (state: KitState) => failed.some((f) => !f.unasked && rows?.find((row) => row.name === f.name)?.state === state)
+  // What to do next depends on how the row stands now, after the list was read again. One that
+  // installing again would leave the same gets no such advice: its own sentence says what to do.
+  const failedAs = (state: KitState) => failed.some((f) => !f.stays && rows?.find((row) => row.name === f.name)?.state === state)
 
   return (
     <div className="ahk-card" data-testid="kit-panel">

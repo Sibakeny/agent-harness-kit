@@ -164,8 +164,12 @@ export interface Prepared {
 export interface InstallResult {
   written: { name: string; path: string }[]
   skipped: { name: string; path: string; reason: string }[]
-  /** Those not saved, each with what was thrown. `unasked`: the backend refused it and the dashboard was not asked; `other` then names the second file that answers to the same name. */
-  failed: { name: string; thrown: unknown; unasked?: boolean; other?: string }[]
+  /**
+   * Those not saved, each with what was thrown. `stays`: installing again as it is would end the same way
+   * (the backend refused it and the dashboard was not asked, or the dashboard saved and this file does not
+   * hold it). `other` names the second file that answers to the same name, when the backend found one.
+   */
+  failed: { name: string; thrown: unknown; stays?: boolean; other?: string }[]
 }
 
 /** A project's file is saved by the backend; for the machine's own folder it says what to ask the dashboard. */

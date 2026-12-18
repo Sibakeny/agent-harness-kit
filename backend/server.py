@@ -14,7 +14,7 @@ gateway forwards it here as `/api/<path>`, signed.
     GET  /api/activity            ?project=<folder>&since=<iso or epoch>&show=<recent|all>: the live picture
     GET  /api/kit                 the kit's ten agents and their state here
     GET  /api/kit/plan            ?names=<a,b,c>: what installing those would write
-    POST /api/kit/install         {names, overwrite}: write them
+    POST /api/kit/prepare         {names, overwrite}: what the page then asks the dashboard to save
     GET  /api/settings            {dormant_days}
     POST /api/settings            {dormant_days}
 
@@ -22,7 +22,10 @@ Every `/api/` request must carry the gateway's signature. Every route but
 `/api/status` also needs the person's own dashboard session, to read as much
 as to write: an agent, a cron or another app gets nothing through this backend.
 The backend reads only `~/.kiro/agents`, a chosen project's `.kiro/agents`, and
-Kiro Crew's own records, and writes only there and in its own data folder.
+Kiro Crew's own records. It writes an agent file of a chosen project when the
+person saves an edit to it, and its own data folder. A file in `~/.kiro/agents`
+is saved by the dashboard, which the page asks: Kiro Crew does not let an app's
+backend write there.
 
 One thing is written without the person asking: the run ledger (`ledger.py`),
 a note in the app's own data folder of which agent ran as which subagent. A

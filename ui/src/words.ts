@@ -320,6 +320,7 @@ const JA: Words = {
     template_read_only: 'この定義は Kiro Crew かパッケージが管理しているので、書き換えられません。',
     agent_changed: 'ファイルが変わっていました。読み直してから、もう一度試してください。',
     saved_differently: 'Kiro Crew は保存したと答えましたが、ファイルは頼んだとおりの中身になっていません。いまの中身を読み直して出しました。違っていたら、もう一度編集するか、ファイルを直接直してください。',
+    kit_saved_elsewhere: 'Kiro Crew は保存したと答えましたが、このファイルはキットの中身になっていません。同じ名前の別のファイルに書かれたかもしれません。~/.kiro/agents/ を確かめてください。',
   },
 }
 
@@ -500,6 +501,7 @@ const EN: Words = {
     template_read_only: 'Kiro Crew or a package manages this definition, so it cannot be changed.',
     agent_changed: 'The file had changed. Read it again, then try once more.',
     saved_differently: 'Kiro Crew answered that it saved, but the file does not hold what was asked. It has been read again and is shown here. If it is not what you want, edit it once more or edit the file itself.',
+    kit_saved_elsewhere: 'Kiro Crew answered that it saved, but this file does not hold what the kit defines. Another file of the same name may have been written. Check ~/.kiro/agents/.',
   },
 }
 

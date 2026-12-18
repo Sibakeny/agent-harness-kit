@@ -125,8 +125,9 @@ def _dashboard_name(found: Path) -> str:
     """
     name = agents.read_definition(found, "machine").name
     plain = name == name.strip() and name not in (".", "..") and len(name) <= MAX_AGENT_NAME and name.isprintable() and not set(name) & set("/\\?#%")
-    if name != found.stem and not plain:
-        raise paths.EditInFile("the name inside the file cannot be used to ask the dashboard; edit the file itself")
+    # `..json` is called `.`: in an address that is a folder, not a name.
+    if name in (".", "..") or (name != found.stem and not plain):
+        raise paths.EditInFile("the name of this agent cannot be used to ask the dashboard; edit the file itself")
     doubt = agents.answers_alone(found, name)
     if doubt:
         raise paths.EditInFile(f"{doubt.message}; edit the file itself")

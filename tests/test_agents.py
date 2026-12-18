@@ -216,5 +216,31 @@ class FolderLimitsTest(unittest.TestCase):
         self.assertFalse(agents._shallow({"wide": [[] for _ in range(1000)], "after": chain(agents.MAX_DEPTH, lambda inner: [] if inner is None else [inner])}))
 
 
+class AnswersAloneTest(unittest.TestCase):
+    """What `answers_alone` asks of the file itself, before it looks for a second file of the name."""
+
+    def test_a_file_answers_to_its_file_name_and_to_the_name_it_declares_and_to_no_other(self):
+        with fixture_home() as home:
+            target = home / "agents" / "file-name.json"
+            target.write_text('{"name": "declared"}', encoding="utf-8")
+            self.assertIsNone(agents.answers_alone(target, "file-name"))
+            self.assertIsNone(agents.answers_alone(target, "declared"))
+            for name in ("File-Name", "Declared", "declared ", "another", ""):
+                with self.subTest(name=name):
+                    doubt = agents.answers_alone(target, name)
+                    self.assertEqual((doubt.kind, doubt.other), ("unread", ""))
+
+    def test_a_file_asked_for_under_another_spelling_than_the_disks_is_not_given(self):
+        """A disk that does not tell capitals apart opens `Agent.json` as `agent.json`; the dashboard, comparing letter for letter, would not."""
+        with fixture_home() as home:
+            (home / "agents" / "Agent.json").write_text('{"prompt": "hi"}', encoding="utf-8")
+            self.assertIsNone(agents.answers_alone(home / "agents" / "Agent.json", "Agent"))
+            other_spelling = home / "agents" / "agent.json"
+            if not other_spelling.exists():
+                self.skipTest("this disk tells capitals from small letters, so that is another file")
+            doubt = agents.answers_alone(other_spelling, "agent")
+            self.assertEqual((doubt.kind, doubt.other), ("unread", ""))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -176,6 +176,43 @@ describe('KitPanel', () => {
     expect(screen.getByTestId('kit-select-missing').textContent).toBe('未導入と作りかけを全部選ぶ')
   })
 
+  it('reads each file again after the dashboard saved, and counts as written only one that holds the kit', async () => {
+    // The dashboard finds a file by name. Here it answers "saved", and the kit's own file still holds something else:
+    // it wrote into another file of that name.
+    const DETAIL = '/apps/agent-harness-kit/api/agents/detail'
+    const changed = [{ name: 'ahk-architect', description: 'Solutions architect', state: 'changed', path: '/x/ahk-architect.json', tools: ['fs_read'] }]
+    const { api, gets } = fakeBackend({
+      '/apps/agent-harness-kit/api/kit': () => ({ agents: changed }),
+      [DETAIL]: () => ({ name: 'ahk-architect', description: 'mine', prompt: 'mine', tools: ['fs_read'], version: 'v1' }),
+    })
+    render(<KitPanel client={client(api)} onInstalled={() => undefined} />)
+    await waitFor(() => screen.getByTestId('kit-row-ahk-architect'))
+    fireEvent.click(screen.getByTestId('kit-pick-ahk-architect'))
+    fireEvent.click(screen.getByTestId('kit-overwrite-ahk-architect'))
+    await waitFor(() => expect((screen.getByTestId('kit-install') as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(screen.getByTestId('kit-install'))
+    await waitFor(() => screen.getByTestId('kit-failed'))
+    expect(gets.some((path) => path === `${DETAIL}?path=%2Fx%2Fahk-architect.json`)).toBe(true)
+    const said = screen.getByTestId('kit-failed').textContent ?? ''
+    expect(said).toContain('ahk-architect')
+    expect(said).toContain('このファイルはキットの中身になっていません')
+    expect(said).toContain('~/.kiro/agents/ を確かめてください')
+    // Installing again as it is would end the same way, so that is not what is said.
+    expect(said).not.toContain('上書きする')
+    expect(said).not.toContain('作りかけ')
+    expect(screen.queryByTestId('kit-result')).toBeNull()
+  })
+
+  it('does not count an agent as written when its file could not be read again', async () => {
+    const { api } = fakeBackend({
+      '/apps/agent-harness-kit/api/agents/detail': () => Promise.reject(Object.assign(new Error('x'), { status: 404, body: '{"error":"not_found","message":"no such definition"}' })),
+    })
+    await installArchitect(api)
+    await waitFor(() => screen.getByTestId('kit-failed'))
+    expect(screen.getByTestId('kit-failed').textContent).toContain('ahk-architect')
+    expect(screen.queryByTestId('kit-result')).toBeNull()
+  })
+
   it('gives no next step of its own when the agent is still not there: the reason says it', async () => {
     const { api } = fakeBackend({ '/api/agents/templates': () => Promise.reject(Object.assign(new Error('x'), { status: 409, body: '{"error":"A template named ...","code":"name_taken"}' })) })
     await installArchitect(api)

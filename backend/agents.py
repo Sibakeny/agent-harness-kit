@@ -132,8 +132,12 @@ def answers_alone(path: Path, name: str) -> Doubt | None:
 
     The dashboard is asked by name. It looks at every `.json` and `.md` entry right in the machine's
     folder, hidden ones and links too, reads those it can, and takes the one that declares the name
-    or is called by it; when two do, it refuses. So this file has to be one the dashboard reads: then
-    the answer is this file or a refusal, never another file. An entry that answers to the same name
+    or is called by it; when two do, it refuses. So this file has to be one the dashboard reads and
+    finds under that name: then the answer is this file or a refusal, never another file. The
+    dashboard compares names letter for letter, so the file has to be on the disk under exactly the
+    file name given here (a disk that does not tell capitals apart opens `Agent.json` as
+    `agent.json` too), and it has to be called by the name or declare it, letter for letter. An
+    entry that answers to the same name
     is still found here first, to say which one. One this app does not open (a link, a file over
     4 MB, what is past 16 MB in all) is told by its file name alone. The dashboard opens more than
     that (a link's target, a file up to 50 MB, a second folder of its own): where it finds a second
@@ -154,10 +158,12 @@ def answers_alone(path: Path, name: str) -> Doubt | None:
     if not paths.same_folder(folder, paths.agents_dir()):
         return Doubt("unread", "the file is not right in the machine's agents folder")
     try:
-        json_object(spec_text(path))
+        raw = json_object(spec_text(path))
     except DefinitionError as error:
         # A file the dashboard cannot read is not the one it finds: asked by this name, it would take another or none.
         return Doubt("unread", f"the file does not read as an agent: {error}")
+    if name != path.stem and raw.get("name") != name:
+        return Doubt("unread", "the file is not called by that name and does not declare it")
     try:
         with os.scandir(folder) as listing:
             names = [entry.name for entry in itertools.islice(listing, MAX_FOLDER_ENTRIES + 1)]
@@ -165,17 +171,19 @@ def answers_alone(path: Path, name: str) -> Doubt | None:
         return Doubt("unread", error.strerror or "the folder could not be listed")
     if len(names) > MAX_FOLDER_ENTRIES:
         return Doubt("unread", OVER_ENTRIES)
+    listed = set(names)
+    if path.name not in listed:
+        # Opened under another spelling than the disk's: the dashboard, which compares letter for letter,
+        # would not find this file by that name, and could find another.
+        return Doubt("unread", "the file is spelled another way on the disk")
     wanted = _folded(name)
     read_bytes = 0
-    listed = set(names)
     for other in sorted(names):
         entry = folder / other
         if entry.suffix not in SPEC_SUFFIXES or other == path.name or other.startswith(NOT_AGENT_FILES):
             continue
         if entry.suffix == ".md" and (f"{entry.stem}.json" in listed or entry.with_suffix(".json").exists()):
             continue  # the dashboard reads the `.json` of that name and sets this one aside
-        if _folded(other) == _folded(path.name) and paths.same_folder(entry, path):
-            continue  # this file, as the disk spells its name
         if _folded(entry.stem) == wanted:
             return Doubt("twin", f"{other} answers to the same name", other)
         try:

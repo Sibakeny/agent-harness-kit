@@ -21,6 +21,7 @@ import os
 import re
 import stat
 import tempfile
+import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -38,7 +39,9 @@ BACKUP_DAYS = 30
 MAX_BACKUP_STEM_BYTES = 120
 _STAMP = r"[0-9]{8}T[0-9]{12}Z"
 # A backup's name: <stem>.<8 hex of its folder>.<utc time><.json or .md>.
-_BACKUP_NAME = re.compile(r".+\.[0-9a-f]{8}\." + _STAMP + r"\.(?:json|md)\Z")
+_BACKUP_NAME = re.compile(r".+\.[0-9a-f]{8}\." + _STAMP + r"\.(?:json|md)\Z", re.DOTALL)  # a file name may hold a line break
+# One backup is made at a time: two made at once for one file would each remove the other's as the older one.
+_BACKUP_LOCK = threading.Lock()
 
 
 def settings() -> dict:
@@ -92,21 +95,23 @@ def backup(path: Path) -> Path:
     The copy is the file's bytes as they are, and it is made first: when the file cannot be read,
     the backup that was there stays.
     """
-    folder = _backups_dir()
-    folder.mkdir(parents=True, exist_ok=True)
-    where = hashlib.sha256(os.fsencode(path.parent.resolve())).hexdigest()[:8]
-    prefix = f"{_backup_stem(path.stem)}.{where}."
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
-    target = folder / f"{prefix}{stamp}{path.suffix}"
-    write_atomic(target, path.read_bytes())
-    # This file's backups and no other's: the time comes right after the prefix. A file named
-    # `a.<hash>.x.json` has backups that start like those of `a.json`, and they are left alone.
-    mine = re.compile(re.escape(prefix) + _STAMP + re.escape(path.suffix) + r"\Z")
-    for old in folder.iterdir():
-        if old.name != target.name and mine.match(old.name) and old.is_file():
-            old.unlink()
-    drop_old_backups()
-    return target
+    with _BACKUP_LOCK:
+        folder = _backups_dir()
+        folder.mkdir(parents=True, exist_ok=True)
+        os.chmod(folder, 0o700)  # the copies are the owner's alone, and so is the list of their names
+        where = hashlib.sha256(os.fsencode(path.parent.resolve())).hexdigest()[:8]
+        prefix = f"{_backup_stem(path.stem)}.{where}."
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+        target = folder / f"{prefix}{stamp}{path.suffix}"
+        write_atomic(target, path.read_bytes())
+        # This file's backups and no other's: the time comes right after the prefix. A file named
+        # `a.<hash>.x.json` has backups that start like those of `a.json`, and they are left alone.
+        mine = re.compile(re.escape(prefix) + _STAMP + re.escape(path.suffix) + r"\Z")
+        for old in folder.iterdir():
+            if old.name != target.name and mine.match(old.name) and old.is_file():
+                old.unlink()
+        drop_old_backups()
+        return target
 
 
 def drop_old_backups(now: float | None = None) -> int:

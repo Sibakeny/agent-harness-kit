@@ -7,6 +7,7 @@ import backend_path  # noqa: F401
 from kiro_home import fixture_home
 
 import agents
+import edits
 import kit
 import paths
 
@@ -58,6 +59,17 @@ class PrepareTest(unittest.TestCase):
                     made = {"name": name, "description": "", "prompt": "", "tools": ["fs_read"], "allowedTools": ["fs_read"]}
                     (home / "agents" / f"{name}.json").write_text(json.dumps({**made, **file["fields"]}), encoding="utf-8")
             self.assertEqual({row["state"] for row in kit.status()}, {"installed"})
+
+    def test_what_the_dashboard_saves_reads_back_as_what_the_page_asked(self):
+        """After an install the page reads each file again and compares these three: a file saved as asked must pass."""
+        with fixture_home() as home:
+            for name in [spec["name"] for spec in kit.kit_specs()]:
+                (file,) = kit.prepare([name], [name])["files"]
+                made = {"name": name, "description": "", "prompt": "", "tools": ["fs_read"], "allowedTools": ["fs_read"]}
+                (home / "agents" / f"{name}.json").write_text(json.dumps({**made, **file["fields"]}), encoding="utf-8")
+                read = edits.detail(file["path"])
+                with self.subTest(name=name):
+                    self.assertEqual({key: read[key] for key in ("description", "prompt", "tools")}, {key: file["fields"][key] for key in ("description", "prompt", "tools")})
 
     def test_an_agent_an_install_made_and_could_not_fill_is_unfinished_and_needs_no_overwrite(self):
         """The dashboard makes a blank agent first. When telling it the fields fails, that blank one stays."""
@@ -177,6 +189,25 @@ class PrepareTest(unittest.TestCase):
             self.assertEqual(answer["files"], [])
             self.assertEqual([(r["name"], r["reason"], r["other"]) for r in answer["refused"]], [("ahk-product", "edit_in_file", "")])
             self.assertFalse((paths.app_data_dir() / "backups").exists())
+
+    def test_a_kit_file_spelled_another_way_on_the_disk_is_refused_untouched(self):
+        """Asked for `ahk-product`, the dashboard would not find `AHK-Product.json`: it would take a file that declares the name, or none."""
+        spec = next(s["raw"] for s in kit.kit_specs() if s["name"] == "ahk-product")
+        blank = {"name": "AHK-Product", "description": spec["description"], "prompt": "", "tools": ["fs_read", "grep", "glob"], "allowedTools": ["fs_read", "grep", "glob"]}
+        for what, text in (("mine, declaring no name", '{"prompt": "mine"}'), ("mine, declaring its own spelling", '{"name": "AHK-Product", "prompt": "mine"}'), ("blank", json.dumps(blank))):
+            with self.subTest(there=what), fixture_home() as home:
+                there = home / "agents" / "AHK-Product.json"
+                there.write_text(text, encoding="utf-8")
+                if not (home / "agents" / "ahk-product.json").exists():
+                    self.skipTest("this disk tells capitals from small letters, so the kit's file is not there")
+                # One this app does not read and the dashboard could: it starts with a mark this app refuses.
+                unread = home / "agents" / "elsewhere.json"
+                unread.write_bytes(b'\xef\xbb\xbf{"name": "ahk-product", "prompt": "another agent of that name"}')
+                answer = kit.prepare(["ahk-product"], ["ahk-product"])
+                self.assertEqual(answer["files"], [])
+                self.assertEqual([(r["name"], r["reason"], r["other"]) for r in answer["refused"]], [("ahk-product", "edit_in_file", "")])
+                self.assertEqual(there.read_text(encoding="utf-8"), text)
+                self.assertFalse((paths.app_data_dir() / "backups").exists())
 
     def test_the_plan_says_which_file_is_there_and_which_is_only_begun(self):
         with fixture_home() as home:

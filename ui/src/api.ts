@@ -72,14 +72,21 @@ export function client(api: Pick<AppApi, 'get' | 'post' | 'patch'>): Client {
     async install(names, overwrite) {
       const { files, skipped, refused } = await api.post<Prepared>(`${BASE}/kit/prepare`, { names, overwrite })
       // One the backend would not hand to the dashboard is reported like one the dashboard would not save.
-      const unasked = (refused ?? []).map(({ name, reason, other }) => ({ name, thrown: { status: 0, body: JSON.stringify({ error: reason }) }, unasked: true, ...(other ? { other } : {}) }))
+      const unasked = (refused ?? []).map(({ name, reason, other }) => ({ name, thrown: { status: 0, body: JSON.stringify({ error: reason }) }, stays: true, ...(other ? { other } : {}) }))
       const done: InstallResult = { written: [], skipped, failed: unasked }
       for (const { name, path, exists, fields } of files) {
         try {
           // A new agent starts with the dashboard's own defaults; the second call sets every field the kit has.
           if (!exists) await api.post(NEW_AGENT, { name, description: fields.description })
           await change(name, fields)
-          done.written.push({ name, path })
+        } catch (thrown) {
+          done.failed.push({ name, thrown })
+          continue
+        }
+        // The backend checked this file; the dashboard found one by name. Read this file again to see they were the same.
+        try {
+          if (holds(await detail(path, ''), fields)) done.written.push({ name, path })
+          else done.failed.push({ name, thrown: { status: 0, body: JSON.stringify({ error: 'kit_saved_elsewhere' }) }, stays: true })
         } catch (thrown) {
           done.failed.push({ name, thrown })
         }

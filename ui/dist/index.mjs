@@ -61,38 +61,56 @@ function _(e) {
 			let r = await e.get(`${m}/kit/plan${t({ names: n.join(",") })}`);
 			return Array.isArray(r?.files) ? r.files : [];
 		},
-		async install(t, r) {
-			let { files: i, skipped: a, refused: o } = await e.post(`${m}/kit/prepare`, {
+		async install(t, i) {
+			let { files: a, skipped: o, refused: s } = await e.post(`${m}/kit/prepare`, {
 				names: t,
-				overwrite: r
-			}), s = {
+				overwrite: i
+			}), c = {
 				written: [],
-				skipped: a,
-				failed: (o ?? []).map(({ name: e, reason: t, other: n }) => ({
+				skipped: o,
+				failed: (s ?? []).map(({ name: e, reason: t, other: n }) => ({
 					name: e,
 					thrown: {
 						status: 0,
 						body: JSON.stringify({ error: t })
 					},
-					unasked: !0,
+					stays: !0,
 					...n ? { other: n } : {}
 				}))
 			};
-			for (let { name: t, path: r, exists: a, fields: o } of i) try {
-				a || await e.post(h, {
-					name: t,
-					description: o.description
-				}), await n(t, o), s.written.push({
-					name: t,
-					path: r
-				});
-			} catch (e) {
-				s.failed.push({
-					name: t,
-					thrown: e
-				});
+			for (let { name: t, path: i, exists: o, fields: s } of a) {
+				try {
+					o || await e.post(h, {
+						name: t,
+						description: s.description
+					}), await n(t, s);
+				} catch (e) {
+					c.failed.push({
+						name: t,
+						thrown: e
+					});
+					continue;
+				}
+				try {
+					v(await r(i, ""), s) ? c.written.push({
+						name: t,
+						path: i
+					}) : c.failed.push({
+						name: t,
+						thrown: {
+							status: 0,
+							body: JSON.stringify({ error: "kit_saved_elsewhere" })
+						},
+						stays: !0
+					});
+				} catch (e) {
+					c.failed.push({
+						name: t,
+						thrown: e
+					});
+				}
 			}
-			return s;
+			return c;
 		},
 		settings() {
 			return e.get(`${m}/settings`);
@@ -320,7 +338,8 @@ var w = {
 			ambiguous_template_name: "同じ名前の定義が 2 つ以上あるので、どれを直すか決められません。1 つにしてから、もう一度試してください。",
 			template_read_only: "この定義は Kiro Crew かパッケージが管理しているので、書き換えられません。",
 			agent_changed: "ファイルが変わっていました。読み直してから、もう一度試してください。",
-			saved_differently: "Kiro Crew は保存したと答えましたが、ファイルは頼んだとおりの中身になっていません。いまの中身を読み直して出しました。違っていたら、もう一度編集するか、ファイルを直接直してください。"
+			saved_differently: "Kiro Crew は保存したと答えましたが、ファイルは頼んだとおりの中身になっていません。いまの中身を読み直して出しました。違っていたら、もう一度編集するか、ファイルを直接直してください。",
+			kit_saved_elsewhere: "Kiro Crew は保存したと答えましたが、このファイルはキットの中身になっていません。同じ名前の別のファイルに書かれたかもしれません。~/.kiro/agents/ を確かめてください。"
 		}
 	},
 	en: {
@@ -499,7 +518,8 @@ var w = {
 			ambiguous_template_name: "Two or more definitions have this name, so it is not clear which one to change. Keep one, then try again.",
 			template_read_only: "Kiro Crew or a package manages this definition, so it cannot be changed.",
 			agent_changed: "The file had changed. Read it again, then try once more.",
-			saved_differently: "Kiro Crew answered that it saved, but the file does not hold what was asked. It has been read again and is shown here. If it is not what you want, edit it once more or edit the file itself."
+			saved_differently: "Kiro Crew answered that it saved, but the file does not hold what was asked. It has been read again and is shown here. If it is not what you want, edit it once more or edit the file itself.",
+			kit_saved_elsewhere: "Kiro Crew answered that it saved, but this file does not hold what the kit defines. Another file of the same name may have been written. Check ~/.kiro/agents/."
 		}
 	}
 };
@@ -1052,7 +1072,7 @@ function F({ client: e, onInstalled: i }) {
 				C(!1);
 			}
 		}
-	}, A = _ ?? [], j = new Set(A.map((e) => e.name)), F = l.length > 0 && _ !== null && j.size === l.length && l.every((e) => j.has(e)), I = w?.failed ?? [], L = I.filter((e) => e.other), R = Array.from(new Set(I.filter((e) => !e.other).map((e) => y(e.thrown, a).message))), z = (e) => I.some((t) => !t.unasked && s?.find((e) => e.name === t.name)?.state === e);
+	}, A = _ ?? [], j = new Set(A.map((e) => e.name)), F = l.length > 0 && _ !== null && j.size === l.length && l.every((e) => j.has(e)), I = w?.failed ?? [], L = I.filter((e) => e.other), R = Array.from(new Set(I.filter((e) => !e.other).map((e) => y(e.thrown, a).message))), z = (e) => I.some((t) => !t.stays && s?.find((e) => e.name === t.name)?.state === e);
 	return /* @__PURE__ */ p("div", {
 		className: "ahk-card",
 		"data-testid": "kit-panel",

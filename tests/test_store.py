@@ -2,6 +2,7 @@
 import json
 import os
 import stat
+import threading
 import time
 import unittest
 
@@ -170,6 +171,49 @@ class BackupTest(unittest.TestCase):
         with fixture_home() as home:
             made = store.backup(home / "agents" / "my-helper.json")
             self.assertEqual(stat.S_IMODE(made.stat().st_mode) & 0o077, 0)
+
+    @unittest.skipIf(os.name == "nt", "permission bits are POSIX")
+    def test_the_backups_folder_is_its_owners_alone_even_when_it_was_made_open(self):
+        with fixture_home() as home:
+            folder = paths.app_data_dir() / "backups"
+            folder.mkdir(parents=True)
+            os.chmod(folder, 0o755)
+            store.backup(home / "agents" / "my-helper.json")
+            self.assertEqual(stat.S_IMODE(folder.stat().st_mode), 0o700)
+
+    def test_backups_of_one_file_made_at_once_leave_one(self):
+        """Each backup removes the older ones of its file: two made at once must not remove each other."""
+        with fixture_home() as home:
+            target = home / "agents" / "my-helper.json"
+            failed = []
+
+            def many():
+                try:
+                    for _ in range(25):
+                        store.backup(target)
+                except Exception as error:  # noqa: BLE001 - whatever went wrong fails the test below
+                    failed.append(error)
+
+            threads = [threading.Thread(target=many) for _ in range(8)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+            self.assertEqual(failed, [])
+            kept = list((paths.app_data_dir() / "backups").iterdir())
+            self.assertEqual(len(kept), 1)
+            self.assertEqual(kept[0].read_bytes(), target.read_bytes())
+
+    @unittest.skipIf(os.name == "nt", "a file name cannot hold a line break there")
+    def test_a_backup_of_a_file_with_a_line_break_in_its_name_is_removed_in_its_turn_too(self):
+        with fixture_home() as home:
+            target = home / "agents" / "two\nlines.json"
+            target.write_text('{"name": "two-lines"}', encoding="utf-8")
+            made = store.backup(target)
+            long_ago = time.time() - (store.BACKUP_DAYS + 1) * 86400
+            os.utime(made, (long_ago, long_ago))
+            self.assertEqual(store.drop_old_backups(), 1)
+            self.assertEqual(list(made.parent.iterdir()), [])
 
 
 class WriteTest(unittest.TestCase):
