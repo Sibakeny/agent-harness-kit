@@ -4,15 +4,24 @@
     tags.json         {"<agent name>": ["tag", ...]}; a tag is 1 to 32 characters, at most 10 per agent
     backups/          one generation per file this app replaces, named <stem>.<folder hash>.<utc time><suffix>
 
+A backup is the whole file as it was, so it holds whatever the file held, a key
+in an MCP server's settings included. Only the owner can read it, the next
+backup of the same file replaces it, and one older than 30 days is removed.
+
 Every write goes to a temporary file in the same folder and then `os.replace`,
-so a reader never sees half a file.
+so a reader never sees half a file. A file that is replaced keeps its
+permissions; a new one is the owner's alone.
 """
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
+import re
+import stat
 import tempfile
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -24,6 +33,12 @@ MAX_TAG_LENGTH = 32
 MAX_TAGS_PER_AGENT = 10
 MAX_AGENT_NAME = 128
 MAX_TAGGED_AGENTS = 1000
+BACKUP_DAYS = 30
+# A file name holds 255 bytes on the disks this runs on; a backup's name adds some 45 to the stem.
+MAX_BACKUP_STEM_BYTES = 120
+_STAMP = r"[0-9]{8}T[0-9]{12}Z"
+# A backup's name: <stem>.<8 hex of its folder>.<utc time><.json or .md>.
+_BACKUP_NAME = re.compile(r".+\.[0-9a-f]{8}\." + _STAMP + r"\.(?:json|md)\Z")
 
 
 def settings() -> dict:
@@ -72,18 +87,64 @@ def set_tags(name: str, new_tags) -> dict[str, list[str]]:
 
 
 def backup(path: Path) -> Path:
-    """Copy a file into backups/ before it is replaced; older backups of the same file are removed."""
-    folder = paths.app_data_dir() / "backups"
+    """Copy a file into backups/ before it is replaced; then the older backup of the same file is removed.
+
+    The copy is the file's bytes as they are, and it is made first: when the file cannot be read,
+    the backup that was there stays.
+    """
+    folder = _backups_dir()
     folder.mkdir(parents=True, exist_ok=True)
-    where = hashlib.sha256(str(path.parent.resolve()).encode("utf-8")).hexdigest()[:8]
-    prefix = f"{path.stem}.{where}."
-    for old in folder.iterdir():
-        if old.is_file() and old.name.startswith(prefix) and old.suffix == path.suffix:
-            old.unlink()
+    where = hashlib.sha256(os.fsencode(path.parent.resolve())).hexdigest()[:8]
+    prefix = f"{_backup_stem(path.stem)}.{where}."
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     target = folder / f"{prefix}{stamp}{path.suffix}"
-    write_atomic(target, path.read_text(encoding="utf-8"))
+    write_atomic(target, path.read_bytes())
+    # This file's backups and no other's: the time comes right after the prefix. A file named
+    # `a.<hash>.x.json` has backups that start like those of `a.json`, and they are left alone.
+    mine = re.compile(re.escape(prefix) + _STAMP + re.escape(path.suffix) + r"\Z")
+    for old in folder.iterdir():
+        if old.name != target.name and mine.match(old.name) and old.is_file():
+            old.unlink()
+    drop_old_backups()
     return target
+
+
+def drop_old_backups(now: float | None = None) -> int:
+    """Remove the backups made more than BACKUP_DAYS ago; how many went. A backup is not kept for good.
+
+    Only a file named the way `backup` names one goes: whatever else was put in the folder stays.
+    """
+    oldest = (time.time() if now is None else now) - BACKUP_DAYS * 86400
+    gone = 0
+    try:
+        entries = list(_backups_dir().iterdir())
+    except OSError:  # no backup was ever made, or the folder is not this app's own
+        return 0
+    for entry in entries:
+        try:
+            if _BACKUP_NAME.match(entry.name) and not entry.is_symlink() and entry.is_file() and entry.stat().st_mtime < oldest:
+                entry.unlink()
+                gone += 1
+        except OSError:
+            continue  # the next round tries again
+    return gone
+
+
+def _backups_dir() -> Path:
+    """backups/ under the app's data folder. A link put in its place is not followed: OSError says so."""
+    folder = paths.app_data_dir() / "backups"
+    if folder.is_symlink():
+        raise OSError(errno.ELOOP, "the app's backups folder is a link; nothing is kept there")
+    return folder
+
+
+def _backup_stem(stem: str) -> str:
+    """The stem as it goes into a backup's name: itself, or a long one cut short with a hash of the whole."""
+    whole = stem.encode("utf-8", "surrogateescape")
+    if len(whole) <= MAX_BACKUP_STEM_BYTES:
+        return stem
+    kept = whole[:80].decode("utf-8", "ignore")
+    return f"{kept}~{hashlib.sha256(whole).hexdigest()[:12]}"
 
 
 def write_json(path: Path, data) -> None:
@@ -92,12 +153,20 @@ def write_json(path: Path, data) -> None:
     write_atomic(path, text.encode("utf-8", "backslashreplace").decode("utf-8"))
 
 
-def write_atomic(path: Path, text: str) -> None:
+def write_atomic(path: Path, content: str | bytes) -> None:
+    """Write text (as UTF-8) or bytes to a temporary file beside `path`, then put it in its place."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    handle, temporary = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
     try:
-        with os.fdopen(handle, "w", encoding="utf-8") as out:
-            out.write(text)
+        mode = stat.S_IMODE(path.stat().st_mode)  # a file that is replaced stays as readable as it was
+    except OSError:
+        mode = None  # a new file is the owner's alone, as `mkstemp` makes it
+    # The temporary name does not carry the file's own: a long file name would not fit twice.
+    handle, temporary = tempfile.mkstemp(prefix=".ahk-", suffix=".tmp", dir=path.parent)
+    try:
+        with (os.fdopen(handle, "wb") if isinstance(content, bytes) else os.fdopen(handle, "w", encoding="utf-8")) as out:
+            out.write(content)
+        if mode is not None:
+            os.chmod(temporary, mode)
         os.replace(temporary, path)
     except BaseException:
         try:

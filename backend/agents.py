@@ -16,13 +16,25 @@ and the reason, and the rest of the list is still returned. That covers a
 file larger than 4 MB and one nested deeper than 64 levels, which no real spec
 is. A project's `.kiro/agents` that is a symbolic link is reported there too,
 and not followed.
+
+One folder is read up to 16 MB of definitions and 2,000 of them; what is over
+is reported in `problems` and not read. A list keeps the fields it shows and a
+digest of each spec, never the parsed spec, so the memory a list takes stops
+growing at those limits (a folder filled to them with long lists costs a list
+some 300 MB while it is made).
 """
 from __future__ import annotations
 
+import hashlib
+import itertools
 import json
+import os
 import re
+import stat
+import unicodedata
 from dataclasses import dataclass, field, fields
 from pathlib import Path
+from typing import NamedTuple
 
 import paths
 
@@ -30,6 +42,13 @@ BUILTIN_FILE = "kirocrew.json"
 SPEC_SUFFIXES = (".json", ".md")
 MARKDOWN_FIELDS = ("name", "description", "model", "tools")
 MAX_SPEC_BYTES = 4 * 1024 * 1024
+# What one folder is read up to. A real folder holds some dozens of specs of a few kilobytes.
+MAX_FOLDER_BYTES = 16 * 1024 * 1024
+MAX_FOLDER_SPECS = 2000
+MAX_FOLDER_ENTRIES = 20_000
+OVER_BYTES = "not read: the definitions in this folder add up to more than 16 MB"
+OVER_SPECS = f"this folder holds more than {MAX_FOLDER_SPECS} definitions; the rest are not read"
+OVER_ENTRIES = f"this folder holds more than {MAX_FOLDER_ENTRIES} files; the rest are not looked at"
 # A real spec nests a handful of levels (mcpServers > a server > env > a value). Everything that
 # later walks a spec (copying, writing it back, comparing) is safe below this depth.
 MAX_DEPTH = 64
@@ -58,30 +77,143 @@ class Definition:
     skills: list = field(default_factory=list)
     resources: list = field(default_factory=list)
     readonly: bool = False
-    raw: dict = field(default_factory=dict)
+    digest: str = ""  # `digest_of` the whole spec: equal for two specs with the same content
 
     def summary(self) -> dict:
-        """What a list shows: everything but the prompt and the raw spec."""
+        """What a list shows: everything but the prompt and the digest."""
         data = self.full()
         del data["prompt"]
         return data
 
     def full(self) -> dict:
-        """Every field but the raw spec. The others are texts, a flag and lists of texts."""
-        values = ((f.name, getattr(self, f.name)) for f in fields(self) if f.name != "raw")
+        """Every field but the digest. The others are texts, a flag and lists of texts."""
+        values = ((f.name, getattr(self, f.name)) for f in fields(self) if f.name != "digest")
         return {name: list(value) if isinstance(value, list) else value for name, value in values}
 
 
-def read_definition(path: Path, origin: str) -> Definition:
-    """One file as a Definition, or DefinitionError with the reason."""
+def normalized(raw: dict) -> str:
+    """One text per content, whatever the order of the keys."""
+    return json.dumps(raw, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def digest_of(raw: dict) -> str:
+    return hashlib.sha256(normalized(raw).encode("utf-8", "backslashreplace")).hexdigest()
+
+
+def is_builtin(path: Path) -> bool:
+    """Whether a file in the machine's folder is Kiro Crew's own `kirocrew.json`, by any spelling of its name.
+
+    A disk that does not tell capitals from small letters opens the same file as `Kirocrew.json`.
+    """
+    if path.name == BUILTIN_FILE:
+        return True
+    if path.name.casefold() != BUILTIN_FILE:
+        return False
+    try:
+        return os.path.samefile(path, path.with_name(BUILTIN_FILE))
+    except OSError:
+        return False
+
+
+# File names the dashboard does not take for an agent: macOS's sidecar of another file, and its own view of a skill.
+NOT_AGENT_FILES = ("._", "kirocrew-skill-view-")
+
+
+class Doubt(NamedTuple):
+    """Why a file is not handed to the dashboard by name. `other` is the second file's name, for a twin."""
+
+    kind: str  # "twin" or "unread"
+    message: str
+    other: str = ""
+
+
+def answers_alone(path: Path, name: str) -> Doubt | None:
+    """Why the dashboard, asked for `name`, could take another file than `path`; None when it can only take this one.
+
+    The dashboard is asked by name. It looks at every `.json` and `.md` entry right in the machine's
+    folder, hidden ones and links too, reads those it can, and takes the one that declares the name
+    or is called by it; when two do, it refuses. So this file has to be one the dashboard reads: then
+    the answer is this file or a refusal, never another file. An entry that answers to the same name
+    is still found here first, to say which one. One this app does not open (a link, a file over
+    4 MB, what is past 16 MB in all) is told by its file name alone. The dashboard opens more than
+    that (a link's target, a file up to 50 MB, a second folder of its own): where it finds a second
+    answer this app did not, it refuses, so the difference ends in its refusal and never in another file.
+    What the dashboard leaves out is left out here too: `._` files, its own skill views, and a
+    `.md` file that has a `.json` file of the same name beside it.
+
+    The answer is a `Doubt`: `twin` for another entry of the same name, with that entry's file name,
+    and `unread` for a file the dashboard would not read.
+    """
+    try:
+        status = path.lstat()
+    except OSError as error:
+        return Doubt("unread", error.strerror or "the file could not be read")
+    if not stat.S_ISREG(status.st_mode) or status.st_nlink != 1 or path.suffix != ".json" or path.name.startswith(NOT_AGENT_FILES):
+        return Doubt("unread", "the dashboard does not read this file as an agent")
+    folder = path.parent
+    if not paths.same_folder(folder, paths.agents_dir()):
+        return Doubt("unread", "the file is not right in the machine's agents folder")
+    try:
+        json_object(spec_text(path))
+    except DefinitionError as error:
+        # A file the dashboard cannot read is not the one it finds: asked by this name, it would take another or none.
+        return Doubt("unread", f"the file does not read as an agent: {error}")
+    try:
+        with os.scandir(folder) as listing:
+            names = [entry.name for entry in itertools.islice(listing, MAX_FOLDER_ENTRIES + 1)]
+    except OSError as error:
+        return Doubt("unread", error.strerror or "the folder could not be listed")
+    if len(names) > MAX_FOLDER_ENTRIES:
+        return Doubt("unread", OVER_ENTRIES)
+    wanted = _folded(name)
+    read_bytes = 0
+    listed = set(names)
+    for other in sorted(names):
+        entry = folder / other
+        if entry.suffix not in SPEC_SUFFIXES or other == path.name or other.startswith(NOT_AGENT_FILES):
+            continue
+        if entry.suffix == ".md" and (f"{entry.stem}.json" in listed or entry.with_suffix(".json").exists()):
+            continue  # the dashboard reads the `.json` of that name and sets this one aside
+        if _folded(other) == _folded(path.name) and paths.same_folder(entry, path):
+            continue  # this file, as the disk spells its name
+        if _folded(entry.stem) == wanted:
+            return Doubt("twin", f"{other} answers to the same name", other)
+        try:
+            status = entry.lstat()
+        except OSError:
+            continue
+        if not stat.S_ISREG(status.st_mode) or status.st_size > MAX_SPEC_BYTES or read_bytes + status.st_size > MAX_FOLDER_BYTES:
+            continue  # not opened here: told by its file name alone
+        read_bytes += status.st_size
+        try:
+            declared = read_definition(entry, "machine").name
+        except DefinitionError:
+            continue
+        if _folded(declared) == wanted:
+            return Doubt("twin", f"{other} answers to the same name", other)
+    return None
+
+
+def _folded(name: str) -> str:
+    """A name as it is compared: capitals and small letters alike, and one letter written in two ways alike."""
+    return unicodedata.normalize("NFC", name).casefold()
+
+
+def spec_text(path: Path) -> str:
+    """The file's text when it is at most 4 MB of UTF-8, or DefinitionError with the reason."""
     try:
         if path.stat().st_size > MAX_SPEC_BYTES:
             raise DefinitionError("the file is larger than 4 MB")
-        text = path.read_text(encoding="utf-8")
+        return path.read_text(encoding="utf-8")
     except OSError as error:
         raise DefinitionError(error.strerror or "the file could not be read") from error
     except UnicodeDecodeError:
         raise DefinitionError("the file is not UTF-8 text") from None
+
+
+def read_definition(path: Path, origin: str) -> Definition:
+    """One file as a Definition, or DefinitionError with the reason."""
+    text = spec_text(path)
     if path.suffix == ".json":
         raw = json_object(text)
         fmt = "json"
@@ -113,7 +245,7 @@ def read_definition(path: Path, origin: str) -> Definition:
         skills=skills,
         resources=[r for r in resources if isinstance(r, str)],
         readonly=readonly,
-        raw=raw,
+        digest=digest_of(raw),
     )
 
 
@@ -224,17 +356,38 @@ def scan(directory: Path, origin: str) -> tuple[list[Definition], list[dict]]:
     if not directory.is_dir():
         return found, problems
     try:
-        entries = sorted(directory.iterdir())
+        with os.scandir(directory) as listing:  # no more names are held than are looked at
+            names = [entry.name for entry in itertools.islice(listing, MAX_FOLDER_ENTRIES + 1)]
     except OSError as error:
         return found, [{"name": str(directory), "reason": error.strerror or "the folder could not be listed"}]
-    for entry in entries:
-        if entry.suffix not in SPEC_SUFFIXES or entry.name.startswith(".") or not entry.is_file() or entry.is_symlink():
-            continue
-        kind = "builtin" if origin == "machine" and entry.name == BUILTIN_FILE else origin
+    if len(names) > MAX_FOLDER_ENTRIES:
+        problems.append({"name": str(directory), "path": str(directory), "reason": OVER_ENTRIES})
+    over = False
+    read_bytes = 0
+    specs = 0
+    for entry in sorted(directory / name for name in names[:MAX_FOLDER_ENTRIES]):
+        if entry.suffix not in SPEC_SUFFIXES or entry.name.startswith((".", *NOT_AGENT_FILES)) or not entry.is_file() or entry.is_symlink():
+            continue  # hidden, or a skill view Kiro Crew writes while a chat runs: not an agent, and not in its own list
+        specs += 1
+        if specs > MAX_FOLDER_SPECS:
+            over = True
+            break
+        try:
+            size = entry.stat().st_size
+        except OSError:
+            size = 0  # reading it says why
+        if size <= MAX_SPEC_BYTES:  # a larger one is refused unread, and costs nothing
+            if read_bytes + size > MAX_FOLDER_BYTES:
+                problems.append({"name": entry.name, "path": str(entry), "reason": OVER_BYTES})
+                continue
+            read_bytes += size
+        kind = "builtin" if origin == "machine" and is_builtin(entry) else origin
         try:
             found.append(read_definition(entry, kind))
         except DefinitionError as error:
             problems.append({"name": entry.name, "path": str(entry), "reason": str(error)})
+    if over:
+        problems.append({"name": str(directory), "path": str(directory), "reason": OVER_SPECS})
     return found, problems
 
 
@@ -267,15 +420,21 @@ def json_object(text: str) -> dict:
 
 
 def _shallow(value) -> bool:
-    """Whether nothing in the value is nested deeper than MAX_DEPTH. Walked with a list, not by calling itself."""
-    waiting = [(value, 1)]
-    while waiting:
-        item, depth = waiting.pop()
-        if not isinstance(item, (dict, list)):
-            continue
-        if depth > MAX_DEPTH:
-            return False
-        waiting.extend((child, depth + 1) for child in (item.values() if isinstance(item, dict) else item))
+    """Whether nothing in the value is nested deeper than MAX_DEPTH.
+
+    Walked with one iterator per level, not by calling itself: what it holds grows with the depth,
+    which is bounded here, and not with how many items a level has.
+    """
+    levels = [iter((value,))]
+    while levels:
+        for item in levels[-1]:
+            if isinstance(item, (dict, list)):
+                if len(levels) > MAX_DEPTH:  # an item drawn from level n is nested n deep
+                    return False
+                levels.append(iter(item.values() if isinstance(item, dict) else item))
+                break
+        else:
+            levels.pop()
     return True
 
 

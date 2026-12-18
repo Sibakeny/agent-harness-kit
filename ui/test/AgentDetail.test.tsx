@@ -32,6 +32,24 @@ describe('AgentDetail', () => {
     expect(onSaved).toHaveBeenCalled()
   })
 
+  it('says so when the dashboard saved, and this file does not hold what was asked', async () => {
+    // The dashboard finds a file by name. This one answers that it saved and leaves the file the backend checked as it was.
+    const { api } = fakeBackend({ '/api/agents/detail/my-helper': () => ({ ok: true }) })
+    const onSaved = vi.fn()
+    render(<AgentDetail client={client(api)} row={helper} project="" onSaved={onSaved} onTags={() => undefined} />)
+    await waitFor(() => screen.getByTestId('agent-edit'))
+    fireEvent.click(screen.getByTestId('agent-edit'))
+    fireEvent.change(screen.getByTestId('agent-field-description'), { target: { value: 'Now tidier.' } })
+    fireEvent.submit(screen.getByTestId('agent-form'))
+    await waitFor(() => expect(screen.getByTestId('agent-error').textContent).toContain('頼んだとおりの中身になっていません'))
+    expect(screen.queryByTestId('agent-said')).toBeNull()
+    // The form goes back to what the file holds, so a second save does not start from a file that is not there;
+    // the message stays, and the list is read again because something may have been saved.
+    await waitFor(() => expect((screen.getByTestId('agent-field-description') as HTMLInputElement).value).toBe('A helper the person wrote themselves.'))
+    expect(screen.getByTestId('agent-error').textContent).toContain('いまの中身を読み直して出しました')
+    expect(onSaved).toHaveBeenCalled()
+  })
+
   it('leaves an agent of a project to the backend alone', async () => {
     const { api, posts } = fakeBackend()
     render(<AgentDetail client={client(api)} row={helper} project="/tmp/project-a" onSaved={() => undefined} onTags={() => undefined} />)

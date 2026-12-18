@@ -1,5 +1,8 @@
 """This app's own files: settings, tags, backups (FR2.3, FR3.3, FR3.4)."""
 import json
+import os
+import stat
+import time
 import unittest
 
 import backend_path  # noqa: F401
@@ -79,6 +82,113 @@ class BackupTest(unittest.TestCase):
             names = sorted(p.name for p in (paths.app_data_dir() / "backups").iterdir())
             self.assertEqual(len(names), 2)
             self.assertTrue(any(n.endswith(".md") for n in names))
+
+    def test_a_backup_of_one_file_leaves_alone_the_backup_of_a_file_named_like_it(self):
+        with fixture_home() as home:
+            target = home / "agents" / "my-helper.json"
+            where = store.backup(target).name.split(".")[1]  # the folder's hash in the backup's name
+            lookalike = home / "agents" / f"my-helper.{where}.x.json"
+            lookalike.write_text('{"name": "lookalike"}', encoding="utf-8")
+            kept = store.backup(lookalike)
+            store.backup(target)
+            self.assertTrue(kept.is_file())
+            self.assertEqual(len(list((paths.app_data_dir() / "backups").iterdir())), 2)
+
+    def test_a_backup_older_than_its_days_is_removed_and_a_newer_one_stays(self):
+        with fixture_home() as home:
+            old = store.backup(home / "agents" / "my-helper.json")
+            new = store.backup(home / "agents" / "notes.md")
+            long_ago = time.time() - (store.BACKUP_DAYS + 1) * 86400
+            os.utime(old, (long_ago, long_ago))
+            self.assertEqual(store.drop_old_backups(), 1)
+            self.assertEqual([p.name for p in (paths.app_data_dir() / "backups").iterdir()], [new.name])
+            self.assertEqual(store.drop_old_backups(), 0)
+
+    def test_dropping_old_backups_where_none_was_ever_made_does_nothing(self):
+        with fixture_home():
+            self.assertEqual(store.drop_old_backups(), 0)
+            self.assertFalse((paths.app_data_dir() / "backups").exists())
+
+    def test_a_file_with_a_very_long_name_is_backed_up_under_a_shorter_one(self):
+        with fixture_home() as home:
+            for stem in ("a" * 245, "長" * 80):
+                with self.subTest(length=len(stem.encode("utf-8"))):
+                    target = home / "agents" / f"{stem}.json"
+                    target.write_text('{"name": "long"}', encoding="utf-8")
+                    made = store.backup(target)
+                    self.assertLessEqual(len(made.name.encode("utf-8")), 200)
+                    self.assertEqual(made.read_text(encoding="utf-8"), '{"name": "long"}')
+                    self.assertEqual(store.backup(target).name.split("~")[0], made.name.split("~")[0])
+            self.assertEqual(len(list((paths.app_data_dir() / "backups").iterdir())), 2)
+
+    def test_dropping_old_backups_leaves_what_this_app_did_not_put_there(self):
+        with fixture_home() as home:
+            old = store.backup(home / "agents" / "my-helper.json")
+            folder = old.parent
+            where = old.name.split(".")[1]
+            others = ["notes.txt", "keep-this-agent.json", f"a.{where}.x.json", f"a.{where}.20200101T000000000000Z.txt"]
+            long_ago = time.time() - (store.BACKUP_DAYS + 1) * 86400
+            for name in others:
+                (folder / name).write_text("mine", encoding="utf-8")
+            for entry in folder.iterdir():
+                os.utime(entry, (long_ago, long_ago))
+            self.assertEqual(store.drop_old_backups(), 1)
+            self.assertEqual(sorted(p.name for p in folder.iterdir()), sorted(others))
+
+    def test_a_backups_folder_that_is_a_link_is_not_used(self):
+        with fixture_home() as home:
+            elsewhere = home.parent / "elsewhere"
+            elsewhere.mkdir()
+            theirs = elsewhere / "a.0123abcd.20200101T000000000000Z.json"
+            theirs.write_text("{}", encoding="utf-8")
+            long_ago = time.time() - (store.BACKUP_DAYS + 1) * 86400
+            os.utime(theirs, (long_ago, long_ago))
+            paths.app_data_dir().mkdir(parents=True, exist_ok=True)
+            (paths.app_data_dir() / "backups").symlink_to(elsewhere, target_is_directory=True)
+            self.assertEqual(store.drop_old_backups(), 0)
+            with self.assertRaises(OSError):
+                store.backup(home / "agents" / "my-helper.json")
+            self.assertEqual([p.name for p in elsewhere.iterdir()], [theirs.name])
+
+    def test_a_file_that_cannot_be_read_keeps_the_backup_it_had(self):
+        with fixture_home() as home:
+            target = home / "agents" / "my-helper.json"
+            kept = store.backup(target)
+            target.unlink()
+            with self.assertRaises(OSError):
+                store.backup(target)
+            self.assertEqual([p.name for p in kept.parent.iterdir()], [kept.name])
+
+    def test_a_backup_is_the_files_bytes_whatever_they_are(self):
+        with fixture_home() as home:
+            target = home / "agents" / "ahk-odd.json"
+            odd = b'\xef\xbb\xbf{"name": "caf\xe9"}\r\n'  # a mark at the start, a letter that is not UTF-8, a Windows line end
+            target.write_bytes(odd)
+            self.assertEqual(store.backup(target).read_bytes(), odd)
+
+    def test_a_backup_can_be_read_by_its_owner_alone(self):
+        with fixture_home() as home:
+            made = store.backup(home / "agents" / "my-helper.json")
+            self.assertEqual(stat.S_IMODE(made.stat().st_mode) & 0o077, 0)
+
+
+class WriteTest(unittest.TestCase):
+    @unittest.skipIf(os.name == "nt", "permission bits are POSIX")
+    def test_a_file_that_is_replaced_keeps_its_permissions(self):
+        with fixture_home() as home:
+            target = home / "agents" / "my-helper.json"
+            os.chmod(target, 0o644)
+            store.write_atomic(target, '{"name": "my-helper"}\n')
+            self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o644)
+            self.assertEqual(target.read_text(encoding="utf-8"), '{"name": "my-helper"}\n')
+
+    def test_a_file_with_a_name_as_long_as_the_disk_allows_is_still_replaced(self):
+        with fixture_home() as home:
+            target = home / "agents" / ("b" * 250 + ".json")
+            target.write_text("{}", encoding="utf-8")
+            store.write_atomic(target, '{"name": "long"}\n')
+            self.assertEqual(target.read_text(encoding="utf-8"), '{"name": "long"}\n')
+            self.assertEqual([p.name for p in target.parent.iterdir() if p.name.endswith(".tmp")], [])
 
 
 if __name__ == "__main__":

@@ -73,15 +73,21 @@ export interface Words {
     heading: string
     intro: string
     missing: string
+    unfinished: string
     installed: string
     changed: string
     select: string
     selectMissing: string
+    /** The same button when the list holds an unfinished one: it selects those too. */
+    selectToInstall: string
+    /** Under an unfinished row: what to do with it. */
+    unfinishedHint: string
     overwrite: string
     preview: string
     previewEmpty: string
     exists: string
     willWrite: string
+    willFill: string
     willSkip: string
     install: string
     installing: string
@@ -91,7 +97,10 @@ export interface Words {
     nothingChosen: string
     afterInstall: string
     failed: string
-    failedHint: string
+    /** `file`: the second file in the folder that answers to the same name. */
+    twin: (file: string) => string
+    hintUnfinished: string
+    hintChanged: string
   }
   live: {
     heading: string
@@ -228,15 +237,19 @@ const JA: Words = {
     heading: 'キットの 10 エージェント',
     intro: '導入先は ~/.kiro/agents/ です。書く前に、書くファイルと中身を下に出します。押すまでは何も書きません。',
     missing: '未導入',
+    unfinished: '作りかけ（中身が空）',
     installed: '導入済み',
     changed: '導入済み（中身が変わっている）',
     select: '選ぶ',
     selectMissing: '未導入のものを全部選ぶ',
+    selectToInstall: '未導入と作りかけを全部選ぶ',
+    unfinishedHint: '選んで導入すると、中身が入ります',
     overwrite: '上書きする',
     preview: '書くファイル',
     previewEmpty: '上に選ぶと、ここに書く内容が出ます。',
     exists: 'すでにあります',
     willWrite: '新しく書きます',
+    willFill: '作りかけ（中身が空）です。中身を入れます',
     willSkip: '上書きにチェックが無いので、飛ばします',
     install: '導入',
     installing: '書いています…',
@@ -246,7 +259,9 @@ const JA: Words = {
     nothingChosen: '導入するものを選んでください。',
     afterInstall: 'Kiro Crew の Customize → Custom agents に出ます。',
     failed: '書けなかったもの',
-    failedHint: '上の一覧で「中身が変わっている」と出たものは、「上書きする」にチェックを入れて、もう一度導入してください。',
+    twin: (file) => `~/.kiro/agents/ に、同じ名前に答えるファイルがもう 1 つあります（${file}）。1 つにしてから、もう一度導入してください。`,
+    hintUnfinished: '「作りかけ」と出たものは、選んでもう一度導入すると中身が入ります。',
+    hintChanged: '「中身が変わっている」と出たものは、「上書きする」にチェックを入れて導入してください。',
   },
   live: {
     heading: 'いま動いているもの',
@@ -304,6 +319,7 @@ const JA: Words = {
     ambiguous_template_name: '同じ名前の定義が 2 つ以上あるので、どれを直すか決められません。1 つにしてから、もう一度試してください。',
     template_read_only: 'この定義は Kiro Crew かパッケージが管理しているので、書き換えられません。',
     agent_changed: 'ファイルが変わっていました。読み直してから、もう一度試してください。',
+    saved_differently: 'Kiro Crew は保存したと答えましたが、ファイルは頼んだとおりの中身になっていません。いまの中身を読み直して出しました。違っていたら、もう一度編集するか、ファイルを直接直してください。',
   },
 }
 
@@ -401,15 +417,19 @@ const EN: Words = {
     heading: 'The kit’s 10 agents',
     intro: 'The kit is installed into ~/.kiro/agents/. Before anything is written, the files and their contents are shown below. Nothing is written until you press Install.',
     missing: 'Not installed',
+    unfinished: 'Unfinished (still empty)',
     installed: 'Installed',
     changed: 'Installed (contents changed)',
     select: 'Select',
     selectMissing: 'Select everything not installed',
+    selectToInstall: 'Select everything not installed or unfinished',
+    unfinishedHint: 'Select it and install to fill it in',
     overwrite: 'Overwrite',
     preview: 'Files to write',
     previewEmpty: 'Select agents above to see what would be written.',
     exists: 'Already exists',
     willWrite: 'Will be written as a new file',
+    willFill: 'Unfinished (still empty): will be filled in',
     willSkip: 'Will be skipped, because Overwrite is not ticked',
     install: 'Install',
     installing: 'Writing…',
@@ -419,7 +439,9 @@ const EN: Words = {
     nothingChosen: 'Choose what to install.',
     afterInstall: 'They appear in Kiro Crew under Customize → Custom agents.',
     failed: 'Not written',
-    failedHint: 'If one of these now shows as changed in the list above, tick its overwrite box and install again.',
+    twin: (file) => `Another file in ~/.kiro/agents/ answers to this name (${file}). Keep one, then install again.`,
+    hintUnfinished: 'For one that shows as unfinished, select it and install again to fill it in.',
+    hintChanged: 'For one that shows as changed, tick Overwrite and install.',
   },
   live: {
     heading: 'Running now',
@@ -477,6 +499,7 @@ const EN: Words = {
     ambiguous_template_name: 'Two or more definitions have this name, so it is not clear which one to change. Keep one, then try again.',
     template_read_only: 'Kiro Crew or a package manages this definition, so it cannot be changed.',
     agent_changed: 'The file had changed. Read it again, then try once more.',
+    saved_differently: 'Kiro Crew answered that it saved, but the file does not hold what was asked. It has been read again and is shown here. If it is not what you want, edit it once more or edit the file itself.',
   },
 }
 

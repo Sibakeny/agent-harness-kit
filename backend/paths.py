@@ -31,7 +31,7 @@ class EditInFile(BadRequest):
 
 
 class LinkedFolder(BadRequest):
-    """A folder a project brings is a symbolic link, so it could be any folder of the machine."""
+    """A project's `.kiro/agents` is not a folder of its own: a symbolic link, or the machine's own folder by another path."""
 
 
 class NotFound(Exception):
@@ -66,25 +66,50 @@ def app_data_dir() -> Path:
 
 def project_dir(project: str) -> Path:
     """The project folder a request names: an absolute path that is not the home folder or above it."""
-    if not isinstance(project, str) or not project or len(project) > MAX_PATH_LENGTH or "\x00" in project:
+    if not isinstance(project, str) or not project or len(project) > MAX_PATH_LENGTH or "\x00" in project or not _writable_text(project):
         raise BadRequest("project is an absolute path of at most 1024 characters")
     path = Path(project)
     if not path.is_absolute() or ".." in path.parts:
         raise BadRequest("project is an absolute path without '..'")
     home = Path.home().resolve()
     resolved = path.resolve()
-    if resolved == home or resolved in home.parents:
+    # Compared as folders too, not only as texts: `/USERS/me` on a disk that does not tell capitals
+    # from small letters, or the same disk under a second mount point, is the home folder all the same.
+    if resolved == home or resolved in home.parents or any(same_folder(path, above) for above in (home, *home.parents)):
         raise BadRequest("the home folder and the folders above it cannot be a project")
     return path
 
 
+def same_folder(one: Path, other: Path) -> bool:
+    """Whether two paths open the same folder or file, however each is spelled."""
+    try:
+        return os.path.samefile(one, other)
+    except OSError:  # one of them is not there
+        return False
+
+
 def project_agents_dir(project: str) -> Path:
-    """`<project>/.kiro/agents`, or LinkedFolder when `.kiro` or `agents` there is a symbolic link."""
+    """`<project>/.kiro/agents`, or LinkedFolder when that is not a folder of the project's own.
+
+    That is when `.kiro` or `agents` there is a symbolic link, and when the folder is the machine's
+    own agents folder reached by another path: this app does not write that folder.
+    """
     kiro = project_dir(project) / ".kiro"
     folder = kiro / "agents"
     if kiro.is_symlink() or folder.is_symlink():
         raise LinkedFolder("the project's .kiro/agents is a symbolic link, which this app does not follow")
+    if same_folder(folder, agents_dir()):
+        raise LinkedFolder("the project's .kiro/agents is this machine's own agents folder, which is listed without a project")
     return folder
+
+
+def _writable_text(text: str) -> bool:
+    """Whether the text has UTF-8 bytes. Half of a surrogate pair has none, and no folder is called by it."""
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
 
 
 def inside(root: Path, path: str | Path) -> Path:

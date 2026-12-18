@@ -1,5 +1,6 @@
 """Editing one definition safely (FR3.2, FR3.3)."""
 import json
+import os
 import shutil
 import unittest
 from pathlib import Path
@@ -199,6 +200,127 @@ class MachineFolderTest(unittest.TestCase):
             target.write_text('{"name": "declared", "prompt": "hi"}', encoding="utf-8")
             answer = edits.apply(str(target), edits.read_version(target), {"prompt": "hello"})
             self.assertEqual(answer["ask_dashboard"]["name"], "declared")
+
+    def test_a_name_that_could_mean_a_second_file_is_not_given_to_the_dashboard(self):
+        """The dashboard finds an agent by the name inside a file and by a file's own name. The file checked here must be the one it finds."""
+        others = {
+            "a file called by that name": ("declared.json", '{"name": "something-else"}'),
+            "a file that declares that name": ("twin.json", '{"name": "declared"}'),
+            "the same name in other capitals": ("Declared.json", '{"name": "x"}'),
+            "a file by that name that does not read": ("declared.md", "---\nname: [\n---\n"),
+            "a hidden file that declares that name": (".twin.json", '{"name": "declared"}'),
+            "a Markdown file called by that name": ("declared.md", "---\nname: x\n---\n"),
+        }
+        for what, (other_name, other_text) in others.items():
+            with self.subTest(other=what), fixture_home() as home:
+                target = home / "agents" / "file-name.json"
+                target.write_text('{"name": "declared", "prompt": "hi"}', encoding="utf-8")
+                (home / "agents" / other_name).write_text(other_text, encoding="utf-8")
+                with self.assertRaises(paths.EditInFile):
+                    edits.apply(str(target), edits.read_version(target), {"prompt": "hello"})
+                self.assertFalse((paths.app_data_dir() / "backups").exists())
+
+    def test_a_link_called_by_that_name_counts_and_is_not_opened(self):
+        with fixture_home() as home:
+            target = home / "agents" / "file-name.json"
+            target.write_text('{"name": "declared", "prompt": "hi"}', encoding="utf-8")
+            elsewhere = home.parent / "elsewhere.json"
+            elsewhere.write_text("not a definition", encoding="utf-8")
+            (home / "agents" / "declared.json").symlink_to(elsewhere)
+            with self.assertRaises(paths.EditInFile):
+                edits.apply(str(target), edits.read_version(target), {"prompt": "hello"})
+
+    def test_one_letter_written_in_two_ways_is_one_name(self):
+        with fixture_home() as home:
+            target = home / "agents" / "file-name.json"
+            target.write_text(json.dumps({"name": "caf\u00e9", "prompt": "hi"}), encoding="utf-8")
+            (home / "agents" / "cafe\u0301.json").write_text('{"name": "x"}', encoding="utf-8")
+            with self.assertRaises(paths.EditInFile):
+                edits.apply(str(target), edits.read_version(target), {"prompt": "hello"})
+
+    def test_a_file_the_dashboard_would_not_read_is_not_given_to_it(self):
+        """Asked by name, the dashboard takes this file or refuses, as long as it reads this file. When it would not, another file could be the one it takes."""
+
+        def second_name(target: Path) -> None:
+            os.link(target, target.parent.parent / "second-name.json")
+
+        def sidecar(target: Path) -> Path:
+            return target.rename(target.with_name("._" + target.name))
+
+        def skill_view(target: Path) -> Path:
+            return target.rename(target.with_name("kirocrew-skill-view-" + target.name))
+
+        def in_a_folder_below(target: Path) -> Path:
+            (target.parent / "below").mkdir()
+            return target.rename(target.parent / "below" / target.name)
+
+        for change in (second_name, sidecar, skill_view, in_a_folder_below):
+            with self.subTest(file=change.__name__), fixture_home() as home:
+                target = home / "agents" / "file-name.json"
+                target.write_text('{"name": "declared", "prompt": "hi"}', encoding="utf-8")
+                target = change(target) or target
+                with self.assertRaises(paths.EditInFile):
+                    edits.apply(str(target), edits.read_version(target), {"prompt": "hello"})
+                self.assertFalse((paths.app_data_dir() / "backups").exists())
+
+    def test_a_file_the_dashboard_sets_aside_is_no_second_file_of_the_name(self):
+        """The dashboard reads `<x>.json` and not `<x>.md` beside it, and reads no `._` file and none of its own skill views."""
+        aside = {
+            "a Markdown file beside the JSON file of its name": ("file-name.md", "---\nname: declared\n---\n"),
+            "a sidecar file": ("._twin.json", '{"name": "declared"}'),
+            "a skill view": ("kirocrew-skill-view-0a1b.json", '{"name": "declared"}'),
+        }
+        for what, (other_name, other_text) in aside.items():
+            with self.subTest(other=what), fixture_home() as home:
+                target = home / "agents" / "file-name.json"
+                target.write_text('{"name": "declared", "prompt": "hi"}', encoding="utf-8")
+                (home / "agents" / other_name).write_text(other_text, encoding="utf-8")
+                answer = edits.apply(str(target), edits.read_version(target), {"prompt": "hello"})
+                self.assertEqual(answer["ask_dashboard"]["name"], "declared")
+
+    def test_a_markdown_file_with_no_json_file_of_its_name_still_counts(self):
+        with fixture_home() as home:
+            target = home / "agents" / "file-name.json"
+            target.write_text('{"name": "declared", "prompt": "hi"}', encoding="utf-8")
+            (home / "agents" / "other.md").write_text("---\nname: declared\n---\n", encoding="utf-8")
+            with self.assertRaises(paths.EditInFile):
+                edits.apply(str(target), edits.read_version(target), {"prompt": "hello"})
+
+    def test_a_file_called_as_the_disk_spells_it_is_not_its_own_twin(self):
+        with fixture_home() as home:
+            target = home / "agents" / "File-Name.json"
+            target.write_text('{"name": "file-name", "prompt": "hi"}', encoding="utf-8")
+            other_spelling = home / "agents" / "file-name.json"
+            if not other_spelling.exists():
+                self.skipTest("this disk tells capitals from small letters, so that is another file")
+            answer = edits.apply(str(other_spelling), edits.read_version(other_spelling), {"prompt": "hello"})
+            self.assertEqual(answer["ask_dashboard"]["name"], "file-name")
+
+    def test_a_file_that_names_itself_kirocrew_is_not_given_to_the_dashboard(self):
+        with fixture_home() as home:
+            target = home / "agents" / "mine.json"
+            target.write_text('{"name": "kirocrew", "prompt": "hi"}', encoding="utf-8")
+            with self.assertRaises(paths.EditInFile):
+                edits.apply(str(target), edits.read_version(target), {"prompt": "hello"})
+
+    def test_a_declared_name_that_is_not_a_plain_name_is_not_given_to_the_dashboard(self):
+        for name in ("..", "a/b", "x?y#z", "50%", " padded ", "line\nbreak", "n" * 129):
+            with self.subTest(name=name), fixture_home() as home:
+                target = home / "agents" / "file-name.json"
+                target.write_text(json.dumps({"name": name, "prompt": "hi"}), encoding="utf-8")
+                with self.assertRaises(paths.EditInFile):
+                    edits.apply(str(target), edits.read_version(target), {"prompt": "hello"})
+
+    def test_kirocrew_json_under_another_spelling_cannot_be_edited_either(self):
+        with fixture_home() as home:
+            folder = home / "agents"
+            (folder / "kirocrew.json").rename(folder / "Kirocrew.json")
+            if not (folder / "kirocrew.json").exists():
+                self.skipTest("this disk tells capitals from small letters, so that is another file")
+            target = folder / "Kirocrew.json"
+            with self.assertRaises(paths.BadRequest) as refused:
+                edits.apply(str(target), edits.read_version(target), {"description": "x"})
+            self.assertNotIsInstance(refused.exception, paths.EditInFile)
 
     def test_what_is_refused_is_refused_before_the_dashboard_is_asked(self):
         with fixture_home() as home:

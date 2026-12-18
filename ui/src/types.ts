@@ -131,7 +131,8 @@ export interface Picture {
   problems: Problem[]
 }
 
-export type KitState = 'missing' | 'installed' | 'changed'
+/** `unfinished`: an install made the agent and could not fill it in; installing again does. */
+export type KitState = 'missing' | 'unfinished' | 'installed' | 'changed'
 
 export interface KitRow {
   name: string
@@ -145,20 +146,26 @@ export interface PlanFile {
   name: string
   path: string
   content: string
+  /** There, and holding something to keep: installing needs the overwrite box. False for an unfinished one. */
   exists: boolean
+  /** There, and still as empty as an install that stopped half-way left it: installing fills it in. */
+  unfinished?: boolean
 }
 
 /** What the backend answers before an install: what to ask the dashboard to save, and what is left alone. */
 export interface Prepared {
+  /** `exists`: the file is there (an unfinished one too), so the dashboard is asked to change it, not to make it. */
   files: { name: string; path: string; exists: boolean; fields: Required<Changes> & { allowedTools: string[] } }[]
   skipped: { name: string; path: string; reason: string }[]
+  /** Those the dashboard is not asked about: the name could mean another file than the kit's. `reason` is an error code; `other` is the file name of that other file, when there is one. */
+  refused?: { name: string; path: string; reason: string; other?: string }[]
 }
 
 export interface InstallResult {
   written: { name: string; path: string }[]
   skipped: { name: string; path: string; reason: string }[]
-  /** Those the dashboard did not save, each with what was thrown. */
-  failed: { name: string; thrown: unknown }[]
+  /** Those not saved, each with what was thrown. `unasked`: the backend refused it and the dashboard was not asked; `other` then names the second file that answers to the same name. */
+  failed: { name: string; thrown: unknown; unasked?: boolean; other?: string }[]
 }
 
 /** A project's file is saved by the backend; for the machine's own folder it says what to ask the dashboard. */

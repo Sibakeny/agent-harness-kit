@@ -1,10 +1,12 @@
 """What an install would write, and what the dashboard is asked to save (FR1.3, FR1.4)."""
 import json
+import os
 import unittest
 
 import backend_path  # noqa: F401
 from kiro_home import fixture_home
 
+import agents
 import kit
 import paths
 
@@ -57,6 +59,53 @@ class PrepareTest(unittest.TestCase):
                     (home / "agents" / f"{name}.json").write_text(json.dumps({**made, **file["fields"]}), encoding="utf-8")
             self.assertEqual({row["state"] for row in kit.status()}, {"installed"})
 
+    def test_an_agent_an_install_made_and_could_not_fill_is_unfinished_and_needs_no_overwrite(self):
+        """The dashboard makes a blank agent first. When telling it the fields fails, that blank one stays."""
+        with fixture_home() as home:
+            spec = next(s["raw"] for s in kit.kit_specs() if s["name"] == "ahk-product")
+            blank = {"name": "ahk-product", "description": spec["description"], "prompt": "", "tools": ["fs_read", "grep", "glob"], "allowedTools": ["fs_read", "grep", "glob"]}
+            left = home / "agents" / "ahk-product.json"
+            left.write_text(json.dumps(blank, indent=2), encoding="utf-8")
+            self.assertEqual(next(r["state"] for r in kit.status() if r["name"] == "ahk-product"), "unfinished")
+            self.assertFalse(kit.plan(["ahk-product"])[0]["exists"])
+            answer = kit.prepare(["ahk-product"], [])
+            self.assertEqual(answer["skipped"], [])
+            (file,) = answer["files"]
+            self.assertTrue(file["exists"])  # so the page does not ask the dashboard to make it a second time
+            self.assertEqual({"name": file["name"], **file["fields"]}, spec)
+            self.assertFalse((paths.app_data_dir() / "backups").exists())  # nothing of the person's is in it
+
+    def test_a_blank_agent_kiro_crew_allowed_fewer_tools_is_still_unfinished(self):
+        """A policy of the machine can withhold some of the three tools a new agent is allowed. That is still nothing of the person's."""
+        with fixture_home() as home:
+            spec = next(s["raw"] for s in kit.kit_specs() if s["name"] == "ahk-product")
+            blank = {"name": "ahk-product", "description": spec["description"], "prompt": "", "tools": ["fs_read", "grep", "glob"]}
+            for allowed in (["fs_read", "glob"], ["grep"], []):
+                with self.subTest(allowed=allowed):
+                    (home / "agents" / "ahk-product.json").write_text(json.dumps({**blank, "allowedTools": allowed}), encoding="utf-8")
+                    self.assertEqual(next(r["state"] for r in kit.status() if r["name"] == "ahk-product"), "unfinished")
+            # More than the three, one twice, something that is no list, or none at all: a person did that.
+            for allowed in (["fs_read", "fs_write"], ["grep", "grep"], "fs_read", None, [1]):
+                with self.subTest(allowed=allowed):
+                    there = blank if allowed is None else {**blank, "allowedTools": allowed}
+                    (home / "agents" / "ahk-product.json").write_text(json.dumps(there), encoding="utf-8")
+                    self.assertEqual(next(r["state"] for r in kit.status() if r["name"] == "ahk-product"), "changed")
+
+    def test_a_blank_agent_the_person_has_touched_is_changed_not_unfinished(self):
+        with fixture_home() as home:
+            spec = next(s["raw"] for s in kit.kit_specs() if s["name"] == "ahk-product")
+            blank = {"name": "ahk-product", "description": spec["description"], "prompt": "", "tools": ["fs_read", "grep", "glob"], "allowedTools": ["fs_read", "grep", "glob"]}
+            for field, value in (("prompt", "mine"), ("description", "mine"), ("tools", ["fs_read"]), ("mcpServers", {})):
+                with self.subTest(touched=field):
+                    (home / "agents" / "ahk-product.json").write_text(json.dumps({**blank, field: value}), encoding="utf-8")
+                    self.assertEqual(next(r["state"] for r in kit.status() if r["name"] == "ahk-product"), "changed")
+                    self.assertEqual([s["name"] for s in kit.prepare(["ahk-product"], [])["skipped"]], ["ahk-product"])
+
+    def test_an_installed_file_too_large_to_be_a_spec_is_changed_and_is_not_read(self):
+        with fixture_home() as home:
+            (home / "agents" / "ahk-product.json").write_text('{"name": "ahk-product", "prompt": "' + "x" * (agents.MAX_SPEC_BYTES + 1) + '"}', encoding="utf-8")
+            self.assertEqual(next(r["state"] for r in kit.status() if r["name"] == "ahk-product"), "changed")
+
     def test_an_existing_file_is_skipped_unless_named_for_overwrite(self):
         with fixture_home():
             answer = kit.prepare(["ahk-quality"], [])
@@ -73,6 +122,70 @@ class PrepareTest(unittest.TestCase):
             self.assertEqual(changed.read_text(encoding="utf-8"), before)
             backups = list((paths.app_data_dir() / "backups").iterdir())
             self.assertEqual([b.read_text(encoding="utf-8") for b in backups], [before])
+
+    def test_a_kit_name_a_second_file_answers_to_is_refused_untouched(self):
+        """The dashboard changes the file it finds by the name. With two files of the name, that is not surely the kit's."""
+        spec = next(s["raw"] for s in kit.kit_specs() if s["name"] == "ahk-product")
+        blank = {"name": "ahk-product", "description": spec["description"], "prompt": "", "tools": ["fs_read", "grep", "glob"], "allowedTools": ["fs_read", "grep", "glob"]}
+        for what, text in (("changed, with the overwrite box ticked", json.dumps({**spec, "prompt": "mine"})), ("unfinished", json.dumps(blank))):
+            with self.subTest(there=what), fixture_home() as home:
+                (home / "agents" / "ahk-product.json").write_text(text, encoding="utf-8")
+                (home / "agents" / "my-product.json").write_text('{"name": "ahk-product", "prompt": "another agent of that name"}', encoding="utf-8")
+                answer = kit.prepare(["ahk-product", "ahk-design"], ["ahk-product"])
+                self.assertEqual([f["name"] for f in answer["files"]], ["ahk-design"])  # one that is not there yet is still made
+                self.assertEqual([(r["name"], r["reason"]) for r in answer["refused"]], [("ahk-product", "ambiguous_template_name")])
+                self.assertIn("my-product.json", answer["refused"][0]["message"])
+                self.assertEqual(answer["refused"][0]["other"], "my-product.json")  # the page names it: which file to look at
+                self.assertFalse((paths.app_data_dir() / "backups").exists())
+
+    def test_a_kit_file_that_does_not_read_is_not_overwritten_through_the_dashboard(self):
+        """The dashboard cannot find a file it cannot read: asked by the name, it would change another file of that name, or none."""
+        with fixture_home() as home:
+            there = home / "agents" / "ahk-product.json"
+            for text in ("{ not json", "[1, 2]", '{"name": "ahk-product", "prompt": "' + "x" * (agents.MAX_SPEC_BYTES + 1) + '"}'):
+                with self.subTest(text=text[:12]):
+                    there.write_text(text, encoding="utf-8")
+                    answer = kit.prepare(["ahk-product"], ["ahk-product"])
+                    self.assertEqual(answer["files"], [])
+                    self.assertEqual([(r["name"], r["reason"]) for r in answer["refused"]], [("ahk-product", "edit_in_file")])
+                    self.assertEqual(there.read_text(encoding="utf-8"), text)
+                    self.assertFalse((paths.app_data_dir() / "backups").exists())
+
+    def test_a_kit_name_is_not_refused_for_a_file_the_dashboard_sets_aside(self):
+        """Beside `<name>.json` the dashboard does not read `<name>.md`, a `._` file, or one of its own skill views."""
+        spec = next(s["raw"] for s in kit.kit_specs() if s["name"] == "ahk-product")
+        aside = {
+            "ahk-product.md": "---\nname: ahk-product\n---\nmine\n",
+            "._ahk-product.json": '{"name": "ahk-product"}',
+            "kirocrew-skill-view-0a1b.json": '{"name": "ahk-product"}',
+        }
+        for other, text in aside.items():
+            with self.subTest(other=other), fixture_home() as home:
+                (home / "agents" / "ahk-product.json").write_text(json.dumps({**spec, "prompt": "mine"}), encoding="utf-8")
+                (home / "agents" / other).write_text(text, encoding="utf-8")
+                answer = kit.prepare(["ahk-product"], ["ahk-product"])
+                self.assertEqual(([f["name"] for f in answer["files"]], answer["refused"]), (["ahk-product"], []))
+
+    def test_a_kit_file_the_dashboard_would_not_read_is_refused_untouched_and_names_no_other_file(self):
+        """A file with a second name on the disk is one the dashboard skips: asked by name, it would take another or none."""
+        spec = next(s["raw"] for s in kit.kit_specs() if s["name"] == "ahk-product")
+        with fixture_home() as home:
+            there = home / "agents" / "ahk-product.json"
+            there.write_text(json.dumps({**spec, "prompt": "mine"}), encoding="utf-8")
+            os.link(there, home / "second-name-of-the-same-file")
+            answer = kit.prepare(["ahk-product"], ["ahk-product"])
+            self.assertEqual(answer["files"], [])
+            self.assertEqual([(r["name"], r["reason"], r["other"]) for r in answer["refused"]], [("ahk-product", "edit_in_file", "")])
+            self.assertFalse((paths.app_data_dir() / "backups").exists())
+
+    def test_the_plan_says_which_file_is_there_and_which_is_only_begun(self):
+        with fixture_home() as home:
+            spec = next(s["raw"] for s in kit.kit_specs() if s["name"] == "ahk-product")
+            blank = {"name": "ahk-product", "description": spec["description"], "prompt": "", "tools": ["fs_read", "grep", "glob"], "allowedTools": ["fs_read", "grep", "glob"]}
+            (home / "agents" / "ahk-product.json").write_text(json.dumps(blank), encoding="utf-8")
+            (home / "agents" / "ahk-design.json").unlink(missing_ok=True)
+            told = {f["name"]: (f["exists"], f["unfinished"]) for f in kit.plan(["ahk-product", "ahk-quality", "ahk-design"])}
+            self.assertEqual(told, {"ahk-product": (False, True), "ahk-quality": (True, False), "ahk-design": (False, False)})
 
     def test_unknown_names_are_refused(self):
         with fixture_home():

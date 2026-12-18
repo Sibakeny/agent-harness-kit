@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -183,19 +184,22 @@ def kind_of(key: str) -> str:
 
 
 def parent_key(parent_session: str) -> str:
-    """`dashboard:chat-1-100` names the session file `dashboard_chat-1-100.jsonl`."""
-    return parent_session.replace(":", "_") if isinstance(parent_session, str) else ""
+    """`dashboard:chat-1-100` names the session file `dashboard_chat-1-100.jsonl`.
+
+    Kiro Crew writes `_` for every character that is not a letter, a digit, `_`, `-` or `.`.
+    """
+    return re.sub(r"[^\w\-.]", "_", parent_session) if isinstance(parent_session, str) else ""
 
 
 def filter_project(activity: Activity, project: str | None) -> Activity:
     """Only what happened in one project: sessions whose `project` is it, subagents whose parent is such a session or whose `cwd` is in it."""
     if not project:
         return activity
-    wanted = _same_folder(project)
-    sessions = [s for s in activity.sessions if _same_folder(s.project) == wanted]
+    wanted = _folder_text(project)
+    sessions = [s for s in activity.sessions if _folder_text(s.project) == wanted]
     keys = {s.key for s in sessions}
     subagents = [
-        s for s in activity.subagents if s.parent_key in keys or _same_folder(s.cwd) == wanted or _under(s.cwd, wanted)
+        s for s in activity.subagents if s.parent_key in keys or _folder_text(s.cwd) == wanted or _under(s.cwd, wanted)
     ]
     return Activity(sessions, subagents, activity.problems)
 
@@ -229,13 +233,13 @@ def summarize(activity: Activity, ledger: dict | None = None, project: str | Non
         return summary
     on_disk = {subagent.id for subagent in activity.subagents}
     keys = {session.key for session in activity.sessions}
-    wanted = _same_folder(project) if project else ""
+    wanted = _folder_text(project) if project else ""
     runs = ledger.get("runs")
     for run_id, run in (runs.items() if isinstance(runs, dict) else ()):
         if run_id in on_disk or not isinstance(run, dict):
             continue
         cwd, parent = _text(run.get("cwd")), _text(run.get("parent"))
-        if wanted and not (parent in keys or _same_folder(cwd) == wanted or _under(cwd, wanted)):
+        if wanted and not (parent in keys or _folder_text(cwd) == wanted or _under(cwd, wanted)):
             continue
         note(_text(run.get("agent")), _number(run.get("at")), False)
     older = ledger.get("older")
@@ -324,12 +328,13 @@ def _text(value) -> str:
     return value if isinstance(value, str) else ""
 
 
-def _same_folder(path: str) -> str:
+def _folder_text(path: str) -> str:
+    """A folder's path as it is compared here: as text, tidied. Records are matched by what they say, not by the disk."""
     return os.path.normpath(path) if path else ""
 
 
 def _under(path: str, folder: str) -> bool:
-    return bool(path and folder) and _same_folder(path).startswith(folder.rstrip("/") + "/")
+    return bool(path and folder) and _folder_text(path).startswith(folder.rstrip("/") + "/")
 
 
 def _reason(error: Exception) -> str:

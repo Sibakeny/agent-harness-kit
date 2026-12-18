@@ -3,6 +3,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import backend_path  # noqa: F401
 
@@ -61,6 +62,38 @@ class ProjectTest(unittest.TestCase):
         with self.assertRaises(paths.BadRequest):
             paths.project_dir("/")
 
+    def test_the_home_folder_by_another_spelling_is_refused_too(self):
+        """`/USERS/me`, or the same disk under a second mount point: another text, the same folder."""
+        home = Path.home().resolve()
+        other_spelling = "/another/spelling/of/home"
+        with mock.patch.object(paths, "same_folder", lambda one, other: str(one) == other_spelling and other == home):
+            with self.assertRaises(paths.BadRequest):
+                paths.project_dir(other_spelling)
+        capitals = str(home).upper()
+        if capitals != str(home) and Path(capitals).exists():  # this disk does not tell capitals from small letters
+            with self.assertRaises(paths.BadRequest):
+                paths.project_dir(capitals)
+
+    def test_a_project_whose_agents_folder_is_the_machines_own_is_not_a_project_folder(self):
+        with tempfile.TemporaryDirectory(prefix="ahk-paths-") as made:
+            base = Path(made).resolve()
+            (base / ".kiro" / "agents").mkdir(parents=True)
+            with mock.patch.dict(os.environ, {"AHK_KIRO_HOME": str(base / ".kiro")}):
+                with self.assertRaises(paths.LinkedFolder):
+                    paths.project_agents_dir(str(base))
+                other = base / "other"
+                (other / ".kiro" / "agents").mkdir(parents=True)
+                self.assertEqual(paths.project_agents_dir(str(other)), other / ".kiro" / "agents")
+
+    def test_two_spellings_of_one_folder_are_the_same_folder_and_a_missing_one_is_none(self):
+        with tempfile.TemporaryDirectory(prefix="ahk-paths-") as made:
+            base = Path(made).resolve()
+            (base / "real").mkdir()
+            os.symlink(base / "real", base / "alias")
+            self.assertTrue(paths.same_folder(base / "real", base / "alias"))
+            self.assertFalse(paths.same_folder(base / "real", base))
+            self.assertFalse(paths.same_folder(base / "real", base / "missing"))
+
     def test_a_relative_project_or_one_with_dot_dot_is_refused(self):
         with self.assertRaises(paths.BadRequest):
             paths.project_dir("work/project")
@@ -68,6 +101,10 @@ class ProjectTest(unittest.TestCase):
             paths.project_dir("/tmp/../etc")
         with self.assertRaises(paths.BadRequest):
             paths.project_dir("")
+
+    def test_a_project_named_with_half_a_character_is_refused(self):
+        with self.assertRaises(paths.BadRequest):
+            paths.project_dir("/tmp/\ud800")
 
     def test_a_project_folder_passes_and_names_its_agents_folder(self):
         self.assertEqual(paths.project_agents_dir("/tmp/project-a"), Path("/tmp/project-a/.kiro/agents"))

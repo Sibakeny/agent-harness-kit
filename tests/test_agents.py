@@ -1,4 +1,5 @@
 """Reading agent definitions (FR2.1, FR3.1)."""
+import json
 import os
 import unittest
 from unittest import mock
@@ -85,6 +86,14 @@ class AgentsTest(unittest.TestCase):
         self.assertEqual([p["name"] for p in problems], ["broken.json"])
         self.assertIn("JSON", problems[0]["reason"])
 
+    def test_a_skill_view_kiro_crew_writes_while_a_chat_runs_is_not_listed(self):
+        with fixture_home() as home:
+            (home / "agents" / "kirocrew-skill-view-0a1b2c.json").write_text('{"name": "my-helper", "prompt": "a view of a skill"}', encoding="utf-8")
+            (home / "agents" / "._my-helper.json").write_bytes(b"\x00\x05\x16\x07 not text")
+            found, problems = agents.load_all()
+        self.assertEqual(len(found), 5)
+        self.assertEqual([p["name"] for p in problems], ["broken.json"])
+
     def test_a_json_file_that_is_not_an_object_is_a_problem(self):
         with fixture_home() as home:
             (home / "agents" / "list.json").write_text("[1, 2]", encoding="utf-8")
@@ -135,6 +144,76 @@ class AgentsTest(unittest.TestCase):
     def test_a_missing_folder_is_an_empty_list_not_an_error(self):
         found, problems = agents.scan(FIXTURES / "no-such-folder", "machine")
         self.assertEqual((found, problems), ([], []))
+
+    def test_kirocrew_json_under_another_spelling_is_still_kiro_crews_own(self):
+        with fixture_home() as home:
+            folder = home / "agents"
+            os.rename(folder / "kirocrew.json", folder / "Kirocrew.json")
+            one_file = (folder / "kirocrew.json").exists()  # a disk that does not tell capitals from small letters
+            found, _problems = agents.load_all()
+        origin = next(d.origin for d in found if d.path.endswith("Kirocrew.json"))
+        self.assertEqual(origin, "builtin" if one_file else "machine")
+
+
+class FolderLimitsTest(unittest.TestCase):
+    """What a list costs does not grow with what a folder was filled with."""
+
+    def folder(self, home):
+        made = home.parent / "project" / ".kiro" / "agents"
+        made.mkdir(parents=True)
+        return made
+
+    def test_a_list_keeps_a_digest_of_each_spec_and_not_the_spec(self):
+        with fixture_home():
+            found, _problems = agents.load_all()
+        for definition in found:
+            self.assertFalse(hasattr(definition, "raw"))
+            self.assertRegex(definition.digest, r"\A[0-9a-f]{64}\Z")
+            self.assertNotIn("digest", definition.summary())
+            self.assertNotIn("digest", definition.full())
+        self.assertEqual(agents.digest_of({"a": 1, "b": [2]}), agents.digest_of({"b": [2], "a": 1}))
+        self.assertNotEqual(agents.digest_of({"a": 1}), agents.digest_of({"a": 2}))
+
+    def test_what_is_over_the_folders_bytes_is_reported_and_a_small_file_after_it_is_still_read(self):
+        with fixture_home() as home, mock.patch.object(agents, "MAX_FOLDER_BYTES", 600):
+            folder = self.folder(home)
+            (folder / "a-large.json").write_text(json.dumps({"name": "large", "prompt": "x" * 400}), encoding="utf-8")
+            (folder / "b-large.json").write_text(json.dumps({"name": "second", "prompt": "x" * 400}), encoding="utf-8")
+            (folder / "c-small.json").write_text('{"name": "small"}', encoding="utf-8")
+            found, problems = agents.scan(folder, "project")
+        self.assertEqual(sorted(d.name for d in found), ["large", "small"])
+        self.assertEqual([(p["name"], p["reason"]) for p in problems], [("b-large.json", agents.OVER_BYTES)])
+
+    def test_what_is_over_the_folders_count_is_not_read_and_one_line_says_so(self):
+        with fixture_home() as home, mock.patch.object(agents, "MAX_FOLDER_SPECS", 3):
+            folder = self.folder(home)
+            for index in range(5):
+                (folder / f"n{index}.json").write_text(json.dumps({"name": f"n{index}"}), encoding="utf-8")
+            found, problems = agents.scan(folder, "project")
+        self.assertEqual([d.name for d in found], ["n0", "n1", "n2"])
+        self.assertEqual([p["reason"] for p in problems], [agents.OVER_SPECS])
+
+    def test_a_folder_of_more_files_than_are_looked_at_says_so(self):
+        with fixture_home() as home, mock.patch.object(agents, "MAX_FOLDER_ENTRIES", 4):
+            folder = self.folder(home)
+            for index in range(6):
+                (folder / f"n{index}.txt").write_text("not a definition", encoding="utf-8")
+            found, problems = agents.scan(folder, "project")
+        self.assertEqual(found, [])
+        self.assertEqual([p["reason"] for p in problems], [agents.OVER_ENTRIES])
+
+    def test_depth_is_counted_the_same_for_lists_and_objects_however_wide_a_level_is(self):
+        def chain(levels, wrap):
+            value = wrap(None)
+            for _ in range(levels - 1):
+                value = wrap(value)
+            return value
+
+        for wrap in (lambda inner: [] if inner is None else [inner], lambda inner: {} if inner is None else {"k": inner}):
+            self.assertTrue(agents._shallow(chain(agents.MAX_DEPTH, wrap)))
+            self.assertFalse(agents._shallow(chain(agents.MAX_DEPTH + 1, wrap)))
+        self.assertTrue(agents._shallow({"wide": [[] for _ in range(50_000)], "after": {"k": [1, "two", None]}}))
+        self.assertFalse(agents._shallow({"wide": [[] for _ in range(1000)], "after": chain(agents.MAX_DEPTH, lambda inner: [] if inner is None else [inner])}))
 
 
 if __name__ == "__main__":

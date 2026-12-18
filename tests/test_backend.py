@@ -1,9 +1,11 @@
 """Backend checks: start the real server on a free loopback port and call it (NFR1, FR5.1)."""
 import contextlib
+import http.client
 import importlib.util
 import io
 import json
 import os
+import socket
 import threading
 import time
 import unittest
@@ -203,6 +205,121 @@ class CallerTest(BackendCase):
         routes = self.server_module.ROUTES
         reads = {path for path, methods in routes.items() if "GET" in (methods if isinstance(methods, tuple) else (methods,))}
         self.assertEqual(reads, {target.split("?")[0] for target in READS} | self.server_module.OPEN_ROUTES)
+
+    def test_callers_that_are_not_the_person_cannot_use_up_the_persons_ids(self):
+        """A request uses up its ids for two minutes, and a full record refuses new ones. The person's are counted apart."""
+        gateway = self.server_module.proxy_auth.Gateway(SECRET, clock=lambda: NOW, max_ids=4)
+        target = "/api/status"
+
+        def ask(kind):
+            headers = gateway_headers("GET", target, kind=kind, now=NOW)
+            return gateway.forwarded("GET", target, b"", headers), gateway.caller("GET", target, b"", headers)
+
+        self.assertEqual([ask("app-token") for _ in range(2)], [(True, "app-token")] * 2)  # two ids each: the record is full
+        for kind in ("app-token", "agent-tool", "none", None):
+            with self.subTest(kind=kind):
+                self.assertEqual(ask(kind), (False, None))
+        self.assertEqual([ask("owner-session") for _ in range(2)], [(True, "owner-session")] * 2)
+        self.assertEqual(ask("owner-session"), (False, None))  # the person's own record fills the same way
+
+    def test_a_request_of_the_persons_is_not_the_persons_a_second_time(self):
+        gateway = self.server_module.proxy_auth.Gateway(SECRET, clock=lambda: NOW)
+        target = "/api/agents"
+        headers = gateway_headers("GET", target, kind="owner-session", now=NOW)
+        self.assertTrue(gateway.forwarded("GET", target, b"", headers))
+        self.assertEqual(gateway.caller("GET", target, b"", headers), "owner-session")
+        self.assertFalse(gateway.forwarded("GET", target, b"", headers))
+        self.assertIsNone(gateway.caller("GET", target, b"", headers))
+        without_claim = {name: value for name, value in headers.items() if name != "X-KiroCrew-Principal"}
+        # Sent again with the claim cut off: the id is used up whoever sends it, and the sender is nobody.
+        self.assertFalse(gateway.forwarded("GET", target, b"", without_claim))
+        self.assertIsNone(gateway.caller("GET", target, b"", without_claim))
+
+    def test_an_id_is_used_up_for_every_kind_of_caller(self):
+        gateway = self.server_module.proxy_auth.Gateway(SECRET, clock=lambda: NOW)
+        target = "/api/status"
+        pairs = (("app-token", "owner-session"), ("owner-session", "app-token"), (None, "owner-session"))
+        for number, (first, second) in enumerate(pairs):
+            with self.subTest(first=first, second=second):
+                nonce = f"{number:032x}"
+                self.assertTrue(gateway.forwarded("GET", target, b"", gateway_headers("GET", target, kind=first, now=NOW, nonce=nonce)))
+                self.assertFalse(gateway.forwarded("GET", target, b"", gateway_headers("GET", target, kind=second, now=NOW, nonce=nonce)))
+
+
+class OddRequestsTest(BackendCase):
+    """A request no page sends still gets this app's JSON answer, and no trace on the error output."""
+
+    def send(self, method, target, headers):
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        try:
+            connection.putrequest(method, target)
+            for name, value in headers.items():
+                connection.putheader(name, value)
+            connection.endheaders()
+            response = connection.getresponse()
+            return response.status, response.getheader("Content-Type"), response.read()
+        finally:
+            connection.close()
+
+    def test_a_method_this_app_has_no_use_for_is_refused_as_json(self):
+        for method in ("PUT", "PATCH", "DELETE", "OPTIONS"):
+            with self.subTest(method=method):
+                status, kind, body = self.send(method, "/api/agents", {"Content-Length": "0"})
+                self.assertEqual((status, kind), (405, "application/json; charset=utf-8"))
+                self.assertEqual(json.loads(body)["error"], "method_not_allowed")
+        status, kind, _body = self.send("HEAD", "/api/agents", {})
+        self.assertEqual((status, kind), (405, "application/json; charset=utf-8"))
+
+    def raw(self, request: bytes) -> tuple[str, bytes, bytes]:
+        """Send bytes as they are; the status line, the headers and the body that come back."""
+        with socket.create_connection(("127.0.0.1", self.port), timeout=10) as connection:
+            connection.sendall(request)
+            answer = b""
+            while chunk := connection.recv(65536):
+                answer += chunk
+        head, _, body = answer.partition(b"\r\n\r\n")
+        status, _, headers = head.partition(b"\r\n")
+        return status.decode("ascii"), headers, body
+
+    def test_what_the_library_itself_refuses_is_json_too_and_repeats_nothing_of_the_request(self):
+        many_headers = b"GET /api/status HTTP/1.1\r\n" + b"".join(b"X-%d: <script>\r\n" % n for n in range(150)) + b"\r\n"
+        cases = {
+            "a method with no name here": (b"TRACE /api/agents HTTP/1.1\r\nHost: x\r\n\r\n", "405", "method_not_allowed"),
+            "a method nobody has": (b"<script>BREW /api/agents HTTP/1.1\r\nHost: x\r\n\r\n", "405", "method_not_allowed"),
+            "a version that does not exist": (b"GET /api/status HTTP/9.9\r\n\r\n", "505", "bad_request"),
+            "a request line that is not one": (b"GET /a /<script> b c\r\n\r\n", "400", "bad_request"),
+            "more headers than are read": (many_headers, "431", "bad_request"),
+        }
+        for what, (request, code, error) in cases.items():
+            with self.subTest(request=what):
+                status, headers, body = self.raw(request)
+                self.assertIn(f" {code} ", status)
+                self.assertIn(b"Content-Type: application/json; charset=utf-8", headers)
+                self.assertEqual(json.loads(body)["error"], error)
+                self.assertNotIn(b"script", body)
+
+    def test_an_answer_to_head_has_no_body(self):
+        status, headers, body = self.raw(b"HEAD /api/agents HTTP/1.1\r\nHost: x\r\n\r\n")
+        self.assertIn(" 405 ", status)
+        self.assertIn(b"Content-Type: application/json", headers)
+        self.assertEqual(body, b"")
+
+    def test_a_project_named_with_half_a_character_is_a_bad_request(self):
+        errors = io.StringIO()
+        with contextlib.redirect_stderr(errors):
+            asked = {"path": "x.json", "version": "v", "changes": {"prompt": "p"}, "project": "/tmp/\ud800"}
+            status, answer = self.call("POST", "/api/agents/edit", asked)
+        self.assertEqual((status, answer["error"]), (400, "bad_request"))
+        self.assertEqual(errors.getvalue(), "")
+
+    def test_a_content_length_of_thousands_of_digits_is_a_bad_request(self):
+        errors = io.StringIO()
+        with contextlib.redirect_stderr(errors):
+            for length in ("9" * 5000, "9" * 13, "-1", "1e3", ""):
+                with self.subTest(length=length[:16]):
+                    status, _kind, body = self.send("POST", "/api/kit/prepare", {"Content-Length": length})
+                    self.assertEqual((status, json.loads(body)["error"]), (400, "bad_request"))
+        self.assertEqual(errors.getvalue(), "")
 
 
 class LinkedProjectTest(BackendCase):

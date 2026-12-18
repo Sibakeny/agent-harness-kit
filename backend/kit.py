@@ -6,12 +6,17 @@ to save, and the page asks the dashboard to save it, as the person who pressed
 Install (`install` in ui/src/api.ts).
 
     kit_specs()                 the ten, by name
-    status()                    per agent: missing | installed | changed
+    status()                    per agent: missing | unfinished | installed | changed
     is_kit_copy(name, raw)      whether an installed spec is one of ours, unchanged
     apply_origin(definitions)   mark such definitions with origin "kit"
     plan(names)                 what installing those would write, without writing
     prepare(names, overwrite)   what the page asks the dashboard to save; a file that is there is
                                 skipped unless named in `overwrite`, and backed up when it is named
+
+Saving a new agent takes the dashboard two steps: it makes a blank one, then it
+is told the fields. When the second step fails, the blank one stays: no prompt,
+and the dashboard's own three reading tools approved. That is `unfinished`.
+Installing it again needs no `overwrite`: there is nothing of the person's in it.
 """
 from __future__ import annotations
 
@@ -22,7 +27,9 @@ import agents
 import paths
 import store
 
-MISSING, INSTALLED, CHANGED = "missing", "installed", "changed"
+MISSING, UNFINISHED, INSTALLED, CHANGED = "missing", "unfinished", "installed", "changed"
+# What the dashboard gives an agent it has just made (`_blank_spec` in Kiro Crew), before any field is set.
+BLANK_TOOLS = ["fs_read", "grep", "glob"]
 KIT_PREFIX = "ahk-"
 ALLOWED_TOOLS = {"fs_read", "fs_write", "execute_bash", "grep", "glob"}
 MAX_NAMES = 50
@@ -45,7 +52,7 @@ def kit_specs() -> list[dict]:
 
 
 def normalize(raw: dict) -> str:
-    return json.dumps(raw, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return agents.normalized(raw)
 
 
 def status(installed_dir: Path | None = None) -> list[dict]:
@@ -56,7 +63,7 @@ def status(installed_dir: Path | None = None) -> list[dict]:
         path = target / spec["file"]
         state = MISSING
         if path.is_file():
-            state = INSTALLED if _unchanged(path, spec) else CHANGED
+            state = _state(path, spec)
         rows.append({"name": spec["name"], "description": spec["raw"].get("description", ""), "state": state, "path": str(path), "tools": spec["raw"].get("tools", [])})
     return rows
 
@@ -69,42 +76,58 @@ def is_kit_copy(name: str, raw: dict) -> bool:
 
 def apply_origin(definitions: list[agents.Definition]) -> None:
     """A machine definition that is one of ours, unchanged, is shown as from the kit."""
-    specs = {spec["name"]: spec["normalized"] for spec in kit_specs()}
+    specs = {spec["name"]: agents.digest_of(spec["raw"]) for spec in kit_specs()}
     for definition in definitions:
-        if definition.origin == "machine" and definition.name in specs and specs[definition.name] == normalize(definition.raw):
+        if definition.origin == "machine" and specs.get(definition.name) == definition.digest:
             definition.origin = "kit"
 
 
 def plan(names: list[str]) -> list[dict]:
-    """What installing those would write: path, content, and whether a file is there already. Nothing is written."""
+    """What installing those would write: path, content, and whether a file is there already. Nothing is written.
+
+    One an earlier install left unfinished does not count as there: installing fills it in, and
+    `unfinished` says so.
+    """
     chosen = _chosen(names)
     target = paths.agents_dir()
-    return [
-        {"name": spec["name"], "path": str(target / spec["file"]), "content": spec["content"], "exists": (target / spec["file"]).is_file()}
-        for spec in chosen
-    ]
+    files = []
+    for spec in chosen:
+        path = target / spec["file"]
+        state = _state(path, spec) if path.is_file() else MISSING
+        files.append({"name": spec["name"], "path": str(path), "content": spec["content"], "exists": state in (INSTALLED, CHANGED), "unfinished": state == UNFINISHED})
+    return files
 
 
 def prepare(names: list[str], overwrite: list[str]) -> dict:
     """The named kit agents as the dashboard is asked to save them.
 
     One that is there already is in `files` only when named in `overwrite`, and is backed up here first.
+    One an earlier install left unfinished is in `files` without being named: it holds nothing to keep.
+    One that is there and whose name could mean another file to the dashboard is in `refused`, untouched.
     """
     chosen = _chosen(names)
     if not isinstance(overwrite, list) or not all(isinstance(n, str) for n in overwrite) or len(overwrite) > MAX_NAMES:
         raise paths.BadRequest("overwrite is a list of agent names")
     target = paths.agents_dir()
-    files, skipped = [], []
+    files, skipped, refused = [], [], []
     for spec in chosen:
         path = target / spec["file"]
         exists = path.is_file()
+        kept = exists and _state(path, spec) != UNFINISHED
+        if kept and spec["name"] not in overwrite:
+            skipped.append({"name": spec["name"], "path": str(path), "reason": "exists"})
+            continue
         if exists:
-            if spec["name"] not in overwrite:
-                skipped.append({"name": spec["name"], "path": str(path), "reason": "exists"})
+            # The dashboard changes a file it finds by name: that has to be this file and no other.
+            doubt = agents.answers_alone(path, spec["name"])
+            if doubt:
+                reason = "ambiguous_template_name" if doubt.kind == "twin" else "edit_in_file"
+                refused.append({"name": spec["name"], "path": str(path), "reason": reason, "message": doubt.message, "other": doubt.other})
                 continue
+        if kept:
             store.backup(path)
         files.append({"name": spec["name"], "path": str(path), "exists": exists, "fields": {key: spec["raw"][key] for key in FIELDS}})
-    return {"files": files, "skipped": skipped}
+    return {"files": files, "skipped": skipped, "refused": refused}
 
 
 def _chosen(names: list[str]) -> list[dict]:
@@ -117,8 +140,16 @@ def _chosen(names: list[str]) -> list[dict]:
     return [specs[name] for name in sorted(set(names))]
 
 
-def _unchanged(path: Path, spec: dict) -> bool:
+def _state(path: Path, spec: dict) -> str:
+    """How a file that is there stands against the kit's spec of that name. One that cannot be read is `changed`."""
     try:
-        return normalize(json.loads(path.read_text(encoding="utf-8"))) == spec["normalized"]
-    except (OSError, ValueError, RecursionError, TypeError):
-        return False
+        raw = agents.json_object(agents.spec_text(path))
+    except agents.DefinitionError:
+        return CHANGED
+    if normalize(raw) == spec["normalized"]:
+        return INSTALLED
+    blank = {"name": spec["name"], "description": spec["raw"]["description"], "prompt": "", "tools": BLANK_TOOLS}
+    # Kiro Crew allows a new agent the three tools it mounts, or fewer where a policy of the machine withholds some.
+    allowed = raw.get("allowedTools")
+    withheld = isinstance(allowed, list) and all(isinstance(tool, str) for tool in allowed) and len(set(allowed)) == len(allowed) and set(allowed) <= set(BLANK_TOOLS)
+    return UNFINISHED if withheld and {key: value for key, value in raw.items() if key != "allowedTools"} == blank else CHANGED

@@ -138,6 +138,8 @@ class SessionsTest(unittest.TestCase):
         self.assertEqual(activity.kind_of("cron_230dc771_0a8bccdb"), "cron")
         self.assertEqual(activity.kind_of("dashboard_member-mate.memory"), "other")
         self.assertEqual(activity.parent_key("dashboard:chat-1-1797148008"), "dashboard_chat-1-1797148008")
+        # Kiro Crew names the file with `_` for every character that is not a letter, a digit, `_`, `-` or `.`.
+        self.assertEqual(activity.parent_key("slack:C01/1797.5 x"), "slack_C01_1797.5_x")
         self.assertEqual(activity.parent_key(None), "")
 
 

@@ -111,6 +111,8 @@ export function planFor(names: string[]): PlanFile[] {
 export function fakeBackend(over: Partial<Record<string, (path: string, body?: unknown) => unknown>> = {}) {
   const posts: { path: string; body: unknown }[] = []
   const gets: string[] = []
+  // What the dashboard was asked to save: a detail read afterwards holds it, as the real file would.
+  let saved: object = {}
   const answers = {
     async get(path: string): Promise<unknown> {
       gets.push(path)
@@ -118,7 +120,7 @@ export function fakeBackend(over: Partial<Record<string, (path: string, body?: u
       const params = new URLSearchParams(path.split('?')[1] ?? '')
       if (over[bare]) return over[bare]!(path)
       if (bare.endsWith('/activity')) return picture
-      if (bare.endsWith('/agents/detail')) return helperDetail
+      if (bare.endsWith('/agents/detail')) return { ...helperDetail, ...saved }
       if (bare.endsWith('/agents')) return inventory
       if (bare.endsWith('/kit/plan')) return { files: planFor((params.get('names') ?? '').split(',').filter(Boolean)) }
       if (bare.endsWith('/kit')) return { agents: kitRows }
@@ -149,7 +151,10 @@ export function fakeBackend(over: Partial<Record<string, (path: string, body?: u
     async patch(path: string, body?: unknown): Promise<unknown> {
       posts.push({ path, body })
       if (over[path]) return over[path]!(path, body)
-      if (path.startsWith('/api/agents/detail/')) return { ok: true }
+      if (path.startsWith('/api/agents/detail/')) {
+        saved = { ...saved, ...(body as object), version: 'v2' }
+        return { ok: true }
+      }
       throw new Error(`no answer for PATCH ${path}`)
     },
   }

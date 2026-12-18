@@ -9,7 +9,11 @@ machine's own `~/.kiro/agents` can be read and not written from the sandbox Kiro
 Crew runs this backend in; the dashboard saves there. For such a file `apply`
 makes every check and the backup, and answers what the page is to ask the
 dashboard for (`edit` in ui/src/api.ts). The dashboard saves JSON definitions
-only, so a Markdown one in that folder is refused.
+only, so a Markdown one in that folder is refused. The dashboard finds an agent
+by the name inside its file and by the file's own name; when the name could mean
+a second file in the folder, the edit is refused, so that the file checked and
+backed up here is the file the dashboard changes. The page reads the file again
+after the dashboard saved, and says so when it does not hold what was asked.
 
 `version` is the SHA-256 of the file's bytes as last read. A different one
 means the file changed underneath the page: Conflict, and nothing is written.
@@ -39,6 +43,7 @@ EDITABLE = ("description", "model", "prompt", "tools")
 LIMITS = {"description": 2000, "model": 200, "prompt": 200_000}
 MAX_TOOLS = 200
 MAX_TOOL_NAME = 200
+MAX_AGENT_NAME = 128
 # Every character `str.splitlines` ends a line at. Inside a frontmatter value one of them would
 # start a new `key: value` line, so such a value is never written plain.
 LINE_BREAKS = "\n\r\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029"
@@ -64,7 +69,7 @@ def locate(path: str, project: str | None = None) -> tuple[Path, str]:
             continue
         if found.suffix not in agents.SPEC_SUFFIXES:
             raise paths.BadRequest("only .json and .md definitions can be opened")
-        if origin == "machine" and found.name == agents.BUILTIN_FILE:
+        if origin == "machine" and agents.is_builtin(found):
             origin = "builtin"
         return found, origin
     raise linked or paths.BadRequest("path is outside the agents folders this app may use")
@@ -104,11 +109,28 @@ def apply(path: str, version: str, changes: dict, project: str | None = None) ->
         raise paths.EditInFile(f"the file is not a definition this app can read: {error}") from None
     # Read it back the way Kiro Crew will, before anything is written.
     _check_result(found, text, new_text, changes)
-    store.backup(found)
     if origin == "machine":
-        return {"ask_dashboard": {"name": agents.read_definition(found, origin).name, "changes": changes}}
+        name = _dashboard_name(found)
+        store.backup(found)
+        return {"ask_dashboard": {"name": name, "changes": changes}}
+    store.backup(found)
     store.write_atomic(found, new_text)
     return {"saved": detail(str(found), project)}
+
+
+def _dashboard_name(found: Path) -> str:
+    """The name the dashboard is asked to change, or EditInFile when it could mean another file than this one.
+
+    The dashboard finds the file by that name (`agents.answers_alone` says how).
+    """
+    name = agents.read_definition(found, "machine").name
+    plain = name == name.strip() and name not in (".", "..") and len(name) <= MAX_AGENT_NAME and name.isprintable() and not set(name) & set("/\\?#%")
+    if name != found.stem and not plain:
+        raise paths.EditInFile("the name inside the file cannot be used to ask the dashboard; edit the file itself")
+    doubt = agents.answers_alone(found, name)
+    if doubt:
+        raise paths.EditInFile(f"{doubt.message}; edit the file itself")
+    return name
 
 
 def _check_changes(changes) -> None:

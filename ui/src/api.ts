@@ -45,7 +45,10 @@ export function client(api: Pick<AppApi, 'get' | 'post' | 'patch'>): Client {
       const answer = await api.post<EditAnswer>(`${BASE}/agents/edit`, project ? { path, version, changes, project } : { path, version, changes })
       if ('saved' in answer) return answer.saved
       await change(answer.ask_dashboard.name, answer.ask_dashboard.changes)
-      return detail(path, project)
+      // The backend checked this file; the dashboard found one by name. Read this file again to see they were the same.
+      const after = await detail(path, project)
+      if (!holds(after, changes)) throw Object.assign(new Error('saved differently'), { status: 0, body: JSON.stringify({ error: 'saved_differently' }) })
+      return after
     },
     async tags() {
       const answer = await api.get<{ tags?: Record<string, string[]> }>(`${BASE}/tags`)
@@ -67,8 +70,10 @@ export function client(api: Pick<AppApi, 'get' | 'post' | 'patch'>): Client {
       return Array.isArray(answer?.files) ? answer.files : []
     },
     async install(names, overwrite) {
-      const { files, skipped } = await api.post<Prepared>(`${BASE}/kit/prepare`, { names, overwrite })
-      const done: InstallResult = { written: [], skipped, failed: [] }
+      const { files, skipped, refused } = await api.post<Prepared>(`${BASE}/kit/prepare`, { names, overwrite })
+      // One the backend would not hand to the dashboard is reported like one the dashboard would not save.
+      const unasked = (refused ?? []).map(({ name, reason, other }) => ({ name, thrown: { status: 0, body: JSON.stringify({ error: reason }) }, unasked: true, ...(other ? { other } : {}) }))
+      const done: InstallResult = { written: [], skipped, failed: unasked }
       for (const { name, path, exists, fields } of files) {
         try {
           // A new agent starts with the dashboard's own defaults; the second call sets every field the kit has.
@@ -88,6 +93,13 @@ export function client(api: Pick<AppApi, 'get' | 'post' | 'patch'>): Client {
       return api.post<Settings>(`${BASE}/settings`, { dormant_days: dormantDays })
     },
   }
+}
+
+/** Whether the file, read again, holds each text and tool list that was asked. The dashboard may write a model under another name, so that is not compared. */
+function holds(after: AgentDetail, changes: Changes): boolean {
+  const texts = (['description', 'prompt'] as const).every((key) => changes[key] === undefined || after[key] === changes[key])
+  const tools = changes.tools === undefined || (after.tools.length === changes.tools.length && changes.tools.every((tool, at) => after.tools[at] === tool))
+  return texts && tools
 }
 
 export interface Failure {

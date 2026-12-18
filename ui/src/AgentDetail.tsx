@@ -84,7 +84,11 @@ export function AgentDetail({ client, row, project, onSaved, onTags }: AgentDeta
       onSaved()
     } catch (thrown) {
       setError(thrown ?? new Error('unknown'))
-      if (failure(thrown, words).code === 'conflict') void read(true)
+      const code = failure(thrown, words).code
+      // Both leave the form holding a file that is no longer the one on disk: show the one on disk, and keep the message.
+      if (code === 'conflict' || code === 'saved_differently') void read(true)
+      // Something was saved, though not what was asked: the list is read again too.
+      if (code === 'saved_differently') onSaved()
     } finally {
       setSaving(false)
     }

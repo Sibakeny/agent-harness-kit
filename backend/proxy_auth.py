@@ -57,7 +57,9 @@ class Gateway:
         self._key = secret.encode("utf-8")
         self._clock = clock
         self._max_ids = max_ids
-        self._used: dict[str, float] = {}
+        # Two records of used ids, each of `max_ids`: the person's own requests, and everyone else's.
+        # A caller that is not the person fills only the second, so it cannot shut the person out.
+        self._used: dict[bool, dict[str, float]] = {True: {}, False: {}}
         self._lock = threading.Lock()
 
     def forwarded(self, method: str, target: str, body: bytes, headers: Mapping[str, str]) -> bool:
@@ -69,10 +71,18 @@ class Gateway:
         message = f"v2:{timestamp}:{nonce}:{method}:{target}:{_digest(body)}"
         if not self._signed(message, mac) or not self._fresh(int(timestamp)):
             return False
-        return self._use_once("proxy:" + nonce)
+        claim = self._claim_of(method, target, body, headers)
+        return self._use_once("proxy:" + nonce, bool(claim) and claim["kind"] == OWNER_SESSION)
 
     def caller(self, method: str, target: str, body: bytes, headers: Mapping[str, str]) -> str | None:
         """Who the gateway let in for this request, or None without a valid claim."""
+        claim = self._claim_of(method, target, body, headers)
+        if claim is None or not self._use_once("principal:" + claim["requestId"], claim["kind"] == OWNER_SESSION):
+            return None
+        return claim["kind"]
+
+    def _claim_of(self, method: str, target: str, body: bytes, headers: Mapping[str, str]) -> dict | None:
+        """The claim the gateway signed for exactly this request, still fresh, or None. Uses up no id."""
         value = headers.get(PRINCIPAL_HEADER) or ""
         encoded, _, mac = value.rpartition(".")
         if not self._key or not encoded or len(value) > MAX_HEADER_LENGTH:
@@ -85,9 +95,7 @@ class Gateway:
         )
         if not self._signed(message, mac) or not self._fresh(claim["issuedAt"]):
             return None
-        if not self._use_once("principal:" + claim["requestId"]):
-            return None
-        return claim["kind"]
+        return claim
 
     def _signed(self, message: str, mac: str) -> bool:
         if not _HEX_MAC.match(mac):
@@ -98,15 +106,21 @@ class Gateway:
     def _fresh(self, timestamp: int) -> bool:
         return abs(self._clock() - timestamp) <= WINDOW_SECONDS
 
-    def _use_once(self, key: str) -> bool:
-        """Record a one-use id. A full record refuses new ids instead of forgetting live ones."""
+    def _use_once(self, key: str, person: bool) -> bool:
+        """Record a one-use id, in the person's record or the others'.
+
+        An id seen in either record is used up. Only room is counted apart: a full record refuses
+        new ids instead of forgetting live ones, and the others' record being full leaves the person's free.
+        """
         now = self._clock()
         with self._lock:
-            for old in [k for k, until in self._used.items() if until < now]:
-                del self._used[old]
-            if key in self._used or len(self._used) >= self._max_ids:
+            for record in self._used.values():
+                for old in [k for k, until in record.items() if until < now]:
+                    del record[old]
+            used = self._used[person]
+            if any(key in record for record in self._used.values()) or len(used) >= self._max_ids:
                 return False
-            self._used[key] = now + 2 * WINDOW_SECONDS
+            used[key] = now + 2 * WINDOW_SECONDS
             return True
 
 

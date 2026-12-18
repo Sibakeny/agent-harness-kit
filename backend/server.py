@@ -37,6 +37,7 @@ import sys
 import threading
 import time
 import traceback
+from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -92,6 +93,28 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         self._answer("POST")
+
+    def _no_such_method(self):
+        """Every other method gets the same JSON answer as a wrong method on a route, not the library's HTML page."""
+        self._json(405, {"error": "method_not_allowed", "message": "method not allowed"})
+
+    do_HEAD = do_PUT = do_PATCH = do_DELETE = do_OPTIONS = _no_such_method
+
+    def send_error(self, code, message=None, explain=None):
+        """What the library itself refuses (a method it has no name for, a request line too long) is JSON too.
+
+        Its own page is HTML and repeats what was sent; this answer holds the status and nothing of the request.
+        """
+        self.close_connection = True
+        if self.request_version == "HTTP/0.9":  # the request was not read as far as its version; the answer still has a status and headers
+            self.request_version = "HTTP/1.0"
+        if code == HTTPStatus.NOT_IMPLEMENTED:  # a method without a `do_` here: the same answer as the others
+            return self._no_such_method()
+        try:
+            phrase = HTTPStatus(code).phrase
+        except ValueError:
+            phrase = "error"
+        self._json(code, {"error": "bad_request" if code < 500 or code == HTTPStatus.HTTP_VERSION_NOT_SUPPORTED else "server_error", "message": phrase.lower()})
 
     def _answer(self, method: str) -> None:
         try:
@@ -170,7 +193,7 @@ class Handler(BaseHTTPRequestHandler):
         length = self.headers.get("Content-Length")
         if length is None:
             return b""
-        if not (length.isascii() and length.isdigit()):
+        if not (length.isascii() and length.isdigit()) or len(length) > 12:  # a number of thousands of digits is not read as one
             raise Refused(400, "bad_request", "bad Content-Length")
         if int(length) > MAX_BODY_BYTES:
             raise Refused(413, "too_large", "the request is too large")
@@ -186,7 +209,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
-        self.wfile.write(payload)
+        if self.command != "HEAD":  # an answer to HEAD has the headers of the answer and no body
+            self.wfile.write(payload)
 
     def log_message(self, *args):
         pass
@@ -284,9 +308,10 @@ class Server(ThreadingHTTPServer):
             self.ledger_thread.start()
 
     def _keep_ledger(self, every: float) -> None:
-        """Write the run ledger now, then every `every` seconds, until the server closes."""
+        """Write the run ledger now, then every `every` seconds, until the server closes. Backups past their days go in the same round."""
         while not self._ledger_stop.is_set():
             try:
+                store.drop_old_backups()
                 ledger.sync(self.clock(), self.alive)
             except Exception as error:  # a full disk or a locked file must not end the timer: the next round tries again
                 # Only the kind of failure is printed; never a path's content, a task or a name from the records.

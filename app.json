@@ -30,11 +30,11 @@
   ],
   "highlights": [
     "Ten ready-made agents for a software team: product, design, delivery, architect, developer, quality, pipeline and deploy, security, and two reviewers that never write.",
-    "See what the install would write before it writes: every file is shown, an existing file is overwritten only when you tick it, and the old one is backed up first.",
+    "See what the install would write before it writes: every file is shown, an existing file is overwritten only when you tick it (one a stopped install left empty is filled in), and the old one is backed up first.",
     "One list of every agent on the machine and in the chosen project, with where it comes from, when it last ran, how often, and a dormant mark after a number of days you choose.",
-    "Open an agent to read its description, model, tools, MCP servers, skills and prompt; change the first four from the page and only those fields are rewritten.",
+    "Open an agent to read its description, model, prompt, tools, MCP servers and skills; change the first four from the page and only those fields are rewritten.",
     "A live graph of chats and the subagents they spawn: running nodes pulse, new spawns flow along the edge, and the same facts stand in a table for a screen reader.",
-    "The app reads only your agents folder, a project's .kiro/agents and Kiro Crew's own records, changes agent files only when you press install or save, keeps a small run log (agent name, time, run id) in its own data folder, and follows the dashboard theme, language and reduced-motion setting."
+    "The app reads only your agents folder, a project's .kiro/agents and Kiro Crew's own records, changes agent files only when you press install or save, keeps a small run log (agent name, time, run id, parent session and folder) in its own data folder, and follows the dashboard theme, language and reduced-motion setting."
   ],
   "links": [
     {
@@ -53,11 +53,11 @@
       "pageLabel": "Agent Harness Kit",
       "highlights": [
         "ソフトウェア開発チーム 10 役のエージェントが揃っています: プロダクト、デザイン、デリバリー、アーキテクト、開発、品質、パイプラインとデプロイ、セキュリティ、そして書き込みをしないレビュー役 2 つ。",
-        "書く前に、書くものが見えます。ファイルの一覧と中身を見せ、同じ名前のファイルはチェックを入れたものだけ上書きし、元のファイルは先に退避します。",
+        "書く前に、書くものが見えます。ファイルの一覧と中身を見せ、同じ名前のファイルはチェックを入れたものだけ上書きし（導入が途中で止まって空のまま残ったものには、中身を入れます）、元のファイルは先に退避します。",
         "この機械と選んだプロジェクトのエージェントを 1 つの一覧に。出どころ、最後に動いた時刻、回数、そしてあなたが決めた日数を過ぎたものには休眠の印。",
-        "エージェントを開くと、説明・モデル・ツール・MCP サーバー・スキル・プロンプトが読めます。最初の 4 つはページから変えられ、変えた項目だけが書き戻されます。",
+        "エージェントを開くと、説明・モデル・プロンプト・ツール・MCP サーバー・スキルが読めます。最初の 4 つはページから変えられ、変えた項目だけが書き戻されます。",
         "チャットと、そこから生まれたサブエージェントの図がリアルタイムに動きます。動いているノードは脈打ち、新しい呼び出しは線が流れ、同じ内容が読み上げ用の表にもあります。",
-        "アプリが読むのは、あなたのエージェントフォルダ、プロジェクトの .kiro/agents、Kiro Crew 自身の記録だけ。エージェントのファイルを書くのは、導入か保存を押したときだけ。実行の控え（エージェント名、時刻、実行 ID）だけを自分のデータ領域に残します。ダッシュボードのテーマ、言語、「動きを減らす」設定に従います。"
+        "アプリが読むのは、あなたのエージェントフォルダ、プロジェクトの .kiro/agents、Kiro Crew 自身の記録だけ。エージェントのファイルを書くのは、導入か保存を押したときだけ。実行の控え（エージェント名、時刻、実行 ID、親のセッション、フォルダ）だけを自分のデータ領域に残します。ダッシュボードのテーマ、言語、「動きを減らす」設定に従います。"
       ]
     }
   },

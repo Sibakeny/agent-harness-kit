@@ -82,6 +82,143 @@ describe('KitPanel', () => {
     await waitFor(() => expect(screen.getByTestId('kit-failed').textContent).toContain('許可がまだ承認されていません'))
   })
 
+  it('fills in an agent an earlier install left unfinished, with no overwrite box and no second making', async () => {
+    const unfinished = [{ name: 'ahk-architect', description: 'Solutions architect', state: 'unfinished', path: '/x/ahk-architect.json', tools: ['fs_read'] }]
+    const { api, posts } = fakeBackend({
+      '/apps/agent-harness-kit/api/kit': () => ({ agents: unfinished }),
+      [PREPARE]: () => ({ files: [{ name: 'ahk-architect', path: '/x/ahk-architect.json', exists: true, fields: kitFields('ahk-architect') }], skipped: [] }),
+    })
+    render(<KitPanel client={client(api)} onInstalled={() => undefined} />)
+    await waitFor(() => screen.getByTestId('kit-row-ahk-architect'))
+    expect(screen.getByTestId('kit-state-ahk-architect').textContent).toBe('作りかけ（中身が空）')
+    expect(screen.queryByTestId('kit-overwrite-ahk-architect')).toBeNull()
+    fireEvent.click(screen.getByTestId('kit-select-missing'))
+    await waitFor(() => expect((screen.getByTestId('kit-install') as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(screen.getByTestId('kit-install'))
+    await waitFor(() => screen.getByTestId('kit-result'))
+    expect(posts.map((p) => p.path)).toEqual([PREPARE, '/api/agents/detail/ahk-architect'])
+  })
+
+  it('says of an unfinished agent that it will be filled in, not that a new file is written', async () => {
+    const { api } = fakeBackend({
+      '/apps/agent-harness-kit/api/kit/plan': () => ({
+        files: [
+          { name: 'ahk-architect', path: '/x/ahk-architect.json', content: '{}', exists: false, unfinished: true },
+          { name: 'ahk-developer', path: '/x/ahk-developer.json', content: '{}', exists: false, unfinished: false },
+        ],
+      }),
+    })
+    render(<KitPanel client={client(api)} onInstalled={() => undefined} />)
+    await waitFor(() => screen.getByTestId('kit-row-ahk-architect'))
+    fireEvent.click(screen.getByTestId('kit-pick-ahk-architect'))
+    fireEvent.click(screen.getByTestId('kit-pick-ahk-developer'))
+    await waitFor(() => screen.getByTestId('kit-plan-ahk-developer'))
+    expect(screen.getByTestId('kit-plan-ahk-architect').textContent).toContain('作りかけ（中身が空）です。中身を入れます')
+    expect(screen.getByTestId('kit-plan-ahk-developer').textContent).toContain('新しく書きます')
+  })
+
+  it('reports an agent the backend would not hand to the dashboard, and asks the dashboard nothing about it', async () => {
+    const { api, posts } = fakeBackend({
+      [PREPARE]: () => ({ files: [], skipped: [], refused: [{ name: 'ahk-architect', path: '/x/ahk-architect.json', reason: 'ambiguous_template_name' }] }),
+    })
+    render(<KitPanel client={client(api)} onInstalled={() => undefined} />)
+    await waitFor(() => screen.getByTestId('kit-row-ahk-architect'))
+    fireEvent.click(screen.getByTestId('kit-pick-ahk-architect'))
+    await waitFor(() => expect((screen.getByTestId('kit-install') as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(screen.getByTestId('kit-install'))
+    await waitFor(() => screen.getByTestId('kit-failed'))
+    expect(screen.getByTestId('kit-failed').textContent).toContain('ahk-architect')
+    expect(screen.getByTestId('kit-failed').textContent).toContain('同じ名前の定義が 2 つ以上ある')
+    expect(posts.map((p) => p.path)).toEqual([PREPARE])
+  })
+
+  it('names the other file when two files answer to one name, and does not say to install again as it is', async () => {
+    // The kit's file is there and changed; a second file declares the same name. Installing again would be refused again.
+    const changed = [{ name: 'ahk-architect', description: 'Solutions architect', state: 'changed', path: '/x/ahk-architect.json', tools: ['fs_read'] }]
+    const { api } = fakeBackend({
+      '/apps/agent-harness-kit/api/kit': () => ({ agents: changed }),
+      [PREPARE]: () => ({ files: [], skipped: [], refused: [{ name: 'ahk-architect', path: '/x/ahk-architect.json', reason: 'ambiguous_template_name', other: '.copy of architect.json' }] }),
+    })
+    render(<KitPanel client={client(api)} onInstalled={() => undefined} />)
+    await waitFor(() => screen.getByTestId('kit-row-ahk-architect'))
+    fireEvent.click(screen.getByTestId('kit-pick-ahk-architect'))
+    fireEvent.click(screen.getByTestId('kit-overwrite-ahk-architect'))
+    await waitFor(() => expect((screen.getByTestId('kit-install') as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(screen.getByTestId('kit-install'))
+    await waitFor(() => screen.getByTestId('kit-failed'))
+    const said = screen.getByTestId('kit-failed').textContent ?? ''
+    expect(said).toContain('同じ名前に答えるファイルがもう 1 つあります（.copy of architect.json）')
+    expect(said).toContain('1 つにしてから')
+    expect(said).not.toContain('上書きする')
+    expect(said).not.toContain('作りかけ')
+  })
+
+  it('says what to do next for the state each failed agent is left in, and nothing about the other states', async () => {
+    // The dashboard made the agent and then failed to fill it in: the list, read again, shows it unfinished.
+    let made = false
+    const row = (state: string) => [{ name: 'ahk-architect', description: 'Solutions architect', state, path: '/x/ahk-architect.json', tools: ['fs_read'] }]
+    const { api } = fakeBackend({
+      '/apps/agent-harness-kit/api/kit': () => ({ agents: row(made ? 'unfinished' : 'missing') }),
+      '/api/agents/templates': () => {
+        made = true
+        return { ok: true }
+      },
+      '/api/agents/detail/ahk-architect': () => Promise.reject(Object.assign(new Error('x'), { status: 500, body: '{"error":"could not write","code":"template_write_failed"}' })),
+    })
+    await installArchitect(api)
+    await waitFor(() => screen.getByTestId('kit-failed'))
+    await waitFor(() => expect(screen.getByTestId('kit-state-ahk-architect').textContent).toBe('作りかけ（中身が空）'))
+    const said = screen.getByTestId('kit-failed').textContent ?? ''
+    expect(said).toContain('選んでもう一度導入すると中身が入ります')
+    expect(said).not.toContain('上書きする')
+    // The row says it too, for when the notice is gone, and the button says what it selects.
+    expect(screen.getByTestId('kit-hint-ahk-architect').textContent).toBe('選んで導入すると、中身が入ります')
+    expect(screen.getByTestId('kit-select-missing').textContent).toBe('未導入と作りかけを全部選ぶ')
+  })
+
+  it('gives no next step of its own when the agent is still not there: the reason says it', async () => {
+    const { api } = fakeBackend({ '/api/agents/templates': () => Promise.reject(Object.assign(new Error('x'), { status: 409, body: '{"error":"A template named ...","code":"name_taken"}' })) })
+    await installArchitect(api)
+    await waitFor(() => screen.getByTestId('kit-failed'))
+    const said = screen.getByTestId('kit-failed').textContent ?? ''
+    expect(said).not.toContain('作りかけ')
+    expect(said).not.toContain('上書きする')
+    expect(screen.queryByTestId('kit-hint-ahk-architect')).toBeNull()
+    expect(screen.getByTestId('kit-select-missing').textContent).toBe('未導入のものを全部選ぶ')
+  })
+
+  it('keeps the install button off while the files shown are not the files chosen', async () => {
+    const waiting: (() => void)[] = []
+    const { api } = fakeBackend({
+      '/apps/agent-harness-kit/api/kit/plan': (path) =>
+        new Promise((answer) => {
+          const names = (new URLSearchParams(path.split('?')[1]).get('names') ?? '').split(',')
+          waiting.push(() => answer({ files: names.map((name) => ({ name, path: `/x/${name}.json`, content: '{}', exists: false })) }))
+        }),
+    })
+    render(<KitPanel client={client(api)} onInstalled={() => undefined} />)
+    await waitFor(() => screen.getByTestId('kit-row-ahk-architect'))
+    const button = () => screen.getByTestId('kit-install') as HTMLButtonElement
+    const answerAll = () => {
+      while (waiting.length) waiting.shift()!()
+    }
+    fireEvent.click(screen.getByTestId('kit-pick-ahk-architect'))
+    fireEvent.click(screen.getByTestId('kit-pick-ahk-developer'))
+    await waitFor(() => expect(waiting.length).toBe(2))
+    answerAll()
+    await waitFor(() => expect(button().disabled).toBe(false))
+    // One is taken off and another put on: as many as before, and not the ones shown.
+    fireEvent.click(screen.getByTestId('kit-pick-ahk-architect'))
+    fireEvent.click(screen.getByTestId('kit-pick-ahk-quality'))
+    await waitFor(() => expect(waiting.length).toBe(2))
+    expect(screen.queryByTestId('kit-plan-ahk-architect')).toBeTruthy()
+    expect(button().disabled).toBe(true)
+    answerAll()
+    await waitFor(() => expect(button().disabled).toBe(false))
+    expect(screen.queryByTestId('kit-plan-ahk-quality')).toBeTruthy()
+    expect(screen.queryByTestId('kit-plan-ahk-architect')).toBeNull()
+  })
+
   it('selects every missing agent with one button', async () => {
     const { api } = fakeBackend()
     render(<KitPanel client={client(api)} onInstalled={() => undefined} />)
