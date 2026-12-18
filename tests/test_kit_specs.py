@@ -57,7 +57,7 @@ class KitSpecsTest(unittest.TestCase):
                 self.assertTrue(set(tools) <= kit.ALLOWED_TOOLS, tools)
                 self.assertEqual(len(set(tools)), len(tools))
                 if spec["name"] == COORDINATOR:
-                    self.assertEqual(set(tools), {"fs_read", "fs_write", "execute_bash", "grep", "glob", "@kirocrew-core", "@kirocrew-cron"})
+                    self.assertEqual(set(tools), {"fs_read", "fs_write", "execute_bash", "grep", "glob", "web_fetch", "web_search", "@kirocrew-core", "@kirocrew-cron"})
                 elif spec["name"] in BUILDERS:
                     self.assertEqual(set(tools), {"fs_read", "fs_write", "execute_bash", "grep", "glob"})
                 elif spec["name"] in WRITERS:
@@ -95,6 +95,8 @@ class KitSpecsTest(unittest.TestCase):
         for sentence in ("spawn_run with agent", "full paths", "the mark of done", "check it yourself before you tell the person", "refuses a name it does not know", "Never report a hand-off that did not happen"):
             self.assertIn(sentence, prompt)
         self.assertIn("one agent to talk to", crew["description"])
+        for said in ("the shell", "file writing", "web reading", "core and cron servers"):  # what it holds is said where the row shows it
+            self.assertIn(said, crew["description"])
 
     def test_an_agent_with_the_shell_and_no_write_tool_says_so_and_is_told_not_to_write(self):
         devsecops = next(s for s in kit.kit_specs() if s["name"] == "ahk-devsecops")["raw"]

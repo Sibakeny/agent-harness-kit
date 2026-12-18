@@ -73,6 +73,7 @@ export interface Words {
     heading: string
     intro: string
     crewNote: string
+    crewRowNote: string
     missing: string
     unfinished: string
     installed: string
@@ -237,7 +238,8 @@ const JA: Words = {
   kit: {
     heading: 'キットの 11 エージェント',
     intro: '導入先は ~/.kiro/agents/ です。書く前に、書くファイルと中身を下に出します。押すまでは何も書きません。',
-    crewNote: 'ahk-crew が話し相手です。ほかの 10 役と Kiro Crew 自身のエージェントに、名前を指して仕事を渡します。導入すると、ダッシュボードが MCP サーバーの欄に kirocrew-core と kirocrew-cron を自分で足します。この 2 つは「中身が変わっている」とは数えません。',
+    crewNote: 'ahk-crew が話し相手です。ほかの 10 役と Kiro Crew 自身のエージェントに、名前を指して仕事を渡します。',
+    crewRowNote: '導入すると、Kiro Crew が自分の起動の設定を 2 つ足します。これは変更とは数えません。',
     missing: '未導入',
     unfinished: '作りかけ（中身が空）',
     installed: '導入済み',
@@ -259,7 +261,7 @@ const JA: Words = {
     written: '書いたもの',
     skipped: '飛ばしたもの',
     nothingChosen: '導入するものを選んでください。',
-    afterInstall: 'Kiro Crew の Customize → Custom agents に出ます。',
+    afterInstall: 'Kiro Crew の Customize → Custom agents に出ます。まとめ役と話すには、新しいチャットでエージェントに ahk-crew を選んでください。',
     failed: '書けなかったもの',
     twin: (file) => `~/.kiro/agents/ に、同じ名前に答えるファイルがもう 1 つあります（${file}）。1 つにしてから、もう一度導入してください。`,
     hintUnfinished: '「作りかけ」と出たものは、選んでもう一度導入すると中身が入ります。',
@@ -324,6 +326,7 @@ const JA: Words = {
     agent_changed: 'ファイルが変わっていました。読み直してから、もう一度試してください。',
     saved_differently: 'Kiro Crew は保存したと答えましたが、ファイルは頼んだとおりの中身になっていません。いまの中身を読み直して出しました。違っていたら、もう一度編集するか、ファイルを直接直してください。',
     kit_saved_elsewhere: 'Kiro Crew は保存したと答えましたが、このファイルはキットの中身になっていません。同じ名前の別のファイルに書かれたかもしれません。~/.kiro/agents/ を確かめてください。',
+    control_plane_not_declarable: 'Kiro Crew がこの機械で自分のサーバー（kirocrew-core、kirocrew-cron）の起動の仕方を見つけられず、保存できませんでした。もう一度導入しても同じ結果になります。チャットのログ画面に理由が出ます。',
   },
 }
 
@@ -420,7 +423,8 @@ const EN: Words = {
   kit: {
     heading: 'The kit’s 11 agents',
     intro: 'The kit is installed into ~/.kiro/agents/. Before anything is written, the files and their contents are shown below. Nothing is written until you press Install.',
-    crewNote: 'ahk-crew is the one to talk to: it hands work to the other ten and to Kiro Crew’s own agents by name. When it is installed, the dashboard itself adds kirocrew-core and kirocrew-cron under its MCP servers; those two do not count as changed contents.',
+    crewNote: 'ahk-crew is the one to talk to: it hands work to the other ten and to Kiro Crew’s own agents by name.',
+    crewRowNote: 'When it is installed, Kiro Crew adds two launch settings of its own. They do not count as a change.',
     missing: 'Not installed',
     unfinished: 'Unfinished (still empty)',
     installed: 'Installed',
@@ -442,7 +446,7 @@ const EN: Words = {
     written: 'Written',
     skipped: 'Skipped',
     nothingChosen: 'Choose what to install.',
-    afterInstall: 'They appear in Kiro Crew under Customize → Custom agents.',
+    afterInstall: 'They appear in Kiro Crew under Customize → Custom agents. To talk to the coordinator, start a new chat and pick ahk-crew as its agent.',
     failed: 'Not written',
     twin: (file) => `Another file in ~/.kiro/agents/ answers to this name (${file}). Keep one, then install again.`,
     hintUnfinished: 'For one that shows as unfinished, select it and install again to fill it in.',
@@ -507,6 +511,7 @@ const EN: Words = {
     agent_changed: 'The file had changed. Read it again, then try once more.',
     saved_differently: 'Kiro Crew answered that it saved, but the file does not hold what was asked. It has been read again and is shown here. If it is not what you want, edit it once more or edit the file itself.',
     kit_saved_elsewhere: 'Kiro Crew answered that it saved, but this file does not hold what the kit defines. Another file of the same name may have been written. Check ~/.kiro/agents/.',
+    control_plane_not_declarable: 'Kiro Crew could not find how to start its own servers (kirocrew-core, kirocrew-cron) on this machine, so the agent was not saved. Installing again would end the same way. The Logs panel in a chat shows why.',
   },
 }
 

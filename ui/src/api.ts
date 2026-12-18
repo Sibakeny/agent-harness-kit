@@ -80,7 +80,8 @@ export function client(api: Pick<AppApi, 'get' | 'post' | 'patch'>): Client {
           if (!exists) await api.post(NEW_AGENT, { name, description: fields.description })
           await change(name, fields)
         } catch (thrown) {
-          done.failed.push({ name, thrown })
+          // The dashboard could not declare Kiro Crew's own server this agent's tools name: installing again ends the same way.
+          done.failed.push(codeOf(thrown) === 'control_plane_not_declarable' ? { name, thrown, stays: true } : { name, thrown })
           continue
         }
         // The backend checked this file; the dashboard found one by name. Read this file again to see they were the same.
@@ -107,6 +108,16 @@ function holds(after: AgentDetail, changes: Changes): boolean {
   const texts = (['description', 'prompt'] as const).every((key) => changes[key] === undefined || after[key] === changes[key])
   const tools = changes.tools === undefined || (after.tools.length === changes.tools.length && changes.tools.every((tool, at) => after.tools[at] === tool))
   return texts && tools
+}
+
+/** The dashboard's short name for what went wrong (`code` in its answer), or '' when there is none. */
+function codeOf(error: unknown): string {
+  try {
+    const body = JSON.parse(String((error as { body?: unknown })?.body ?? '')) as { code?: unknown }
+    return typeof body.code === 'string' ? body.code : ''
+  } catch {
+    return ''
+  }
 }
 
 export interface Failure {

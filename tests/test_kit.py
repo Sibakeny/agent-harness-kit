@@ -259,9 +259,11 @@ if __name__ == "__main__":
 class CoordinatorInstallTest(unittest.TestCase):
     """The coordinator's file after the dashboard saved it (FR1.6).
 
-    Its tools name Kiro Crew's two servers, so the dashboard writes an entry for each under `mcpServers`. Exactly those
-    two are left out when the file is compared with the kit, whatever they hold; everything else counts as for any
-    other kit agent. Each case here is one way such a file can stand on a machine.
+    Its tools name Kiro Crew's two servers, so the dashboard writes an entry for each under `mcpServers`: how the
+    server starts here, Kiro Crew's own environment when the install needs it, the registry mark on a governed
+    install. Kiro Crew writes those anew at every session start, so they are left out of the comparison. Anything else
+    in such an entry is read as written and narrows what the agent can do, so it counts, as does everything else in
+    the file. Each case here is one way such a file can stand on a machine.
     """
 
     def setUp(self):
@@ -284,24 +286,43 @@ class CoordinatorInstallTest(unittest.TestCase):
             self.assertEqual(listed["ahk-crew"]["origin"], "kit")
             self.assertEqual(listed["ahk-crew"]["mcp_servers"], ["kirocrew-core", "kirocrew-cron"])  # still shown as what the file holds
 
-    def test_a_placeholder_of_another_shape_is_still_the_dashboards_and_still_installed(self):
-        """Another machine writes another path; a governed install adds a marker; a machine that could not start one server
-        wrote one entry. None of that is the person's doing."""
+    def test_what_the_dashboard_writes_differently_on_another_machine_is_still_installed(self):
+        """Another install writes another launch; one under a moved data home or a central policy writes its own
+        KIROCREW_* variables; a governed one adds the registry mark. Kiro Crew writes each anew at every session start."""
         with fixture_home() as home:
-            another_path = {name: {**entry, "command": "/Applications/Somewhere/kirocrew"} for name, entry in PLACEHOLDERS.items()}
+            another_launch = {name: {"command": "/Applications/Somewhere/kirocrew", "args": ["--quiet", entry["args"][0]]} for name, entry in PLACEHOLDERS.items()}
             marked = {name: {**entry, "type": "registry"} for name, entry in PLACEHOLDERS.items()}
-            with_env = {name: {**entry, "env": {"KIROCREW_HOME": "/somewhere"}} for name, entry in PLACEHOLDERS.items()}
-            one_only = {"kirocrew-core": PLACEHOLDERS["kirocrew-core"]}
-            for shape in (another_path, marked, with_env, one_only, {name: {} for name in PLACEHOLDERS}):
+            with_env = {name: {**entry, "env": {"KIROCREW_HOME": "/somewhere", "KIROCREW_POLICY_CACHE_ONLY": "1"}} for name, entry in PLACEHOLDERS.items()}
+            bare = {name: {} for name in PLACEHOLDERS}  # nothing in it beyond what Kiro Crew rebuilds: nothing of the person's
+            for shape in (another_launch, marked, with_env, bare):
                 with self.subTest(shape=shape):
                     self.assertEqual(self.state_of(home, {**self.spec, "mcpServers": shape}), "installed")
 
-    def test_a_server_the_person_added_beside_the_placeholders_is_a_change(self):
+    def test_a_restriction_written_into_a_placeholder_is_a_change(self):
+        """`timeout`, `disabled` and `disabledTools` are read as written by kiro-cli; `autoApprove` and an unknown key are
+        nobody's placeholder; an ordinary variable reaches the server; another `type` is not the registry mark."""
+        with fixture_home() as home:
+            for touched in (
+                {"disabled": True},
+                {"disabledTools": ["spawn_run"]},
+                {"timeout": 5},
+                {"autoApprove": ["spawn_run"]},
+                {"somethingElse": 1},
+                {"type": "stdio"},
+                {"env": {"KIROCREW_HOME": "/somewhere", "FOO": "bar"}},
+            ):
+                with self.subTest(touched=touched):
+                    servers = {**PLACEHOLDERS, "kirocrew-core": {**PLACEHOLDERS["kirocrew-core"], **touched}}
+                    self.assertEqual(self.state_of(home, {**self.spec, "mcpServers": servers}), "changed")
+            self.assertEqual(self.state_of(home, {**self.spec, "mcpServers": {**PLACEHOLDERS, "kirocrew-cron": "broken"}}), "changed")
+
+    def test_a_server_the_person_added_or_removed_beside_the_placeholders_is_a_change(self):
         with fixture_home() as home:
             theirs = {**PLACEHOLDERS, "github": {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-github"]}}
             self.assertEqual(self.state_of(home, {**self.spec, "mcpServers": theirs}), "changed")
             self.assertEqual(self.state_of(home, {**self.spec, "mcpServers": {"github": theirs["github"]}}), "changed")
-            # An empty section was not written by an install: nothing in it is the dashboard's.
+            # The dashboard writes every server the tools name; one of the two alone, or none, was not written by an install.
+            self.assertEqual(self.state_of(home, {**self.spec, "mcpServers": {"kirocrew-core": PLACEHOLDERS["kirocrew-core"]}}), "changed")
             self.assertEqual(self.state_of(home, {**self.spec, "mcpServers": {}}), "changed")
 
     def test_a_tool_the_person_removed_or_a_text_they_changed_is_a_change_with_the_placeholders_there(self):
@@ -319,15 +340,23 @@ class CoordinatorInstallTest(unittest.TestCase):
             self.assertEqual(next(r["state"] for r in kit.status() if r["name"] == "ahk-developer"), "changed")
             self.assertFalse(kit.is_kit_copy("ahk-developer", {**developer, "mcpServers": PLACEHOLDERS}))
 
-    def test_comparable_leaves_out_exactly_the_granted_servers_and_nothing_else(self):
+    def test_comparable_leaves_out_exactly_what_the_dashboard_wrote_and_nothing_else(self):
         tools = ["fs_read", "@kirocrew-core/spawn_run", "@kirocrew-cron"]
         raw = {"name": "x", "tools": tools, "mcpServers": {**PLACEHOLDERS, "mine": {"command": "m"}}}
         self.assertEqual(agents.comparable(raw), {"name": "x", "tools": tools, "mcpServers": {"mine": {"command": "m"}}})
         self.assertEqual(agents.comparable({"name": "x", "tools": tools, "mcpServers": PLACEHOLDERS}), {"name": "x", "tools": tools})
-        # `*` grants no declaration, a tools list that names neither leaves the section as it is, and a malformed section is kept.
+        written = {name: {**entry, "type": "registry", "env": {"KIROCREW_HOME": "/h"}} for name, entry in PLACEHOLDERS.items()}
+        self.assertEqual(agents.comparable({"name": "x", "tools": tools, "mcpServers": written}), {"name": "x", "tools": tools})
+        # A restriction stays, and only it.
+        narrowed = {**PLACEHOLDERS, "kirocrew-core": {**PLACEHOLDERS["kirocrew-core"], "disabled": True}}
+        self.assertEqual(agents.comparable({"name": "x", "tools": tools, "mcpServers": narrowed}), {"name": "x", "tools": tools, "mcpServers": {"kirocrew-core": {"disabled": True}}})
+        # `*` grants no declaration, a tools list that names neither leaves the section as it is, one of the two alone is kept
+        # whole, and a malformed section is kept.
         for tools in (["*"], ["fs_read"], ["kirocrew-core"], "fs_read"):
             raw = {"name": "x", "tools": tools, "mcpServers": PLACEHOLDERS}
             self.assertIs(agents.comparable(raw), raw)
+        raw = {"name": "x", "tools": ["@kirocrew-core", "@kirocrew-cron"], "mcpServers": {"kirocrew-core": PLACEHOLDERS["kirocrew-core"]}}
+        self.assertIs(agents.comparable(raw), raw)
         raw = {"name": "x", "tools": ["@kirocrew-core"], "mcpServers": "broken"}
         self.assertIs(agents.comparable(raw), raw)
         self.assertEqual(agents.digest_of({"name": "x", "tools": ["@kirocrew-core"], "mcpServers": {"kirocrew-core": {}}}), agents.digest_of({"name": "x", "tools": ["@kirocrew-core"]}))

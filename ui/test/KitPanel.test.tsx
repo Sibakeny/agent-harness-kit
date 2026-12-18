@@ -68,6 +68,41 @@ describe('KitPanel', () => {
     expect(posts.map((p) => p.path)).toEqual([PREPARE])
   })
 
+  it('says how to start talking to the coordinator, and marks the row whose tools name Kiro Crew’s own servers', async () => {
+    const rows = [
+      { name: 'ahk-architect', description: 'Solutions architect', state: 'missing', path: '/x/ahk-architect.json', tools: ['fs_read'] },
+      { name: 'ahk-crew', description: 'Coordinator', state: 'missing', path: '/x/ahk-crew.json', tools: ['fs_read', '@kirocrew-core', '@kirocrew-cron'] },
+    ]
+    const { api } = fakeBackend({ '/apps/agent-harness-kit/api/kit': () => ({ agents: rows }) })
+    render(<KitPanel client={client(api)} onInstalled={() => undefined} />)
+    await waitFor(() => screen.getByTestId('kit-row-ahk-crew'))
+    expect(screen.getByTestId('kit-crew-note').textContent).toBe('ahk-crew が話し相手です。ほかの 10 役と Kiro Crew 自身のエージェントに、名前を指して仕事を渡します。')
+    expect(screen.getByTestId('kit-crew-row-note-ahk-crew').textContent).toContain('変更とは数えません')
+    expect(screen.queryByTestId('kit-crew-row-note-ahk-architect')).toBeNull()
+    expect(screen.getByText(/新しいチャットでエージェントに ahk-crew を選んでください/)).toBeTruthy()
+  })
+
+  it('says so when the dashboard cannot declare Kiro Crew’s own server, without advising a second install', async () => {
+    const refusal = { status: 409, body: '{"error":"Could not add kirocrew-core: Kiro Crew cannot find how to start it on this install, so the tool would never load. The Logs panel in a chat shows why.","code":"control_plane_not_declarable","server":"kirocrew-core"}' }
+    const rows = [{ name: 'ahk-crew', description: 'Coordinator', state: 'missing', path: '/x/ahk-crew.json', tools: ['fs_read', '@kirocrew-core', '@kirocrew-cron'] }]
+    const { api } = fakeBackend({
+      '/apps/agent-harness-kit/api/kit': () => ({ agents: rows }),
+      [PREPARE]: () => ({ files: [{ name: 'ahk-crew', path: '/x/ahk-crew.json', exists: false, fields: kitFields('ahk-crew') }], skipped: [] }),
+      '/api/agents/detail/ahk-crew': () => Promise.reject(Object.assign(new Error('x'), refusal)),
+    })
+    render(<KitPanel client={client(api)} onInstalled={() => undefined} />)
+    await waitFor(() => screen.getByTestId('kit-row-ahk-crew'))
+    fireEvent.click(screen.getByTestId('kit-pick-ahk-crew'))
+    await waitFor(() => expect((screen.getByTestId('kit-install') as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(screen.getByTestId('kit-install'))
+    await waitFor(() => expect(screen.getByTestId('kit-failed').textContent).toContain('ahk-crew'))
+    const said = screen.getByTestId('kit-failed').textContent ?? ''
+    expect(said).toContain('起動の仕方を見つけられず')
+    expect(said).toContain('もう一度導入しても同じ結果になります')
+    expect(said).not.toContain('Could not add')
+    expect(said).not.toContain('もう一度導入すると中身が入ります')
+  })
+
   it('names the agents the dashboard did not save, and why', async () => {
     const { api } = fakeBackend({ '/api/agents/templates': () => Promise.reject(Object.assign(new Error('x'), { status: 409, body: '{"error":"A template named ...","code":"name_taken"}' })) })
     await installArchitect(api)

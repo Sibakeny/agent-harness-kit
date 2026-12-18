@@ -145,6 +145,12 @@ export function KitPanel({ client, onInstalled }: KitPanelProps) {
                   {words.kit.unfinishedHint}
                 </span>
               ) : null}
+              {row.tools.some((tool) => tool.startsWith('@')) ? (
+                // Its tools name one of Kiro Crew's own servers: the dashboard writes that server's launch into the file itself.
+                <span className="ahk-note" style={{ gridColumn: 2 }} data-testid={`kit-crew-row-note-${row.name}`}>
+                  {words.kit.crewRowNote}
+                </span>
+              ) : null}
             </div>
           ))}
           <div className="ahk-plan">

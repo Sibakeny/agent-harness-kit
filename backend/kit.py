@@ -21,9 +21,11 @@ Installing it again needs no `overwrite`: there is nothing of the person's in it
 A kit file holds tool names only. The coordinator, `ahk-crew`, names Kiro Crew's
 own two servers in `tools` (`@kirocrew-core`, `@kirocrew-cron`); the dashboard
 writes their `mcpServers` entries itself when it saves that list, and a file is
-compared with the kit without exactly those two (`agents.comparable`), so the
-install reads as `installed` and not `changed`. Any other server, or any field
-the person changed, counts as it does for every other kit agent.
+compared with the kit without what the dashboard wrote there and Kiro Crew
+rebuilds at every session start (`agents.comparable`), so the install reads as
+`installed` and not `changed`. A restriction written into such an entry, any
+other server, or any field the person changed, counts as it does for every
+other kit agent.
 """
 from __future__ import annotations
 
@@ -38,8 +40,8 @@ MISSING, UNFINISHED, INSTALLED, CHANGED = "missing", "unfinished", "installed", 
 # What the dashboard gives an agent it has just made (`_blank_spec` in Kiro Crew), before any field is set.
 BLANK_TOOLS = ["fs_read", "grep", "glob"]
 KIT_PREFIX = "ahk-"
-# The five tool names a kit agent may have, and Kiro Crew's own two servers, which only the coordinator names.
-ALLOWED_TOOLS = {"fs_read", "fs_write", "execute_bash", "grep", "glob", *(f"@{server}" for server in agents.CREW_SERVERS)}
+# The five tool names a role may have; the web tools and Kiro Crew's own two servers, which only the coordinator names.
+ALLOWED_TOOLS = {"fs_read", "fs_write", "execute_bash", "grep", "glob", "web_fetch", "web_search", *(f"@{server}" for server in agents.CREW_SERVERS)}
 MAX_NAMES = 50
 # What the dashboard's agent editor saves, and so all a kit agent has besides its name.
 FIELDS = ("description", "model", "prompt", "tools", "allowedTools")
