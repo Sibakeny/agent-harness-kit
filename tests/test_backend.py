@@ -292,7 +292,7 @@ class WritingTest(BackendCase):
         for target, data in (
             ("/api/agents/edit", {"path": "x", "version": "y", "changes": {"description": "z"}}),
             ("/api/tags", {"name": "x", "tags": ["y"]}),
-            ("/api/kit/install", {"names": ["ahk-product"], "overwrite": []}),
+            ("/api/kit/prepare", {"names": ["ahk-product"], "overwrite": []}),
             ("/api/settings", {"dormant_days": 10}),
         ):
             for kind in NOT_THE_PERSON:
@@ -300,15 +300,28 @@ class WritingTest(BackendCase):
                     status, body = self.call("POST", target, data, kind=kind)
                     self.assertEqual((status, body["error"]), (403, "person_only"))
 
-    def test_editing_a_description_changes_the_file(self):
-        path = str(self.home / "agents" / "ahk-quality.json")
-        _status, shown = self.call("GET", f"/api/agents/detail?path={quote(path)}")
-        status, body = self.call("POST", "/api/agents/edit", {"path": path, "version": shown["version"], "changes": {"description": "Edited through the API."}})
+    def test_editing_a_projects_agent_changes_the_file(self):
+        project = self.home.parent / "edited-project"
+        folder = project / ".kiro" / "agents"
+        folder.mkdir(parents=True)
+        path = str(folder / "local.json")
+        Path(path).write_text('{"name": "local", "description": "old"}', encoding="utf-8")
+        _status, shown = self.call("GET", f"/api/agents/detail?path={quote(path)}&project={quote(str(project))}")
+        edit = {"path": path, "project": str(project), "version": shown["version"], "changes": {"description": "Edited through the API."}}
+        status, body = self.call("POST", "/api/agents/edit", edit)
         self.assertEqual(status, 200, body)
-        self.assertEqual(body["description"], "Edited through the API.")
+        self.assertEqual(body["saved"]["description"], "Edited through the API.")
         self.assertEqual(json.loads(Path(path).read_text(encoding="utf-8"))["description"], "Edited through the API.")
-        status, body = self.call("POST", "/api/agents/edit", {"path": path, "version": shown["version"], "changes": {"description": "again"}})
+        status, body = self.call("POST", "/api/agents/edit", edit)
         self.assertEqual((status, body["error"]), (409, "conflict"))
+
+    def test_editing_an_agent_of_the_machine_is_left_for_the_dashboard(self):
+        path = str(self.home / "agents" / "ahk-quality.json")
+        before = Path(path).read_text(encoding="utf-8")
+        _status, shown = self.call("GET", f"/api/agents/detail?path={quote(path)}")
+        status, body = self.call("POST", "/api/agents/edit", {"path": path, "version": shown["version"], "changes": {"description": "new"}})
+        self.assertEqual((status, body), (200, {"ask_dashboard": {"name": "ahk-quality", "changes": {"description": "new"}}}))
+        self.assertEqual(Path(path).read_text(encoding="utf-8"), before)
         status, body = self.call("POST", "/api/agents/edit", {"path": path, "version": 5, "changes": {}})
         self.assertEqual(status, 400)
 
@@ -334,13 +347,13 @@ class WritingTest(BackendCase):
         self.assertEqual(status, 400)
         self.call("POST", "/api/settings", {"dormant_days": 30})
 
-    def test_installing_writes_only_what_was_asked(self):
-        status, body = self.call("POST", "/api/kit/install", {"names": ["ahk-design", "ahk-quality"], "overwrite": []})
+    def test_preparing_an_install_names_only_what_was_asked_and_writes_no_agent(self):
+        status, body = self.call("POST", "/api/kit/prepare", {"names": ["ahk-design", "ahk-quality"], "overwrite": []})
         self.assertEqual(status, 200, body)
-        self.assertEqual([w["name"] for w in body["written"]], ["ahk-design"])
+        self.assertEqual([f["name"] for f in body["files"]], ["ahk-design"])
         self.assertEqual([s["name"] for s in body["skipped"]], ["ahk-quality"])
-        self.assertTrue((self.home / "agents" / "ahk-design.json").is_file())
-        status, body = self.call("POST", "/api/kit/install", {"names": "ahk-design"})
+        self.assertFalse((self.home / "agents" / "ahk-design.json").exists())
+        status, body = self.call("POST", "/api/kit/prepare", {"names": "ahk-design"})
         self.assertEqual(status, 400)
 
 

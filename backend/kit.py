@@ -1,13 +1,17 @@
 """The kit: ten agent definitions this app ships, and how they get into ~/.kiro/agents.
 
+Kiro Crew runs an app's backend in a sandbox where ~/.kiro/agents can be read and
+not written. The dashboard is what saves an agent there. So this module says what
+to save, and the page asks the dashboard to save it, as the person who pressed
+Install (`install` in ui/src/api.ts).
+
     kit_specs()                 the ten, by name
     status()                    per agent: missing | installed | changed
     is_kit_copy(name, raw)      whether an installed spec is one of ours, unchanged
     apply_origin(definitions)   mark such definitions with origin "kit"
     plan(names)                 what installing those would write, without writing
-    install(names, overwrite)   write them; an existing file is skipped unless named in `overwrite`
-
-Writes go to `agents_dir()` only, and every file that is replaced is backed up first.
+    prepare(names, overwrite)   what the page asks the dashboard to save; a file that is there is
+                                skipped unless named in `overwrite`, and backed up when it is named
 """
 from __future__ import annotations
 
@@ -22,6 +26,8 @@ MISSING, INSTALLED, CHANGED = "missing", "installed", "changed"
 KIT_PREFIX = "ahk-"
 ALLOWED_TOOLS = {"fs_read", "fs_write", "execute_bash", "grep", "glob"}
 MAX_NAMES = 50
+# What the dashboard's agent editor saves, and so all a kit agent has besides its name.
+FIELDS = ("description", "model", "prompt", "tools", "allowedTools")
 
 
 def kit_dir() -> Path:
@@ -79,24 +85,26 @@ def plan(names: list[str]) -> list[dict]:
     ]
 
 
-def install(names: list[str], overwrite: list[str]) -> dict:
-    """Write the named kit agents. One that is there already is written only when named in `overwrite`, after a backup."""
+def prepare(names: list[str], overwrite: list[str]) -> dict:
+    """The named kit agents as the dashboard is asked to save them.
+
+    One that is there already is in `files` only when named in `overwrite`, and is backed up here first.
+    """
     chosen = _chosen(names)
     if not isinstance(overwrite, list) or not all(isinstance(n, str) for n in overwrite) or len(overwrite) > MAX_NAMES:
         raise paths.BadRequest("overwrite is a list of agent names")
     target = paths.agents_dir()
-    target.mkdir(parents=True, exist_ok=True)
-    written, skipped = [], []
+    files, skipped = [], []
     for spec in chosen:
         path = target / spec["file"]
-        if path.is_file():
+        exists = path.is_file()
+        if exists:
             if spec["name"] not in overwrite:
                 skipped.append({"name": spec["name"], "path": str(path), "reason": "exists"})
                 continue
             store.backup(path)
-        store.write_atomic(path, spec["content"])
-        written.append({"name": spec["name"], "path": str(path)})
-    return {"written": written, "skipped": skipped}
+        files.append({"name": spec["name"], "path": str(path), "exists": exists, "fields": {key: spec["raw"][key] for key in FIELDS}})
+    return {"files": files, "skipped": skipped}
 
 
 def _chosen(names: list[str]) -> list[dict]:

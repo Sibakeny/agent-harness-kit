@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { AgentDetail } from '../src/AgentDetail'
 import { client } from '../src/api'
-import { fakeBackend, rows } from './sample'
+import { fakeBackend, helperDetail, rows } from './sample'
 
 const helper = rows.find((row) => row.name === 'my-helper')!
 
@@ -16,7 +16,7 @@ describe('AgentDetail', () => {
     expect(screen.getByText('You help with small chores around the house of code.')).toBeTruthy()
   })
 
-  it('sends only the changed field with the version it read', async () => {
+  it('has an agent of the machine checked by the backend and saved by the dashboard', async () => {
     const { api, posts } = fakeBackend()
     const onSaved = vi.fn()
     render(<AgentDetail client={client(api)} row={helper} project="" onSaved={onSaved} onTags={() => undefined} />)
@@ -24,11 +24,47 @@ describe('AgentDetail', () => {
     fireEvent.click(screen.getByTestId('agent-edit'))
     fireEvent.change(screen.getByTestId('agent-field-description'), { target: { value: 'Now tidier.' } })
     fireEvent.submit(screen.getByTestId('agent-form'))
-    await waitFor(() => expect(posts).toHaveLength(1))
-    expect(posts[0].path).toBe('/apps/agent-harness-kit/api/agents/edit')
-    expect(posts[0].body).toEqual({ path: helper.path, version: 'v1', changes: { description: 'Now tidier.' } })
     await waitFor(() => expect(screen.getByTestId('agent-said').textContent).toContain('保存しました'))
+    expect(posts).toEqual([
+      { path: '/apps/agent-harness-kit/api/agents/edit', body: { path: helper.path, version: 'v1', changes: { description: 'Now tidier.' } } },
+      { path: '/api/agents/detail/my-helper', body: { description: 'Now tidier.' } },
+    ])
     expect(onSaved).toHaveBeenCalled()
+  })
+
+  it('leaves an agent of a project to the backend alone', async () => {
+    const { api, posts } = fakeBackend()
+    render(<AgentDetail client={client(api)} row={helper} project="/tmp/project-a" onSaved={() => undefined} onTags={() => undefined} />)
+    await waitFor(() => screen.getByTestId('agent-edit'))
+    fireEvent.click(screen.getByTestId('agent-edit'))
+    fireEvent.change(screen.getByTestId('agent-field-description'), { target: { value: 'Now tidier.' } })
+    fireEvent.submit(screen.getByTestId('agent-form'))
+    await waitFor(() => expect(screen.getByTestId('agent-said').textContent).toContain('保存しました'))
+    expect(posts.map((p) => p.path)).toEqual(['/apps/agent-harness-kit/api/agents/edit'])
+    expect(screen.getByTestId('agent-description').textContent).toBe('Now tidier.')
+  })
+
+  it('says nothing was saved when the dashboard refuses', async () => {
+    const { api } = fakeBackend({ '/api/agents/detail/my-helper': () => Promise.reject(Object.assign(new Error('x'), { status: 409, body: '{"error":"Template is read-only (package)","code":"template_read_only"}' })) })
+    render(<AgentDetail client={client(api)} row={helper} project="" onSaved={() => undefined} onTags={() => undefined} />)
+    await waitFor(() => screen.getByTestId('agent-edit'))
+    fireEvent.click(screen.getByTestId('agent-edit'))
+    fireEvent.change(screen.getByTestId('agent-field-model'), { target: { value: 'auto' } })
+    fireEvent.submit(screen.getByTestId('agent-form'))
+    await waitFor(() => expect(screen.getByTestId('agent-error').textContent).toContain('書き換えられません'))
+    expect(screen.queryByTestId('agent-said')).toBeNull()
+  })
+
+  it('offers no edit for a Markdown definition of the machine, and does for one of a project', async () => {
+    const notes = rows.find((row) => row.name === 'notes')!
+    const answer = (origin: string) => fakeBackend({ '/apps/agent-harness-kit/api/agents/detail': () => ({ ...helperDetail, name: 'notes', format: 'markdown', origin }) }).api
+    const { unmount } = render(<AgentDetail client={client(answer('machine'))} row={notes} project="" onSaved={() => undefined} onTags={() => undefined} />)
+    await waitFor(() => expect(screen.getByTestId('agent-in-file').textContent).toContain('直接編集'))
+    expect(screen.queryByTestId('agent-edit')).toBeNull()
+    unmount()
+    render(<AgentDetail client={client(answer('project'))} row={notes} project="/tmp/project-a" onSaved={() => undefined} onTags={() => undefined} />)
+    await waitFor(() => screen.getByTestId('agent-edit'))
+    expect(screen.queryByTestId('agent-in-file')).toBeNull()
   })
 
   it('tells the person to look again when the file changed underneath (409)', async () => {

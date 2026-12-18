@@ -50,6 +50,9 @@ export function AgentDetail({ client, row, project, onSaved, onTags }: AgentDeta
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [row.path, project])
 
+  // The dashboard saves only JSON definitions in the machine's folder, and this app cannot write there itself.
+  const inFile = detail?.format === 'markdown' && detail.origin !== 'project'
+
   const tools = () => [...form.tools, ...form.extra.split(',').map((t) => t.trim()).filter(Boolean)]
 
   const changes = (): Changes => {
@@ -130,6 +133,11 @@ export function AgentDetail({ client, row, project, onSaved, onTags }: AgentDeta
       {detail && !editing ? (
         <>
           {detail.readonly ? <p className="ahk-notice">{words.detail.readonly}</p> : null}
+          {inFile && !detail.readonly ? (
+            <p className="ahk-notice" data-testid="agent-in-file">
+              {words.errors.edit_in_file}
+            </p>
+          ) : null}
           <dl>
             <dt className="ahk-note">{words.detail.description}</dt>
             <dd data-testid="agent-description">{detail.description || words.detail.none}</dd>
@@ -146,7 +154,7 @@ export function AgentDetail({ client, row, project, onSaved, onTags }: AgentDeta
               <pre className="ahk-pre">{detail.prompt || words.detail.none}</pre>
             </dd>
           </dl>
-          {!detail.readonly ? (
+          {!detail.readonly && !inFile ? (
             <div className="ahk-foot">
               <Btn onClick={() => setEditing(true)} data-testid="agent-edit">
                 {words.detail.edit}

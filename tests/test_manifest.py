@@ -44,13 +44,18 @@ class ManifestTest(unittest.TestCase):
         self.assertEqual(MANIFEST["license"], "MIT")
         self.assertTrue((ROOT / "LICENSE").is_file())
 
-    def test_the_page_may_call_its_own_backend_and_what_the_project_picker_calls(self):
+    def test_the_page_may_call_its_own_backend_the_project_pickers_and_what_saves_an_agent(self):
         # The dashboard draws its project picker inside an app only when the app may call all of these;
         # without one of them the person sees "this app cannot show the project picker" instead of folders.
         picker = ["/api/browse-dirs", "/api/recent-projects", "/api/favorite-projects"]
         self.assertIn("ProjectPicker", (ROOT / "ui" / "src" / "App.tsx").read_text(encoding="utf-8"))
+        # Kiro Crew's sandbox keeps the backend from writing ~/.kiro/agents; the page asks the dashboard, at these two.
+        save = ["/api/agents/templates", "/api/agents/detail"]
+        client = (ROOT / "ui" / "src" / "api.ts").read_text(encoding="utf-8")
+        for address in save:
+            self.assertIn(f"'{address}'", client)
         # A permission is shown to the person when they trust the app: add another here on purpose only.
-        self.assertEqual(MANIFEST["permissions"]["api"], [f"/apps/{NAME}/api", *picker])
+        self.assertEqual(MANIFEST["permissions"]["api"], [f"/apps/{NAME}/api", *picker, *save])
         self.assertEqual(set(MANIFEST["permissions"]), {"api"})
 
     def test_the_backend_is_told_who_is_calling(self):

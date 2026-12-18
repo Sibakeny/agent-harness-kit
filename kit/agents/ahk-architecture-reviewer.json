@@ -7,5 +7,6 @@
     "fs_read",
     "grep",
     "glob"
-  ]
+  ],
+  "allowedTools": []
 }

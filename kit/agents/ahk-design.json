@@ -8,5 +8,6 @@
     "fs_write",
     "grep",
     "glob"
-  ]
+  ],
+  "allowedTools": []
 }

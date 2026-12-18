@@ -40,7 +40,8 @@ class KitSpecsTest(unittest.TestCase):
                 self.assertTrue(prompt.endswith("Answer in the language the person writes in."))
                 self.assertEqual(spec["raw"]["model"], "auto")
                 self.assertTrue(spec["raw"]["description"])
-                self.assertEqual(set(spec["raw"]), {"name", "description", "model", "prompt", "tools"})
+                self.assertEqual(set(spec["raw"]), {"name", *kit.FIELDS})
+                self.assertEqual(spec["raw"]["allowedTools"], [])  # nothing is approved in advance
 
     def test_tools_are_kiro_crew_names_only_and_reviewers_cannot_write(self):
         for spec in kit.kit_specs():

@@ -1,10 +1,16 @@
-// Calls to this app's own backend, through the dashboard's proxy.
+// Calls to this app's own backend, through the dashboard's proxy, and the two
+// calls that save an agent in ~/.kiro/agents. Kiro Crew lets an app's backend read
+// that folder and not write it; the dashboard writes it, for the person whose page
+// this is. So the backend checks and says what to save, and the page asks.
 
 import type { AppApi } from '@kirocrew/app-sdk'
-import type { AgentDetail, Changes, InstallResult, Inventory, KitRow, Picture, PlanFile, Settings, Show } from './types'
+import type { AgentDetail, Changes, EditAnswer, InstallResult, Inventory, KitRow, Picture, PlanFile, Prepared, Settings, Show } from './types'
 import type { Words } from './words'
 
 const BASE = '/apps/agent-harness-kit/api'
+// The dashboard's own: make an agent of this name; change an agent that is there.
+const NEW_AGENT = '/api/agents/templates'
+const AGENT = '/api/agents/detail'
 
 export interface Client {
   agents(project: string): Promise<Inventory>
@@ -22,21 +28,24 @@ export interface Client {
   saveSettings(dormantDays: number): Promise<Settings>
 }
 
-export function client(api: Pick<AppApi, 'get' | 'post'>): Client {
+export function client(api: Pick<AppApi, 'get' | 'post' | 'patch'>): Client {
   const query = (fields: Record<string, string>) => {
     const kept = Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== ''))
     const text = new URLSearchParams(kept).toString()
     return text ? `?${text}` : ''
   }
+  const change = (name: string, fields: object) => api.patch(`${AGENT}/${encodeURIComponent(name)}`, fields)
+  const detail = (path: string, project: string) => api.get<AgentDetail>(`${BASE}/agents/detail${query({ path, project })}`)
   return {
     agents(project) {
       return api.get<Inventory>(`${BASE}/agents${query({ project })}`)
     },
-    detail(path, project) {
-      return api.get<AgentDetail>(`${BASE}/agents/detail${query({ path, project })}`)
-    },
-    edit(path, version, changes, project) {
-      return api.post<AgentDetail>(`${BASE}/agents/edit`, project ? { path, version, changes, project } : { path, version, changes })
+    detail,
+    async edit(path, version, changes, project) {
+      const answer = await api.post<EditAnswer>(`${BASE}/agents/edit`, project ? { path, version, changes, project } : { path, version, changes })
+      if ('saved' in answer) return answer.saved
+      await change(answer.ask_dashboard.name, answer.ask_dashboard.changes)
+      return detail(path, project)
     },
     async tags() {
       const answer = await api.get<{ tags?: Record<string, string[]> }>(`${BASE}/tags`)
@@ -57,8 +66,20 @@ export function client(api: Pick<AppApi, 'get' | 'post'>): Client {
       const answer = await api.get<{ files?: PlanFile[] }>(`${BASE}/kit/plan${query({ names: names.join(',') })}`)
       return Array.isArray(answer?.files) ? answer.files : []
     },
-    install(names, overwrite) {
-      return api.post<InstallResult>(`${BASE}/kit/install`, { names, overwrite })
+    async install(names, overwrite) {
+      const { files, skipped } = await api.post<Prepared>(`${BASE}/kit/prepare`, { names, overwrite })
+      const done: InstallResult = { written: [], skipped, failed: [] }
+      for (const { name, path, exists, fields } of files) {
+        try {
+          // A new agent starts with the dashboard's own defaults; the second call sets every field the kit has.
+          if (!exists) await api.post(NEW_AGENT, { name, description: fields.description })
+          await change(name, fields)
+          done.written.push({ name, path })
+        } catch (thrown) {
+          done.failed.push({ name, thrown })
+        }
+      }
+      return done
     },
     settings() {
       return api.get<Settings>(`${BASE}/settings`)
@@ -95,6 +116,8 @@ export function failure(error: unknown, words: Words): Failure {
   } catch {
     // Not a JSON answer: a network failure, or an error page from somewhere else.
   }
+  // The dashboard stops a call the person has not approved for this app before it is sent.
+  if (!status && /not permitted to access/.test(String((error as { message?: unknown })?.message ?? ''))) code = 'not_approved'
   const message = words.errors[code] ?? (detail ? words.failedWith(detail) : words.errors.network)
   return { status, code, message }
 }

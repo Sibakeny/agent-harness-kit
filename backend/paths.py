@@ -2,7 +2,7 @@
 
 Roots (all under the Kiro home, `~/.kiro` unless `AHK_KIRO_HOME` says otherwise):
 
-    agents_dir()            ~/.kiro/agents            definitions; the kit is written here
+    agents_dir()            ~/.kiro/agents            definitions (read only: the dashboard saves there)
     project_agents_dir(p)   <project>/.kiro/agents    a project's own definitions
     sessions_dir()          ~/.kiro/crew/sessions     chat and cron records (read only)
     subagents_dir()         ~/.kiro/crew/subagents    subagent records (read only)

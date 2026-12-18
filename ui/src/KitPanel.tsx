@@ -146,7 +146,18 @@ export function KitPanel({ client, onInstalled }: KitPanelProps) {
             </Btn>
             <span className="ahk-note">{words.kit.afterInstall}</span>
           </div>
-          {result ? (
+          {result?.failed.length ? (
+            <div className="ahk-notice" data-tone="error" role="alert" data-testid="kit-failed">
+              <p>
+                {words.kit.failed}: {result.failed.map((f) => f.name).join(', ')}
+              </p>
+              {Array.from(new Set(result.failed.map((f) => failure(f.thrown, words).message))).map((message) => (
+                <p key={message}>{message}</p>
+              ))}
+              <p>{words.kit.failedHint}</p>
+            </div>
+          ) : null}
+          {result && (result.written.length || result.skipped.length) ? (
             <div className="ahk-notice" data-tone="ok" role="status" data-testid="kit-result">
               <p>{words.kit.done}</p>
               <p>

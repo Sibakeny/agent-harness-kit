@@ -9,5 +9,6 @@
     "execute_bash",
     "grep",
     "glob"
-  ]
+  ],
+  "allowedTools": []
 }

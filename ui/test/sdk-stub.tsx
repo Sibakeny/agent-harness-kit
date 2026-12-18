@@ -42,6 +42,7 @@ export function fmtDateTime(value: Date | string | number | null | undefined): s
 export interface FakeApi {
   get<T = unknown>(path: string): Promise<T>
   post<T = unknown>(path: string, body?: unknown): Promise<T>
+  patch<T = unknown>(path: string, body?: unknown): Promise<T>
 }
 
 let api: FakeApi | null = null

@@ -2,7 +2,14 @@
 
     locate(path, project)              the file, if it is under a folder this app may write
     detail(path, project)              the whole definition and its `version`
-    apply(path, version, changes, ...) write `description`, `model`, `prompt`, `tools`; nothing else
+    apply(path, version, changes, ...) change `description`, `model`, `prompt`, `tools`; nothing else
+
+Who writes depends on the folder. A project's file is written here. The
+machine's own `~/.kiro/agents` can be read and not written from the sandbox Kiro
+Crew runs this backend in; the dashboard saves there. For such a file `apply`
+makes every check and the backup, and answers what the page is to ask the
+dashboard for (`edit` in ui/src/api.ts). The dashboard saves JSON definitions
+only, so a Markdown one in that folder is refused.
 
 `version` is the SHA-256 of the file's bytes as last read. A different one
 means the file changed underneath the page: Conflict, and nothing is written.
@@ -79,6 +86,7 @@ def detail(path: str, project: str | None = None) -> dict:
 
 
 def apply(path: str, version: str, changes: dict, project: str | None = None) -> dict:
+    """`{"saved": <the new detail>}` for a project's file, `{"ask_dashboard": {"name", "changes"}}` for the machine's."""
     found, origin = locate(path, project)
     if origin == "builtin":
         raise paths.BadRequest("kirocrew.json is rewritten by Kiro Crew and cannot be edited here")
@@ -87,6 +95,8 @@ def apply(path: str, version: str, changes: dict, project: str | None = None) ->
     _check_changes(changes)
     if not isinstance(version, str) or read_version(found) != version:
         raise paths.Conflict("the file changed since it was read; read it again before saving")
+    if origin == "machine" and found.suffix != ".json":
+        raise paths.EditInFile("a Markdown definition in the machine's agents folder is edited in the file itself")
     text = found.read_text(encoding="utf-8")
     try:
         new_text = _edited_json(text, changes) if found.suffix == ".json" else _edited_markdown(text, changes)
@@ -95,8 +105,10 @@ def apply(path: str, version: str, changes: dict, project: str | None = None) ->
     # Read it back the way Kiro Crew will, before anything is written.
     _check_result(found, text, new_text, changes)
     store.backup(found)
+    if origin == "machine":
+        return {"ask_dashboard": {"name": agents.read_definition(found, origin).name, "changes": changes}}
     store.write_atomic(found, new_text)
-    return detail(str(found), project)
+    return {"saved": detail(str(found), project)}
 
 
 def _check_changes(changes) -> None:

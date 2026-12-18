@@ -1,4 +1,4 @@
-"""Installing the kit (FR1.3, FR1.4)."""
+"""What an install would write, and what the dashboard is asked to save (FR1.3, FR1.4)."""
 import json
 import unittest
 
@@ -33,46 +33,53 @@ class PlanTest(unittest.TestCase):
                 kit.plan("ahk-product")
 
 
-class InstallTest(unittest.TestCase):
-    def test_a_missing_agent_is_written(self):
+class PrepareTest(unittest.TestCase):
+    """What the page asks the dashboard to save. Nothing is written into the agents folder here."""
+
+    def test_a_missing_agent_is_given_with_every_field_the_kit_has(self):
         with fixture_home() as home:
-            result = kit.install(["ahk-product"], [])
-            written = home / "agents" / "ahk-product.json"
-            self.assertTrue(written.is_file())
-            self.assertEqual(json.loads(written.read_text(encoding="utf-8"))["name"], "ahk-product")
-            self.assertEqual([w["name"] for w in result["written"]], ["ahk-product"])
-            self.assertEqual(result["skipped"], [])
-            self.assertEqual(kit.status(home / "agents")[7]["state"], "installed")
+            before = sorted(p.name for p in (home / "agents").iterdir())
+            answer = kit.prepare(["ahk-product"], [])
+            self.assertEqual(sorted(p.name for p in (home / "agents").iterdir()), before)
+            self.assertEqual(answer["skipped"], [])
+            (file,) = answer["files"]
+            self.assertEqual((file["name"], file["exists"]), ("ahk-product", False))
+            self.assertTrue(file["path"].endswith("/agents/ahk-product.json"))
+            shipped = next(spec["raw"] for spec in kit.kit_specs() if spec["name"] == "ahk-product")
+            self.assertEqual({"name": file["name"], **file["fields"]}, shipped)
+
+    def test_what_the_dashboard_saves_counts_as_installed(self):
+        with fixture_home() as home:
+            for name in [spec["name"] for spec in kit.kit_specs()]:
+                for file in kit.prepare([name], [name])["files"]:
+                    # A new agent as the dashboard makes it, then the fields the page sends.
+                    made = {"name": name, "description": "", "prompt": "", "tools": ["fs_read"], "allowedTools": ["fs_read"]}
+                    (home / "agents" / f"{name}.json").write_text(json.dumps({**made, **file["fields"]}), encoding="utf-8")
+            self.assertEqual({row["state"] for row in kit.status()}, {"installed"})
 
     def test_an_existing_file_is_skipped_unless_named_for_overwrite(self):
-        with fixture_home() as home:
-            changed = home / "agents" / "ahk-quality.json"
-            before = changed.read_text(encoding="utf-8")
-            result = kit.install(["ahk-quality"], [])
-            self.assertEqual(changed.read_text(encoding="utf-8"), before)
-            self.assertEqual([s["name"] for s in result["skipped"]], ["ahk-quality"])
-            self.assertEqual(result["written"], [])
+        with fixture_home():
+            answer = kit.prepare(["ahk-quality"], [])
+            self.assertEqual([s["name"] for s in answer["skipped"]], ["ahk-quality"])
+            self.assertEqual(answer["files"], [])
             self.assertFalse((paths.app_data_dir() / "backups").exists())
 
     def test_an_overwrite_backs_the_old_file_up_first(self):
         with fixture_home() as home:
             changed = home / "agents" / "ahk-quality.json"
             before = changed.read_text(encoding="utf-8")
-            result = kit.install(["ahk-quality"], ["ahk-quality"])
-            self.assertEqual([w["name"] for w in result["written"]], ["ahk-quality"])
-            self.assertNotEqual(changed.read_text(encoding="utf-8"), before)
+            answer = kit.prepare(["ahk-quality"], ["ahk-quality"])
+            self.assertEqual([(f["name"], f["exists"]) for f in answer["files"]], [("ahk-quality", True)])
+            self.assertEqual(changed.read_text(encoding="utf-8"), before)
             backups = list((paths.app_data_dir() / "backups").iterdir())
-            self.assertEqual(len(backups), 1)
-            self.assertEqual(backups[0].read_text(encoding="utf-8"), before)
+            self.assertEqual([b.read_text(encoding="utf-8") for b in backups], [before])
 
-    def test_unknown_names_write_nothing(self):
-        with fixture_home() as home:
-            before = sorted(p.name for p in (home / "agents").iterdir())
+    def test_unknown_names_are_refused(self):
+        with fixture_home():
             with self.assertRaises(paths.BadRequest):
-                kit.install(["ahk-product", "ahk-nobody"], [])
+                kit.prepare(["ahk-product", "ahk-nobody"], [])
             with self.assertRaises(paths.BadRequest):
-                kit.install(["ahk-product"], "ahk-product")
-            self.assertEqual(sorted(p.name for p in (home / "agents").iterdir()), before)
+                kit.prepare(["ahk-product"], "ahk-product")
 
 
 if __name__ == "__main__":

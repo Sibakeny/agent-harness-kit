@@ -148,10 +148,21 @@ export interface PlanFile {
   exists: boolean
 }
 
+/** What the backend answers before an install: what to ask the dashboard to save, and what is left alone. */
+export interface Prepared {
+  files: { name: string; path: string; exists: boolean; fields: Required<Changes> & { allowedTools: string[] } }[]
+  skipped: { name: string; path: string; reason: string }[]
+}
+
 export interface InstallResult {
   written: { name: string; path: string }[]
   skipped: { name: string; path: string; reason: string }[]
+  /** Those the dashboard did not save, each with what was thrown. */
+  failed: { name: string; thrown: unknown }[]
 }
+
+/** A project's file is saved by the backend; for the machine's own folder it says what to ask the dashboard. */
+export type EditAnswer = { saved: AgentDetail } | { ask_dashboard: { name: string; changes: Changes } }
 
 export interface Settings {
   dormant_days: number

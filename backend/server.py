@@ -67,7 +67,7 @@ ROUTES = {
     "/api/activity": "GET",
     "/api/kit": "GET",
     "/api/kit/plan": "GET",
-    "/api/kit/install": "POST",
+    "/api/kit/prepare": "POST",
     "/api/settings": ("GET", "POST"),
 }
 # What any caller Kiro Crew lets in may ask. Every other route is for the person at the dashboard
@@ -157,9 +157,9 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/api/kit/plan":
             names = [name for name in _one(query, "names").split(",") if name]
             return {"files": kit.plan(names)}
-        if url.path == "/api/kit/install":
+        if url.path == "/api/kit/prepare":
             data = _object(body)
-            return kit.install(data.get("names"), data.get("overwrite", []))
+            return kit.prepare(data.get("names"), data.get("overwrite", []))
         if url.path == "/api/settings":
             if method == "GET":
                 return store.settings()

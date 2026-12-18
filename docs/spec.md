@@ -71,10 +71,10 @@ Kiro Crew は、正常に終わったサブエージェントの記録（`subage
 
 | 項目 | 合格条件 | 確かめ方 |
 |---|---|---|
-| FR1.1 キットの中身 | `kit/agents/` に `ahk-` の 10 個。キーは `name, description, model, prompt, tools` だけ。レビュー役 2 つに書き込みツールが無い | `tests/test_kit_specs.py` |
+| FR1.1 キットの中身 | `kit/agents/` に `ahk-` の 10 個。キーは `name, description, model, prompt, tools, allowedTools` だけで、`allowedTools` は空（先に承認するツールは無い）。レビュー役 2 つに書き込みツールが無い | `tests/test_kit_specs.py` |
 | FR1.2 移し方 | prompt が英語で「Answer in the language the person writes in.」で終わる | `tests/test_kit_specs.py` |
-| FR1.3 導入先 | 書くのは `~/.kiro/agents/` だけ | `tests/test_kit.py` |
-| FR1.4 導入の流れ | プレビュー（`/api/kit/plan`）は何も書かない。同名のファイルは `overwrite` に無いと書かない。上書き前に退避 | `tests/test_kit.py`、`tests/test_backend.py`、`ui/test/KitPanel.test.tsx` |
+| FR1.3 導入先 | 書くのは `~/.kiro/agents/` だけ。書くのはダッシュボードで、画面が本人の操作で頼む（バックエンドは Kiro Crew のサンドボックスの中で、このフォルダを読めるが書けない） | `tests/test_kit.py`、`ui/test/KitPanel.test.tsx` |
+| FR1.4 導入の流れ | プレビュー（`/api/kit/plan`）は何も書かない。導入は、バックエンドが書く中身を答え（`/api/kit/prepare`）、画面がダッシュボードに 1 つずつ保存を頼む。同名のファイルは `overwrite` に無いと頼まない。上書き前に退避。上書きはキットの項目だけを戻し、足した MCP サーバーやスキルは残る。保存できなかったものは名前と理由を出す | `tests/test_kit.py`、`tests/test_backend.py`、`ui/test/KitPanel.test.tsx` |
 | FR1.5 導入の状態 | 未導入、導入済み、変更ありが正しく出る | `tests/test_kit.py`、`ui/test/KitPanel.test.tsx` |
 | FR2.1 一覧 | JSON と Markdown の定義を出どころ付きで読む。壊れたファイル（4 MB より大きい、入れ子が 64 段より深い、も同じ）は `problems` に出て他は読める | `tests/test_agents.py`、`tests/test_inventory.py` |
 | FR2.2 動いているもの | 見本の記録から動作中のセッションとサブエージェントを読み、エージェント名に結ぶ | `tests/test_activity.py`、`tests/test_inventory.py` |
@@ -82,7 +82,7 @@ Kiro Crew は、正常に終わったサブエージェントの記録（`subage
 | FR2.4 プロジェクトで絞る | A を選ぶと B だけのセッションは出ない | `tests/test_inventory.py`、`tests/test_graph.py` |
 | FR2.5 定義の無い動き | 記録だけにある名前が `defined: false` で出る | `tests/test_inventory.py`、`ui/test/AgentList.test.tsx` |
 | FR3.1 表示 | 説明、モデル、プロンプト、ツール、MCP、スキルが定義の値と一致 | `tests/test_agents.py`、`tests/test_edits.py` |
-| FR3.2 編集 | 説明、モデル、プロンプト、ツールを書き戻せる。Markdown はツール以外 | `tests/test_edits.py`、`ui/test/AgentDetail.test.tsx` |
+| FR3.2 編集 | 説明、モデル、プロンプト、ツールを書き戻せる。プロジェクトの定義はバックエンドが書く。機械の定義は、バックエンドが確かめて退避し、ダッシュボードが書く。プロジェクトの Markdown はツール以外。機械の Markdown は読むだけ | `tests/test_edits.py`、`ui/test/AgentDetail.test.tsx` |
 | FR3.3 安全な書き戻し | 変えた項目だけ変わる（書く前に読み戻して確かめる。改行を含む値は Markdown では引用符付きの 1 行で書き、別の項目にならない。frontmatter が 1 行 1 項目でない Markdown は書き換えず、断る）。退避が 1 世代。不正な値は 400 でファイルは変わらない。外のパスは 400。組み込みは断る。版が古ければ 409 | `tests/test_edits.py`、`tests/test_paths.py`、`tests/test_backend.py` |
 | FR3.4 タグ | `tags.json` に保存し定義には書かない。タグで絞れる | `tests/test_store.py`、`ui/test/AgentList.test.tsx` |
 | FR4.1 形 | 親 1、子 2、うち 1 つ動作中の見本で、ノード 3、線 2、動作中 1。21 件、40 件、3 段の鎖でカードの重なりが 0、文字がカードの内側。1,000 件でも図は 40 件まで | `tests/test_graph.py`、`ui/test/LiveGraph.test.tsx`、`ui/test/layout.test.ts` |
@@ -103,11 +103,11 @@ Kiro Crew は、正常に終わったサブエージェントの記録（`subage
 ## 守ること
 
 - 読むのは `~/.kiro/agents/`、選んだプロジェクトの `.kiro/agents/`、`~/.kiro/crew/sessions/`、`~/.kiro/crew/subagents/` だけ。セッションの記録は 1 行目だけ、サブエージェントは `state.json`（1 MB まで）だけ読む。プロジェクトの `.kiro` や `.kiro/agents` がシンボリックリンクなら、読まないし書かない（一覧に理由を出す）。
-- 書くのは本人がボタンを押したときだけ。書く先は `~/.kiro/agents/`、選んだプロジェクトの `.kiro/agents/`、アプリのデータ領域だけ。
+- 書くのは本人がボタンを押したときだけ。書く先は `~/.kiro/agents/`、選んだプロジェクトの `.kiro/agents/`、アプリのデータ領域だけ。`~/.kiro/agents/` に書くのはダッシュボードで、画面が頼む。
 - 例外は 1 つだけ: 実行の控え（`runs.json`）は、アプリが起動時と 10 分ごとに、自分のデータ領域へ自動で書く。入れるのはエージェント名、時刻、実行の ID、親のセッション、フォルダだけ。画面の読み込みでは書かない。
 - 書く前に検証し、元のファイルを 1 世代退避する。`kirocrew.json` は編集しない。Kiro Crew が読める形を壊さない（JSON はキーの順を保って書き戻す）。
 - 秘密（鍵、トークン）を読まない、書かない、ログに出さない。
-- 画面が呼ぶのは、自分のバックエンドと、ダッシュボードのプロジェクト選択の部品が使う 3 つ（`/api/browse-dirs`、`/api/recent-projects`、`/api/favorite-projects`）だけ。`app.json` の許可もこの 4 行だけ。
+- 画面が呼ぶのは、自分のバックエンドと、ダッシュボードの 5 つだけ: エージェントの保存（`/api/agents/templates` で作る、`/api/agents/detail` で変える。消す呼び出しはしない）と、プロジェクト選択の部品が使う 3 つ（`/api/browse-dirs`、`/api/recent-projects`、`/api/favorite-projects`）。`app.json` の許可もこの 6 行だけ。
 - バックエンドは 127.0.0.1 だけで聞き、Kiro Crew が署名した要求にだけ答える。`/api/status`（名前と版）以外は、読むのも書くのも本人のダッシュボードのセッションだけ。
 - 失敗はすべて JSON で返す（400、403、404、405、409、500）。
 - プロジェクト側のファイル（`AGENTS.md`、steering、フック）は書かない。

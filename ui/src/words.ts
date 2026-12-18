@@ -90,6 +90,8 @@ export interface Words {
     skipped: string
     nothingChosen: string
     afterInstall: string
+    failed: string
+    failedHint: string
   }
   live: {
     heading: string
@@ -243,6 +245,8 @@ const JA: Words = {
     skipped: '飛ばしたもの',
     nothingChosen: '導入するものを選んでください。',
     afterInstall: 'Kiro Crew の Customize → Custom agents に出ます。',
+    failed: '書けなかったもの',
+    failedHint: '上の一覧で「中身が変わっている」と出たものは、「上書きする」にチェックを入れて、もう一度導入してください。',
   },
   live: {
     heading: 'いま動いているもの',
@@ -293,6 +297,13 @@ const JA: Words = {
     file_error: 'ファイルを読み書きできませんでした。',
     too_large: '送る内容が大きすぎます。',
     network: '通信に失敗しました。もう一度試してください。',
+    not_approved: 'このアプリの許可がまだ承認されていません。Kiro Crew のこのアプリの詳細ページで承認してから、もう一度試してください。',
+    owner_only: 'これは、この Kiro Crew の持ち主だけができます。',
+    name_taken: '同じ名前のエージェントがすでにあります。',
+    name_bound: '同じ名前を使っている Bot があるので、作れません。',
+    ambiguous_template_name: '同じ名前の定義が 2 つ以上あるので、どれを直すか決められません。1 つにしてから、もう一度試してください。',
+    template_read_only: 'この定義は Kiro Crew かパッケージが管理しているので、書き換えられません。',
+    agent_changed: 'ファイルが変わっていました。読み直してから、もう一度試してください。',
   },
 }
 
@@ -407,6 +418,8 @@ const EN: Words = {
     skipped: 'Skipped',
     nothingChosen: 'Choose what to install.',
     afterInstall: 'They appear in Kiro Crew under Customize → Custom agents.',
+    failed: 'Not written',
+    failedHint: 'If one of these now shows as changed in the list above, tick its overwrite box and install again.',
   },
   live: {
     heading: 'Running now',
@@ -457,6 +470,13 @@ const EN: Words = {
     file_error: 'The file could not be read or written.',
     too_large: 'That is too large to send.',
     network: 'The connection failed. Please try again.',
+    not_approved: "This app's permissions are not approved yet. Approve them on this app's page in Kiro Crew, then try again.",
+    owner_only: 'Only the owner of this Kiro Crew can do this.',
+    name_taken: 'An agent with this name is already there.',
+    name_bound: 'A Bot already uses this name, so the agent cannot be made.',
+    ambiguous_template_name: 'Two or more definitions have this name, so it is not clear which one to change. Keep one, then try again.',
+    template_read_only: 'Kiro Crew or a package manages this definition, so it cannot be changed.',
+    agent_changed: 'The file had changed. Read it again, then try once more.',
   },
 }
 

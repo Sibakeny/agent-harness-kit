@@ -94,6 +94,10 @@ export const kitRows: KitRow[] = [
   { name: 'ahk-quality', description: 'QA lead', state: 'changed', path: '/home/me/.kiro/agents/ahk-quality.json', tools: ['fs_read'] },
 ]
 
+export function kitFields(name: string) {
+  return { description: `About ${name}`, model: 'auto', prompt: `You are ${name}.`, tools: ['fs_read'], allowedTools: [] }
+}
+
 export function planFor(names: string[]): PlanFile[] {
   return names.map((name) => ({
     name,
@@ -103,7 +107,7 @@ export function planFor(names: string[]): PlanFile[] {
   }))
 }
 
-/** A backend that answers every route from the samples and records what was posted. */
+/** A backend and a dashboard that answer every route from the samples and record what was posted or patched, in order. */
 export function fakeBackend(over: Partial<Record<string, (path: string, body?: unknown) => unknown>> = {}) {
   const posts: { path: string; body: unknown }[] = []
   const gets: string[] = []
@@ -125,11 +129,28 @@ export function fakeBackend(over: Partial<Record<string, (path: string, body?: u
     async post(path: string, body?: unknown): Promise<unknown> {
       posts.push({ path, body })
       if (over[path]) return over[path]!(path, body)
-      if (path.endsWith('/agents/edit')) return { ...helperDetail, ...((body as { changes: object }).changes ?? {}), version: 'v2' }
-      if (path.endsWith('/kit/install')) return { written: (body as { names: string[] }).names.map((name) => ({ name, path: `/x/${name}.json` })), skipped: [] }
+      if (path.endsWith('/agents/edit')) {
+        const { changes, project } = body as { changes: object; project?: string }
+        return project ? { saved: { ...helperDetail, ...changes, version: 'v2' } } : { ask_dashboard: { name: 'my-helper', changes } }
+      }
+      if (path.endsWith('/kit/prepare')) {
+        const { names, overwrite } = body as { names: string[]; overwrite: string[] }
+        const there = (name: string) => kitRows.find((r) => r.name === name)!.state !== 'missing'
+        return {
+          files: names.filter((n) => !there(n) || overwrite.includes(n)).map((name) => ({ name, path: `/x/${name}.json`, exists: there(name), fields: kitFields(name) })),
+          skipped: names.filter((n) => there(n) && !overwrite.includes(n)).map((name) => ({ name, path: `/x/${name}.json`, reason: 'exists' })),
+        }
+      }
+      if (path === '/api/agents/templates') return { ok: true }
       if (path.endsWith('/settings')) return body
       if (path.endsWith('/tags')) return { tags: { [(body as { name: string }).name]: (body as { tags: string[] }).tags } }
       throw new Error(`no answer for POST ${path}`)
+    },
+    async patch(path: string, body?: unknown): Promise<unknown> {
+      posts.push({ path, body })
+      if (over[path]) return over[path]!(path, body)
+      if (path.startsWith('/api/agents/detail/')) return { ok: true }
+      throw new Error(`no answer for PATCH ${path}`)
     },
   }
   // The answers are untyped on purpose: the test decides what each route says.
