@@ -72,6 +72,28 @@ class ProjectTest(unittest.TestCase):
     def test_a_project_folder_passes_and_names_its_agents_folder(self):
         self.assertEqual(paths.project_agents_dir("/tmp/project-a"), Path("/tmp/project-a/.kiro/agents"))
 
+    def test_a_project_whose_kiro_or_agents_folder_is_a_link_is_refused(self):
+        with tempfile.TemporaryDirectory(prefix="ahk-paths-") as made:
+            base = Path(made).resolve()
+            elsewhere = base / "elsewhere"
+            (elsewhere / "agents").mkdir(parents=True)
+            linked_kiro = base / "linked-kiro"
+            linked_kiro.mkdir()
+            os.symlink(elsewhere, linked_kiro / ".kiro")
+            linked_agents = base / "linked-agents"
+            (linked_agents / ".kiro").mkdir(parents=True)
+            os.symlink(elsewhere / "agents", linked_agents / ".kiro" / "agents")
+            dangling = base / "dangling"
+            dangling.mkdir()
+            os.symlink(base / "nowhere", dangling / ".kiro")
+            for project in (linked_kiro, linked_agents, dangling):
+                with self.subTest(project=project.name), self.assertRaises(paths.LinkedFolder):
+                    paths.project_agents_dir(str(project))
+            plain = base / "plain"
+            (plain / ".kiro" / "agents").mkdir(parents=True)
+            self.assertEqual(paths.project_agents_dir(str(plain)), plain / ".kiro" / "agents")
+        self.assertTrue(issubclass(paths.LinkedFolder, paths.BadRequest))  # a request that names such a file is a bad request
+
 
 class RootsTest(unittest.TestCase):
     def test_the_kiro_home_follows_the_environment(self):

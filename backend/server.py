@@ -18,11 +18,11 @@ gateway forwards it here as `/api/<path>`, signed.
     GET  /api/settings            {dormant_days}
     POST /api/settings            {dormant_days}
 
-Every `/api/` request must carry the gateway's signature. Anything that writes
-also needs the person's own dashboard session: an agent or another app cannot
-write through this backend. The backend reads only `~/.kiro/agents`, a chosen
-project's `.kiro/agents`, and Kiro Crew's own records, and writes only there
-and in its own data folder.
+Every `/api/` request must carry the gateway's signature. Every route but
+`/api/status` also needs the person's own dashboard session, to read as much
+as to write: an agent, a cron or another app gets nothing through this backend.
+The backend reads only `~/.kiro/agents`, a chosen project's `.kiro/agents`, and
+Kiro Crew's own records, and writes only there and in its own data folder.
 
 One thing is written without the person asking: the run ledger (`ledger.py`),
 a note in the app's own data folder of which agent ran as which subagent. A
@@ -70,6 +70,9 @@ ROUTES = {
     "/api/kit/install": "POST",
     "/api/settings": ("GET", "POST"),
 }
+# What any caller Kiro Crew lets in may ask. Every other route is for the person at the dashboard
+# alone: the answers hold agent prompts, chat titles, the start of tasks and folder names.
+OPEN_ROUTES = frozenset({"/api/status"})
 
 
 class Refused(Exception):
@@ -95,6 +98,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, self._handle(method))
         except Refused as refused:
             self._json(refused.status, {"error": refused.code, "message": refused.message})
+        except paths.EditInFile as error:
+            self._json(400, {"error": "edit_in_file", "message": str(error)})
         except paths.BadRequest as error:
             self._json(400, {"error": "bad_request", "message": str(error)})
         except paths.NotFound as error:
@@ -122,12 +127,10 @@ class Handler(BaseHTTPRequestHandler):
         allowed = ROUTES[url.path]
         if method != allowed and method not in allowed:
             raise Refused(405, "method_not_allowed", "method not allowed")
+        if url.path not in OPEN_ROUTES and gateway.caller(method, self.path, body, self.headers) != proxy_auth.OWNER_SESSION:
+            raise Refused(403, "person_only", "only the person at the dashboard can do this")
         query = parse_qs(url.query, keep_blank_values=True)
         now = self.server.clock()
-
-        def person_only() -> None:
-            if gateway.caller(method, self.path, body, self.headers) != proxy_auth.OWNER_SESSION:
-                raise Refused(403, "person_only", "only the person at the dashboard can do this")
 
         if url.path == "/api/status":
             return {"app": APP_NAME, "version": VERSION}
@@ -137,7 +140,6 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/api/agents/detail":
             return edits.detail(_one(query, "path"), _project(query))
         if url.path == "/api/agents/edit":
-            person_only()
             data = _object(body)
             path, version, changes = data.get("path"), data.get("version"), data.get("changes")
             if not isinstance(path, str) or not path or not isinstance(version, str) or not isinstance(changes, dict):
@@ -146,7 +148,6 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/api/tags":
             if method == "GET":
                 return {"tags": store.tags()}
-            person_only()
             data = _object(body)
             return {"tags": store.set_tags(data.get("name"), data.get("tags"))}
         if url.path == "/api/activity":
@@ -157,13 +158,11 @@ class Handler(BaseHTTPRequestHandler):
             names = [name for name in _one(query, "names").split(",") if name]
             return {"files": kit.plan(names)}
         if url.path == "/api/kit/install":
-            person_only()
             data = _object(body)
             return kit.install(data.get("names"), data.get("overwrite", []))
         if url.path == "/api/settings":
             if method == "GET":
                 return store.settings()
-            person_only()
             return store.save_settings(_object(body).get("dormant_days"))
         raise Refused(404, "not_found", "not found")
 
@@ -178,7 +177,9 @@ class Handler(BaseHTTPRequestHandler):
         return self.rfile.read(int(length))
 
     def _json(self, status: int, data: dict) -> None:
-        payload = json.dumps(data, ensure_ascii=False).encode("utf-8")
+        # A record can hold half of a surrogate pair (a title cut inside an emoji). UTF-8 has no bytes for it;
+        # it leaves as the JSON escape it came as.
+        payload = json.dumps(data, ensure_ascii=False).encode("utf-8", "backslashreplace")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(payload)))

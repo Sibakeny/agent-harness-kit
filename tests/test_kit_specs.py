@@ -53,8 +53,14 @@ class KitSpecsTest(unittest.TestCase):
                     self.assertEqual(set(tools), {"fs_read", "fs_write", "grep", "glob"})
                 elif spec["name"] in REVIEWERS_WITHOUT_SHELL:
                     self.assertEqual(set(tools), {"fs_read", "grep", "glob"})
-                else:  # devsecops: reads and runs scanners, never writes
+                else:  # devsecops: reads and runs scanners. No file-writing tool; the shell could write, so its prompt forbids it
                     self.assertEqual(set(tools), {"fs_read", "grep", "glob", "execute_bash"})
+
+    def test_an_agent_with_the_shell_and_no_write_tool_says_so_and_is_told_not_to_write(self):
+        devsecops = next(s for s in kit.kit_specs() if s["name"] == "ahk-devsecops")["raw"]
+        self.assertIn("It has the shell", devsecops["description"])
+        self.assertNotIn("does not edit files", devsecops["description"])  # a shell can: the description must not promise otherwise
+        self.assertIn("never use it to create, change, move or delete a file", devsecops["prompt"])
 
     def test_the_prompts_carry_no_workflow_machinery(self):
         for spec in kit.kit_specs():

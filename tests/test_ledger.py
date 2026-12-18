@@ -190,6 +190,33 @@ class BrokenFileTest(unittest.TestCase):
             self.assertEqual(sorted(json.loads(runs_file().read_text(encoding="utf-8"))["runs"]), ["good"])
             self.assertFalse(ledger.sync(NOW, never_alive))
 
+    def test_a_count_no_machine_reaches_is_dropped_like_any_bad_entry(self):
+        with fixture_home():
+            runs_file().write_text('{"version": 1, "runs": {}, "older": {"ahk-developer": {"run_count": ' + "9" * 4300 + '}, "keeper": {"run_count": 3}}}', encoding="utf-8")
+            self.assertEqual(ledger.load()["older"], {"keeper": {"run_count": 3, "last_active": None}})
+            json.dumps(rows())  # a sum with that number could not be written as JSON
+
+    def test_an_agent_name_cut_inside_an_emoji_does_not_stop_the_ledger(self):
+        with fixture_home() as home:
+            (home / "crew" / "subagents" / "cut").mkdir()
+            (home / "crew" / "subagents" / "cut" / "state.json").write_text('{"id": "cut", "agent": "worker\\ud83d", "updated_at": 5}', encoding="ascii")
+            self.assertTrue(ledger.sync(NOW, never_alive))
+            self.assertEqual(ledger.load()["runs"]["cut"]["agent"], "worker\ud83d")
+            self.assertFalse(ledger.sync(NOW, never_alive))
+
+    def test_a_time_no_clock_can_say_is_dropped_like_any_bad_entry(self):
+        with fixture_home() as home:
+            shutil.rmtree(home / "crew" / "subagents")
+            runs_file().write_text(
+                '{"version": 1, "older": {"x": {"run_count": 2, "last_active": 1e30}}, "runs": {'
+                '"good": {"agent": "keeper", "at": 5, "parent": "p", "cwd": "/w"}, '
+                '"far": {"agent": "a", "at": 1e30}, "huge": {"agent": "a", "at": 1' + "0" * 400 + "}}}",
+                encoding="utf-8",
+            )
+            self.assertEqual(ledger.load(), {"version": 1, "runs": {"good": {"agent": "keeper", "at": 5.0, "parent": "p", "cwd": "/w"}}, "older": {}})
+            self.assertEqual(rows()["keeper"]["run_count"], 1)  # the list still answers
+            self.assertTrue(ledger.sync(NOW, never_alive))
+
 
 class ReadsNeverWriteTest(BackendCase):
     """NFR1 as amended: only the timer writes the ledger; a GET never does."""

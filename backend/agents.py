@@ -12,12 +12,16 @@ Origins:
               matches this app's kit (set by `kit.apply_origin`, not here)
 
 A file that cannot be read as a spec is reported in `problems`, with its name
-and the reason, and the rest of the list is still returned.
+and the reason, and the rest of the list is still returned. That covers a
+file larger than 4 MB and one nested deeper than 64 levels, which no real spec
+is. A project's `.kiro/agents` that is a symbolic link is reported there too,
+and not followed.
 """
 from __future__ import annotations
 
 import json
-from dataclasses import asdict, dataclass, field
+import re
+from dataclasses import dataclass, field, fields
 from pathlib import Path
 
 import paths
@@ -26,6 +30,14 @@ BUILTIN_FILE = "kirocrew.json"
 SPEC_SUFFIXES = (".json", ".md")
 MARKDOWN_FIELDS = ("name", "description", "model", "tools")
 MAX_SPEC_BYTES = 4 * 1024 * 1024
+# A real spec nests a handful of levels (mcpServers > a server > env > a value). Everything that
+# later walks a spec (copying, writing it back, comparing) is safe below this depth.
+MAX_DEPTH = 64
+TOO_DEEP = f"nested deeper than {MAX_DEPTH} levels"
+BOM = "\ufeff"
+_PLAIN_KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]*\Z")
+_QUOTED_TEXT = re.compile(r""""(?:[^"\\]|\\.)*"|'(?:[^']|'')*'""")
+_REST = re.compile(r"[ \t]*(?:[ \t]#.*)?\Z")  # nothing, or a comment
 
 
 class DefinitionError(Exception):
@@ -50,15 +62,14 @@ class Definition:
 
     def summary(self) -> dict:
         """What a list shows: everything but the prompt and the raw spec."""
-        data = asdict(self)
-        del data["raw"]
+        data = self.full()
         del data["prompt"]
         return data
 
     def full(self) -> dict:
-        data = asdict(self)
-        del data["raw"]
-        return data
+        """Every field but the raw spec. The others are texts, a flag and lists of texts."""
+        values = ((f.name, getattr(self, f.name)) for f in fields(self) if f.name != "raw")
+        return {name: list(value) if isinstance(value, list) else value for name, value in values}
 
 
 def read_definition(path: Path, origin: str) -> Definition:
@@ -72,7 +83,7 @@ def read_definition(path: Path, origin: str) -> Definition:
     except UnicodeDecodeError:
         raise DefinitionError("the file is not UTF-8 text") from None
     if path.suffix == ".json":
-        raw = _json_object(text)
+        raw = json_object(text)
         fmt = "json"
     elif path.suffix == ".md":
         raw = parse_markdown(text)
@@ -116,21 +127,94 @@ def parse_markdown(text: str) -> dict:
         key, sep, value = line.partition(":")
         if not sep or not key.strip() or key.startswith((" ", "\t")):
             raise DefinitionError(f"frontmatter line is not 'key: value': {line.strip()[:60]}")
-        raw[key.strip()] = _yaml_value(key.strip(), value.strip())
+        try:
+            raw[key.strip()] = _yaml_value(key.strip(), value.strip())
+        except RecursionError:
+            raise DefinitionError(TOO_DEEP) from None
+    if not _shallow(raw):
+        raise DefinitionError(TOO_DEEP)
     if body.strip() or "prompt" not in raw:
         raw["prompt"] = body.strip()
     return raw
 
 
 def split_markdown(text: str) -> tuple[str, str]:
-    """The frontmatter text and the body. A file with no frontmatter is all body."""
-    lines = text.split("\n")
-    if not lines or lines[0].strip() != "---":
+    """The frontmatter text and the body. A file with no frontmatter is all body.
+
+    A fence is `---` at the start of a line with nothing but blanks after it,
+    so the frontmatter ends where Kiro Crew ends it: an indented `---` is text.
+    A byte order mark before the first fence is skipped.
+    """
+    lines = text.removeprefix(BOM).split("\n")
+    if not _is_fence(lines[0]):
         return "", text
     for index in range(1, len(lines)):
-        if lines[index].strip() == "---":
+        if _is_fence(lines[index]):
             return "\n".join(lines[1:index]), "\n".join(lines[index + 1 :])
     raise DefinitionError("frontmatter is not closed with '---'")
+
+
+def _is_fence(line: str) -> bool:
+    return line.rstrip(" \t\r") == "---"
+
+
+def one_field_a_line(front: str) -> bool:
+    """Whether every line of a frontmatter is a comment, blank, or one whole `key: value`.
+
+    Only then does this app's line-by-line reading agree with a YAML reader
+    about where each field ends, so that one line can be replaced without
+    touching another field. A value that goes on over several lines, a mapping
+    on one line, an anchor and the like are fine YAML, but not for this.
+    """
+    for line in front.split("\n"):
+        if line.strip(" ") == "" or line.startswith("#"):  # a line of tabs is not blank to a YAML reader
+            continue
+        key, colon, value = line.partition(":")
+        if not colon or not _PLAIN_KEY.match(key) or value[:1] not in ("", " ", "\t") or len(line.splitlines()) != 1:
+            return False
+        if not _whole_value(value.strip(" \t")):
+            return False
+    return True
+
+
+def _whole_value(value: str) -> bool:
+    """Whether a frontmatter value ends on its own line, as YAML reads it."""
+    if value == "" or value[0] == "#":
+        return True
+    if value[0] in "\"'":
+        quoted = _QUOTED_TEXT.match(value)
+        return bool(quoted and _REST.match(value, quoted.end()))
+    if value[0] in "[{":
+        return _closed_list(value)
+    return value[0] not in "|>&*!%@`"
+
+
+def _closed_list(value: str) -> bool:
+    """Whether a value that opens with `[` or `{` closes every bracket, with at most a comment after it."""
+    open_brackets: list[str] = []
+    before = ""  # the last character that is not a blank: a quote opens a text only after a bracket, a comma or a colon
+    at = 0
+    while at < len(value):
+        char = value[at]
+        if char in "\"'" and before in "[{,:":
+            quoted = _QUOTED_TEXT.match(value, at)
+            if not quoted:
+                return False
+            at, before = quoted.end(), char
+            continue
+        if char == "#" and value[at - 1] in " \t":
+            return False
+        if char in "[{":
+            open_brackets.append("]" if char == "[" else "}")
+        elif char in "]}":
+            if open_brackets.pop() != char:
+                return False
+            if not open_brackets:
+                return bool(_REST.match(value, at + 1))
+        if char not in " \t":
+            before = char
+        at += 1
+    return False
 
 
 def scan(directory: Path, origin: str) -> tuple[list[Definition], list[dict]]:
@@ -158,24 +242,41 @@ def load_all(project: str | None = None) -> tuple[list[Definition], list[dict]]:
     """The machine's definitions and, with a project, that project's as well."""
     definitions, problems = scan(paths.agents_dir(), "machine")
     if project:
-        more, more_problems = scan(paths.project_agents_dir(project), "project")
+        try:
+            more, more_problems = scan(paths.project_agents_dir(project), "project")
+        except paths.LinkedFolder as error:  # not followed; the machine's definitions are still returned
+            more, more_problems = [], [{"name": ".kiro/agents", "path": str(Path(project) / ".kiro" / "agents"), "reason": str(error)}]
         definitions += more
         problems += more_problems
     return definitions, problems
 
 
-def _json_object(text: str) -> dict:
+def json_object(text: str) -> dict:
+    """The text as one JSON object nested no deeper than MAX_DEPTH, or DefinitionError with the reason."""
     try:
         raw = json.loads(text)
-    except (ValueError, RecursionError) as error:
-        raise DefinitionError(f"not valid JSON: {_reason(error)}") from None
+    except RecursionError:  # deeper than this Python follows; a newer Python reads it, and the check below refuses it
+        raise DefinitionError(TOO_DEEP) from None
+    except ValueError as error:
+        raise DefinitionError(f"not valid JSON: {error}") from None
     if not isinstance(raw, dict):
         raise DefinitionError("the JSON is not an object")
+    if not _shallow(raw):
+        raise DefinitionError(TOO_DEEP)
     return raw
 
 
-def _reason(error: Exception) -> str:
-    return "nested too deep" if isinstance(error, RecursionError) else str(error)
+def _shallow(value) -> bool:
+    """Whether nothing in the value is nested deeper than MAX_DEPTH. Walked with a list, not by calling itself."""
+    waiting = [(value, 1)]
+    while waiting:
+        item, depth = waiting.pop()
+        if not isinstance(item, (dict, list)):
+            continue
+        if depth > MAX_DEPTH:
+            return False
+        waiting.extend((child, depth + 1) for child in (item.values() if isinstance(item, dict) else item))
+    return True
 
 
 def _text(value) -> str:
@@ -196,7 +297,10 @@ def _yaml_value(key: str, value: str):
         except ValueError:
             pass
     if key in ("tools", "allowedTools", "resources", "skills"):
-        return [part.strip() for part in value.split(",") if part.strip()]
+        if value[0] == "[" and value[-1] == "]":  # a YAML list of bare words, which is not JSON
+            value = value[1:-1]
+        parts = (part.strip() for part in value.split(","))
+        return [part[1:-1] if len(part) >= 2 and part[0] == part[-1] and part[0] in "'\"" else part for part in parts if part]
     if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
         return value[1:-1]
     return value

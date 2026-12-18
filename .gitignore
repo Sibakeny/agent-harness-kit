@@ -4,6 +4,9 @@ __pycache__/
 .vite/
 .DS_Store
 
+# What the app keeps on a machine while it runs: settings, tags, backups of edited agents, the run ledger.
+/data/
+
 # The author's own development tooling and its work records. They are not part of the app.
 .claude/
 aidlc/

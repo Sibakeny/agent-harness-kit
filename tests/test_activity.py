@@ -1,5 +1,6 @@
 """Reading Kiro Crew's session and subagent records (FR2.2)."""
 import unittest
+from unittest import mock
 
 import backend_path  # noqa: F401
 from kiro_home import DAY, NOW, PROJECT_A, PROJECT_B, always_alive, fixture_home, never_alive
@@ -83,6 +84,55 @@ class SessionsTest(unittest.TestCase):
         self.assertEqual(sorted(p["name"] for p in found.problems), ["cccc", "dashboard_chat-9-900.jsonl"])
         self.assertEqual(len(found.sessions), 4)
         self.assertEqual(len(found.subagents), 2)
+
+    def test_records_no_program_would_write_are_reported_and_the_rest_is_read(self):
+        with fixture_home() as home:
+            records = home / "crew" / "subagents"
+            for name, text in (
+                ("far-future", '{"id": "far-future", "agent": "x", "updated_at": 1e30, "started": 1' + "0" * 400 + ', "pid": 1' + "0" * 30 + "}"),
+                ("too-deep", "[" * 100_000 + "]" * 100_000),
+                ("too-large", '{"task": "' + "a" * activity.MAX_STATE_BYTES + '"}'),
+            ):
+                (records / name).mkdir()
+                (records / name / "state.json").write_text(text, encoding="utf-8")
+            (home / "crew" / "sessions" / "dashboard_chat-9-900.jsonl").write_text('{"_type": "metadata", "agent": "x", "created_at": 1e30}\n', encoding="utf-8")
+            (home / "crew" / "sessions" / "dashboard_chat-9-901.jsonl").write_text("[" * 100_000 + "\n", encoding="utf-8")
+            found = activity.load(NOW, activity.pid_alive)  # the real check of the process id, which gets a number no process has
+        reasons = {p["name"]: p["reason"] for p in found.problems}
+        # Which reason a deep record gets depends on how deep this Python follows; that it is one problem line does not.
+        self.assertIn(reasons["too-deep"], ("nested too deep", "state.json is not an object"))
+        self.assertEqual(reasons["too-large"], "state.json is larger than 1 MB")
+        self.assertEqual(sorted(reasons), ["dashboard_chat-9-901.jsonl", "too-deep", "too-large"])
+        far = next(s for s in found.subagents if s.id == "far-future")
+        self.assertEqual((far.started, far.updated_at, far.running), (None, None, False))
+        self.assertEqual(far.as_dict()["updated_at"], None)
+        chat = next(s for s in found.sessions if s.key == "dashboard_chat-9-900")
+        self.assertEqual((chat.created_at, chat.as_dict()["created_at"]), (None, None))
+        self.assertEqual(len(found.subagents), 3)
+        self.assertEqual(len(found.sessions), 5)
+
+    def test_a_record_deeper_than_python_follows_is_one_problem_line(self):
+        with fixture_home(), mock.patch("json.loads", side_effect=RecursionError):
+            found = activity.load(NOW, never_alive)
+        self.assertEqual((found.sessions, found.subagents), ([], []))
+        self.assertEqual({p["reason"] for p in found.problems}, {"nested too deep"})
+        self.assertEqual(len(found.problems), 6)  # four sessions and two subagents, each named
+
+    def test_a_number_that_is_not_a_time_reads_as_no_time(self):
+        self.assertEqual(activity.iso(0), "1970-01-01T00:00:00Z")
+        self.assertEqual(activity.iso(activity.MAX_TIME), "9999-12-31T23:59:59Z")
+        for value in (None, 1e30, -1, float("inf"), float("nan"), 10**400, activity.MAX_TIME + 1, True):
+            with self.subTest(value=value):
+                self.assertIsNone(activity.iso(value))
+                self.assertIsNone(activity.parse_time(value))
+        for text in ("noon", "", "0001-01-01T00:00:00"):
+            with self.subTest(text=text):
+                self.assertIsNone(activity.parse_time(text))
+        self.assertEqual(activity.parse_time("2026-12-17T12:00:00Z"), NOW)
+        self.assertEqual(activity.parse_time(NOW), NOW)
+
+    def test_a_number_no_process_id_can_be_is_not_alive(self):
+        self.assertFalse(activity.pid_alive(10**30))
 
     def test_kinds_and_parent_keys(self):
         self.assertEqual(activity.kind_of("cron_230dc771_0a8bccdb"), "cron")

@@ -6,7 +6,13 @@ read: `{"_type": "metadata", "created_at", "title", "agent", "project",
 
 Subagents: `~/.kiro/crew/subagents/<id>/state.json` with `id`, `agent`,
 `parent_session` (`dashboard:chat-1-<ts>`), `started`, `updated_at`, `pid`,
-`cwd`, `result_complete`, `resolved_model`, `task`.
+`cwd`, `result_complete`, `resolved_model`, `task`. The file is read whole, up
+to 1 MB.
+
+A record this app cannot read (not JSON, too large, nested too deep, a number
+out of range) is reported in `problems` with its name and the reason, and the
+others are still returned. A time that is not a time (see `is_time`) reads as
+no time.
 
 "Running":
     a subagent whose result is not complete and whose process is alive, or
@@ -23,7 +29,7 @@ import json
 import os
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import paths
@@ -32,6 +38,12 @@ SUBAGENT_RECENT_SECONDS = 120
 CHAT_TURN_SECONDS = 600
 TASK_PREVIEW_CHARS = 120
 MAX_METADATA_BYTES = 256 * 1024
+MAX_STATE_BYTES = 1024 * 1024
+# The last second of the year 9999, the latest time a date can say.
+MAX_TIME = 253402300799.0
+EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+# What one broken record may raise while it is read. It becomes a line in `problems`, never a failed answer.
+BROKEN = (OSError, ValueError, RecursionError, OverflowError)
 KINDS = (("dashboard_chat-", "chat"), ("subagent_", "subagent"), ("cron_", "cron"))
 
 
@@ -95,10 +107,20 @@ class Activity:
     problems: list[dict]
 
 
+def is_time(value) -> bool:
+    """Whether a number is epoch seconds this app can show: 1970 to the end of the year 9999.
+
+    A record can hold any number: `1e30`, an integer of a thousand digits, NaN.
+    Compared, never converted, so none of them raises.
+    """
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value <= MAX_TIME
+
+
 def iso(when: float | None) -> str | None:
-    if when is None:
+    """Epoch seconds as ISO 8601 UTC, or None for no time and for a number that is not one."""
+    if not is_time(when):
         return None
-    return datetime.fromtimestamp(when, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return (EPOCH + timedelta(seconds=when)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def pid_alive(pid: int) -> bool:
@@ -111,7 +133,7 @@ def pid_alive(pid: int) -> bool:
         return False
     except PermissionError:
         return True
-    except OSError:
+    except (OSError, OverflowError):  # OverflowError: a number no process id can be
         return False
     return True
 
@@ -132,7 +154,7 @@ def read_sessions(now: float, directory: Path) -> tuple[list[Session], list[dict
             continue  # .lock files, attachment folders, and the like
         try:
             found.append(_session(entry, now))
-        except (OSError, ValueError) as error:
+        except BROKEN as error:
             problems.append({"name": entry.name, "reason": _reason(error)})
     return found, problems
 
@@ -148,7 +170,7 @@ def read_subagents(now: float, directory: Path, alive: Callable[[int], bool]) ->
             continue
         try:
             found.append(_subagent(entry.name, state, now, alive))
-        except (OSError, ValueError) as error:
+        except BROKEN as error:
             problems.append({"name": entry.name, "reason": _reason(error)})
     return found, problems
 
@@ -249,7 +271,11 @@ def _session(path: Path, now: float) -> Session:
 
 
 def _subagent(folder: str, state_path: Path, now: float, alive: Callable[[int], bool]) -> Subagent:
-    state = json.loads(state_path.read_text(encoding="utf-8"))
+    with state_path.open("rb") as handle:
+        raw = handle.read(MAX_STATE_BYTES + 1)
+    if len(raw) > MAX_STATE_BYTES:
+        raise ValueError("state.json is larger than 1 MB")
+    state = json.loads(raw.decode("utf-8"))
     if not isinstance(state, dict):
         raise ValueError("state.json is not an object")
     complete = bool(state.get("result_complete"))
@@ -277,10 +303,7 @@ def parse_time(value) -> float | None:
 
 
 def _when(value) -> float | None:
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, (int, float)):
-        return float(value)
+    """A record's time, an epoch number or an ISO 8601 text, as epoch seconds; None when it is not a time."""
     if isinstance(value, str) and value:
         try:
             parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
@@ -288,15 +311,13 @@ def _when(value) -> float | None:
             return None
         if parsed.tzinfo is None:
             parsed = parsed.replace(tzinfo=timezone.utc)
-        return parsed.timestamp()
-    return None
+        value = (parsed - EPOCH).total_seconds()
+    return _number(value)
 
 
 def _number(value) -> float | None:
-    """A plain number as a float; anything else (a text, a flag, nothing) is None."""
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    return float(value)
+    """A number that is a time (see `is_time`) as a float; anything else (a text, a flag, nothing) is None."""
+    return float(value) if is_time(value) else None
 
 
 def _text(value) -> str:
@@ -314,4 +335,8 @@ def _under(path: str, folder: str) -> bool:
 def _reason(error: Exception) -> str:
     if isinstance(error, OSError):
         return error.strerror or "the file could not be read"
+    if isinstance(error, RecursionError):
+        return "nested too deep"
+    if isinstance(error, OverflowError):
+        return "a number is out of range"
     return str(error)

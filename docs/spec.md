@@ -11,7 +11,7 @@ Kiro Crew のアプリ。エージェント群（ハーネス）の整った一�
 
 ## 使う人
 
-Kiro Crew を使う開発者。まずは作者本人。ダッシュボードの画面を開いている本人だけが書き込み（導入、編集、タグ、設定）をできる。エージェントがアプリを経由して定義を書き換えることはできない。
+Kiro Crew を使う開発者。まずは作者本人。ダッシュボードの画面を開いている本人だけが、読むことも、書き込み（導入、編集、タグ、設定）もできる。エージェントや別のアプリは、このアプリを経由して定義や記録を読むことも、書き換えることもできない。
 
 ## データの出どころ
 
@@ -76,14 +76,14 @@ Kiro Crew は、正常に終わったサブエージェントの記録（`subage
 | FR1.3 導入先 | 書くのは `~/.kiro/agents/` だけ | `tests/test_kit.py` |
 | FR1.4 導入の流れ | プレビュー（`/api/kit/plan`）は何も書かない。同名のファイルは `overwrite` に無いと書かない。上書き前に退避 | `tests/test_kit.py`、`tests/test_backend.py`、`ui/test/KitPanel.test.tsx` |
 | FR1.5 導入の状態 | 未導入、導入済み、変更ありが正しく出る | `tests/test_kit.py`、`ui/test/KitPanel.test.tsx` |
-| FR2.1 一覧 | JSON と Markdown の定義を出どころ付きで読む。壊れたファイルは `problems` に出て他は読める | `tests/test_agents.py`、`tests/test_inventory.py` |
+| FR2.1 一覧 | JSON と Markdown の定義を出どころ付きで読む。壊れたファイル（4 MB より大きい、入れ子が 64 段より深い、も同じ）は `problems` に出て他は読める | `tests/test_agents.py`、`tests/test_inventory.py` |
 | FR2.2 動いているもの | 見本の記録から動作中のセッションとサブエージェントを読み、エージェント名に結ぶ | `tests/test_activity.py`、`tests/test_inventory.py` |
 | FR2.3 使われていないもの | 最後に動いた時刻と回数。しきい値より古い、または一度も動いていないものに休眠。しきい値 60 日で外れる。サブエージェントの記録が消えたあとも、回数と時刻が残る（実行の控え） | `tests/test_inventory.py`、`tests/test_store.py`、`tests/test_ledger.py` |
 | FR2.4 プロジェクトで絞る | A を選ぶと B だけのセッションは出ない | `tests/test_inventory.py`、`tests/test_graph.py` |
 | FR2.5 定義の無い動き | 記録だけにある名前が `defined: false` で出る | `tests/test_inventory.py`、`ui/test/AgentList.test.tsx` |
 | FR3.1 表示 | 説明、モデル、プロンプト、ツール、MCP、スキルが定義の値と一致 | `tests/test_agents.py`、`tests/test_edits.py` |
 | FR3.2 編集 | 説明、モデル、プロンプト、ツールを書き戻せる。Markdown はツール以外 | `tests/test_edits.py`、`ui/test/AgentDetail.test.tsx` |
-| FR3.3 安全な書き戻し | 変えた項目だけ変わる。退避が 1 世代。不正な値は 400 でファイルは変わらない。外のパスは 400。組み込みは断る。版が古ければ 409 | `tests/test_edits.py`、`tests/test_paths.py`、`tests/test_backend.py` |
+| FR3.3 安全な書き戻し | 変えた項目だけ変わる（書く前に読み戻して確かめる。改行を含む値は Markdown では引用符付きの 1 行で書き、別の項目にならない。frontmatter が 1 行 1 項目でない Markdown は書き換えず、断る）。退避が 1 世代。不正な値は 400 でファイルは変わらない。外のパスは 400。組み込みは断る。版が古ければ 409 | `tests/test_edits.py`、`tests/test_paths.py`、`tests/test_backend.py` |
 | FR3.4 タグ | `tags.json` に保存し定義には書かない。タグで絞れる | `tests/test_store.py`、`ui/test/AgentList.test.tsx` |
 | FR4.1 形 | 親 1、子 2、うち 1 つ動作中の見本で、ノード 3、線 2、動作中 1。21 件、40 件、3 段の鎖でカードの重なりが 0、文字がカードの内側。1,000 件でも図は 40 件まで | `tests/test_graph.py`、`ui/test/LiveGraph.test.tsx`、`ui/test/layout.test.ts` |
 | FR4.2 中身 | ノードを選ぶと詳細が出る | `ui/test/LiveGraph.test.tsx` |
@@ -93,8 +93,8 @@ Kiro Crew は、正常に終わったサブエージェントの記録（`subage
 | FR5.1 形 | aidlc-board と同じ構成。`check.sh` が通る | `bash scripts/check.sh` |
 | FR5.2 登録簿 | 公開リポジトリと README。掲載依頼は本人の確認のあと | 手動 |
 | FR5.3 掲載に必要なもの | `app.json` の必須項目、アイコン、ヒーロー画像（明暗）、画面写真（明暗）、highlights、`l10n.ja`、README。ストアの確認は、GitHub に置く前でも `store_check.py --local` で走る | `tests/test_manifest.py`、`scripts/store_check.py` |
-| NFR1 安全 | 読む・書く場所が上の表の範囲だけ。書き込みは本人のセッションだけ（403）。127.0.0.1 だけ。秘密を扱わない。例外は実行の控えだけ: 中身は名前・時刻・id・親・フォルダだけ、書くのはタイマーだけで、GET では書かない | `tests/test_paths.py`、`tests/test_backend.py`、`tests/test_ledger.py` |
-| NFR2 速さ | 記録は 1 行目だけ読む。図は 40 件まで、2 秒ごとに読み直す | `backend/activity.py` の設計、`tests/test_activity.py`、`tests/test_graph.py`、`ui/test/LiveGraph.test.tsx` |
+| NFR1 安全 | 読む・書く場所が上の表の範囲だけ。`/api/status`（名前と版）以外は、読むのも書くのも本人のセッションだけ（403）。プロジェクトの `.kiro` や `.kiro/agents` がシンボリックリンクなら辿らない。壊れた記録や定義が 1 つあっても、一覧と図は答える。127.0.0.1 だけ。秘密を扱わない。例外は実行の控えだけ: 中身は名前・時刻・id・親・フォルダだけ、書くのはタイマーだけで、GET では書かない | `tests/test_paths.py`、`tests/test_backend.py`、`tests/test_ledger.py`、`tests/test_agents.py`、`tests/test_activity.py`、`tests/test_edits.py` |
+| NFR2 速さ | セッションの記録は 1 行目だけ読む（256 KB まで）。サブエージェントの `state.json` は 1 MB まで。図は 40 件まで、2 秒ごとに読み直す | `backend/activity.py` の設計、`tests/test_activity.py`、`tests/test_graph.py`、`ui/test/LiveGraph.test.tsx` |
 | NFR3 動く環境 | macOS と Linux。CI は Ubuntu | `.github/workflows/check.yml` |
 | NFR4 言葉 | 画面は日本語と英語（2 つの表の鍵が同じ、英語の表に日本語が無い、`words.ts` の外に日本語の文が無い、言語を切り替えると描き直す）。`app.json` は英語と `l10n.ja` | `ui/test/words.test.ts`、`ui/test/App.test.tsx`、`tests/test_manifest.py` |
 | NFR5 使いやすさ | タブは矢印キー、図に表の代替 | `ui/test/App.test.tsx`、`ui/test/LiveGraph.test.tsx` |
@@ -102,12 +102,13 @@ Kiro Crew は、正常に終わったサブエージェントの記録（`subage
 
 ## 守ること
 
-- 読むのは `~/.kiro/agents/`、選んだプロジェクトの `.kiro/agents/`、`~/.kiro/crew/sessions/`、`~/.kiro/crew/subagents/` だけ。記録は 1 行目（または `state.json`）だけ読む。
+- 読むのは `~/.kiro/agents/`、選んだプロジェクトの `.kiro/agents/`、`~/.kiro/crew/sessions/`、`~/.kiro/crew/subagents/` だけ。セッションの記録は 1 行目だけ、サブエージェントは `state.json`（1 MB まで）だけ読む。プロジェクトの `.kiro` や `.kiro/agents` がシンボリックリンクなら、読まないし書かない（一覧に理由を出す）。
 - 書くのは本人がボタンを押したときだけ。書く先は `~/.kiro/agents/`、選んだプロジェクトの `.kiro/agents/`、アプリのデータ領域だけ。
 - 例外は 1 つだけ: 実行の控え（`runs.json`）は、アプリが起動時と 10 分ごとに、自分のデータ領域へ自動で書く。入れるのはエージェント名、時刻、実行の ID、親のセッション、フォルダだけ。画面の読み込みでは書かない。
 - 書く前に検証し、元のファイルを 1 世代退避する。`kirocrew.json` は編集しない。Kiro Crew が読める形を壊さない（JSON はキーの順を保って書き戻す）。
 - 秘密（鍵、トークン）を読まない、書かない、ログに出さない。
-- バックエンドは 127.0.0.1 だけで聞き、Kiro Crew が署名した要求にだけ答える。書き込みは本人のダッシュボードのセッションだけ。
+- 画面が呼ぶのは、自分のバックエンドと、ダッシュボードのプロジェクト選択の部品が使う 3 つ（`/api/browse-dirs`、`/api/recent-projects`、`/api/favorite-projects`）だけ。`app.json` の許可もこの 4 行だけ。
+- バックエンドは 127.0.0.1 だけで聞き、Kiro Crew が署名した要求にだけ答える。`/api/status`（名前と版）以外は、読むのも書くのも本人のダッシュボードのセッションだけ。
 - 失敗はすべて JSON で返す（400、403、404、405、409、500）。
 - プロジェクト側のファイル（`AGENTS.md`、steering、フック）は書かない。
 - 履歴は書き換えない。CI が緑でレビュー役の確認が済んだら PR をマージする。

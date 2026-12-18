@@ -63,7 +63,10 @@
   },
   "permissions": {
     "api": [
-      "/apps/agent-harness-kit/api"
+      "/apps/agent-harness-kit/api",
+      "/api/browse-dirs",
+      "/api/recent-projects",
+      "/api/favorite-projects"
     ]
   },
   "backend": {

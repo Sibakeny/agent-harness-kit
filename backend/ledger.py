@@ -38,6 +38,7 @@ MAX_ID = 128
 MAX_NAME = 128
 MAX_PARENT = 256
 MAX_CWD = paths.MAX_PATH_LENGTH
+MAX_COUNT = 10**9  # more runs than any machine makes; past it the number is not a count
 
 
 def path():
@@ -150,13 +151,13 @@ def _clean_older(name, kept) -> dict | None:
     if not isinstance(name, str) or not name or len(name) > MAX_NAME or not isinstance(kept, dict):
         return None
     count, last = kept.get("run_count"), kept.get("last_active")
-    if not isinstance(count, int) or isinstance(count, bool) or count < 0 or not (last is None or _number(last)):
+    if not isinstance(count, int) or isinstance(count, bool) or not 0 <= count <= MAX_COUNT or not (last is None or _number(last)):
         return None
     return {"run_count": count, "last_active": None if last is None else float(last)}
 
 
 def _number(value) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and value == value and abs(value) != float("inf")
+    return activity.is_time(value)
 
 
 def _later(a: float | None, b: float | None) -> float | None:

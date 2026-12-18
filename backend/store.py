@@ -87,7 +87,9 @@ def backup(path: Path) -> Path:
 
 
 def write_json(path: Path, data) -> None:
-    write_atomic(path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+    text = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+    # Half of a surrogate pair has no UTF-8 bytes: it is written as its JSON escape and reads back the same.
+    write_atomic(path, text.encode("utf-8", "backslashreplace").decode("utf-8"))
 
 
 def write_atomic(path: Path, text: str) -> None:

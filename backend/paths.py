@@ -10,7 +10,9 @@ Roots (all under the Kiro home, `~/.kiro` unless `AHK_KIRO_HOME` says otherwise)
 
 Every path a request names goes through `inside(root, path)` before it is
 opened: `..`, a path outside the root, and a symbolic link under the root are
-all refused with `BadRequest`.
+all refused with `BadRequest`. A project whose `.kiro` or `.kiro/agents` is
+itself a symbolic link is refused as well (`LinkedFolder`): a project that
+came from somewhere else could point that link at any folder of the machine.
 """
 from __future__ import annotations
 
@@ -22,6 +24,14 @@ MAX_PATH_LENGTH = 1024
 
 class BadRequest(Exception):
     """The request asked for something this app does not do."""
+
+
+class EditInFile(BadRequest):
+    """The file is written in a way this app does not change; the person edits the file itself."""
+
+
+class LinkedFolder(BadRequest):
+    """A folder a project brings is a symbolic link, so it could be any folder of the machine."""
 
 
 class NotFound(Exception):
@@ -69,7 +79,12 @@ def project_dir(project: str) -> Path:
 
 
 def project_agents_dir(project: str) -> Path:
-    return project_dir(project) / ".kiro" / "agents"
+    """`<project>/.kiro/agents`, or LinkedFolder when `.kiro` or `agents` there is a symbolic link."""
+    kiro = project_dir(project) / ".kiro"
+    folder = kiro / "agents"
+    if kiro.is_symlink() or folder.is_symlink():
+        raise LinkedFolder("the project's .kiro/agents is a symbolic link, which this app does not follow")
+    return folder
 
 
 def inside(root: Path, path: str | Path) -> Path:

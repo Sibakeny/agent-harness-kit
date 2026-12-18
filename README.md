@@ -60,8 +60,11 @@ is in Japanese and in English and follows the dashboard's language.
 - **Kit.** Ten agents adapted from AI-DLC's expert personas, for Kiro Crew:
   `ahk-product`, `ahk-design`, `ahk-delivery`, `ahk-architect`,
   `ahk-devsecops`, `ahk-developer`, `ahk-quality`, `ahk-pipeline-deploy`,
-  `ahk-product-lead`, `ahk-architecture-reviewer`. The two reviewers have no
-  write tools. The page shows each as missing, installed, or changed since
+  `ahk-product-lead`, `ahk-architecture-reviewer`. The two reviewers can only
+  read: they have no file-writing tool and no shell. `ahk-devsecops` has no
+  file-writing tool either, but it has the shell, to run scanners. A shell can
+  change files, so its prompt tells it not to; nothing else stops it. The page
+  shows each as missing, installed, or changed since
   install, previews every file it would write, and writes only when you press
   install; a file that already exists is overwritten only when you tick it.
   Nothing is written outside `~/.kiro/agents/`.
@@ -72,15 +75,15 @@ is in Japanese and in English and follows the dashboard's language.
 |---|---|---|
 | Page | `ui/src/` | React. Built to `ui/dist/index.mjs`, which is committed: Kiro Crew loads that file. `LiveGraph.tsx` and `layout.ts` (the picture and where its cards go), `AgentList.tsx`, `AgentDetail.tsx`, `KitPanel.tsx`. Every sentence is in `words.ts`, in a Japanese and an English table of the same shape; the page uses the dashboard's language (`activeLocale()`), or the browser's on an older dashboard, and is drawn again when the language is switched. |
 | Backend | `backend/server.py` | Listens on `127.0.0.1` only. Kiro Crew forwards `/apps/agent-harness-kit/api/<path>` to it as `/api/<path>`. Bodies over 64 KB are refused; every failure is a JSON answer. |
-| Paths | `backend/paths.py` | The folders the app may read and write, and the check that a requested path stays inside them (no `..`, no symlink out). The home folder and its parents are refused as a project. |
-| Definitions | `backend/agents.py` | Reads JSON and Markdown agent definitions into one shape and records what could not be read. |
-| Records | `backend/activity.py` | Reads the first line of each `~/.kiro/crew/sessions/*.jsonl` and each `~/.kiro/crew/subagents/*/state.json`, decides what is running, and counts runs per agent. No file is read past its first line. |
+| Paths | `backend/paths.py` | The folders the app may read and write, and the check that a requested path stays inside them (no `..`, no symlink out). The home folder and its parents are refused as a project. A project whose `.kiro` or `.kiro/agents` is itself a symbolic link is not followed: a project that came from somewhere else could point it at any folder. |
+| Definitions | `backend/agents.py` | Reads JSON and Markdown agent definitions into one shape and records what could not be read, with the reason. A file over 4 MB or nested deeper than 64 levels is such a file; the rest of the list still shows. |
+| Records | `backend/activity.py` | Reads the first line of each `~/.kiro/crew/sessions/*.jsonl` (at most 256 KB of it) and each `~/.kiro/crew/subagents/*/state.json` (whole, at most 1 MB), decides what is running, and counts runs per agent. No session file is read past its first line, so no message of a chat is read. A record that cannot be read, or holds a number that is not a time, is listed as a problem or shown without that time; the others still show. |
 | Inventory and graph | `backend/inventory.py`, `backend/graph.py` | Join definitions and records into the list and the graph; filter by project. The graph answers what is recent (or everything, with `show=all`), at most 40 nodes, with the totals of what it left out. |
 | Run ledger | `backend/ledger.py` | `runs.json` under the app's data folder: which agent ran as which subagent, kept after Kiro Crew removes the record. Written by a timer in `server.py` (at start and every 600 seconds), never by a request. |
-| Edits | `backend/edits.py` | Changes description, model, prompt and tools in a definition file after validating the result, with a version check so a stale page cannot overwrite a newer file (409). |
+| Edits | `backend/edits.py` | Changes description, model, prompt and tools in a definition file, with a version check so a stale page cannot overwrite a newer file (409). Before anything is written the result is read back: it must be the file as it was plus exactly what was asked. A value with a line break in a Markdown definition is written quoted on one line, so it cannot become a second field. A Markdown definition whose frontmatter is not one field a line (YAML allows more) is shown but not edited here. |
 | Kit | `backend/kit.py`, `kit/agents/` | The ten specs, their install state, the preview plan, and the install itself. |
 | App data | `backend/store.py` | `settings.json`, `tags.json` and `backups/` under the app's data folder; atomic writes. |
-| Caller check | `backend/proxy_auth.py` | Accepts only requests Kiro Crew signed. Every write also needs the person's own dashboard session, so an agent cannot edit or install through the app. |
+| Caller check | `backend/proxy_auth.py` | Accepts only requests Kiro Crew signed. Every route but `/api/status` (the app's name and version) also needs the person's own dashboard session, to read as much as to write: an agent, a cron job or another app can neither read the agents and records through the app nor edit or install. |
 
 The page gets `@kirocrew/app-sdk` and React from the dashboard at run time; they are not installed from npm.
 
@@ -102,7 +105,9 @@ It type-checks, tests and builds the page, runs the Python tests
 
 `dev-agents/` holds the specs of the three review agents used while this app is
 worked on: code, the page as a person meets it, and a new version as the App
-Store's maintainers meet it. They are not part of the app: `app.json` lists no
+Store's maintainers meet it. They have the shell, to run the checks, and no
+file-writing tool; their prompts tell them not to change files. They are not
+part of the app: `app.json` lists no
 agent and no skill, so installing the app registers none. The kit's agents are
 installed only from the page, when you press install.
 
@@ -149,17 +154,32 @@ The app has a backend, `backend/server.py`: a Python program (standard library
 only) that Kiro Crew starts on your machine. It listens on `127.0.0.1` only,
 starts no other program, and has no install script and no hook.
 
-It reads `~/.kiro/agents/`, the picked project's `.kiro/agents/`, and the first
-line of each file under `~/.kiro/crew/sessions/` and `~/.kiro/crew/subagents/`.
-It writes only when you press save or install on the page, and only to
-`~/.kiro/agents/`, the picked project's `.kiro/agents/`, and its own data folder
-(tags, the dormancy threshold, one backup generation per edited file).
+It reads `~/.kiro/agents/`, the picked project's `.kiro/agents/`, the first
+line of each file under `~/.kiro/crew/sessions/`, and each `state.json` under
+`~/.kiro/crew/subagents/`. It writes only when you press save or install on the
+page, and only to `~/.kiro/agents/`, the picked project's `.kiro/agents/`, and
+its own data folder (tags, the dormancy threshold, one backup generation per
+edited file). A project's `.kiro` or `.kiro/agents` that is a symbolic link is
+neither read nor written; the page says so in its list of unreadable files.
+
+What it reads, it shows to you alone. Apart from its name and version, the
+backend answers only a request Kiro Crew let in on your own dashboard session
+(Kiro Crew counts a Shared Crew teammate on your dashboard as one). An agent,
+a cron job or another app that reaches the backend through Kiro Crew gets
+`403`: it cannot read your agents' prompts, chat titles or tasks through this
+app, and it cannot change anything.
 
 There is one exception, and it stays inside the app's own data folder: the run
 ledger `runs.json` is written without anyone pressing anything, when the
 backend starts and every ten minutes after. It holds, per subagent run, the
 agent's name, the time, the run's ID, the parent session and the folder. Reading
 the page never writes it.
+
+The page may call its own backend and three addresses of the dashboard:
+`/api/browse-dirs`, `/api/recent-projects` and `/api/favorite-projects`. Those
+are what the dashboard's own project picker uses to list folders, make a new
+folder, and show and star projects. The page calls them only through that
+picker, when you press the button that opens it.
 
 Kiro Crew runs no code of a third-party app until you trust the app. Trusting
 this one app is enough; the setting "Trust every third-party app" is not

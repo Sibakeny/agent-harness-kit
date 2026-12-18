@@ -166,6 +166,127 @@ class ReadingTest(BackendCase):
         self.assertEqual(status, 400)
 
 
+READS = (
+    "/api/agents",
+    "/api/agents/detail?path=my-helper.json",
+    "/api/activity",
+    "/api/tags",
+    "/api/kit",
+    "/api/kit/plan?names=ahk-product",
+    "/api/settings",
+)
+NOT_THE_PERSON = ("agent-tool", "app-token", "none", None)  # None: the request carries no claim of who calls
+
+
+class CallerTest(BackendCase):
+    """Reading is for the person at the dashboard as much as writing is (NFR1)."""
+
+    def test_only_the_person_can_read(self):
+        for target in READS:
+            for kind in NOT_THE_PERSON:
+                with self.subTest(target=target, kind=kind):
+                    status, body = self.call("GET", target, kind=kind)
+                    self.assertEqual((status, body["error"]), (403, "person_only"))
+                    self.assertEqual(set(body), {"error", "message"})  # nothing of the agents or the records
+            with self.subTest(target=target, kind="owner-session"):
+                status, body = self.call("GET", target)
+                self.assertEqual(status, 200, body)
+
+    def test_status_alone_answers_every_caller_kiro_crew_let_in(self):
+        for kind in NOT_THE_PERSON:
+            with self.subTest(kind=kind):
+                status, body = self.call("GET", "/api/status", kind=kind)
+                self.assertEqual((status, set(body)), (200, {"app", "version"}))
+        self.assertEqual(self.server_module.OPEN_ROUTES, {"/api/status"})
+
+    def test_these_checks_cover_every_route_that_reads(self):
+        routes = self.server_module.ROUTES
+        reads = {path for path, methods in routes.items() if "GET" in (methods if isinstance(methods, tuple) else (methods,))}
+        self.assertEqual(reads, {target.split("?")[0] for target in READS} | self.server_module.OPEN_ROUTES)
+
+
+class LinkedProjectTest(BackendCase):
+    """A project whose `.kiro/agents` is a link to another folder is not followed (NFR1)."""
+
+    def test_the_list_leaves_it_out_and_says_so_and_its_files_are_not_opened(self):
+        elsewhere = self.home.parent / "elsewhere"
+        elsewhere.mkdir()
+        secret = elsewhere / "secret.json"
+        secret.write_text('{"name": "secret", "prompt": "not for this app"}\n', encoding="utf-8")
+        project = self.home.parent / "cloned"
+        (project / ".kiro").mkdir(parents=True)
+        os.symlink(elsewhere, project / ".kiro" / "agents")
+        status, body = self.call("GET", f"/api/agents?project={quote(str(project))}")
+        self.assertEqual(status, 200, body)
+        self.assertNotIn("secret", [row["name"] for row in body["agents"]])
+        self.assertEqual([p["name"] for p in body["problems"] if "symbolic link" in p["reason"]], [".kiro/agents"])
+        path = str(project / ".kiro" / "agents" / "secret.json")
+        status, body = self.call("GET", f"/api/agents/detail?path={quote(path)}&project={quote(str(project))}")
+        self.assertEqual((status, body["error"]), (400, "bad_request"))
+        self.assertNotIn("not for this app", json.dumps(body))
+        status, body = self.call("POST", "/api/agents/edit", {"path": path, "version": "0" * 64, "changes": {"description": "x"}, "project": str(project)})
+        self.assertEqual((status, body["error"]), (400, "bad_request"))
+        self.assertEqual(secret.read_text(encoding="utf-8"), '{"name": "secret", "prompt": "not for this app"}\n')
+        # The machine's own agents stay usable while that project is the one picked.
+        status, body = self.call("GET", f"/api/agents/detail?path=my-helper.json&project={quote(str(project))}")
+        self.assertEqual((status, body["name"]), (200, "my-helper"))
+        status, body = self.call("GET", f"/api/activity?project={quote(str(project))}")
+        self.assertEqual(status, 200, body)
+
+
+class BrokenRecordsTest(BackendCase):
+    """A record no program would write must not take the page down (NFR1)."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        records = cls.home / "crew" / "subagents"
+        for name, text in (
+            ("far-future", '{"id": "far-future", "agent": "ghost-agent", "updated_at": 1e30, "started": 1' + "0" * 400 + "}"),
+            ("too-deep", "[" * 100_000 + "]" * 100_000),
+            ("too-large", '{"task": "' + "a" * (1024 * 1024) + '"}'),
+        ):
+            (records / name).mkdir()
+            (records / name / "state.json").write_text(text, encoding="utf-8")
+        (cls.home / "crew" / "sessions" / "dashboard_chat-9-900.jsonl").write_text('{"_type": "metadata", "agent": "ghost-agent", "created_at": 1e30}\n', encoding="utf-8")
+        deep = "[" * 100_000 + "]" * 100_000
+        (cls.home / "agents" / "deep.json").write_text('{"name": "deep", "prompt": "p", "junk": ' + deep + "}", encoding="utf-8")
+        (cls.home / "agents" / "deep.md").write_text("---\nname: deep-md\ntools: " + deep + "\n---\nbody\n", encoding="utf-8")
+
+    def test_the_list_and_the_picture_still_answer(self):
+        for target in ("/api/agents", "/api/activity", "/api/activity?show=all"):
+            with self.subTest(target=target):
+                status, body = self.call("GET", target)
+                self.assertEqual(status, 200, body)
+        _status, body = self.call("GET", "/api/agents")
+        reasons = {p["name"]: p["reason"] for p in body["problems"]}
+        self.assertIn(reasons["too-deep"], ("nested too deep", "state.json is not an object"))  # by how deep this Python follows
+        self.assertEqual(reasons["too-large"], "state.json is larger than 1 MB")
+        far = next(s for s in body["subagents"] if s["id"] == "far-future")
+        self.assertEqual((far["started"], far["updated_at"]), (None, None))
+        self.assertEqual((reasons["deep.json"], reasons["deep.md"]), ("nested deeper than 64 levels",) * 2)
+        self.assertNotIn("deep", [row["name"] for row in body["agents"]])
+        for name in ("deep.json", "deep.md"):
+            status, body = self.call("GET", f"/api/agents/detail?path={name}")
+            self.assertEqual((status, body["error"]), (400, "bad_request"))
+
+
+class HalfEmojiTest(BackendCase):
+    """A text cut inside an emoji leaves half of a surrogate pair, which UTF-8 cannot carry. The answer still comes."""
+
+    def test_the_list_the_picture_and_the_tags_still_answer(self):
+        (self.home / "crew" / "sessions" / "dashboard_chat-8-800.jsonl").write_text('{"_type": "metadata", "agent": "my-helper", "title": "Plan \\ud83d"}\n', encoding="ascii")
+        (self.home / "agents" / "half.json").write_text('{"name": "half", "description": "cut \\ud83d"}', encoding="ascii")
+        for target in ("/api/agents", "/api/activity?show=all", "/api/agents/detail?path=half.json"):
+            with self.subTest(target=target):
+                status, body = self.call("GET", target)
+                self.assertEqual(status, 200, body)
+                self.assertIn("\\ud83d", json.dumps(body))
+        for _round in range(2):  # written, and then read back and written again
+            status, body = self.call("POST", "/api/tags", {"name": "half", "tags": ["\ud83d"]})
+            self.assertEqual((status, body["tags"]["half"]), (200, ["\ud83d"]))
+
+
 class WritingTest(BackendCase):
     def test_an_agent_tool_cannot_write(self):
         for target, data in (
@@ -174,11 +295,10 @@ class WritingTest(BackendCase):
             ("/api/kit/install", {"names": ["ahk-product"], "overwrite": []}),
             ("/api/settings", {"dormant_days": 10}),
         ):
-            with self.subTest(target=target):
-                status, body = self.call("POST", target, data, kind="agent-tool")
-                self.assertEqual((status, body["error"]), (403, "person_only"))
-                status, body = self.call("POST", target, data, kind=None)
-                self.assertEqual(status, 403)
+            for kind in NOT_THE_PERSON:
+                with self.subTest(target=target, kind=kind):
+                    status, body = self.call("POST", target, data, kind=kind)
+                    self.assertEqual((status, body["error"]), (403, "person_only"))
 
     def test_editing_a_description_changes_the_file(self):
         path = str(self.home / "agents" / "ahk-quality.json")
@@ -191,6 +311,15 @@ class WritingTest(BackendCase):
         self.assertEqual((status, body["error"]), (409, "conflict"))
         status, body = self.call("POST", "/api/agents/edit", {"path": path, "version": 5, "changes": {}})
         self.assertEqual(status, 400)
+
+    def test_a_file_this_app_does_not_rewrite_gets_its_own_answer(self):
+        target = self.home / "agents" / "flow.md"
+        target.write_text("---\n{name: flow, description: old}\n---\nBody.\n", encoding="utf-8")
+        status, shown = self.call("GET", "/api/agents/detail?path=flow.md")
+        self.assertEqual(status, 200, shown)
+        status, body = self.call("POST", "/api/agents/edit", {"path": "flow.md", "version": shown["version"], "changes": {"description": "new"}})
+        self.assertEqual((status, body["error"]), (400, "edit_in_file"))
+        target.unlink()
 
     def test_tags_and_settings_round_trip(self):
         status, body = self.call("POST", "/api/tags", {"name": "my-helper", "tags": ["chores", "home"]})
