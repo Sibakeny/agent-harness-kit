@@ -1,4 +1,4 @@
-"""The ten kit definitions, and how their installed state is judged (FR1.1, FR1.2, FR1.5)."""
+"""The eleven kit definitions, and how their installed state is judged (FR1.1, FR1.2, FR1.5, FR1.6)."""
 import json
 import unittest
 
@@ -10,6 +10,7 @@ import kit
 EXPECTED = [
     "ahk-architect",
     "ahk-architecture-reviewer",
+    "ahk-crew",
     "ahk-delivery",
     "ahk-design",
     "ahk-developer",
@@ -19,13 +20,19 @@ EXPECTED = [
     "ahk-product-lead",
     "ahk-quality",
 ]
+COORDINATOR = "ahk-crew"
 BUILDERS = {"ahk-developer", "ahk-quality", "ahk-pipeline-deploy"}
 WRITERS = {"ahk-product", "ahk-design", "ahk-delivery", "ahk-architect"}
 REVIEWERS_WITHOUT_SHELL = {"ahk-product-lead", "ahk-architecture-reviewer"}
+ROLES = [name for name in EXPECTED if name != COORDINATOR]
+# Kiro Crew's own agents the coordinator may hand work to, and the ones it may not: Kiro Crew's internal
+# machinery, and the deprecated alias. Read from the descriptions in ~/.kiro/agents/ of Kiro Crew 0.15.0.
+CREW_AGENTS_TO_CALL = ("kirocrew-worker", "kirocrew-conductor", "kirocrew-team-lead", "kirocrew-pipeline-conductor", "kirocrew-security-conductor")
+CREW_AGENTS_NOT_TO_CALL = ("kirocrew-heartbeat", "kirocrew-knowledge", "kirocrew-guest", "kirocrew-lite", "kirocrew-research", "kirocrew-dashboard-manager", "kirocrew-dashboard-author")
 
 
 class KitSpecsTest(unittest.TestCase):
-    def test_there_are_ten_named_as_their_files(self):
+    def test_there_are_eleven_named_as_their_files(self):
         specs = kit.kit_specs()
         self.assertEqual([s["name"] for s in specs], EXPECTED)
         for spec in specs:
@@ -48,7 +55,10 @@ class KitSpecsTest(unittest.TestCase):
             with self.subTest(agent=spec["name"]):
                 tools = spec["raw"]["tools"]
                 self.assertTrue(set(tools) <= kit.ALLOWED_TOOLS, tools)
-                if spec["name"] in BUILDERS:
+                self.assertEqual(len(set(tools)), len(tools))
+                if spec["name"] == COORDINATOR:
+                    self.assertEqual(set(tools), {"fs_read", "fs_write", "execute_bash", "grep", "glob", "web_fetch", "web_search", "@kirocrew-core", "@kirocrew-cron"})
+                elif spec["name"] in BUILDERS:
                     self.assertEqual(set(tools), {"fs_read", "fs_write", "execute_bash", "grep", "glob"})
                 elif spec["name"] in WRITERS:
                     self.assertEqual(set(tools), {"fs_read", "fs_write", "grep", "glob"})
@@ -56,6 +66,37 @@ class KitSpecsTest(unittest.TestCase):
                     self.assertEqual(set(tools), {"fs_read", "grep", "glob"})
                 else:  # devsecops: reads and runs scanners. No file-writing tool; the shell could write, so its prompt forbids it
                     self.assertEqual(set(tools), {"fs_read", "grep", "glob", "execute_bash"})
+
+    def test_only_the_coordinator_names_kiro_crew_servers_and_no_file_holds_what_the_dashboard_writes_for_them(self):
+        """A kit file holds tool names only. The dashboard declares the two servers under `mcpServers` itself when it saves
+        the coordinator's tools; a spec file never carries that entry, nor a machine's path or a resource."""
+        for spec in kit.kit_specs():
+            with self.subTest(agent=spec["name"]):
+                servers = [tool for tool in spec["raw"]["tools"] if tool.startswith("@")]
+                self.assertEqual(servers, ["@kirocrew-core", "@kirocrew-cron"] if spec["name"] == COORDINATOR else [])
+                for forbidden in ("mcpServers", "resources", "/Users/", "/Applications/", "/home/", "C:\\"):
+                    self.assertNotIn(forbidden, spec["content"])
+
+    def test_the_coordinator_says_what_to_hand_each_role_and_which_of_kiro_crews_agents_it_may_call(self):
+        crew = next(s for s in kit.kit_specs() if s["name"] == COORDINATOR)["raw"]
+        prompt = crew["prompt"]
+        for role in ROLES:
+            self.assertIn(role, prompt)
+        for name in CREW_AGENTS_TO_CALL:
+            self.assertIn(name, prompt)
+        for name in CREW_AGENTS_NOT_TO_CALL:
+            self.assertNotIn(name, prompt)
+        self.assertIn("kirocrew-ledger-conductor is a deprecated alias", prompt)
+        # The two reviewers write nothing, a role never reviews its own work, and small work is not handed off.
+        self.assertEqual(prompt.count("Reviews only"), 2)
+        self.assertIn("never ask ahk-architect to review its own design or ahk-developer to review its own change", prompt)
+        self.assertIn("Do it yourself when it is small", prompt)
+        # How to hand over, how to check, and what to do when a name is refused: true on every harness.
+        for sentence in ("spawn_run with agent", "full paths", "the mark of done", "check it yourself before you tell the person", "refuses a name it does not know", "Never report a hand-off that did not happen"):
+            self.assertIn(sentence, prompt)
+        self.assertIn("one agent to talk to", crew["description"])
+        for said in ("the shell", "file writing", "web reading", "core and cron servers"):  # what it holds is said where the row shows it
+            self.assertIn(said, crew["description"])
 
     def test_an_agent_with_the_shell_and_no_write_tool_says_so_and_is_told_not_to_write(self):
         devsecops = next(s for s in kit.kit_specs() if s["name"] == "ahk-devsecops")["raw"]
@@ -76,7 +117,7 @@ class KitSpecsTest(unittest.TestCase):
         self.assertEqual(rows["ahk-developer"], "installed")
         self.assertEqual(rows["ahk-quality"], "changed")
         self.assertEqual(rows["ahk-product"], "missing")
-        self.assertEqual(len(rows), 10)
+        self.assertEqual(len(rows), 11)
 
     def test_a_kit_copy_is_recognised_by_content_not_by_name_alone(self):
         developer = next(s for s in kit.kit_specs() if s["name"] == "ahk-developer")

@@ -4,7 +4,7 @@ Kiro Crew のアプリ。エージェント群（ハーネス）の整った一�
 
 ## ねらい
 
-- Kiro Crew でエージェント群を使い始めるとき、役割の揃った 10 個のエージェント定義（キット）をボタン一つで `~/.kiro/agents/` に入れられる。
+- Kiro Crew でエージェント群を使い始めるとき、役割の揃った 11 個のエージェント定義（キット）をボタン一つで `~/.kiro/agents/` に入れられる。人が話す相手はまとめ役 `ahk-crew` の 1 つで、まとめ役がほかの 10 役と Kiro Crew 自身のエージェントに仕事を渡す。
 - 手元にどんなエージェントがいて、どれが今動いていて、どれが長く使われていないか（休眠）を一覧で見られる。
 - 各エージェントが何をできるか（説明、モデル、プロンプト、ツール、MCP、スキル）を見て、画面から変えられる。
 - 今動いているセッションと、そこから起動されたサブエージェントを、動きのある図でリアルタイムに見られる。
@@ -61,7 +61,7 @@ Kiro Crew は、正常に終わったサブエージェントの記録（`subage
    - 更新: 2 秒ごとに `/api/activity?since=&show=` を読み直す（タブが見えているときだけ）。変化は 3 秒以内に図に出る。
    - ノードを選ぶと右に詳細（エージェント、フォルダ、状態、最後の指示）。図の下に同じ内容の表（ノードの表、呼び出しの表）。
 2. **エージェント**: 一覧。名前、出どころ（機械、プロジェクト、キット、組み込み、定義なし）、状態（動作中、待機、休眠、定義なし）、最後に動いた時刻、回数、タグ。回数と最後に動いた時刻は、実行の控えも数える。一覧の下に、控えについての 1 行を出す。出どころとタグで絞れる。開くと詳細で、説明、モデル、プロンプト、ツールを変えて保存できる。保存は変えた項目だけを送る。保存中に他で変わっていれば 409 で断られ、読み直して再度。タグの追加と削除。休眠のしきい値（日数）の設定もここ。
-3. **キット**: 10 個の状態（未導入、作りかけ、導入済み、変更あり）。選ぶと書くファイルの一覧と中身を見せる。導入済みや変更ありの行は上書きのチェックを入れたときだけ書く。導入は、見せているファイルが選んだものと同じになるまで押せない。
+3. **キット**: 11 個の状態（未導入、作りかけ、導入済み、変更あり）。選ぶと書くファイルの一覧と中身を見せる。導入済みや変更ありの行は上書きのチェックを入れたときだけ書く。導入は、見せているファイルが選んだものと同じになるまで押せない。
 
 言葉は日本語と英語。文は `ui/src/words.ts` の 2 つの表（同じ形）だけに置く。言語はダッシュボードの設定（`activeLocale()`）に従い、古いダッシュボードではブラウザの言語を使う。`ja` で始まれば日本語、ほかは英語。ダッシュボードで言語を切り替えると、画面を描き直す。時刻はダッシュボードの書式（`fmtDateTime`）があればそれで、無ければその言語で出す。`app.json` の説明は英語、`l10n.ja` に日本語。
 
@@ -71,11 +71,12 @@ Kiro Crew は、正常に終わったサブエージェントの記録（`subage
 
 | 項目 | 合格条件 | 確かめ方 |
 |---|---|---|
-| FR1.1 キットの中身 | `kit/agents/` に `ahk-` の 10 個。キーは `name, description, model, prompt, tools, allowedTools` だけで、`allowedTools` は空（先に承認するツールは無い）。レビュー役 2 つに書き込みツールが無い | `tests/test_kit_specs.py` |
+| FR1.1 キットの中身 | `kit/agents/` に `ahk-` の 11 個。キーは `name, description, model, prompt, tools, allowedTools` だけで、`allowedTools` は空（先に承認するツールは無い）。ファイルが持つのは道具の名前だけ（`mcpServers`、`resources`、機械のパスは無い）。レビュー役 2 つに書き込みツールが無い。まとめ役 `ahk-crew` だけが、ウェブを読む道具（`web_fetch`、`web_search`）と Kiro Crew 自身の 2 つのサーバー（`@kirocrew-core`、`@kirocrew-cron`）を `tools` に持ち、そのプロンプトに、10 役それぞれに何をいつ渡すか、Kiro Crew に元からいるエージェントのうち呼んでよいもの（worker、conductor、team-lead、pipeline-conductor、security-conductor）、渡し方、名前が断られたときの振る舞いが書いてある | `tests/test_kit_specs.py` |
 | FR1.2 移し方 | prompt が英語で「Answer in the language the person writes in.」で終わる | `tests/test_kit_specs.py` |
 | FR1.3 導入先 | 書くのは `~/.kiro/agents/` だけ。書くのはダッシュボードで、画面が本人の操作で頼む（バックエンドは Kiro Crew のサンドボックスの中で、このフォルダを読めるが書けない） | `tests/test_kit.py`、`ui/test/KitPanel.test.tsx` |
 | FR1.4 導入の流れ | プレビュー（`/api/kit/plan`）は何も書かない。導入は、バックエンドが書く中身を答え（`/api/kit/prepare`）、画面がダッシュボードに 1 つずつ保存を頼む。同名のファイルは `overwrite` に無いと頼まない。上書き前に退避。上書きはキットの項目だけを戻し、足した MCP サーバーやスキルは残る。保存できなかったものは名前と理由を出す | `tests/test_kit.py`、`tests/test_backend.py`、`ui/test/KitPanel.test.tsx` |
 | FR1.5 導入の状態 | 未導入、作りかけ、導入済み、変更ありが正しく出る。作りかけは、導入の 2 手目が失敗して残った空のエージェント（プロンプトなし、読むだけのツール 3 つ。許可済みのツールは、機械の決まりで 3 つより少ないこともある）。もう一度導入すると中身が入る | `tests/test_kit.py`、`ui/test/KitPanel.test.tsx` |
+| FR1.6 まとめ役の導入後 | `tools` が `@kirocrew-core` か `@kirocrew-cron` を名指すと、ダッシュボードが保存のときに `mcpServers` へその 2 つの項目を自分で足す。書くのは、この機械での起動の仕方（`command`、`args`）、必要なときだけ Kiro Crew 自身の環境変数（`env` の `KIROCREW_*`）、管理下の機械では `"type": "registry"` の印。Kiro Crew はこの 3 つをセッション開始のたびに作り直す（起動は本体の導入先から組み直し、`KIROCREW_*` は落として付け直し、ACP のハーネスでは項目ごと置き換える）。比べるときはその 3 つだけを外す（`agents.comparable`）。だから導入直後は「導入済み」。項目に手で書かれた `timeout`、`disabled`、`disabledTools` は kiro-cli が書いてあるとおりに読むので「変更あり」。`autoApprove`、知らない鍵、`registry` 以外の `type`、`KIROCREW_*` 以外の環境変数も「変更あり」。人が別のサーバーを足した、2 つのうち 1 つを消した、`mcpServers` を空の `{}` にした、道具を 1 つ消した、文を変えた、`allowedTools` を入れた、`tools` が名指さない 10 役に同じ項目を足した、もどれも「変更あり」（10 役の扱いは変えない） | `tests/test_kit.py` の `CoordinatorInstallTest` |
 | FR2.1 一覧 | JSON と Markdown の定義を出どころ付きで読む。壊れたファイル（4 MB より大きい、入れ子が 64 段より深い、も同じ）は `problems` に出て他は読める。1 つのフォルダから読むのは 16 MB と 2,000 個まで、見るファイルは種類を問わず 20,000 個まで。超えた分は「読んでいない」と `problems` に出る | `tests/test_agents.py`、`tests/test_inventory.py` |
 | FR2.2 動いているもの | 見本の記録から動作中のセッションとサブエージェントを読み、エージェント名に結ぶ | `tests/test_activity.py`、`tests/test_inventory.py` |
 | FR2.3 使われていないもの | 最後に動いた時刻と回数。しきい値より古い、または一度も動いていないものに休眠。しきい値 60 日で外れる。サブエージェントの記録が消えたあとも、回数と時刻が残る（実行の控え） | `tests/test_inventory.py`、`tests/test_store.py`、`tests/test_ledger.py` |
@@ -119,4 +120,6 @@ Kiro Crew は、正常に終わったサブエージェントの記録（`subage
 - ヒーロー画像と画面写真（本物のダッシュボードで撮る）。
 - 3D 表示。
 - kirodotdev/KiroCrewApps への掲載依頼（本人の確認のあと）。
-- エージェントの権限管理、スキルや cron の同梱、メモ欄。
+- エージェントの権限管理、スキルや cron の同梱、メモ欄。まとめ役へのスキルの結び付け（同梱スキルの鍵がどの機械でも同じとは確かめられず、Kiro Crew の指揮役のスキルは台帳の道具が前提）。
+- まとめ役が Kiro Crew 本体（`kirocrew`）から引き継がないもの: `kirocrew-guide`、`kirocrew-mate`、（computer use が有効なら）`kirocrew-computer` のサーバー。組み込みの道具 `code`、`introspect`、`session`、`report`、`tool_search`。先に承認された道具（本体は多くを前もって許すが、まとめ役の `allowedTools` は空なので、承認が「聞く」の機械では spawn も cron も毎回聞かれる）。シェルの命令を監査ログに残す本体の hook。結び付けていないスキル。台帳つきの進め方（`kirocrew-work`、`kirocrew-dashboard` は手で割り当てるサーバーで、導入の経路では足せない）。steering はハーネスで違う: Kiro CLI では kiro-cli 自身が `~/.kiro/steering` とプロジェクトの steering を読むので届く。Claude Code、Codex、OpenCode、Pi では Kiro Crew が既定のエージェントにだけ渡すので届かない。
+- まとめ役が引き継ぐもの: 全エージェントに届く記憶と学び、core と cron のサーバー、ウェブを読む道具、名前を指して仕事を渡せるエージェント。

@@ -1,8 +1,9 @@
 # agent-harness-kit
 
 A Kiro Crew app that gives a team a ready-made set of agents (a harness) and
-shows what the agents on this machine are doing. It installs a kit of ten agent
-definitions, lists every agent definition with where it came from and when it
+shows what the agents on this machine are doing. It installs a kit of eleven
+agent definitions, one of them a coordinator you talk to, lists every agent
+definition with where it came from and when it
 last ran, lets you read and change what each agent may do, and draws the running
 sessions and the subagents they started as a live graph. What it is for, and
 the conditions it has to meet, are in [docs/spec.md](docs/spec.md). The page
@@ -66,7 +67,8 @@ is in Japanese and in English and follows the dashboard's language.
   the page shows its reason. Tags live in the
   app's data folder, never in the definition files, and the list filters by
   tag.
-- **Kit.** Ten agents adapted from the expert personas of
+- **Kit.** Eleven agents. One is the coordinator, `ahk-crew`, the agent you
+  talk to (below). Ten are roles adapted from the expert personas of
   [AI-DLC](https://github.com/awslabs/aidlc-workflows) 2.11.3 (MIT-0), for
   Kiro Crew:
   `ahk-product`, `ahk-design`, `ahk-delivery`, `ahk-architect`,
@@ -94,6 +96,53 @@ is in Japanese and in English and follows the dashboard's language.
   the page reads each file again and counts it as written only when it holds
   what the kit defines; otherwise it says so and tells you to look in the
   folder. Nothing is written outside `~/.kiro/agents/`.
+- **Coordinator.** `ahk-crew` does small work itself and hands the rest, by
+  name, to the ten roles and to Kiro Crew's own agents: `kirocrew-worker`,
+  `kirocrew-conductor`, `kirocrew-team-lead`, `kirocrew-pipeline-conductor`
+  and `kirocrew-security-conductor`. Its prompt says what to hand each role
+  and in what order, when each of Kiro Crew's agents fits and that the rest
+  of them are Kiro Crew's internal machinery (and `kirocrew-ledger-conductor`
+  a deprecated alias), that the two reviewers write nothing and a role never
+  reviews its own work, how a brief is written (what, which files, the mark of
+  done), that every result is checked before it is reported, and what to do
+  when the spawn tool refuses a name: pick from the names it answers with, or
+  do the work itself, and say so. It is the most capable agent in the kit: it
+  has the shell and file writing, reads the web (`web_fetch`, `web_search`),
+  and names Kiro Crew's own two servers whole, `@kirocrew-core` and
+  `@kirocrew-cron`. The core server is more than spawning, memory and
+  learning: on this machine it also offers the browser, AWS access, messaging
+  and notifications, artifacts and their deployment, knowledge documents,
+  workflows and hooks. The cron server makes scheduled jobs that can run any
+  agent. Like every kit agent it has no tool approved in advance, so where
+  the dashboard's approval mode asks, every spawn, cron and core call asks.
+  The kit file holds tool names only, no `mcpServers` and no path of a
+  machine. When the dashboard saves that tool list it writes an entry for
+  each of the two servers under `mcpServers` itself: how the server starts on
+  this machine, Kiro Crew's own `KIROCREW_*` environment when the install
+  needs it, and a registry mark on a governed install. Kiro Crew writes each
+  of those anew at every session start, so the page leaves exactly those out
+  when it judges installed or changed. A restriction written into such an
+  entry by hand (`disabled`, `disabledTools`, `timeout`) is read as written
+  by kiro-cli and counts as a change, as does any other key there, any other
+  server, one of the two entries missing, and any field you changed. What
+  `ahk-crew` inherits from Kiro Crew's own `kirocrew` agent: the memory and
+  lessons Kiro Crew gives every agent, the core and cron servers, the web
+  tools, and the agents it can hand work to. What does not reach it: the
+  `kirocrew-guide`, `kirocrew-mate` and (where computer use is on)
+  `kirocrew-computer` servers; the built-in tools `code`, `introspect`,
+  `session`, `report` and `tool_search`; the tools `kirocrew` has approved in
+  advance; its hook that writes every shell command to an audit log; skills
+  (none is bound: a skill's key is not known to be the same on every machine,
+  and Kiro Crew's conducting skills assume the work ledger); and conducting
+  through the work ledger (`kirocrew-work` and `kirocrew-dashboard` are
+  servers Kiro Crew assigns by hand; an install cannot add them). Steering
+  files depend on the harness: on Kiro CLI, kiro-cli reads `~/.kiro/steering`
+  and the project's `.kiro/steering` itself, so they reach `ahk-crew`; on
+  Claude Code, Codex, OpenCode and Pi, Kiro Crew loads them for its default
+  agent only, so they do not. To talk to it, pick `ahk-crew` in a new chat's
+  agent selector. To make it the default for new chats, open Customize →
+  Custom agents and pick it in "New sessions use" (this writes
+  `agent.default_agent`).
 
 ## How it is put together
 
@@ -107,7 +156,7 @@ is in Japanese and in English and follows the dashboard's language.
 | Inventory and graph | `backend/inventory.py`, `backend/graph.py` | Join definitions and records into the list and the graph; filter by project. The graph answers what is recent (or everything, with `show=all`), at most 40 nodes, with the totals of what it left out. |
 | Run ledger | `backend/ledger.py` | `runs.json` under the app's data folder: which agent ran as which subagent, kept after Kiro Crew removes the record. Written by a timer in `server.py` (at start and every 600 seconds), never by a request. |
 | Edits | `backend/edits.py` | Changes description, model, prompt and tools in a project's definition file; for one in `~/.kiro/agents` it makes the same checks and the backup, and the page has the dashboard save it. The dashboard finds an agent by name, so the edit is refused when the name is not a plain one, when another entry in the folder answers to it (a hidden file and a link count), or when the file is one the dashboard would not read by that name (a link, one file under two names, a file in a folder below, a file the disk spells another way than it was asked for: the dashboard compares names letter for letter). After the save the page reads the agent again and reports a difference. There is a version check so a stale page cannot overwrite a newer file (409). Before anything is written the result is read back: it must be the file as it was plus exactly what was asked. A value with a line break in a Markdown definition is written quoted on one line, so it cannot become a second field. A Markdown definition whose frontmatter is not one field a line (YAML allows more) is shown but not edited here. |
-| Kit | `backend/kit.py`, `kit/agents/` | The ten specs, their install state, the preview plan, and what to ask the dashboard to save. A kit agent that is there already is handed to the dashboard only when its name means that one file; otherwise it is reported and left as it is. |
+| Kit | `backend/kit.py`, `kit/agents/` | The eleven specs, their install state, the preview plan, and what to ask the dashboard to save. A kit agent that is there already is handed to the dashboard only when its name means that one file; otherwise it is reported and left as it is. The state is judged on the file without what the dashboard writes into the two `mcpServers` entries for `@kirocrew-core` and `@kirocrew-cron` and Kiro Crew rebuilds at every session start (`agents.comparable`); a restriction written there by hand still counts. |
 | App data | `backend/store.py` | `settings.json`, `tags.json` and `backups/` under the app's data folder; atomic writes that keep the replaced file's permissions. A backup is the whole file as it was, so it holds whatever the definition held, a key in an MCP server's settings included. It can be read by you alone, and the app makes the `backups` folder yours alone as well (where the system does not allow that, the copy is still made and is still yours alone); the next backup of the same file replaces it, and it is removed after 30 days. Backups are made one at a time, so two saves at once do not remove each other's copy. Only files named the way the app names a backup are removed; a `backups` folder that is a link is not used. |
 | Caller check | `backend/proxy_auth.py` | Accepts only requests Kiro Crew signed. Every route but `/api/status` (the app's name and version) also needs the person's own dashboard session, to read as much as to write: an agent, a cron job or another app can neither read the agents and records through the app nor edit or install. |
 

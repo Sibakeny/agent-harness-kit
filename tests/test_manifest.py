@@ -131,7 +131,7 @@ class ManifestTest(unittest.TestCase):
         for path in sorted((ROOT / "kit" / "agents").glob("*.json")):
             spec = json.loads(path.read_text(encoding="utf-8"))
             self.assertEqual(spec["name"], path.stem)
-        self.assertEqual(len(list((ROOT / "kit" / "agents").glob("*.json"))), 10)
+        self.assertEqual(len(list((ROOT / "kit" / "agents").glob("*.json"))), 11)
 
     def test_dev_agents_are_named_specs_without_a_file_writing_tool(self):
         files = sorted((ROOT / "dev-agents").glob("*.json"))

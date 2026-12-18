@@ -22,6 +22,13 @@ is reported in `problems` and not read. A list keeps the fields it shows and a
 digest of each spec, never the parsed spec, so the memory a list takes stops
 growing at those limits (a folder filled to them with long lists costs a list
 some 300 MB while it is made).
+
+The digest, and every comparison of one spec with another, is of the spec as
+`comparable` gives it: without what the dashboard itself writes under
+`mcpServers` for Kiro Crew's own two servers when a saved `tools` list names
+them, as far as Kiro Crew writes it anew at every session start (how the server
+starts, its own environment, the registry mark). A restriction written into
+such an entry by hand is read as written, so it still counts.
 """
 from __future__ import annotations
 
@@ -77,7 +84,7 @@ class Definition:
     skills: list = field(default_factory=list)
     resources: list = field(default_factory=list)
     readonly: bool = False
-    digest: str = ""  # `digest_of` the whole spec: equal for two specs with the same content
+    digest: str = ""  # `digest_of` the spec as `comparable` gives it: equal for two specs that are the same agent
 
     def summary(self) -> dict:
         """What a list shows: everything but the prompt and the digest."""
@@ -97,7 +104,71 @@ def normalized(raw: dict) -> str:
 
 
 def digest_of(raw: dict) -> str:
-    return hashlib.sha256(normalized(raw).encode("utf-8", "backslashreplace")).hexdigest()
+    return hashlib.sha256(normalized(comparable(raw)).encode("utf-8", "backslashreplace")).hexdigest()
+
+
+# Kiro Crew's own two servers (its spawn, memory, learning and scheduling tools). When a saved `tools` list names
+# one (`@kirocrew-core`, or one of its tools as `@kirocrew-core/spawn_run`), the dashboard writes an entry for it
+# under `mcpServers` itself (Kiro Crew 0.15.0, `control_plane_declarations` in dashboard/handlers/agent_templates.py);
+# a spec file never has to carry one. What it writes (agent_materialization/managed_mcp.py, `managed_mcp_spec_entry`):
+# `command` and `args`, how the server starts on this machine; `env`, Kiro Crew's own KIROCREW_* variables when the
+# install needs them; and `"type": "registry"` on a governed install. Kiro Crew writes those anew at every session
+# start (mcp_gateway/rewriter_launch.py:369-372 composes the launch from its install; env.py `sanitize_spec_env`
+# drops the KIROCREW_ namespace; acp/session_mcp.py replaces the whole entry), so they say nothing about the agent.
+# The other keys of such an entry are read as written and narrow the grant: `timeout`, `disabled` and `disabledTools`
+# are carried (rewriter_launch.py `_RESERVED_ENTRY_SPEC_KEYS`), so they, and anything else, are the person's.
+CREW_SERVERS = ("kirocrew-core", "kirocrew-cron")
+REBUILT_KEYS = ("command", "args")
+REGISTRY_MARK = "registry"
+CREW_ENV_PREFIX = "KIROCREW_"
+
+
+def comparable(raw: dict) -> dict:
+    """The spec as it is compared with another: without what the dashboard wrote into the placeholders for a `tools` grant.
+
+    Only an entry named exactly one of Kiro Crew's two servers is looked at, and only when `tools` names that server.
+    Of such an entry, `command` and `args` are left out whatever they hold, `type` when it is the registry mark, and the
+    KIROCREW_* variables of `env`. What is left of the entry is the person's and stays, so a `disabled`, a `timeout`, a
+    `disabledTools`, an `autoApprove`, an ordinary variable or an unknown key still counts as a change. The dashboard
+    writes every server the `tools` name, so a section that lacks one of them is a person's edit and is kept whole; so
+    is every entry under another name. When nothing is left under `mcpServers` the key goes too: a spec that never named
+    a server has no such key, and that is what such a file is compared with.
+    """
+    servers = raw.get("mcpServers")
+    tools = raw.get("tools")
+    if not isinstance(servers, dict) or not isinstance(tools, list):
+        return raw
+    granted = {name for name in CREW_SERVERS if any(isinstance(t, str) and (t == f"@{name}" or t.startswith(f"@{name}/")) for t in tools)}
+    if not granted or not granted <= set(servers):
+        return raw
+    kept = {}
+    for key, entry in servers.items():
+        rest = _persons_part(entry) if key in granted else entry
+        if rest:
+            kept[key] = rest
+    if kept == servers:
+        return raw
+    out = {key: value for key, value in raw.items() if key != "mcpServers"}
+    if kept:
+        out["mcpServers"] = kept
+    return out
+
+
+def _persons_part(entry):
+    """What a placeholder entry holds beyond what the dashboard wrote and Kiro Crew rebuilds; `{}` when nothing."""
+    if not isinstance(entry, dict):
+        return entry
+    rest = {key: value for key, value in entry.items() if key not in REBUILT_KEYS}
+    if rest.get("type") == REGISTRY_MARK:
+        del rest["type"]
+    env = rest.get("env")
+    if isinstance(env, dict):
+        env = {key: value for key, value in env.items() if not (isinstance(key, str) and key.startswith(CREW_ENV_PREFIX))}
+        if env:
+            rest["env"] = env
+        else:
+            del rest["env"]
+    return rest
 
 
 def is_builtin(path: Path) -> bool:

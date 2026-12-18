@@ -1,11 +1,11 @@
-"""The kit: ten agent definitions this app ships, and how they get into ~/.kiro/agents.
+"""The kit: eleven agent definitions this app ships, and how they get into ~/.kiro/agents.
 
 Kiro Crew runs an app's backend in a sandbox where ~/.kiro/agents can be read and
 not written. The dashboard is what saves an agent there. So this module says what
 to save, and the page asks the dashboard to save it, as the person who pressed
 Install (`install` in ui/src/api.ts).
 
-    kit_specs()                 the ten, by name
+    kit_specs()                 the eleven, by name
     status()                    per agent: missing | unfinished | installed | changed
     is_kit_copy(name, raw)      whether an installed spec is one of ours, unchanged
     apply_origin(definitions)   mark such definitions with origin "kit"
@@ -17,6 +17,15 @@ Saving a new agent takes the dashboard two steps: it makes a blank one, then it
 is told the fields. When the second step fails, the blank one stays: no prompt,
 and the dashboard's own three reading tools approved. That is `unfinished`.
 Installing it again needs no `overwrite`: there is nothing of the person's in it.
+
+A kit file holds tool names only. The coordinator, `ahk-crew`, names Kiro Crew's
+own two servers in `tools` (`@kirocrew-core`, `@kirocrew-cron`); the dashboard
+writes their `mcpServers` entries itself when it saves that list, and a file is
+compared with the kit without what the dashboard wrote there and Kiro Crew
+rebuilds at every session start (`agents.comparable`), so the install reads as
+`installed` and not `changed`. A restriction written into such an entry, any
+other server, or any field the person changed, counts as it does for every
+other kit agent.
 """
 from __future__ import annotations
 
@@ -31,7 +40,8 @@ MISSING, UNFINISHED, INSTALLED, CHANGED = "missing", "unfinished", "installed", 
 # What the dashboard gives an agent it has just made (`_blank_spec` in Kiro Crew), before any field is set.
 BLANK_TOOLS = ["fs_read", "grep", "glob"]
 KIT_PREFIX = "ahk-"
-ALLOWED_TOOLS = {"fs_read", "fs_write", "execute_bash", "grep", "glob"}
+# The five tool names a role may have; the web tools and Kiro Crew's own two servers, which only the coordinator names.
+ALLOWED_TOOLS = {"fs_read", "fs_write", "execute_bash", "grep", "glob", "web_fetch", "web_search", *(f"@{server}" for server in agents.CREW_SERVERS)}
 MAX_NAMES = 50
 # What the dashboard's agent editor saves, and so all a kit agent has besides its name.
 FIELDS = ("description", "model", "prompt", "tools", "allowedTools")
@@ -52,7 +62,8 @@ def kit_specs() -> list[dict]:
 
 
 def normalize(raw: dict) -> str:
-    return agents.normalized(raw)
+    """One text per agent: the spec without the dashboard's own placeholders, whatever the order of the keys."""
+    return agents.normalized(agents.comparable(raw))
 
 
 def status(installed_dir: Path | None = None) -> list[dict]:
