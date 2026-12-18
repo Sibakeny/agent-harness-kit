@@ -270,4 +270,14 @@ describe('KitPanel', () => {
     await installArchitect(api)
     await waitFor(() => expect(screen.getByTestId('kit-error').textContent).toContain('本人だけ'))
   })
+
+  it('says so when Kiro Crew keeps its agents in another folder, and asks the dashboard nothing', async () => {
+    const { api, posts } = fakeBackend({
+      [PREPARE]: () => Promise.reject(Object.assign(new Error('x'), { status: 409, body: '{"error":"kiro_home_moved","message":"Kiro Crew keeps its agents in another folder here"}' })),
+    })
+    await installArchitect(api)
+    await waitFor(() => expect(screen.getByTestId('kit-error').textContent).toContain('別のフォルダに置いています（KIRO_HOME）'))
+    expect(screen.getByTestId('kit-error').textContent).toContain('何も書いていません')
+    expect(posts.map((post) => post.path)).toEqual([PREPARE])
+  })
 })

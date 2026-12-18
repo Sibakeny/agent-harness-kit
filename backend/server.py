@@ -126,6 +126,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json(refused.status, {"error": refused.code, "message": refused.message})
         except paths.EditInFile as error:
             self._json(400, {"error": "edit_in_file", "message": str(error)})
+        except paths.HomeMoved as error:
+            self._json(409, {"error": "kiro_home_moved", "message": str(error)})
         except paths.BadRequest as error:
             self._json(400, {"error": "bad_request", "message": str(error)})
         except paths.NotFound as error:

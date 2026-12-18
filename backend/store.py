@@ -20,6 +20,7 @@ import json
 import os
 import re
 import stat
+import sys
 import tempfile
 import threading
 import time
@@ -98,7 +99,7 @@ def backup(path: Path) -> Path:
     with _BACKUP_LOCK:
         folder = _backups_dir()
         folder.mkdir(parents=True, exist_ok=True)
-        os.chmod(folder, 0o700)  # the copies are the owner's alone, and so is the list of their names
+        _keep_to_owner(folder)
         where = hashlib.sha256(os.fsencode(path.parent.resolve())).hexdigest()[:8]
         prefix = f"{_backup_stem(path.stem)}.{where}."
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
@@ -109,7 +110,7 @@ def backup(path: Path) -> Path:
         mine = re.compile(re.escape(prefix) + _STAMP + re.escape(path.suffix) + r"\Z")
         for old in folder.iterdir():
             if old.name != target.name and mine.match(old.name) and old.is_file():
-                old.unlink()
+                old.unlink(missing_ok=True)  # the timer that drops old backups may have taken it just now
         drop_old_backups()
         return target
 
@@ -133,6 +134,30 @@ def drop_old_backups(now: float | None = None) -> int:
         except OSError:
             continue  # the next round tries again
     return gone
+
+
+def _keep_to_owner(folder: Path) -> None:
+    """Make the backups folder its owner's alone (0700): the copies are 0600 already, this hides their names too.
+
+    It acts on the folder itself: one a link was put in place of is refused, as `_backups_dir` refuses it.
+    Where the system does not allow the change (a folder someone else owns, a disk without permission
+    bits), the backup is still made and a line says so in the backend's output.
+    """
+    if not hasattr(os, "O_NOFOLLOW") or not hasattr(os, "O_DIRECTORY") or not hasattr(os, "fchmod"):
+        return  # Windows: these permission bits are not its own
+    try:
+        opened = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError as error:
+        if error.errno in (errno.ELOOP, errno.ENOTDIR):
+            raise OSError(errno.ELOOP, "the app's backups folder is a link; nothing is kept there") from None
+        return  # not readable: listing it fails below, with its own reason
+    try:
+        if stat.S_IMODE(os.fstat(opened).st_mode) != 0o700:
+            os.fchmod(opened, 0o700)
+    except OSError as error:
+        print(f"agent-harness-kit: the backups folder could not be made its owner's alone ({error.strerror}). Each copy in it can still be read by its owner alone.", file=sys.stderr, flush=True)
+    finally:
+        os.close(opened)
 
 
 def _backups_dir() -> Path:

@@ -1,6 +1,8 @@
 """Where this app may read and write, and the checks that keep a path inside.
 
-Roots (all under the Kiro home, `~/.kiro` unless `AHK_KIRO_HOME` says otherwise):
+Roots (all under the Kiro home, `~/.kiro` unless `AHK_KIRO_HOME` says otherwise; a home Kiro Crew
+was told to keep elsewhere with `KIRO_HOME` is not followed, and nothing is saved through the
+dashboard then: `check_dashboard_saves_here`):
 
     agents_dir()            ~/.kiro/agents            definitions (read only: the dashboard saves there)
     project_agents_dir(p)   <project>/.kiro/agents    a project's own definitions
@@ -34,6 +36,10 @@ class LinkedFolder(BadRequest):
     """A project's `.kiro/agents` is not a folder of its own: a symbolic link, or the machine's own folder by another path."""
 
 
+class HomeMoved(BadRequest):
+    """The dashboard saves agents in another folder than the one this app reads; the app asks it for nothing."""
+
+
 class NotFound(Exception):
     """What the request named is not there."""
 
@@ -49,6 +55,24 @@ def kiro_home() -> Path:
 
 def agents_dir() -> Path:
     return kiro_home() / "agents"
+
+
+def check_dashboard_saves_here() -> None:
+    """HomeMoved when the dashboard would save an agent in another folder than `agents_dir()`.
+
+    Kiro Crew started with `KIRO_HOME` keeps its agents under that folder, and hands the variable to an
+    app's backend. This app reads `~/.kiro/agents` (it does not follow a moved home). Asked to save by
+    name there, the dashboard would change a file this app has neither looked at nor backed up, so
+    nothing is asked. A `KIRO_HOME` that names the folder this app reads changes nothing.
+    """
+    given = os.environ.get("KIRO_HOME", "").strip()
+    if not given:
+        return
+    theirs = Path(given).expanduser() / "agents"
+    mine = agents_dir()
+    if same_folder(theirs, mine) or theirs.resolve() == mine.resolve():  # the second: neither is there yet
+        return
+    raise HomeMoved("Kiro Crew keeps its agents in another folder here (KIRO_HOME); this app does not save there")
 
 
 def sessions_dir() -> Path:

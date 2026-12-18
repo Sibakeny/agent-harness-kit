@@ -2,6 +2,7 @@
 import json
 import os
 import unittest
+from unittest import mock
 
 import backend_path  # noqa: F401
 from kiro_home import fixture_home
@@ -208,6 +209,18 @@ class PrepareTest(unittest.TestCase):
                 self.assertEqual([(r["name"], r["reason"], r["other"]) for r in answer["refused"]], [("ahk-product", "edit_in_file", "")])
                 self.assertEqual(there.read_text(encoding="utf-8"), text)
                 self.assertFalse((paths.app_data_dir() / "backups").exists())
+
+    def test_nothing_is_prepared_for_a_dashboard_that_saves_in_another_folder(self):
+        """With KIRO_HOME the dashboard makes and changes agents under that folder, not the one this app looked at."""
+        with fixture_home() as home, mock.patch.dict(os.environ):
+            os.environ["KIRO_HOME"] = str(home.parent / "moved")
+            before = {p.name: p.read_bytes() for p in (home / "agents").iterdir()}
+            for names, overwrite in ((["ahk-product"], []), (["ahk-quality"], ["ahk-quality"])):  # one not there yet, one to overwrite
+                with self.subTest(names=names), self.assertRaises(paths.HomeMoved):
+                    kit.prepare(names, overwrite)
+            self.assertEqual({p.name: p.read_bytes() for p in (home / "agents").iterdir()}, before)
+            self.assertFalse((paths.app_data_dir() / "backups").exists())
+            self.assertEqual(len(kit.status()), 10)  # reading still answers
 
     def test_the_plan_says_which_file_is_there_and_which_is_only_begun(self):
         with fixture_home() as home:

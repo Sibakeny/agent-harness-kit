@@ -1,10 +1,14 @@
 """This app's own files: settings, tags, backups (FR2.3, FR3.3, FR3.4)."""
+import contextlib
+import errno
+import io
 import json
 import os
 import stat
 import threading
 import time
 import unittest
+from unittest import mock
 
 import backend_path  # noqa: F401
 from kiro_home import fixture_home
@@ -180,6 +184,17 @@ class BackupTest(unittest.TestCase):
             os.chmod(folder, 0o755)
             store.backup(home / "agents" / "my-helper.json")
             self.assertEqual(stat.S_IMODE(folder.stat().st_mode), 0o700)
+
+    @unittest.skipIf(os.name == "nt", "permission bits are POSIX")
+    def test_a_backup_is_still_made_where_the_folder_cannot_be_tightened(self):
+        """A folder someone else owns, or a disk without permission bits: the copy itself is the owner's alone either way."""
+        with fixture_home() as home:
+            said = io.StringIO()
+            with mock.patch.object(os, "fchmod", side_effect=PermissionError(errno.EPERM, "Operation not permitted")), contextlib.redirect_stderr(said):
+                made = store.backup(home / "agents" / "my-helper.json")
+            self.assertEqual(made.read_bytes(), (home / "agents" / "my-helper.json").read_bytes())
+            self.assertEqual(stat.S_IMODE(made.stat().st_mode) & 0o077, 0)
+            self.assertIn("could not be made its owner's alone", said.getvalue())
 
     def test_backups_of_one_file_made_at_once_leave_one(self):
         """Each backup removes the older ones of its file: two made at once must not remove each other."""

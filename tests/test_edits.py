@@ -4,6 +4,7 @@ import os
 import shutil
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import backend_path  # noqa: F401
 from kiro_home import fixture_home
@@ -298,6 +299,42 @@ class MachineFolderTest(unittest.TestCase):
                 self.skipTest("this disk tells capitals from small letters, so that is another file")
             with self.assertRaises(paths.EditInFile):
                 edits.apply(str(other_spelling), edits.read_version(other_spelling), {"prompt": "hello"})
+
+    def test_nothing_is_asked_of_a_dashboard_that_saves_in_another_folder(self):
+        """Kiro Crew started with KIRO_HOME saves agents there. Asked by name, it would change a file this app never looked at."""
+        with fixture_home() as home, mock.patch.dict(os.environ):
+            target = home / "agents" / "my-helper.json"
+            before = target.read_bytes()
+            moved = home.parent / "moved"
+            (moved / "agents").mkdir(parents=True)
+            theirs = moved / "agents" / "my-helper.json"
+            theirs.write_text('{"name": "my-helper", "prompt": "the one Kiro Crew uses"}', encoding="utf-8")
+            os.environ["KIRO_HOME"] = str(moved)
+            with self.assertRaises(paths.HomeMoved):
+                edits.apply(str(target), edits.read_version(target), {"prompt": "hello"})
+            self.assertEqual(target.read_bytes(), before)
+            self.assertEqual(theirs.read_text(encoding="utf-8"), '{"name": "my-helper", "prompt": "the one Kiro Crew uses"}')
+            self.assertFalse((paths.app_data_dir() / "backups").exists())
+
+    def test_a_kiro_home_that_names_the_folder_this_app_reads_changes_nothing(self):
+        with fixture_home() as home, mock.patch.dict(os.environ):
+            target = home / "agents" / "my-helper.json"
+            for given in (str(home), str(home) + os.sep, str(home / "agents" / "..")):
+                with self.subTest(given=given):
+                    os.environ["KIRO_HOME"] = given
+                    answer = edits.apply(str(target), edits.read_version(target), {"prompt": "hello"})
+                    self.assertEqual(answer["ask_dashboard"]["name"], "my-helper")
+
+    def test_a_projects_file_is_still_saved_when_the_kiro_home_is_moved(self):
+        """The backend writes a project's file itself: where the dashboard saves does not matter to it."""
+        with fixture_home() as home, mock.patch.dict(os.environ):
+            folder = home.parent / "a-project" / ".kiro" / "agents"
+            folder.mkdir(parents=True)
+            target = folder / "local.json"
+            target.write_text('{"name": "local", "prompt": "hi"}\n', encoding="utf-8")
+            os.environ["KIRO_HOME"] = str(home.parent / "moved")
+            answer = edits.apply(str(target), edits.read_version(target), {"prompt": "hello"}, str(home.parent / "a-project"))
+            self.assertEqual(answer["saved"]["prompt"], "hello")
 
     def test_a_file_named_with_dots_alone_is_not_given_to_the_dashboard(self):
         """`..json` is called `.` and `...json` is called `..`: in an address those are folders, not names.

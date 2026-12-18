@@ -12,6 +12,7 @@ import unittest
 import urllib.error
 import urllib.request
 from pathlib import Path
+from unittest import mock
 from urllib.parse import quote
 
 import backend_path  # noqa: F401
@@ -463,6 +464,19 @@ class WritingTest(BackendCase):
         status, body = self.call("POST", "/api/settings", {"dormant_days": 0})
         self.assertEqual(status, 400)
         self.call("POST", "/api/settings", {"dormant_days": 30})
+
+    def test_a_moved_kiro_home_is_answered_with_its_own_reason_and_nothing_is_written(self):
+        target = self.home / "agents" / "my-helper.json"
+        before = target.read_bytes()
+        with mock.patch.dict(os.environ, {"KIRO_HOME": str(self.home.parent / "moved")}):
+            status, body = self.call("POST", "/api/kit/prepare", {"names": ["ahk-design"], "overwrite": []})
+            self.assertEqual((status, body["error"]), (409, "kiro_home_moved"))
+            status, body = self.call("GET", "/api/agents/detail?path=" + quote(str(target), safe=""))
+            self.assertEqual(status, 200, body)
+            status, body = self.call("POST", "/api/agents/edit", {"path": str(target), "version": body["version"], "changes": {"prompt": "hello"}})
+            self.assertEqual((status, body["error"]), (409, "kiro_home_moved"))
+        self.assertEqual(target.read_bytes(), before)
+        self.assertFalse((Path(os.environ["AHK_DATA_DIR"]) / "backups").exists())
 
     def test_preparing_an_install_names_only_what_was_asked_and_writes_no_agent(self):
         status, body = self.call("POST", "/api/kit/prepare", {"names": ["ahk-design", "ahk-quality"], "overwrite": []})

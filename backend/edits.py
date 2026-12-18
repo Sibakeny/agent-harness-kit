@@ -110,6 +110,7 @@ def apply(path: str, version: str, changes: dict, project: str | None = None) ->
     # Read it back the way Kiro Crew will, before anything is written.
     _check_result(found, text, new_text, changes)
     if origin == "machine":
+        paths.check_dashboard_saves_here()
         name = _dashboard_name(found)
         store.backup(found)
         return {"ask_dashboard": {"name": name, "changes": changes}}

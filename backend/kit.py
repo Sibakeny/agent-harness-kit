@@ -108,6 +108,7 @@ def prepare(names: list[str], overwrite: list[str]) -> dict:
     chosen = _chosen(names)
     if not isinstance(overwrite, list) or not all(isinstance(n, str) for n in overwrite) or len(overwrite) > MAX_NAMES:
         raise paths.BadRequest("overwrite is a list of agent names")
+    paths.check_dashboard_saves_here()  # a new agent too: the dashboard would make it in its own folder
     target = paths.agents_dir()
     files, skipped, refused = [], [], []
     for spec in chosen:

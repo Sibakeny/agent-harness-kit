@@ -34,9 +34,10 @@ def fixture_home(now: float = NOW):
         data = Path(made).resolve() / "data"
         data.mkdir()
         set_clocks(home, now)
-        before = {key: os.environ.get(key) for key in ("AHK_KIRO_HOME", "AHK_DATA_DIR")}
+        before = {key: os.environ.get(key) for key in ("AHK_KIRO_HOME", "AHK_DATA_DIR", "KIRO_HOME")}
         os.environ["AHK_KIRO_HOME"] = str(home)
         os.environ["AHK_DATA_DIR"] = str(data)
+        os.environ.pop("KIRO_HOME", None)  # whatever the machine running the tests has; a test that wants one sets it
         try:
             yield home
         finally:
