@@ -1,0 +1,32 @@
+name: Request or bug report
+description: A feature you want, something hard to use, or something that does not work (日本語でもかまいません)
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Anyone can read what you write here. Leave out private project names, agent prompts, chat titles and passwords.
+        ここに書いたことは、だれでも読めます。社内のプロジェクト名、エージェントのプロンプト、チャットの題、パスワードは書かないでください。
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Kind
+      options:
+        - A feature I want
+        - Something hard to use
+        - Something that does not work (a bug)
+    validations:
+      required: true
+  - type: textarea
+    id: request
+    attributes:
+      label: What happened, or what you want
+      description: When does it come up, and what would be better? For a bug, say what you did and what happened. Copy any words the page showed.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: App version
+      description: The App Store page of Agent Harness Kit shows it. Leave it empty if you do not know.
+    validations:
+      required: false

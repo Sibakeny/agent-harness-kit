@@ -1,0 +1,180 @@
+# agent-harness-kit
+
+A Kiro Crew app that gives a team a ready-made set of agents (a harness) and
+shows what the agents on this machine are doing. It installs a kit of ten agent
+definitions, lists every agent definition with where it came from and when it
+last ran, lets you read and change what each agent may do, and draws the running
+sessions and the subagents they started as a live graph. What it is for, and
+the conditions it has to meet, are in [docs/spec.md](docs/spec.md). The page
+is in Japanese and in English and follows the dashboard's language.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/live-dark.png">
+  <img alt="The live graph: a chat on the left, the subagents it started on the right, and the one you picked in words" src="assets/screenshots/live-light.png">
+</picture>
+
+## What it does today
+
+- **Live graph.** Every session (chat, cron run) and every subagent is one
+  card: a state mark, the agent's name, and one quiet second line (a chat's
+  title, a subagent's instruction). The picture reads from left to right: a
+  parent in one column, what it started in the next, and a curve from the
+  parent to each child, so cards never overlap and the text stays inside its
+  card. A chat's card has rounded corners, a subagent's has round ends. The
+  mark tells the state without colour: a filled dot is running, an open ring
+  is idle, a tick is done. A ring pulses around the mark of a running card, a
+  new call flows along its curve for six seconds, and a new card fades in.
+  By default the picture shows **Recent**: what is running, what changed in the
+  last hour, and the parents above those. **All** shows everything. Either way
+  a picture has at most 40 cards (running first, then the most recent); the
+  page says how many more are not shown, and the counts above the picture are
+  of everything. Pick a card to see its agent, folder, state and the task it
+  was given. The page reads Kiro Crew's records again every two seconds while
+  the tab is shown, so a change is on screen within three. With the OS setting
+  "reduce motion" nothing moves and the state is told by the marks and by
+  colour; under the graph the same picture is given as two tables for screen
+  readers.
+- **Inventory.** Every agent definition in `~/.kiro/agents/` and in the picked
+  project's `.kiro/agents/` is listed, JSON and Markdown alike, with its
+  origin (machine, project, kit, built-in), when it last ran, how many runs the
+  records hold, and whether it is running or dormant. An agent name that only
+  appears in the records, with no definition file, is listed as "undefined".
+  Pick a project to keep only what ran there. Dormant means no run for longer
+  than the threshold (30 days by default, changed on the page).
+- **Run ledger.** Kiro Crew removes a finished subagent's record after about an
+  hour (seven days after an abnormal end), and the session file that remains
+  does not name the agent. So that an agent that ran this morning is not listed
+  as "never ran", the backend notes each subagent run in `runs.json` in the
+  app's own data folder, at start and every ten minutes: the agent's name, when
+  it last moved, the run's ID, the parent session and the folder, and nothing
+  else (no task text, prompt, model or result). At most 2,000 runs are kept one
+  by one; older ones are folded into a count and a last time per agent. Runs
+  from before the app was installed cannot be counted.
+- **Read and edit.** Open an agent to see its description, model, prompt,
+  tools, MCP servers, skills and resources. Change the description, model,
+  prompt and tool list and save: the file is validated first, one backup
+  generation is kept in the app's data folder, and only the changed fields are
+  rewritten. Kiro Crew's own `kirocrew.json` is read-only. Tags live in the
+  app's data folder, never in the definition files, and the list filters by
+  tag.
+- **Kit.** Ten agents adapted from AI-DLC's expert personas, for Kiro Crew:
+  `ahk-product`, `ahk-design`, `ahk-delivery`, `ahk-architect`,
+  `ahk-devsecops`, `ahk-developer`, `ahk-quality`, `ahk-pipeline-deploy`,
+  `ahk-product-lead`, `ahk-architecture-reviewer`. The two reviewers have no
+  write tools. The page shows each as missing, installed, or changed since
+  install, previews every file it would write, and writes only when you press
+  install; a file that already exists is overwritten only when you tick it.
+  Nothing is written outside `~/.kiro/agents/`.
+
+## How it is put together
+
+| Part | Where | Job |
+|---|---|---|
+| Page | `ui/src/` | React. Built to `ui/dist/index.mjs`, which is committed: Kiro Crew loads that file. `LiveGraph.tsx` and `layout.ts` (the picture and where its cards go), `AgentList.tsx`, `AgentDetail.tsx`, `KitPanel.tsx`. Every sentence is in `words.ts`, in a Japanese and an English table of the same shape; the page uses the dashboard's language (`activeLocale()`), or the browser's on an older dashboard, and is drawn again when the language is switched. |
+| Backend | `backend/server.py` | Listens on `127.0.0.1` only. Kiro Crew forwards `/apps/agent-harness-kit/api/<path>` to it as `/api/<path>`. Bodies over 64 KB are refused; every failure is a JSON answer. |
+| Paths | `backend/paths.py` | The folders the app may read and write, and the check that a requested path stays inside them (no `..`, no symlink out). The home folder and its parents are refused as a project. |
+| Definitions | `backend/agents.py` | Reads JSON and Markdown agent definitions into one shape and records what could not be read. |
+| Records | `backend/activity.py` | Reads the first line of each `~/.kiro/crew/sessions/*.jsonl` and each `~/.kiro/crew/subagents/*/state.json`, decides what is running, and counts runs per agent. No file is read past its first line. |
+| Inventory and graph | `backend/inventory.py`, `backend/graph.py` | Join definitions and records into the list and the graph; filter by project. The graph answers what is recent (or everything, with `show=all`), at most 40 nodes, with the totals of what it left out. |
+| Run ledger | `backend/ledger.py` | `runs.json` under the app's data folder: which agent ran as which subagent, kept after Kiro Crew removes the record. Written by a timer in `server.py` (at start and every 600 seconds), never by a request. |
+| Edits | `backend/edits.py` | Changes description, model, prompt and tools in a definition file after validating the result, with a version check so a stale page cannot overwrite a newer file (409). |
+| Kit | `backend/kit.py`, `kit/agents/` | The ten specs, their install state, the preview plan, and the install itself. |
+| App data | `backend/store.py` | `settings.json`, `tags.json` and `backups/` under the app's data folder; atomic writes. |
+| Caller check | `backend/proxy_auth.py` | Accepts only requests Kiro Crew signed. Every write also needs the person's own dashboard session, so an agent cannot edit or install through the app. |
+
+The page gets `@kirocrew/app-sdk` and React from the dashboard at run time; they are not installed from npm.
+
+Two environment variables exist for tests and for trying the app against other
+records: `AHK_KIRO_HOME` (default `~/.kiro`) and `AHK_DATA_DIR` (default
+`<app>/data`).
+
+## Check
+
+One command says pass or fail. CI runs the same one.
+
+```bash
+bash scripts/check.sh
+```
+
+It type-checks, tests and builds the page, runs the Python tests
+(`python3 -m unittest discover -s tests`), and, when `kirocrew` is on the
+`PATH`, validates the specs in `kit/agents/` and `dev-agents/`.
+
+`dev-agents/` holds the specs of the three review agents used while this app is
+worked on: code, the page as a person meets it, and a new version as the App
+Store's maintainers meet it. They are not part of the app: `app.json` lists no
+agent and no skill, so installing the app registers none. The kit's agents are
+installed only from the page, when you press install.
+
+The App Store installs the one commit its
+[catalog](https://github.com/kirodotdev/KiroCrewApps) names, so a new version
+reaches people only once a pull request there moves that commit. Before opening
+one, run what the catalog's maintainers run:
+
+```bash
+python3 scripts/store_check.py            # the head of main on GitHub
+python3 scripts/store_check.py --local    # the commit checked out here, before it is on GitHub
+```
+
+It clones the catalog and this repository into a temporary folder, runs the
+catalog's own tests and tools on the commit, and lists what a person still has
+to read. For an app the catalog does not list yet, it adds the entry a first
+listing asks for, and prints it. It posts nothing.
+
+## Install
+
+It needs Kiro Crew 0.15.0 or later.
+
+1. Install the app:
+
+   ```bash
+   kirocrew app install https://github.com/Sibakeny/agent-harness-kit
+   ```
+
+   From a clone, give the folder in place of the address:
+   `kirocrew app install /path/to/agent-harness-kit`.
+
+2. Enable it in the dashboard. On the Library page, open the app's ⋯ menu,
+   open Details, and press Enable. Kiro Crew shows what the app may do and asks
+   you to trust it: say yes. That trusts this one app, and enables it.
+
+3. Open "Agent Harness Kit" in the dashboard's sidebar.
+
+In a terminal, `kirocrew app enable agent-harness-kit` enables an app that is
+already trusted. Before that it is refused with `app_execution_denied`.
+
+### The app runs code on your machine
+
+The app has a backend, `backend/server.py`: a Python program (standard library
+only) that Kiro Crew starts on your machine. It listens on `127.0.0.1` only,
+starts no other program, and has no install script and no hook.
+
+It reads `~/.kiro/agents/`, the picked project's `.kiro/agents/`, and the first
+line of each file under `~/.kiro/crew/sessions/` and `~/.kiro/crew/subagents/`.
+It writes only when you press save or install on the page, and only to
+`~/.kiro/agents/`, the picked project's `.kiro/agents/`, and its own data folder
+(tags, the dormancy threshold, one backup generation per edited file).
+
+There is one exception, and it stays inside the app's own data folder: the run
+ledger `runs.json` is written without anyone pressing anything, when the
+backend starts and every ten minutes after. It holds, per subagent run, the
+agent's name, the time, the run's ID, the parent session and the folder. Reading
+the page never writes it.
+
+Kiro Crew runs no code of a third-party app until you trust the app. Trusting
+this one app is enough; the setting "Trust every third-party app" is not
+needed.
+
+## Store art
+
+`app.json` lists what the App Store shows, all under `assets/`.
+
+| File | What it is |
+|---|---|
+| `icon.svg`, `icon.png` | The icon: three nodes and two lines on a dark rounded square. The PNG is 512 by 512, written by `python3 scripts/make_icon.py 512` with the standard library alone. |
+| `hero-light.svg`, `hero-dark.svg`, and a `.png` of each | The picture on store cards: the live graph as shapes, with no words. One drawing in the two themes' colours. `app.json` names the PNGs, the SVGs drawn at 1600 by 900: the store's catalog takes no SVG. |
+| `screenshots/` | Five views in light and in dark, 1200 wide: the live graph, an agent's capabilities, the edit form, the kit, and the files an install would write. They show the page as it is built from `ui/src/`, in English, with made-up agents and chats and the dashboard's own stylesheet. Buttons and badges come from the dashboard at run time; in these pictures a plain stand-in draws them. File paths are shown as a made-up home folder (`/Users/sam/.kiro`), not the folder the pictures were taken in. The script that drew them is not kept here: pictures taken from a running dashboard can take their place. |
+
+## License
+
+MIT. See [LICENSE](LICENSE).

@@ -1,0 +1,226 @@
+// One agent: what it can do, a form to change four fields of it, and its tags.
+
+import { Btn } from '@kirocrew/app-sdk/ui'
+import { useEffect, useState, type FormEvent } from 'react'
+import { failure, type Client } from './api'
+import type { AgentDetail as Detail, AgentRow, Changes } from './types'
+import { useWords } from './words'
+
+const KNOWN_TOOLS = ['fs_read', 'fs_write', 'execute_bash', 'grep', 'glob', 'web_search', 'web_fetch', 'code']
+
+export interface AgentDetailProps {
+  client: Client
+  row: AgentRow
+  project: string
+  onSaved: () => void
+  onTags: (tags: string[]) => void
+}
+
+export function AgentDetail({ client, row, project, onSaved, onTags }: AgentDetailProps) {
+  const words = useWords()
+  const [detail, setDetail] = useState<Detail | null>(null)
+  // What was thrown and which thing was said, not sentences: those are made when drawing, in the language of that moment.
+  const [error, setError] = useState<unknown>(null)
+  const [editing, setEditing] = useState(false)
+  const [form, setForm] = useState<{ description: string; model: string; prompt: string; tools: string[]; extra: string }>({ description: '', model: '', prompt: '', tools: [], extra: '' })
+  const [saving, setSaving] = useState(false)
+  const [said, setSaid] = useState<'saved' | 'nothing' | null>(null)
+  const [tagText, setTagText] = useState('')
+
+  // `quietly`: read the file again without clearing what the page just said (after a conflict, the message must stay).
+  const read = async (quietly = false) => {
+    if (!quietly) {
+      setError(null)
+      setSaid(null)
+    }
+    try {
+      const next = await client.detail(row.path, project)
+      setDetail(next)
+      setForm({ description: next.description, model: next.model, prompt: next.prompt, tools: next.tools.filter((t) => KNOWN_TOOLS.includes(t)), extra: next.tools.filter((t) => !KNOWN_TOOLS.includes(t)).join(', ') })
+    } catch (thrown) {
+      setError(thrown ?? new Error('unknown'))
+    }
+  }
+
+  useEffect(() => {
+    setDetail(null)
+    setEditing(false)
+    if (row.defined && row.path) void read()
+    // The row's path names the file; the client and project come with it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [row.path, project])
+
+  const tools = () => [...form.tools, ...form.extra.split(',').map((t) => t.trim()).filter(Boolean)]
+
+  const changes = (): Changes => {
+    if (!detail) return {}
+    const out: Changes = {}
+    if (form.description !== detail.description) out.description = form.description
+    if (form.model !== detail.model) out.model = form.model
+    if (form.prompt !== detail.prompt) out.prompt = form.prompt
+    const next = tools()
+    if (detail.format === 'json' && JSON.stringify(next) !== JSON.stringify(detail.tools)) out.tools = next
+    return out
+  }
+
+  const save = async (event: FormEvent) => {
+    event.preventDefault()
+    if (!detail) return
+    const delta = changes()
+    if (!Object.keys(delta).length) {
+      setSaid('nothing')
+      return
+    }
+    setSaving(true)
+    setError(null)
+    try {
+      const next = await client.edit(detail.path, detail.version, delta, project)
+      setDetail(next)
+      setEditing(false)
+      setSaid('saved')
+      onSaved()
+    } catch (thrown) {
+      setError(thrown ?? new Error('unknown'))
+      if (failure(thrown, words).code === 'conflict') void read(true)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const addTag = async (event: FormEvent) => {
+    event.preventDefault()
+    const tag = tagText.trim()
+    if (!tag || row.tags.includes(tag)) return
+    await changeTags([...row.tags, tag])
+    setTagText('')
+  }
+
+  const changeTags = async (next: string[]) => {
+    setError(null)
+    try {
+      const all = await client.setTags(row.name, next)
+      onTags(all[row.name] ?? [])
+    } catch (thrown) {
+      setError(thrown ?? new Error('unknown'))
+    }
+  }
+
+  return (
+    <div className="ahk-card" data-testid="agent-detail">
+      <h2>
+        {words.detail.heading}: <span className="ahk-mono">{row.name}</span>
+      </h2>
+      {row.path ? (
+        <p className="ahk-note">
+          {words.detail.pathLabel}: <span className="ahk-mono">{row.path}</span>
+        </p>
+      ) : null}
+      {error ? (
+        <p className="ahk-notice" data-tone="error" role="alert" data-testid="agent-error">
+          {failure(error, words).message}
+        </p>
+      ) : null}
+      {said ? (
+        <p className="ahk-notice" data-tone="ok" role="status" data-testid="agent-said">
+          {words.detail[said]}
+        </p>
+      ) : null}
+      {!row.defined ? <p className="ahk-muted">{words.detail.undefined}</p> : null}
+      {row.defined && !detail && !error ? <p className="ahk-muted">{words.loading}</p> : null}
+      {detail && !editing ? (
+        <>
+          {detail.readonly ? <p className="ahk-notice">{words.detail.readonly}</p> : null}
+          <dl>
+            <dt className="ahk-note">{words.detail.description}</dt>
+            <dd data-testid="agent-description">{detail.description || words.detail.none}</dd>
+            <dt className="ahk-note">{words.detail.model}</dt>
+            <dd className="ahk-mono">{detail.model}</dd>
+            <dt className="ahk-note">{words.detail.tools}</dt>
+            <dd>{detail.tools.length ? detail.tools.map((t) => <span key={t} className="ahk-chip ahk-mono">{t}</span>) : words.detail.none}</dd>
+            <dt className="ahk-note">{words.detail.mcp}</dt>
+            <dd>{detail.mcp_servers.length ? detail.mcp_servers.join(', ') : words.detail.none}</dd>
+            <dt className="ahk-note">{words.detail.skills}</dt>
+            <dd>{detail.skills.length ? detail.skills.join(', ') : words.detail.none}</dd>
+            <dt className="ahk-note">{words.detail.prompt}</dt>
+            <dd>
+              <pre className="ahk-pre">{detail.prompt || words.detail.none}</pre>
+            </dd>
+          </dl>
+          {!detail.readonly ? (
+            <div className="ahk-foot">
+              <Btn onClick={() => setEditing(true)} data-testid="agent-edit">
+                {words.detail.edit}
+              </Btn>
+            </div>
+          ) : null}
+        </>
+      ) : null}
+      {detail && editing ? (
+        <form onSubmit={save} data-testid="agent-form">
+          <label className="ahk-field">
+            {words.detail.description}
+            <input type="text" value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} data-testid="agent-field-description" />
+          </label>
+          <label className="ahk-field">
+            {words.detail.model}
+            <input type="text" value={form.model} onChange={(event) => setForm({ ...form, model: event.target.value })} data-testid="agent-field-model" />
+          </label>
+          <label className="ahk-field">
+            {words.detail.prompt}
+            <textarea value={form.prompt} onChange={(event) => setForm({ ...form, prompt: event.target.value })} data-testid="agent-field-prompt" />
+          </label>
+          {detail.format === 'json' ? (
+            <>
+              <fieldset className="ahk-checks">
+                <legend>{words.detail.tools}</legend>
+                {KNOWN_TOOLS.map((tool) => (
+                  <label key={tool}>
+                    <input
+                      type="checkbox"
+                      checked={form.tools.includes(tool)}
+                      onChange={(event) => setForm({ ...form, tools: event.target.checked ? [...form.tools, tool] : form.tools.filter((t) => t !== tool) })}
+                      data-testid={`agent-tool-${tool}`}
+                    />
+                    <span className="ahk-mono">{tool}</span>
+                  </label>
+                ))}
+              </fieldset>
+              <label className="ahk-field">
+                {words.detail.otherTool}
+                <input type="text" value={form.extra} onChange={(event) => setForm({ ...form, extra: event.target.value })} data-testid="agent-field-extra" />
+              </label>
+            </>
+          ) : (
+            <p className="ahk-note">{words.detail.markdownTools}</p>
+          )}
+          <div className="ahk-foot">
+            <Btn type="submit" primary busy={saving} data-testid="agent-save">
+              {saving ? words.detail.saving : words.detail.save}
+            </Btn>
+            <Btn type="button" onClick={() => void read().then(() => setEditing(false))} data-testid="agent-cancel">
+              {words.detail.cancel}
+            </Btn>
+          </div>
+        </form>
+      ) : null}
+      <h3>{words.detail.tagsHeading}</h3>
+      <p>
+        {row.tags.map((tag) => (
+          <span key={tag} className="ahk-chip">
+            {tag}
+            <button type="button" className="ahk-chipbtn" aria-label={words.detail.tagRemove(tag)} onClick={() => void changeTags(row.tags.filter((t) => t !== tag))} data-testid={`agent-tag-remove-${tag}`}>
+              ×
+            </button>
+          </span>
+        ))}
+      </p>
+      <form className="ahk-bar" onSubmit={addTag}>
+        <input type="text" value={tagText} maxLength={32} placeholder={words.detail.tagPlaceholder} aria-label={words.detail.tagPlaceholder} onChange={(event) => setTagText(event.target.value)} data-testid="agent-tag-input" />
+        <Btn type="submit" data-testid="agent-tag-add">
+          {words.detail.tagAdd}
+        </Btn>
+      </form>
+      <p className="ahk-note">{words.detail.tagsNote}</p>
+    </div>
+  )
+}

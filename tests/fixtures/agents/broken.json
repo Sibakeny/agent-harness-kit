@@ -1,0 +1,4 @@
+{
+  "name": "broken",
+  "description": "this file is missing its closing brace on purpose",
+  "tools": ["fs_read"

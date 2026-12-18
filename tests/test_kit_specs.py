@@ -1,0 +1,84 @@
+"""The ten kit definitions, and how their installed state is judged (FR1.1, FR1.2, FR1.5)."""
+import json
+import unittest
+
+import backend_path  # noqa: F401
+from kiro_home import fixture_home
+
+import kit
+
+EXPECTED = [
+    "ahk-architect",
+    "ahk-architecture-reviewer",
+    "ahk-delivery",
+    "ahk-design",
+    "ahk-developer",
+    "ahk-devsecops",
+    "ahk-pipeline-deploy",
+    "ahk-product",
+    "ahk-product-lead",
+    "ahk-quality",
+]
+BUILDERS = {"ahk-developer", "ahk-quality", "ahk-pipeline-deploy"}
+WRITERS = {"ahk-product", "ahk-design", "ahk-delivery", "ahk-architect"}
+REVIEWERS_WITHOUT_SHELL = {"ahk-product-lead", "ahk-architecture-reviewer"}
+
+
+class KitSpecsTest(unittest.TestCase):
+    def test_there_are_ten_named_as_their_files(self):
+        specs = kit.kit_specs()
+        self.assertEqual([s["name"] for s in specs], EXPECTED)
+        for spec in specs:
+            self.assertTrue(spec["name"].startswith("ahk-"), spec["name"])
+            self.assertEqual(spec["file"], spec["name"] + ".json")
+
+    def test_each_has_a_real_prompt_in_english_that_ends_with_the_language_line(self):
+        for spec in kit.kit_specs():
+            with self.subTest(agent=spec["name"]):
+                prompt = spec["raw"]["prompt"]
+                self.assertGreaterEqual(len(prompt), 200)
+                self.assertTrue(prompt.endswith("Answer in the language the person writes in."))
+                self.assertEqual(spec["raw"]["model"], "auto")
+                self.assertTrue(spec["raw"]["description"])
+                self.assertEqual(set(spec["raw"]), {"name", "description", "model", "prompt", "tools"})
+
+    def test_tools_are_kiro_crew_names_only_and_reviewers_cannot_write(self):
+        for spec in kit.kit_specs():
+            with self.subTest(agent=spec["name"]):
+                tools = spec["raw"]["tools"]
+                self.assertTrue(set(tools) <= kit.ALLOWED_TOOLS, tools)
+                if spec["name"] in BUILDERS:
+                    self.assertEqual(set(tools), {"fs_read", "fs_write", "execute_bash", "grep", "glob"})
+                elif spec["name"] in WRITERS:
+                    self.assertEqual(set(tools), {"fs_read", "fs_write", "grep", "glob"})
+                elif spec["name"] in REVIEWERS_WITHOUT_SHELL:
+                    self.assertEqual(set(tools), {"fs_read", "grep", "glob"})
+                else:  # devsecops: reads and runs scanners, never writes
+                    self.assertEqual(set(tools), {"fs_read", "grep", "glob", "execute_bash"})
+
+    def test_the_prompts_carry_no_workflow_machinery(self):
+        for spec in kit.kit_specs():
+            with self.subTest(agent=spec["name"]):
+                prompt = spec["raw"]["prompt"]
+                for forbidden in ("AI-DLC", "aidlc", "orchestrator", "add-repo", "memory/", "SKILL.md"):
+                    self.assertNotIn(forbidden, prompt)
+
+    def test_status_tells_installed_changed_and_missing_apart(self):
+        with fixture_home() as home:
+            rows = {row["name"]: row["state"] for row in kit.status(home / "agents")}
+        self.assertEqual(rows["ahk-developer"], "installed")
+        self.assertEqual(rows["ahk-quality"], "changed")
+        self.assertEqual(rows["ahk-product"], "missing")
+        self.assertEqual(len(rows), 10)
+
+    def test_a_kit_copy_is_recognised_by_content_not_by_name_alone(self):
+        developer = next(s for s in kit.kit_specs() if s["name"] == "ahk-developer")
+        same = json.loads(developer["content"])
+        self.assertTrue(kit.is_kit_copy("ahk-developer", same))
+        same["description"] = "edited"
+        self.assertFalse(kit.is_kit_copy("ahk-developer", same))
+        self.assertFalse(kit.is_kit_copy("my-helper", {"name": "my-helper"}))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,2 @@
+{"_type": "metadata", "created_at": "2026-12-17T20:30:00+09:00", "title": "Project A chat", "agent": "kirocrew", "model": "fable", "agent_kind": "template", "project": "/tmp/project-a", "origin": "user", "turn_in_flight_generation": 3, "turn_in_flight_prompt": "please review the page"}
+{"_type": "message", "role": "user", "content": "please review the page"}

@@ -1,0 +1,27 @@
+{
+  "name": "kirocrew",
+  "description": "Autonomous personal AI agent (a stand-in for the one Kiro Crew rewrites at every start)",
+  "model": "fable-5.1-1m",
+  "tools": [
+    "execute_bash",
+    "fs_read",
+    "fs_write",
+    "grep",
+    "glob",
+    "@kirocrew-core"
+  ],
+  "allowedTools": [
+    "fs_read"
+  ],
+  "mcpServers": {
+    "kirocrew-core": {
+      "command": "kirocrew",
+      "args": ["mcp", "core"]
+    }
+  },
+  "resources": [
+    "skill://kirocrew/dashboard",
+    "file://~/.kiro/crew/steering.md"
+  ],
+  "includeMcpJson": false
+}

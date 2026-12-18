@@ -1,0 +1,502 @@
+// Every sentence the page shows, in one place, in Japanese and in English.
+//
+// The two tables have the same shape (the type below holds them to it). A
+// component asks `useWords()` for the table of the dashboard's language and is
+// drawn again when the person switches it. Nothing outside this file holds a
+// sentence, and nothing reads a table at module load: a module-level constant
+// would freeze the language the page happened to start in.
+
+import { hostDateTime, localeTag, useLanguageChange } from './hostParts'
+
+export type Language = 'ja' | 'en'
+
+export interface Words {
+  /** The tag dates are formatted with when the dashboard has no formatter of its own. */
+  locale: string
+  title: string
+  subtitle: string
+  tabs: { live: string; agents: string; kit: string }
+  tabsLabel: string
+  project: { none: string; pick: string; clear: string; typed: string; open: string }
+  settings: { dormantDays: string; save: string; saved: string; hint: string }
+  loading: string
+  reload: string
+  state: { running: string; idle: string; dormant: string; undefined: string; done: string }
+  origin: Record<string, string>
+  kind: Record<string, string>
+  list: {
+    heading: string
+    empty: string
+    emptyInProject: string
+    filterOrigin: string
+    filterTag: string
+    all: string
+    name: string
+    origin: string
+    model: string
+    lastActive: string
+    runs: string
+    status: string
+    tags: string
+    never: string
+    pickOne: string
+    problems: string
+    ledgerNote: string
+  }
+  detail: {
+    heading: string
+    description: string
+    model: string
+    tools: string
+    mcp: string
+    skills: string
+    prompt: string
+    none: string
+    readonly: string
+    undefined: string
+    edit: string
+    cancel: string
+    save: string
+    saving: string
+    saved: string
+    nothing: string
+    otherTool: string
+    tagsHeading: string
+    tagAdd: string
+    tagRemove: (tag: string) => string
+    tagPlaceholder: string
+    tagsNote: string
+    pathLabel: string
+    markdownTools: string
+  }
+  kit: {
+    heading: string
+    intro: string
+    missing: string
+    installed: string
+    changed: string
+    select: string
+    selectMissing: string
+    overwrite: string
+    preview: string
+    previewEmpty: string
+    exists: string
+    willWrite: string
+    willSkip: string
+    install: string
+    installing: string
+    done: string
+    written: string
+    skipped: string
+    nothingChosen: string
+    afterInstall: string
+  }
+  live: {
+    heading: string
+    intro: (seconds: number) => string
+    empty: string
+    emptyRecent: string
+    emptyRecentAction: string
+    showLabel: string
+    showRecent: string
+    showAll: string
+    recentHint: (minutes: number) => string
+    allHint: (limit: number) => string
+    hidden: (count: number) => string
+    countsLabel: string
+    frameLabel: string
+    legend: string
+    legendChat: string
+    legendSub: string
+    legendEdge: string
+    reduced: string
+    detail: string
+    pickNode: string
+    kind: string
+    agent: string
+    state: string
+    started: string
+    updated: string
+    task: string
+    sessions: string
+    project: string
+    tableLabel: string
+    edgesLabel: string
+    from: string
+    to: string
+    at: string
+    updatedAt: (when: string) => string
+    select: (label: string) => string
+  }
+  failedWith: (detail: string) => string
+  errors: Record<string, string>
+}
+
+const JA: Words = {
+  locale: 'ja-JP',
+  title: 'Agent Harness Kit',
+  subtitle: '手元のエージェントを見渡し、キットを入れ、いま動いているものを図で追います',
+  tabs: {
+    live: 'いま',
+    agents: 'エージェント',
+    kit: 'キット',
+  },
+  tabsLabel: '見るもの',
+  project: {
+    none: 'プロジェクトは選んでいません（この機械の全部を見ています）',
+    pick: 'プロジェクトを選ぶ',
+    clear: '絞り込みを外す',
+    typed: 'プロジェクトのフォルダ（絶対パス）',
+    open: '開く',
+  },
+  settings: {
+    dormantDays: '休眠とみなす日数',
+    save: '保存',
+    saved: '保存しました。',
+    hint: 'この日数より長く動いていないエージェントに「休眠」の印が付きます。',
+  },
+  loading: '読み込んでいます…',
+  reload: '読み直す',
+  state: {
+    running: '動作中',
+    idle: '待機',
+    dormant: '休眠',
+    undefined: '定義なし',
+    done: '済み',
+  },
+  origin: {
+    builtin: 'Kiro Crew 組み込み',
+    machine: 'この機械',
+    project: 'プロジェクト',
+    kit: 'キット',
+    none: '定義なし',
+  },
+  kind: {
+    chat: 'チャット',
+    subagent: 'サブエージェント',
+    cron: '定期実行',
+    other: 'その他',
+  },
+  list: {
+    heading: 'エージェントの一覧',
+    empty: 'エージェントの定義も記録も見つかりませんでした。',
+    emptyInProject: 'このプロジェクトで動いたエージェントはまだありません。',
+    filterOrigin: '出どころで絞る',
+    filterTag: 'タグで絞る',
+    all: 'すべて',
+    name: '名前',
+    origin: '出どころ',
+    model: 'モデル',
+    lastActive: '最後に動いた',
+    runs: '回数',
+    status: '状態',
+    tags: 'タグ',
+    never: 'まだ一度も',
+    pickOne: '行を選ぶと、右に能力と編集が出ます。',
+    problems: '読めなかった定義ファイル',
+    ledgerNote: '実行の記録は、このアプリが 10 分ごとに自分のデータ領域へ控えます（Kiro Crew は終わったサブエージェントの記録を約 1 時間で消すためです）。控えるのは、エージェント名、時刻、実行の ID、親のセッション、フォルダだけです。',
+  },
+  detail: {
+    heading: '能力',
+    description: '説明',
+    model: 'モデル',
+    tools: 'ツール',
+    mcp: 'MCP サーバー',
+    skills: 'スキル',
+    prompt: 'プロンプト',
+    none: 'なし',
+    readonly: 'この定義は Kiro Crew が起動のたびに作り直します。ここでは読むだけです。',
+    undefined: '定義ファイルがありません。記録に名前だけが残っています。',
+    edit: '編集する',
+    cancel: 'やめる',
+    save: '保存',
+    saving: '保存しています…',
+    saved: '保存しました。変えた項目だけを書き戻しました。',
+    nothing: '変えた項目がありません。',
+    otherTool: 'ほかのツール（カンマ区切り）',
+    tagsHeading: 'タグ',
+    tagAdd: '追加',
+    tagRemove: (tag) => `${tag} を外す`,
+    tagPlaceholder: '新しいタグ',
+    tagsNote: 'タグはこのアプリの中だけに保存され、定義ファイルには書きません。',
+    pathLabel: 'ファイル',
+    markdownTools: 'Markdown の定義のツールは、ファイルの中で直してください。',
+  },
+  kit: {
+    heading: 'キットの 10 エージェント',
+    intro: '導入先は ~/.kiro/agents/ です。書く前に、書くファイルと中身を下に出します。押すまでは何も書きません。',
+    missing: '未導入',
+    installed: '導入済み',
+    changed: '導入済み（中身が変わっている）',
+    select: '選ぶ',
+    selectMissing: '未導入のものを全部選ぶ',
+    overwrite: '上書きする',
+    preview: '書くファイル',
+    previewEmpty: '上に選ぶと、ここに書く内容が出ます。',
+    exists: 'すでにあります',
+    willWrite: '新しく書きます',
+    willSkip: '上書きにチェックが無いので、飛ばします',
+    install: '導入',
+    installing: '書いています…',
+    done: '終わりました。',
+    written: '書いたもの',
+    skipped: '飛ばしたもの',
+    nothingChosen: '導入するものを選んでください。',
+    afterInstall: 'Kiro Crew の Customize → Custom agents に出ます。',
+  },
+  live: {
+    heading: 'いま動いているもの',
+    intro: (seconds) => `チャットと、そこから呼ばれたサブエージェントです。左が呼んだ側、右が呼ばれた側です。${seconds} 秒ごとに読み直します。`,
+    empty: '記録がまだありません。Kiro Crew でチャットを始めると、ここに出ます。',
+    emptyRecent: '直近に動いたものはありません。',
+    emptyRecentAction: 'すべてを見る',
+    showLabel: '図に出すもの',
+    showRecent: '直近',
+    showAll: 'すべて',
+    recentHint: (minutes) => `動作中のものと、直近 ${minutes} 分に動いたものを出しています。`,
+    allHint: (limit) => `動作中のものを先に、新しい順に ${limit} 件まで出しています。`,
+    hidden: (count) => `ほか ${count} 件は出していません。`,
+    countsLabel: '全体の数',
+    frameLabel: '図（はみ出す分はスクロールできます）',
+    legend: '凡例',
+    legendChat: '角丸の四角: チャット',
+    legendSub: '両端が丸い形: サブエージェント',
+    legendEdge: '線: 左から右への呼び出し',
+    reduced: '「動きを減らす」設定のため、動きは止めて印と色だけで示しています。',
+    detail: '選んだもの',
+    pickNode: '図の中のものを選ぶと、ここに詳しく出ます。',
+    kind: '種類',
+    agent: 'エージェント',
+    state: '状態',
+    started: '始まり',
+    updated: '最後の更新',
+    task: '最後の指示',
+    sessions: '動いているセッション',
+    project: 'フォルダ',
+    tableLabel: '図と同じ内容の表',
+    edgesLabel: '呼び出しの一覧',
+    from: '呼んだ側',
+    to: '呼ばれた側',
+    at: '時刻',
+    updatedAt: (when) => `最終更新 ${when}`,
+    select: (label) => `${label} を選ぶ`,
+  },
+  failedWith: (detail) => `できませんでした（${detail}）`,
+  errors: {
+    conflict: 'ファイルが変わっていました。読み直したので、もう一度編集してください。',
+    person_only: 'これは、この画面を開いている本人だけができます。',
+    not_found: '見つかりませんでした。',
+    bad_request: '受け付けられない内容でした。入力を確かめてください。',
+    server_error: 'バックエンドで問題が起きました。もう一度試してください。',
+    not_from_gateway: 'Kiro Crew を通していない呼び出しは受け付けません。',
+    file_error: 'ファイルを読み書きできませんでした。',
+    too_large: '送る内容が大きすぎます。',
+    network: '通信に失敗しました。もう一度試してください。',
+  },
+}
+
+const EN: Words = {
+  locale: 'en-US',
+  title: 'Agent Harness Kit',
+  subtitle: 'See the agents on this machine, install the kit, and follow what is running now in a live picture',
+  tabs: {
+    live: 'Now',
+    agents: 'Agents',
+    kit: 'Kit',
+  },
+  tabsLabel: 'Views',
+  project: {
+    none: 'No project chosen (showing everything on this machine)',
+    pick: 'Choose a project',
+    clear: 'Clear the filter',
+    typed: 'Project folder (absolute path)',
+    open: 'Open',
+  },
+  settings: {
+    dormantDays: 'Days until dormant',
+    save: 'Save',
+    saved: 'Saved.',
+    hint: 'An agent that has not run for longer than this many days is marked dormant.',
+  },
+  loading: 'Loading…',
+  reload: 'Read again',
+  state: {
+    running: 'Running',
+    idle: 'Idle',
+    dormant: 'Dormant',
+    undefined: 'No definition',
+    done: 'Done',
+  },
+  origin: {
+    builtin: 'Kiro Crew built-in',
+    machine: 'This machine',
+    project: 'Project',
+    kit: 'Kit',
+    none: 'No definition',
+  },
+  kind: {
+    chat: 'Chat',
+    subagent: 'Subagent',
+    cron: 'Scheduled job',
+    other: 'Other',
+  },
+  list: {
+    heading: 'Agents',
+    empty: 'No agent definitions and no records were found.',
+    emptyInProject: 'No agent has run in this project yet.',
+    filterOrigin: 'Filter by origin',
+    filterTag: 'Filter by tag',
+    all: 'All',
+    name: 'Name',
+    origin: 'Origin',
+    model: 'Model',
+    lastActive: 'Last active',
+    runs: 'Runs',
+    status: 'Status',
+    tags: 'Tags',
+    never: 'Never',
+    pickOne: 'Choose a row to see what the agent can do and to edit it.',
+    problems: 'Definition files that could not be read',
+    ledgerNote: 'This app notes runs in its own data folder every 10 minutes, because Kiro Crew removes a finished subagent’s record after about an hour. It keeps only the agent name, the time, the run ID, the parent session and the folder.',
+  },
+  detail: {
+    heading: 'Capabilities',
+    description: 'Description',
+    model: 'Model',
+    tools: 'Tools',
+    mcp: 'MCP servers',
+    skills: 'Skills',
+    prompt: 'Prompt',
+    none: 'None',
+    readonly: 'Kiro Crew rewrites this definition every time it starts. It is read-only here.',
+    undefined: 'There is no definition file. Only the name remains in the records.',
+    edit: 'Edit',
+    cancel: 'Cancel',
+    save: 'Save',
+    saving: 'Saving…',
+    saved: 'Saved. Only the fields you changed were written back.',
+    nothing: 'Nothing was changed.',
+    otherTool: 'Other tools (comma-separated)',
+    tagsHeading: 'Tags',
+    tagAdd: 'Add',
+    tagRemove: (tag) => `Remove ${tag}`,
+    tagPlaceholder: 'New tag',
+    tagsNote: 'Tags are kept inside this app only; they are never written to the definition file.',
+    pathLabel: 'File',
+    markdownTools: 'For a Markdown definition, change the tools in the file itself.',
+  },
+  kit: {
+    heading: 'The kit’s 10 agents',
+    intro: 'The kit is installed into ~/.kiro/agents/. Before anything is written, the files and their contents are shown below. Nothing is written until you press Install.',
+    missing: 'Not installed',
+    installed: 'Installed',
+    changed: 'Installed (contents changed)',
+    select: 'Select',
+    selectMissing: 'Select everything not installed',
+    overwrite: 'Overwrite',
+    preview: 'Files to write',
+    previewEmpty: 'Select agents above to see what would be written.',
+    exists: 'Already exists',
+    willWrite: 'Will be written as a new file',
+    willSkip: 'Will be skipped, because Overwrite is not ticked',
+    install: 'Install',
+    installing: 'Writing…',
+    done: 'Finished.',
+    written: 'Written',
+    skipped: 'Skipped',
+    nothingChosen: 'Choose what to install.',
+    afterInstall: 'They appear in Kiro Crew under Customize → Custom agents.',
+  },
+  live: {
+    heading: 'Running now',
+    intro: (seconds) => `Chats and the subagents they started: the caller on the left, the called on the right. Read again every ${seconds} seconds.`,
+    empty: 'There are no records yet. Start a chat in Kiro Crew and it appears here.',
+    emptyRecent: 'Nothing has been active recently.',
+    emptyRecentAction: 'Show all',
+    showLabel: 'What the picture shows',
+    showRecent: 'Recent',
+    showAll: 'All',
+    recentHint: (minutes) => `Showing what is running and what was active in the last ${minutes} minutes.`,
+    allHint: (limit) => `Showing up to ${limit}: running first, then the most recent.`,
+    hidden: (count) => `${count} more not shown.`,
+    countsLabel: 'Totals',
+    frameLabel: 'Picture (scroll to see what does not fit)',
+    legend: 'Legend',
+    legendChat: 'Rounded rectangle: chat',
+    legendSub: 'Pill: subagent',
+    legendEdge: 'Line: a call, from left to right',
+    reduced: 'Motion is off because of your reduced-motion setting; marks and colour tell the state.',
+    detail: 'Selected',
+    pickNode: 'Choose something in the picture to see it here.',
+    kind: 'Kind',
+    agent: 'Agent',
+    state: 'State',
+    started: 'Started',
+    updated: 'Last update',
+    task: 'Last instruction',
+    sessions: 'Running sessions',
+    project: 'Folder',
+    tableLabel: 'The picture as a table',
+    edgesLabel: 'Calls',
+    from: 'Caller',
+    to: 'Called',
+    at: 'Time',
+    updatedAt: (when) => `Updated ${when}`,
+    select: (label) => `Select ${label}`,
+  },
+  failedWith: (detail) => `That did not work (${detail})`,
+  errors: {
+    conflict: 'The file had changed. It was read again; please make your edit once more.',
+    person_only: 'Only the person who has this page open can do this.',
+    not_found: 'Not found.',
+    bad_request: 'That was not accepted. Please check what you entered.',
+    server_error: 'Something went wrong in the backend. Please try again.',
+    not_from_gateway: 'Calls that do not come through Kiro Crew are not accepted.',
+    file_error: 'The file could not be read or written.',
+    too_large: 'That is too large to send.',
+    network: 'The connection failed. Please try again.',
+  },
+}
+
+export const TABLES: Record<Language, Words> = { ja: JA, en: EN }
+
+/** Japanese for a tag that starts with `ja`; English for everything else, an unknown tag included. */
+export function languageOf(tag: string): Language {
+  return tag.trim().toLowerCase().startsWith('ja') ? 'ja' : 'en'
+}
+
+/** The table for the language the page is shown in now. Outside a component; inside one, use `useWords()`. */
+export function currentWords(): Words {
+  return TABLES[languageOf(localeTag())]
+}
+
+/** The table for the dashboard's language; the caller is drawn again when the person switches it. */
+export function useWords(): Words {
+  useLanguageChange()
+  return currentWords()
+}
+
+function inLocale(date: Date, words: Words, options: Intl.DateTimeFormatOptions, timeOnly = false): string {
+  const format = (tag: string) => (timeOnly ? date.toLocaleTimeString(tag, options) : date.toLocaleString(tag, options))
+  try {
+    return format(localeTag() || words.locale) // en-GB keeps its own order of day and month
+  } catch {
+    return format(words.locale) // a tag the browser does not know
+  }
+}
+
+/** A time from the backend (ISO 8601, UTC) in the person's own zone and language. */
+export function when(iso: string | null | undefined, words: Words): string {
+  if (!iso) return words.list.never
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return iso
+  return hostDateTime(date) ?? inLocale(date, words, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+}
+
+/** The time of day to the second, for "updated at": the picture is read again every two seconds. */
+export function clock(iso: string | null | undefined, words: Words): string {
+  if (!iso) return ''
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return iso
+  return inLocale(date, words, { hour: '2-digit', minute: '2-digit', second: '2-digit' }, true)
+}

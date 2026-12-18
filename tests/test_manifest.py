@@ -1,0 +1,150 @@
+"""Manifest checks: app.json must match the files on disk and what the App Store asks of a listing (FR5.1, FR5.3)."""
+import json
+import re
+import struct
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+MANIFEST = json.loads((ROOT / "app.json").read_text(encoding="utf-8"))
+NAME = MANIFEST["name"]
+L10N_LIMITS = {"displayName": 120, "description": 1000, "pageLabel": 60}
+# The catalog's own limits (kirodotdev/KiroCrewApps, tools/publish.py): past them a picture is left out of the store.
+ICON_MAX_BYTES = 256 * 1024
+ART_MAX_BYTES = 1024 * 1024
+SCREENSHOT_MAX_COUNT = 8
+
+
+def _store_art() -> list[str]:
+    """The hero pictures and screenshots app.json names."""
+    return [MANIFEST["heroImage"], MANIFEST["heroImageDark"], *MANIFEST["screenshots"], *MANIFEST["screenshotsDark"]]
+
+
+def _stays_inside(rel: str) -> bool:
+    path = Path(rel)
+    return not path.is_absolute() and ".." not in path.parts
+
+
+def _png(rel: str) -> tuple[int, int]:
+    data = (ROOT / rel).read_bytes()
+    if data[:8] != b"\x89PNG\r\n\x1a\n" or data[12:16] != b"IHDR":
+        raise AssertionError(f"{rel} is not a PNG")
+    width, height, _depth, _colour = struct.unpack(">IIBB", data[16:26])
+    return width, height
+
+
+class ManifestTest(unittest.TestCase):
+    def test_required_fields_are_there(self):
+        for key in ("name", "version", "displayName", "description", "author", "license", "minKiroCrewVersion", "iconPath", "tags", "permissions", "backend", "ui", "l10n"):
+            self.assertIn(key, MANIFEST)
+        self.assertEqual(NAME, "agent-harness-kit")
+        self.assertRegex(NAME, r"^[a-z0-9]+(-[a-z0-9]+)*$")
+        self.assertRegex(MANIFEST["version"], r"^\d+\.\d+\.\d+$")
+        self.assertRegex(MANIFEST["minKiroCrewVersion"], r"^\d+\.\d+\.\d+$")
+        self.assertEqual(MANIFEST["license"], "MIT")
+        self.assertTrue((ROOT / "LICENSE").is_file())
+
+    def test_the_page_may_call_only_its_own_backend(self):
+        self.assertEqual(MANIFEST["permissions"]["api"], [f"/apps/{NAME}/api"])
+        self.assertEqual(set(MANIFEST["permissions"]), {"api"})
+
+    def test_the_backend_is_told_who_is_calling(self):
+        self.assertIs(MANIFEST["backend"]["signedPrincipal"], True)
+        self.assertEqual(MANIFEST["backend"]["healthCheck"], "/health")
+        self.assertEqual(MANIFEST["backend"]["port"], "auto")
+
+    def test_the_files_the_manifest_names_exist_inside_the_app(self):
+        for rel in (MANIFEST["iconPath"], MANIFEST["backend"]["entryPoint"], *_store_art()):
+            with self.subTest(path=rel):
+                self.assertTrue(_stays_inside(rel), rel)
+                self.assertTrue((ROOT / rel).is_file(), rel)
+        bundle = ROOT / "ui" / MANIFEST["ui"]["entry"]
+        self.assertTrue(_stays_inside(MANIFEST["ui"]["entry"]))
+        self.assertTrue(bundle.is_file(), f"{bundle} is missing: run `npm run build` in ui/")
+
+    def test_the_icon_is_a_square_png(self):
+        width, height = _png(MANIFEST["iconPath"])
+        self.assertEqual(width, height)
+        self.assertEqual(width, 512)  # what the catalog's publishing guide asks for
+        self.assertLessEqual((ROOT / MANIFEST["iconPath"]).stat().st_size, ICON_MAX_BYTES)
+        self.assertTrue((ROOT / "assets" / "icon.svg").is_file())
+
+    def test_the_hero_is_a_16_by_9_png_in_both_themes(self):
+        for key in ("heroImage", "heroImageDark"):
+            with self.subTest(key=key):
+                rel = MANIFEST[key]
+                self.assertEqual(_png(rel), (1600, 900))
+                self.assertLessEqual((ROOT / rel).stat().st_size, ART_MAX_BYTES)
+                self.assertTrue((ROOT / rel).with_suffix(".svg").is_file(), "the drawing the PNG was made from")
+
+    def test_every_screenshot_has_a_light_and_a_dark_picture(self):
+        light, dark = MANIFEST["screenshots"], MANIFEST["screenshotsDark"]
+        self.assertTrue(1 <= len(light) <= SCREENSHOT_MAX_COUNT)
+        self.assertEqual([p.replace("-light.png", "") for p in light], [p.replace("-dark.png", "") for p in dark])
+        for rel in (*light, *dark):
+            with self.subTest(path=rel):
+                self.assertEqual(_png(rel)[0], 1200)
+                self.assertLessEqual((ROOT / rel).stat().st_size, ART_MAX_BYTES)
+
+    def test_ui_pages_live_under_the_app_route(self):
+        pages = MANIFEST["ui"]["pages"]
+        self.assertEqual(len(pages), 1)
+        self.assertEqual(pages[0]["route"], f"/apps/{NAME}")
+        self.assertEqual(pages[0]["label"], MANIFEST["displayName"])
+        self.assertTrue(pages[0]["icon"])
+
+    def test_the_app_brings_no_agent_no_skill_no_setup_script(self):
+        for key in ("agents", "skills", "setup", "hooks", "crons"):
+            self.assertNotIn(key, MANIFEST)
+
+    def test_the_japanese_listing_is_there_and_within_limits(self):
+        ja = MANIFEST["l10n"]["ja"]
+        for key, limit in L10N_LIMITS.items():
+            self.assertIn(key, ja)
+            self.assertTrue(ja[key])
+            self.assertLessEqual(len(ja[key]), limit)
+        self.assertTrue(re.search(r"[\u3040-\u30ff\u4e00-\u9fff]", ja["description"]), "the Japanese description is in Japanese")
+        self.assertEqual(len(ja["highlights"]), len(MANIFEST["highlights"]))
+
+    def test_highlights_are_a_handful_of_plain_sentences(self):
+        self.assertGreaterEqual(len(MANIFEST["highlights"]), 5)
+        self.assertLessEqual(len(MANIFEST["highlights"]), 6)
+        for line in MANIFEST["highlights"] + MANIFEST["l10n"]["ja"]["highlights"]:
+            self.assertNotIn("<", line)
+            self.assertNotIn("`", line)
+
+    def test_the_descriptions_first_sentence_fits_the_store_card(self):
+        self.assertLess(len(MANIFEST["description"].split(". ")[0]), 200)
+        self.assertIn("developer-tools", MANIFEST["tags"])
+
+    def test_the_kit_agents_are_valid_specs(self):
+        for path in sorted((ROOT / "kit" / "agents").glob("*.json")):
+            spec = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(spec["name"], path.stem)
+        self.assertEqual(len(list((ROOT / "kit" / "agents").glob("*.json"))), 10)
+
+    def test_dev_agents_are_named_specs_and_read_only(self):
+        files = sorted((ROOT / "dev-agents").glob("*.json"))
+        self.assertEqual(len(files), 3)
+        for path in files:
+            spec = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(spec["name"], path.stem)
+            self.assertTrue(spec["name"].startswith(f"{NAME}-"))
+            self.assertNotIn("fs_write", spec["tools"])
+
+    def test_links_are_https_and_few(self):
+        links = MANIFEST.get("links", [])
+        self.assertLessEqual(len(links), 3)
+        for link in links:
+            self.assertTrue(link["url"].startswith("https://"), link)
+            self.assertTrue(link["label"])
+
+    def test_the_request_link_opens_a_form_that_is_in_the_repository(self):
+        forms = [re.search(r"[?&]template=([\w.-]+)", link["url"]) for link in MANIFEST.get("links", [])]
+        names = [found.group(1) for found in forms if found]
+        self.assertEqual(names, ["request.yml"])
+        self.assertTrue((ROOT / ".github" / "ISSUE_TEMPLATE" / names[0]).is_file())
+
+
+if __name__ == "__main__":
+    unittest.main()

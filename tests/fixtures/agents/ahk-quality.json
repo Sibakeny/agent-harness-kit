@@ -1,0 +1,13 @@
+{
+  "name": "ahk-quality",
+  "description": "A quality agent whose description was changed by hand after the kit was installed.",
+  "model": "auto",
+  "prompt": "You are a QA engineer. Answer in the language the person writes in.",
+  "tools": [
+    "fs_read",
+    "fs_write",
+    "execute_bash",
+    "grep",
+    "glob"
+  ]
+}

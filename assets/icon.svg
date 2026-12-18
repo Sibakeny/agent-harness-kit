@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <title>Agent Harness Kit</title>
+  <rect x="0" y="0" width="256" height="256" rx="46" fill="#181e2e"/>
+  <line x1="128" y1="76.8" x2="71.68" y2="179.2" stroke="#788cc8" stroke-width="11.5" stroke-linecap="round"/>
+  <line x1="128" y1="76.8" x2="184.32" y2="179.2" stroke="#788cc8" stroke-width="11.5" stroke-linecap="round"/>
+  <circle cx="128" cy="76.8" r="28.16" fill="#bec8e6"/>
+  <circle cx="184.32" cy="179.2" r="28.16" fill="#bec8e6"/>
+  <circle cx="71.68" cy="179.2" r="28.16" fill="#60d2a0"/>
+</svg>

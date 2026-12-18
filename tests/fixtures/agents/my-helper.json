@@ -1,0 +1,23 @@
+{
+  "$schema": "https://example.invalid/agent.schema.json",
+  "name": "my-helper",
+  "description": "A helper the person wrote themselves.",
+  "model": "claude-sonnet",
+  "prompt": "You help with small chores around the house of code.",
+  "tools": [
+    "fs_read",
+    "@kirocrew-core/send_message",
+    "@github"
+  ],
+  "mcpServers": {
+    "github": {
+      "command": "github-mcp",
+      "args": ["--stdio"]
+    }
+  },
+  "resources": [
+    "skill://my-skills/tidy",
+    "file://README.md"
+  ],
+  "includeMcpJson": false
+}

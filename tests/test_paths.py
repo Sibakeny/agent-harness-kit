@@ -1,0 +1,100 @@
+"""The roots this app may use, and the checks that keep a path inside them (NFR1)."""
+import os
+import tempfile
+import unittest
+from pathlib import Path
+
+import backend_path  # noqa: F401
+
+import paths
+
+
+class InsideTest(unittest.TestCase):
+    def setUp(self):
+        self.made = tempfile.TemporaryDirectory(prefix="ahk-paths-")
+        self.addCleanup(self.made.cleanup)
+        self.root = Path(self.made.name).resolve() / "agents"
+        self.root.mkdir()
+        (self.root / "one.json").write_text("{}", encoding="utf-8")
+        self.outside = Path(self.made.name).resolve() / "elsewhere"
+        self.outside.mkdir()
+        (self.outside / "secret.json").write_text("{}", encoding="utf-8")
+
+    def test_a_file_under_the_root_passes_by_relative_and_by_absolute_path(self):
+        self.assertEqual(paths.inside(self.root, "one.json"), self.root / "one.json")
+        self.assertEqual(paths.inside(self.root, str(self.root / "one.json")), self.root / "one.json")
+
+    def test_dot_dot_is_refused(self):
+        with self.assertRaises(paths.BadRequest):
+            paths.inside(self.root, "../elsewhere/secret.json")
+        with self.assertRaises(paths.BadRequest):
+            paths.inside(self.root, str(self.root / ".." / "elsewhere" / "secret.json"))
+
+    def test_an_absolute_path_outside_the_root_is_refused(self):
+        with self.assertRaises(paths.BadRequest):
+            paths.inside(self.root, str(self.outside / "secret.json"))
+
+    def test_a_symbolic_link_under_the_root_is_refused(self):
+        link = self.root / "link.json"
+        os.symlink(self.outside / "secret.json", link)
+        with self.assertRaises(paths.BadRequest):
+            paths.inside(self.root, "link.json")
+        folder_link = self.root / "sub"
+        os.symlink(self.outside, folder_link)
+        with self.assertRaises(paths.BadRequest):
+            paths.inside(self.root, "sub/secret.json")
+
+    def test_an_empty_or_overlong_path_is_refused(self):
+        with self.assertRaises(paths.BadRequest):
+            paths.inside(self.root, "")
+        with self.assertRaises(paths.BadRequest):
+            paths.inside(self.root, "a" * 2000)
+
+
+class ProjectTest(unittest.TestCase):
+    def test_the_home_folder_and_its_parents_are_refused(self):
+        home = Path.home()
+        with self.assertRaises(paths.BadRequest):
+            paths.project_dir(str(home))
+        with self.assertRaises(paths.BadRequest):
+            paths.project_dir(str(home.parent))
+        with self.assertRaises(paths.BadRequest):
+            paths.project_dir("/")
+
+    def test_a_relative_project_or_one_with_dot_dot_is_refused(self):
+        with self.assertRaises(paths.BadRequest):
+            paths.project_dir("work/project")
+        with self.assertRaises(paths.BadRequest):
+            paths.project_dir("/tmp/../etc")
+        with self.assertRaises(paths.BadRequest):
+            paths.project_dir("")
+
+    def test_a_project_folder_passes_and_names_its_agents_folder(self):
+        self.assertEqual(paths.project_agents_dir("/tmp/project-a"), Path("/tmp/project-a/.kiro/agents"))
+
+
+class RootsTest(unittest.TestCase):
+    def test_the_kiro_home_follows_the_environment(self):
+        before = os.environ.get("AHK_KIRO_HOME")
+        os.environ["AHK_KIRO_HOME"] = "/tmp/other-kiro"
+        try:
+            self.assertEqual(paths.agents_dir(), Path("/tmp/other-kiro/agents"))
+            self.assertEqual(paths.sessions_dir(), Path("/tmp/other-kiro/crew/sessions"))
+            self.assertEqual(paths.subagents_dir(), Path("/tmp/other-kiro/crew/subagents"))
+        finally:
+            if before is None:
+                os.environ.pop("AHK_KIRO_HOME", None)
+            else:
+                os.environ["AHK_KIRO_HOME"] = before
+
+    def test_the_data_folder_is_the_apps_own_by_default(self):
+        before = os.environ.pop("AHK_DATA_DIR", None)
+        try:
+            self.assertEqual(paths.app_data_dir(), backend_path.ROOT / "data")
+        finally:
+            if before is not None:
+                os.environ["AHK_DATA_DIR"] = before
+
+
+if __name__ == "__main__":
+    unittest.main()

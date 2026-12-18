@@ -1,0 +1,76 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
+import { AgentDetail } from '../src/AgentDetail'
+import { client } from '../src/api'
+import { fakeBackend, rows } from './sample'
+
+const helper = rows.find((row) => row.name === 'my-helper')!
+
+describe('AgentDetail', () => {
+  it('shows the capabilities read from the definition', async () => {
+    const { api } = fakeBackend()
+    render(<AgentDetail client={client(api)} row={helper} project="" onSaved={() => undefined} onTags={() => undefined} />)
+    await waitFor(() => expect(screen.getByTestId('agent-description').textContent).toBe('A helper the person wrote themselves.'))
+    expect(screen.getByText('github')).toBeTruthy()
+    expect(screen.getByText('my-skills/tidy')).toBeTruthy()
+    expect(screen.getByText('You help with small chores around the house of code.')).toBeTruthy()
+  })
+
+  it('sends only the changed field with the version it read', async () => {
+    const { api, posts } = fakeBackend()
+    const onSaved = vi.fn()
+    render(<AgentDetail client={client(api)} row={helper} project="" onSaved={onSaved} onTags={() => undefined} />)
+    await waitFor(() => screen.getByTestId('agent-edit'))
+    fireEvent.click(screen.getByTestId('agent-edit'))
+    fireEvent.change(screen.getByTestId('agent-field-description'), { target: { value: 'Now tidier.' } })
+    fireEvent.submit(screen.getByTestId('agent-form'))
+    await waitFor(() => expect(posts).toHaveLength(1))
+    expect(posts[0].path).toBe('/apps/agent-harness-kit/api/agents/edit')
+    expect(posts[0].body).toEqual({ path: helper.path, version: 'v1', changes: { description: 'Now tidier.' } })
+    await waitFor(() => expect(screen.getByTestId('agent-said').textContent).toContain('保存しました'))
+    expect(onSaved).toHaveBeenCalled()
+  })
+
+  it('tells the person to look again when the file changed underneath (409)', async () => {
+    const { api } = fakeBackend({ '/apps/agent-harness-kit/api/agents/edit': () => Promise.reject(Object.assign(new Error('x'), { status: 409, body: '{"error":"conflict"}' })) })
+    render(<AgentDetail client={client(api)} row={helper} project="" onSaved={() => undefined} onTags={() => undefined} />)
+    await waitFor(() => screen.getByTestId('agent-edit'))
+    fireEvent.click(screen.getByTestId('agent-edit'))
+    fireEvent.change(screen.getByTestId('agent-field-model'), { target: { value: 'auto' } })
+    fireEvent.submit(screen.getByTestId('agent-form'))
+    await waitFor(() => expect(screen.getByTestId('agent-error').textContent).toContain('読み直した'))
+  })
+
+  it('saves nothing when nothing changed', async () => {
+    const { api, posts } = fakeBackend()
+    render(<AgentDetail client={client(api)} row={helper} project="" onSaved={() => undefined} onTags={() => undefined} />)
+    await waitFor(() => screen.getByTestId('agent-edit'))
+    fireEvent.click(screen.getByTestId('agent-edit'))
+    fireEvent.submit(screen.getByTestId('agent-form'))
+    await waitFor(() => expect(screen.getByTestId('agent-said').textContent).toBe('変えた項目がありません。'))
+    expect(posts).toHaveLength(0)
+  })
+
+  it('adds and removes a tag through the app, never the definition', async () => {
+    const { api, posts } = fakeBackend()
+    const onTags = vi.fn()
+    render(<AgentDetail client={client(api)} row={helper} project="" onSaved={() => undefined} onTags={onTags} />)
+    await waitFor(() => screen.getByTestId('agent-edit'))
+    fireEvent.change(screen.getByTestId('agent-tag-input'), { target: { value: 'home' } })
+    fireEvent.click(screen.getByTestId('agent-tag-add'))
+    await waitFor(() => expect(posts).toHaveLength(1))
+    expect(posts[0]).toEqual({ path: '/apps/agent-harness-kit/api/tags', body: { name: 'my-helper', tags: ['chores', 'home'] } })
+    expect(onTags).toHaveBeenCalledWith(['chores', 'home'])
+    fireEvent.click(screen.getByTestId('agent-tag-remove-chores'))
+    await waitFor(() => expect(posts).toHaveLength(2))
+    expect(posts[1].body).toEqual({ name: 'my-helper', tags: [] })
+  })
+
+  it('shows the built-in agent as read only, with no edit button', async () => {
+    const builtin = rows.find((row) => row.name === 'kirocrew')!
+    const { api } = fakeBackend({ '/apps/agent-harness-kit/api/agents/detail': () => ({ name: 'kirocrew', origin: 'builtin', path: builtin.path, format: 'json', description: 'd', model: 'fable', prompt: '', tools: [], mcp_servers: [], skills: [], resources: [], readonly: true, version: 'v' }) })
+    render(<AgentDetail client={client(api)} row={builtin} project="" onSaved={() => undefined} onTags={() => undefined} />)
+    await waitFor(() => expect(screen.getByText(/読むだけ/)).toBeTruthy())
+    expect(screen.queryByTestId('agent-edit')).toBeNull()
+  })
+})

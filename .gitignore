@@ -1,0 +1,10 @@
+ui/node_modules/
+__pycache__/
+*.pyc
+.vite/
+.DS_Store
+
+# The author's own development tooling and its work records. They are not part of the app.
+.claude/
+aidlc/
+aidlc.settings.json
