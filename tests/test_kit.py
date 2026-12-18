@@ -1,4 +1,4 @@
-"""What an install would write, and what the dashboard is asked to save (FR1.3, FR1.4)."""
+"""What an install would write, and what the dashboard is asked to save (FR1.3, FR1.4, FR1.6)."""
 import json
 import os
 import unittest
@@ -9,17 +9,32 @@ from kiro_home import fixture_home
 
 import agents
 import edits
+import inventory
 import kit
 import paths
 
+# What the dashboard (Kiro Crew 0.15.0, `control_plane_declarations`) writes under `mcpServers` when a saved tools
+# list names one of Kiro Crew's own servers: how to start that server on this machine. The path is the install's.
+PLACEHOLDERS = {
+    "kirocrew-core": {"command": "/opt/kirocrew/bin/kirocrew", "args": ["mcp-core"]},
+    "kirocrew-cron": {"command": "/opt/kirocrew/bin/kirocrew", "args": ["mcp-cron"]},
+}
+
+
+def as_the_dashboard_saves(name: str, fields: dict) -> dict:
+    """A new agent as the dashboard makes it, then the fields the page sends, then the servers the dashboard declares."""
+    made = {"name": name, "description": "", "prompt": "", "tools": ["fs_read"], "allowedTools": ["fs_read"], **fields}
+    declared = {server: dict(entry) for server, entry in PLACEHOLDERS.items() if f"@{server}" in fields["tools"]}
+    return {**made, "mcpServers": declared} if declared else made
+
 
 class PlanTest(unittest.TestCase):
-    def test_the_plan_lists_ten_files_under_the_agents_folder_without_writing(self):
+    def test_the_plan_lists_eleven_files_under_the_agents_folder_without_writing(self):
         with fixture_home() as home:
             before = sorted(p.name for p in (home / "agents").iterdir())
             rows = kit.plan([spec["name"] for spec in kit.kit_specs()])
             after = sorted(p.name for p in (home / "agents").iterdir())
-        self.assertEqual(len(rows), 10)
+        self.assertEqual(len(rows), 11)
         self.assertEqual(before, after)
         by_name = {row["name"]: row for row in rows}
         self.assertTrue(by_name["ahk-developer"]["exists"])
@@ -56,18 +71,16 @@ class PrepareTest(unittest.TestCase):
         with fixture_home() as home:
             for name in [spec["name"] for spec in kit.kit_specs()]:
                 for file in kit.prepare([name], [name])["files"]:
-                    # A new agent as the dashboard makes it, then the fields the page sends.
-                    made = {"name": name, "description": "", "prompt": "", "tools": ["fs_read"], "allowedTools": ["fs_read"]}
-                    (home / "agents" / f"{name}.json").write_text(json.dumps({**made, **file["fields"]}), encoding="utf-8")
+                    (home / "agents" / f"{name}.json").write_text(json.dumps(as_the_dashboard_saves(name, file["fields"])), encoding="utf-8")
             self.assertEqual({row["state"] for row in kit.status()}, {"installed"})
+            self.assertIn("mcpServers", json.loads((home / "agents" / "ahk-crew.json").read_text(encoding="utf-8")))  # the coordinator's file did get them
 
     def test_what_the_dashboard_saves_reads_back_as_what_the_page_asked(self):
         """After an install the page reads each file again and compares these three: a file saved as asked must pass."""
         with fixture_home() as home:
             for name in [spec["name"] for spec in kit.kit_specs()]:
                 (file,) = kit.prepare([name], [name])["files"]
-                made = {"name": name, "description": "", "prompt": "", "tools": ["fs_read"], "allowedTools": ["fs_read"]}
-                (home / "agents" / f"{name}.json").write_text(json.dumps({**made, **file["fields"]}), encoding="utf-8")
+                (home / "agents" / f"{name}.json").write_text(json.dumps(as_the_dashboard_saves(name, file["fields"])), encoding="utf-8")
                 read = edits.detail(file["path"])
                 with self.subTest(name=name):
                     self.assertEqual({key: read[key] for key in ("description", "prompt", "tools")}, {key: file["fields"][key] for key in ("description", "prompt", "tools")})
@@ -220,7 +233,7 @@ class PrepareTest(unittest.TestCase):
                     kit.prepare(names, overwrite)
             self.assertEqual({p.name: p.read_bytes() for p in (home / "agents").iterdir()}, before)
             self.assertFalse((paths.app_data_dir() / "backups").exists())
-            self.assertEqual(len(kit.status()), 10)  # reading still answers
+            self.assertEqual(len(kit.status()), 11)  # reading still answers
 
     def test_the_plan_says_which_file_is_there_and_which_is_only_begun(self):
         with fixture_home() as home:
@@ -241,3 +254,80 @@ class PrepareTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CoordinatorInstallTest(unittest.TestCase):
+    """The coordinator's file after the dashboard saved it (FR1.6).
+
+    Its tools name Kiro Crew's two servers, so the dashboard writes an entry for each under `mcpServers`. Exactly those
+    two are left out when the file is compared with the kit, whatever they hold; everything else counts as for any
+    other kit agent. Each case here is one way such a file can stand on a machine.
+    """
+
+    def setUp(self):
+        self.spec = next(s["raw"] for s in kit.kit_specs() if s["name"] == "ahk-crew")
+
+    def state_of(self, home, raw):
+        (home / "agents" / "ahk-crew.json").write_text(json.dumps(raw), encoding="utf-8")
+        return next(r["state"] for r in kit.status() if r["name"] == "ahk-crew")
+
+    def test_the_kit_file_as_it_is_and_with_the_two_placeholders_the_dashboard_adds_are_both_installed(self):
+        with fixture_home() as home:
+            self.assertEqual(self.state_of(home, self.spec), "installed")
+            saved = {**self.spec, "mcpServers": PLACEHOLDERS}
+            self.assertEqual(self.state_of(home, saved), "installed")
+            self.assertTrue(kit.is_kit_copy("ahk-crew", saved))
+            # Installing it again would lose nothing of the person's, and nothing of the person's is in it: skipped.
+            self.assertEqual([s["name"] for s in kit.prepare(["ahk-crew"], [])["skipped"]], ["ahk-crew"])
+            # The agents list shows it as from the kit, like any other installed kit agent.
+            listed = {row["name"]: row for row in inventory.build(None, 30, 0, lambda _pid: False)["agents"]}
+            self.assertEqual(listed["ahk-crew"]["origin"], "kit")
+            self.assertEqual(listed["ahk-crew"]["mcp_servers"], ["kirocrew-core", "kirocrew-cron"])  # still shown as what the file holds
+
+    def test_a_placeholder_of_another_shape_is_still_the_dashboards_and_still_installed(self):
+        """Another machine writes another path; a governed install adds a marker; a machine that could not start one server
+        wrote one entry. None of that is the person's doing."""
+        with fixture_home() as home:
+            another_path = {name: {**entry, "command": "/Applications/Somewhere/kirocrew"} for name, entry in PLACEHOLDERS.items()}
+            marked = {name: {**entry, "type": "registry"} for name, entry in PLACEHOLDERS.items()}
+            with_env = {name: {**entry, "env": {"KIROCREW_HOME": "/somewhere"}} for name, entry in PLACEHOLDERS.items()}
+            one_only = {"kirocrew-core": PLACEHOLDERS["kirocrew-core"]}
+            for shape in (another_path, marked, with_env, one_only, {name: {} for name in PLACEHOLDERS}):
+                with self.subTest(shape=shape):
+                    self.assertEqual(self.state_of(home, {**self.spec, "mcpServers": shape}), "installed")
+
+    def test_a_server_the_person_added_beside_the_placeholders_is_a_change(self):
+        with fixture_home() as home:
+            theirs = {**PLACEHOLDERS, "github": {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-github"]}}
+            self.assertEqual(self.state_of(home, {**self.spec, "mcpServers": theirs}), "changed")
+            self.assertEqual(self.state_of(home, {**self.spec, "mcpServers": {"github": theirs["github"]}}), "changed")
+            # An empty section was not written by an install: nothing in it is the dashboard's.
+            self.assertEqual(self.state_of(home, {**self.spec, "mcpServers": {}}), "changed")
+
+    def test_a_tool_the_person_removed_or_a_text_they_changed_is_a_change_with_the_placeholders_there(self):
+        with fixture_home() as home:
+            fewer = [tool for tool in self.spec["tools"] if tool != "@kirocrew-cron"]
+            self.assertEqual(self.state_of(home, {**self.spec, "tools": fewer, "mcpServers": PLACEHOLDERS}), "changed")
+            self.assertEqual(self.state_of(home, {**self.spec, "prompt": "mine", "mcpServers": PLACEHOLDERS}), "changed")
+            self.assertEqual(self.state_of(home, {**self.spec, "allowedTools": ["fs_read"], "mcpServers": PLACEHOLDERS}), "changed")
+
+    def test_the_same_entries_on_an_agent_whose_tools_do_not_name_the_servers_are_a_change(self):
+        """For the other ten nothing is left out: a server there is the person's, as it was before the coordinator existed."""
+        with fixture_home() as home:
+            developer = next(s["raw"] for s in kit.kit_specs() if s["name"] == "ahk-developer")
+            (home / "agents" / "ahk-developer.json").write_text(json.dumps({**developer, "mcpServers": PLACEHOLDERS}), encoding="utf-8")
+            self.assertEqual(next(r["state"] for r in kit.status() if r["name"] == "ahk-developer"), "changed")
+            self.assertFalse(kit.is_kit_copy("ahk-developer", {**developer, "mcpServers": PLACEHOLDERS}))
+
+    def test_comparable_leaves_out_exactly_the_granted_servers_and_nothing_else(self):
+        tools = ["fs_read", "@kirocrew-core/spawn_run", "@kirocrew-cron"]
+        raw = {"name": "x", "tools": tools, "mcpServers": {**PLACEHOLDERS, "mine": {"command": "m"}}}
+        self.assertEqual(agents.comparable(raw), {"name": "x", "tools": tools, "mcpServers": {"mine": {"command": "m"}}})
+        self.assertEqual(agents.comparable({"name": "x", "tools": tools, "mcpServers": PLACEHOLDERS}), {"name": "x", "tools": tools})
+        # `*` grants no declaration, a tools list that names neither leaves the section as it is, and a malformed section is kept.
+        for tools in (["*"], ["fs_read"], ["kirocrew-core"], "fs_read"):
+            raw = {"name": "x", "tools": tools, "mcpServers": PLACEHOLDERS}
+            self.assertIs(agents.comparable(raw), raw)
+        raw = {"name": "x", "tools": ["@kirocrew-core"], "mcpServers": "broken"}
+        self.assertIs(agents.comparable(raw), raw)
+        self.assertEqual(agents.digest_of({"name": "x", "tools": ["@kirocrew-core"], "mcpServers": {"kirocrew-core": {}}}), agents.digest_of({"name": "x", "tools": ["@kirocrew-core"]}))

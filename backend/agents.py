@@ -22,6 +22,12 @@ is reported in `problems` and not read. A list keeps the fields it shows and a
 digest of each spec, never the parsed spec, so the memory a list takes stops
 growing at those limits (a folder filled to them with long lists costs a list
 some 300 MB while it is made).
+
+The digest, and every comparison of one spec with another, is of the spec as
+`comparable` gives it: without the entries the dashboard itself writes under
+`mcpServers` for Kiro Crew's own two servers when a saved `tools` list names
+them. How such a server starts is worked out again at every session start, so
+those entries say nothing about what the agent is.
 """
 from __future__ import annotations
 
@@ -77,7 +83,7 @@ class Definition:
     skills: list = field(default_factory=list)
     resources: list = field(default_factory=list)
     readonly: bool = False
-    digest: str = ""  # `digest_of` the whole spec: equal for two specs with the same content
+    digest: str = ""  # `digest_of` the spec as `comparable` gives it: equal for two specs that are the same agent
 
     def summary(self) -> dict:
         """What a list shows: everything but the prompt and the digest."""
@@ -97,7 +103,37 @@ def normalized(raw: dict) -> str:
 
 
 def digest_of(raw: dict) -> str:
-    return hashlib.sha256(normalized(raw).encode("utf-8", "backslashreplace")).hexdigest()
+    return hashlib.sha256(normalized(comparable(raw)).encode("utf-8", "backslashreplace")).hexdigest()
+
+
+# Kiro Crew's own two servers (its spawn, memory, scheduling and learning tools). When a saved `tools` list names
+# one (`@kirocrew-core`, or one of its tools as `@kirocrew-core/spawn_run`), the dashboard writes an entry for it
+# under `mcpServers` itself; a spec file never has to carry one. The entry is a placeholder for that grant: how the
+# server starts is worked out again from the Kiro Crew install at every session start, whatever the entry says.
+CREW_SERVERS = ("kirocrew-core", "kirocrew-cron")
+
+
+def comparable(raw: dict) -> dict:
+    """The spec as it is compared with another: without the placeholders the dashboard adds for a `tools` grant.
+
+    Only an entry named exactly one of Kiro Crew's two servers is left out, and only when `tools` names that server;
+    whatever the entry holds, since the dashboard, not the person, wrote it and another machine writes it another way.
+    Every other entry stays, so a server the person added still counts as a change, as it does for an agent whose
+    `tools` name neither server. When nothing else is under `mcpServers` the key goes too: a spec that never named a
+    server has no such key, and that is what such a file is compared with.
+    """
+    servers = raw.get("mcpServers")
+    tools = raw.get("tools")
+    if not isinstance(servers, dict) or not isinstance(tools, list):
+        return raw
+    granted = {name for name in CREW_SERVERS if any(isinstance(t, str) and (t == f"@{name}" or t.startswith(f"@{name}/")) for t in tools)}
+    kept = {key: value for key, value in servers.items() if key not in granted}
+    if len(kept) == len(servers):
+        return raw
+    out = {key: value for key, value in raw.items() if key != "mcpServers"}
+    if kept:
+        out["mcpServers"] = kept
+    return out
 
 
 def is_builtin(path: Path) -> bool:

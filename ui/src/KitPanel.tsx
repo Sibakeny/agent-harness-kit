@@ -1,4 +1,4 @@
-// The kit: ten agents, their state on this machine, what installing would write, and the install itself.
+// The kit: eleven agents, their state on this machine, what installing would write, and the install itself.
 
 import { Badge, Btn, MarkdownRenderer } from '@kirocrew/app-sdk/ui'
 import { useEffect, useState } from 'react'
@@ -105,6 +105,9 @@ export function KitPanel({ client, onInstalled }: KitPanelProps) {
     <div className="ahk-card" data-testid="kit-panel">
       <h2>{words.kit.heading}</h2>
       <p className="ahk-muted">{words.kit.intro}</p>
+      <p className="ahk-muted" data-testid="kit-crew-note">
+        {words.kit.crewNote}
+      </p>
       {error ? (
         <p className="ahk-notice" data-tone="error" role="alert" data-testid="kit-error">
           {error === NOTHING_CHOSEN ? words.kit.nothingChosen : failure(error, words).message}

@@ -19,6 +19,7 @@ describe('KitPanel', () => {
     const { api } = fakeBackend()
     render(<KitPanel client={client(api)} onInstalled={() => undefined} />)
     await waitFor(() => screen.getByTestId('kit-row-ahk-architect'))
+    expect(screen.getByTestId('kit-crew-note').textContent).toContain('ahk-crew')
     expect(screen.getByTestId('kit-state-ahk-architect').textContent).toBe('未導入')
     expect(screen.getByTestId('kit-state-ahk-developer').textContent).toBe('導入済み')
     expect(screen.getByTestId('kit-state-ahk-quality').textContent).toBe('導入済み（中身が変わっている）')

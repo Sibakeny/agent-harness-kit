@@ -72,6 +72,7 @@ export interface Words {
   kit: {
     heading: string
     intro: string
+    crewNote: string
     missing: string
     unfinished: string
     installed: string
@@ -234,8 +235,9 @@ const JA: Words = {
     markdownTools: 'Markdown の定義のツールは、ファイルの中で直してください。',
   },
   kit: {
-    heading: 'キットの 10 エージェント',
+    heading: 'キットの 11 エージェント',
     intro: '導入先は ~/.kiro/agents/ です。書く前に、書くファイルと中身を下に出します。押すまでは何も書きません。',
+    crewNote: 'ahk-crew が話し相手です。ほかの 10 役と Kiro Crew 自身のエージェントに、名前を指して仕事を渡します。導入すると、ダッシュボードが MCP サーバーの欄に kirocrew-core と kirocrew-cron を自分で足します。この 2 つは「中身が変わっている」とは数えません。',
     missing: '未導入',
     unfinished: '作りかけ（中身が空）',
     installed: '導入済み',
@@ -416,8 +418,9 @@ const EN: Words = {
     markdownTools: 'For a Markdown definition, change the tools in the file itself.',
   },
   kit: {
-    heading: 'The kit’s 10 agents',
+    heading: 'The kit’s 11 agents',
     intro: 'The kit is installed into ~/.kiro/agents/. Before anything is written, the files and their contents are shown below. Nothing is written until you press Install.',
+    crewNote: 'ahk-crew is the one to talk to: it hands work to the other ten and to Kiro Crew’s own agents by name. When it is installed, the dashboard itself adds kirocrew-core and kirocrew-cron under its MCP servers; those two do not count as changed contents.',
     missing: 'Not installed',
     unfinished: 'Unfinished (still empty)',
     installed: 'Installed',
