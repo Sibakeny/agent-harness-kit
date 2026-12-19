@@ -334,7 +334,7 @@ well, and every other app with it; this app does not need it.
 
 | File | What it is |
 |---|---|
-| `icon.svg`, `icon.png` | The icon: a chest harness, two straps that cross at a ring above a belt with a buckle, in three colours. The SVG is the drawing. The PNG is 512 by 512, made from it by `python3 scripts/make_icon.py 512` with the standard library alone. |
+| `icon.svg`, `icon.png` | The icon: three nodes and two lines on a dark rounded square. The PNG is 512 by 512, written by `python3 scripts/make_icon.py 512` with the standard library alone. |
 | `hero-light.svg`, `hero-dark.svg`, and a `.png` of each | The picture on store cards: the live graph as shapes, with no words. One drawing in the two themes' colours. `app.json` names the PNGs, the SVGs drawn at 1600 by 900: the store's catalog takes no SVG. |
 | `screenshots/` | Six views in light and in dark, 1200 wide: the live graph, an agent's capabilities, what each agent cost, the edit form, the kit, and the files an install would write. They show the page as it is built from `ui/src/`, in English, with made-up agents and chats and the dashboard's own stylesheet. Buttons and badges come from the dashboard at run time; in these pictures a plain stand-in draws them. File paths are shown as a made-up home folder (`/Users/sam/.kiro`), not the folder the pictures were taken in. The script that drew them is not kept here: pictures taken from a running dashboard can take their place. |
 
