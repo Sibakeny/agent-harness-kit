@@ -88,6 +88,7 @@ export const STYLES = `
 .ahk-planfile summary { cursor: pointer; font-size: 13px; }
 .ahk-inset { background: var(--bg-elevated); box-shadow: none; }
 .ahk-livehead { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 16px; }
+.ahk-livehead > .ahk-grow { flex-basis: 280px; }
 .ahk-seg { display: inline-flex; padding: 2px; border: 1px solid var(--border-strong, var(--border)); border-radius: 10px; background: var(--bg); }
 .ahk-segbtn { padding: 5px 14px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; }
 .ahk-segbtn:hover { color: var(--text); }
