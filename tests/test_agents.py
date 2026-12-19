@@ -147,8 +147,9 @@ class AgentsTest(unittest.TestCase):
 
     def test_every_agent_of_kiro_crews_own_is_built_in_and_read_only(self):
         """The names are Kiro Crew 0.15.0's OWNED_KIRO_AGENT_FILES: whole file names, not a prefix."""
-        self.assertEqual(len(agents.BUILTIN_FILES), 16)
-        self.assertIn("kirocrew-worker.json", agents.BUILTIN_FILES)
+        owned = "kirocrew lite guest conductor pipeline-conductor ledger-conductor security-conductor worker mate-conductor mate-worker dashboard-author knowledge research team-lead heartbeat dashboard-manager"
+        expected = ["kirocrew.json", *(f"kirocrew-{name}.json" for name in owned.split()[1:])]
+        self.assertEqual(sorted(agents.BUILTIN_FILES), sorted(expected))  # written out here too: a typing error in one of the two lists is seen
         with fixture_home() as home:
             for file_name in agents.BUILTIN_FILES:
                 (home / "agents" / file_name).write_text(json.dumps({"name": file_name[:-5], "prompt": "Kiro Crew's own"}), encoding="utf-8")
