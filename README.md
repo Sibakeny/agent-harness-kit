@@ -58,13 +58,20 @@ is in Japanese and in English and follows the dashboard's language.
   for (chats, subagent runs, tidying memory and so on). The numbers are Kiro
   Crew's own usage records, one per answer. Dollars are a guide at API prices,
   not what a flat-rate plan charges; dollars and credits are never added
-  together. When a run is picked up again, Kiro Crew may write its first answer
-  with tokens and no amount. The page works that amount out from the tokens, at
-  the rate recorded for the same model and the same kind of use, marks it
-  "about", and shows the recorded and the estimated part apart. With fewer than
+  together. Kiro Crew may write 0 for the first answer on a conversation it
+  loads again: a run picked up, the first answer after a restart, a subagent
+  that reuses an earlier conversation. The page works that amount out from the
+  tokens, at the rate recorded for the same model and the same kind of use,
+  marks it "about", and shows the recorded and the estimated part apart. The
+  rate is the median of the recorded rows, so a few odd rows do not move it.
+  A cache read costs a different share of the input price by model (0.025,
+  0.05 or 0.1) and the rows name models loosely, so that share is chosen from
+  the rows too: the one that makes their prices agree best. With fewer than
   three recorded amounts to go by it gives none and says how many answers are
   missing. Pick a project to see what its chats and the runs they started cost;
-  what the records do not tie to any project is said on a line of its own.
+  a run is placed by its parent chat, or by its folder when that is a real
+  folder and not the one Kiro Crew made for the run; what the records do not
+  tie to any project is said on a line of its own.
 - **Read and edit.** Open an agent to see its description, model, prompt,
   tools, MCP servers, skills and resources. Change the description, model,
   prompt and tool list and save: the file is validated first, a copy of it as
@@ -169,7 +176,7 @@ is in Japanese and in English and follows the dashboard's language.
 | Records | `backend/activity.py` | Reads the first line of each `~/.kiro/crew/sessions/*.jsonl` (at most 256 KB of it) and each `~/.kiro/crew/subagents/*/state.json` (whole, at most 1 MB), decides what is running, and counts runs per agent. No session file is read past its first line, so no message of a chat is read. A record that cannot be read, or holds a number that is not a time, is listed as a problem or shown without that time; the others still show. |
 | Inventory and graph | `backend/inventory.py`, `backend/graph.py` | Join definitions and records into the list and the graph; filter by project. The graph answers what is recent (or everything, with `show=all`), at most 40 nodes, with the totals of what it left out. |
 | Run ledger | `backend/ledger.py` | `runs.json` under the app's data folder: which agent ran as which subagent, kept after Kiro Crew removes the record. Written by a timer in `server.py` (at start and every 600 seconds), never by a request. |
-| Spend | `backend/spend.py` | Adds up `~/.kiro/crew/usage/tokens/<day>.jsonl` per agent, model and use. It reads the files of the last 90 days (each at most 64 MB), again only when one changed, and writes nothing. A line that is not a row is counted and reported; the others still count. |
+| Spend | `backend/spend.py` | Adds up `~/.kiro/crew/usage/tokens/<day>.jsonl` per agent, model and use. It reads the files named exactly by a day (`2026-12-19.jsonl`) of the last 90 days (each at most 64 MB), again only when one changed, and writes nothing. A line that is not a row is counted and reported; the others still count. |
 | Edits | `backend/edits.py` | Changes description, model, prompt and tools in a project's definition file; for one in `~/.kiro/agents` it makes the same checks and the backup, and the page has the dashboard save it. The dashboard finds an agent by name, so the edit is refused when the name is not a plain one, when another entry in the folder answers to it (a hidden file and a link count), or when the file is one the dashboard would not read by that name (a link, one file under two names, a file in a folder below, a file the disk spells another way than it was asked for: the dashboard compares names letter for letter). After the save the page reads the agent again and reports a difference. There is a version check so a stale page cannot overwrite a newer file (409). Before anything is written the result is read back: it must be the file as it was plus exactly what was asked. A value with a line break in a Markdown definition is written quoted on one line, so it cannot become a second field. A Markdown definition whose frontmatter is not one field a line (YAML allows more) is shown but not edited here. |
 | Kit | `backend/kit.py`, `kit/agents/` | The eleven specs, their install state, the preview plan, and what to ask the dashboard to save. A kit agent that is there already is handed to the dashboard only when its name means that one file; otherwise it is reported and left as it is. The state is judged on the file without what the dashboard writes into the two `mcpServers` entries for `@kirocrew-core` and `@kirocrew-cron` and Kiro Crew rebuilds at every session start (`agents.comparable`); a restriction written there by hand still counts. |
 | App data | `backend/store.py` | `settings.json`, `tags.json` and `backups/` under the app's data folder; atomic writes that keep the replaced file's permissions. A backup is the whole file as it was, so it holds whatever the definition held, a key in an MCP server's settings included. It can be read by you alone, and the app makes the `backups` folder yours alone as well (where the system does not allow that, the copy is still made and is still yours alone); the next backup of the same file replaces it, and it is removed after 30 days. Backups are made one at a time, so two saves at once do not remove each other's copy. Only files named the way the app names a backup are removed; a `backups` folder that is a link is not used. |

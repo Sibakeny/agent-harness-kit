@@ -37,6 +37,28 @@ def build(project=None, days=7):
     return spend.build(project, days, NOW, never_alive)
 
 
+def add_session(home: Path, key: str, project: str) -> None:
+    """One more chat in the fixture home; `project` may be empty, for a chat opened with no project."""
+    meta = {"_type": "metadata", "created_at": "2026-12-17T00:00:00Z", "title": key, "agent": "kirocrew", "project": project}
+    path = home / "crew" / "sessions" / f"{key}.jsonl"
+    path.write_text(json.dumps(meta) + "\n", encoding="utf-8")
+    os.utime(path, (NOW - 60, NOW - 60))
+
+
+def add_run(home: Path, run_id: str, parent: str, cwd: str) -> None:
+    """One more subagent record Kiro Crew still has on disk, finished an hour ago."""
+    folder = home / "crew" / "subagents" / run_id
+    folder.mkdir()
+    state = {"id": run_id, "task": "t", "agent": "worker", "parent_session": parent, "started": NOW - 3700, "updated_at": NOW - 3600, "pid": 0, "cwd": cwd, "result_complete": True}
+    (folder / "state.json").write_text(json.dumps(state), encoding="utf-8")
+
+
+def priced_at(price: float, cache_read_weight: float, agent="a", surface="subagent", **tokens):
+    """A row billed exactly at Anthropic's ratios, with `price` dollars per input token and the given cache-read weight."""
+    weight = tokens.get("input", 0) + 5 * tokens.get("output", 0) + 2 * tokens.get("cache_create", 0) + cache_read_weight * tokens.get("cache_read", 0)
+    return row(agent, surface=surface, cost=price * weight, **tokens)
+
+
 def by_name(answer):
     return {one["name"]: one for one in answer["agents"]}
 
@@ -108,6 +130,33 @@ class EstimateTest(unittest.TestCase):
             total = build()["total"]
         self.assertEqual((total["estimated"], total["unpriced"], total["turns"]), (0.0, 1, 4))
 
+    def test_rows_priced_at_each_cache_read_weight_give_back_the_exact_price(self):
+        """Fable reads a cache at 0.025 of the input price, Opus and Sonnet at 0.05, older models at 0.1; the rows say which."""
+        price = 3e-6
+        shapes = [dict(input=200, output=50, cache_create=1000, cache_read=20000), dict(input=10, output=300, cache_read=90000), dict(input=5000, output=20, cache_create=300, cache_read=2500), dict(input=50, output=400, cache_create=50, cache_read=0)]
+        for weight in spend.CACHE_READ_WEIGHTS:
+            with self.subTest(cache_read=weight), fixture_home() as home:
+                shard(home, [*(priced_at(price, weight, **shape) for shape in shapes), row("b", surface="subagent", input=100, output=10, cache_read=40000)])
+                answer = build()
+            self.assertAlmostEqual(by_name(answer)["b"]["estimated"], price * (100 + 50 + weight * 40000), places=9)
+            self.assertEqual(by_name(answer)["b"]["unpriced"], 0)
+
+    def test_three_odd_rows_among_many_do_not_move_the_rate(self):
+        price = 3e-6
+        many = [priced_at(price, 0.05, input=100 + n, output=20, cache_create=500, cache_read=10000 * (n % 4 + 1)) for n in range(20)]
+        odd = [row("a", surface="subagent", cost=1.0, input=10), row("a", surface="subagent", cost=0.000001, input=90000, cache_read=90000), row("a", surface="subagent", cost=0.5, output=1)]
+        with fixture_home() as home:
+            shard(home, [*many, *odd, row("b", surface="subagent", input=1000, cache_read=20000)])
+            answer = build()
+        self.assertAlmostEqual(by_name(answer)["b"]["estimated"], price * (1000 + 0.05 * 20000), places=9)
+
+    def test_rows_that_read_no_cache_take_the_standard_cache_read_weight(self):
+        price = 3e-6
+        with fixture_home() as home:
+            shard(home, [*(priced_at(price, 0.1, input=100 * n, output=10) for n in range(1, 5)), row("b", surface="subagent", cache_read=10000)])
+            answer = build()
+        self.assertAlmostEqual(by_name(answer)["b"]["estimated"], price * 0.1 * 10000, places=9)
+
     def test_a_turn_billed_in_credits_is_not_given_dollars(self):
         with fixture_home() as home:
             shard(home, [*[row("a", cost=1.0, input=100)] * 3, row("a", credits=2.0, input=100), row("a")])
@@ -128,6 +177,36 @@ class ProjectTest(unittest.TestCase):
         self.assertEqual((a["total"]["cost"], a["elsewhere"]["cost"]), (5.0, 8.0))
         self.assertEqual((b["total"]["cost"], b["elsewhere"]["cost"]), (2.0, 8.0))
         self.assertEqual((everything["total"]["cost"], everything["elsewhere"]["turns"]), (15.0, 0))
+
+    def test_a_run_whose_parent_chat_has_no_project_is_counted_in_elsewhere(self):
+        """Its folder is the one Kiro Crew made for the run, so only the parent could say where it ran, and the parent says nothing."""
+        with fixture_home() as home:
+            add_session(home, "dashboard_chat-3-300", project="")
+            add_run(home, "cccc", parent="dashboard:chat-3-300", cwd="/tmp/runs/subagent_cccc")
+            add_run(home, "dddd", parent="", cwd="")
+            shard(home, [row("x", cost=1.0, slot="subagent:cccc", surface="subagent"), row("x", cost=2.0, slot="subagent:dddd", surface="subagent"), row("x", cost=4.0, slot="subagent:aaaa", surface="subagent")])
+            answer = build(PROJECT_A)
+        self.assertEqual((answer["total"]["cost"], answer["elsewhere"]["cost"]), (4.0, 3.0))
+
+    def test_a_run_in_another_folder_or_under_another_projects_chat_is_another_projects(self):
+        with fixture_home() as home:
+            add_run(home, "eeee", parent="", cwd=PROJECT_B)
+            add_run(home, "ffff", parent="dashboard:chat-2-200", cwd="/tmp/runs/subagent_ffff")
+            shard(home, [row("x", cost=1.0, slot="subagent:eeee", surface="subagent"), row("x", cost=2.0, slot="subagent:ffff", surface="subagent")])
+            a, b = build(PROJECT_A), build(PROJECT_B)
+        self.assertEqual((a["total"]["cost"], a["elsewhere"]["cost"]), (0.0, 0.0))
+        self.assertEqual((b["total"]["cost"], b["elsewhere"]["cost"]), (3.0, 0.0))
+
+    def test_the_ledger_and_the_disk_place_a_run_by_the_same_rule(self):
+        with fixture_home() as home:
+            kept = ledger.empty()
+            kept["runs"]["gone"] = {"agent": "x", "at": NOW, "parent": "dashboard_chat-3-300", "cwd": "/tmp/runs/subagent_gone"}
+            store.write_json(ledger.path(), kept)
+            add_session(home, "dashboard_chat-3-300", project="")
+            add_run(home, "here", parent="dashboard:chat-3-300", cwd="/tmp/runs/subagent_here")
+            shard(home, [row("x", cost=1.0, slot="subagent:gone", surface="subagent"), row("x", cost=2.0, slot="subagent:here", surface="subagent")])
+            answer = build(PROJECT_A)
+        self.assertEqual((answer["total"]["cost"], answer["elsewhere"]["cost"]), (0.0, 3.0))
 
     def test_a_run_kiro_crew_forgot_is_placed_by_the_ledger(self):
         with fixture_home() as home:
@@ -179,6 +258,16 @@ class BrokenTest(unittest.TestCase):
             (folder / "notes.jsonl").write_text(json.dumps(row(cost=50.0)) + "\n")
             (folder / f"{TODAY}.txt").write_text("x")
             self.assertEqual(build()["total"]["cost"], 1.0)
+
+    def test_only_a_file_named_exactly_by_the_iso_date_is_read(self):
+        """`2026-12-7.jsonl` is not a file Kiro Crew writes; read as a day, it would take the place of `2026-12-07.jsonl`."""
+        with fixture_home() as home:
+            folder = shard(home, [row(cost=1.0)], 10).parent  # 2026-12-07
+            day = TODAY - timedelta(days=10)
+            for loose in (f"{day.year}-{day.month}-{day.day}.jsonl", f"{day:%Y%m%d}.jsonl", f"{day:%Y-%m-%d}T00.jsonl"):
+                (folder / loose).write_text(json.dumps(row(cost=50.0)) + "\n")
+            answer = build(days=30)
+        self.assertEqual((answer["total"]["cost"], answer["problems"]), (1.0, []))
 
 
 class CacheTest(unittest.TestCase):

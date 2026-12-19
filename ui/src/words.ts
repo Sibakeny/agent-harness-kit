@@ -87,16 +87,32 @@ export interface Words {
     use: Record<string, string>
     unnamed: string
     unknown: string
+    /** On a name that cannot be pressed: why not. */
+    notListed: string
     noAmount: string
     about: (amount: string) => string
     inCredits: (amount: string) => string
+    /** Dollars and credits said together, as two units. */
+    both: (dollars: string, credits: string) => string
     times: (count: number) => string
     recorded: (written: string, worked: string) => string
     estimatedNote: (amount: string) => string
+    /** The method, folded away under the note: its summary and its body. */
+    estimateHow: string
+    estimateWhy: string
     unpricedNote: (count: number) => string
+    creditsNote: string
+    /** The share column when both units are in the table. */
+    shareDollars: string
+    /** For a screen reader, after the agent's name: the table scrolls sideways. */
+    tableLabel: string
+    /** For a screen reader, after "Breakdown": whose. */
+    partsOf: (name: string) => string
     elsewhere: (amount: string) => string
     empty: string
     emptyInProject: string
+    emptyLonger: string
+    emptyClear: (button: string) => string
     never: string
     unreadable: string
     source: string
@@ -271,7 +287,7 @@ const JA: Words = {
   },
   spend: {
     heading: 'エージェントごとの費用',
-    intro: '費用の多い順です。ドルは API の料金で数えた目安です。定額プランの請求額とは違います。',
+    intro: '費用の多い順です。ドルは API の料金で数えた額で、定額プランの請求額とは違います。名前を押すと、「エージェント」でその定義を開けます。',
     period: '期間',
     days: (count) => `${count} 日`,
     dollars: 'ドル',
@@ -286,27 +302,42 @@ const JA: Words = {
       dashboard: 'チャット',
       subagent: 'サブエージェント',
       cron: '定期実行',
+      heartbeat: '定期の見回り',
+      monitor: '監視役の自動の一言',
+      webhook: 'Webhook からの応答',
+      workflow: 'ワークフローの手順',
       'bg:consolidation': '記憶の整理',
       'bg:chat_title': 'チャットの題名付け',
       'bg:chat_nav': 'チャットの目次作り',
+      'bg:session_summary': 'セッションの要約',
       'bg:suggestions': '次の一言の提案',
       'bg:tips': 'ヒント',
       'bg:contradiction_check': '記憶の食い違いの確認',
     },
     unnamed: 'Kiro Crew の裏の仕事（名前なし）',
-    unknown: '記録なし',
+    unknown: '名前の記録なし',
+    notListed: '一覧に無い名前です（消したものか、Kiro Crew の内部のもの）',
     noAmount: '–',
     about: (amount) => `約 ${amount}`,
     inCredits: (amount) => `${amount} クレジット`,
+    both: (dollars, credits) => `${dollars} と ${credits}`,
     times: (count) => `${count} 回`,
     recorded: (written, worked) => `記録された額 ${written}、見積もり ${worked}`,
-    estimatedNote: (amount) => `「約」の付いた額は、見積もりを含みます（全体で ${amount}）。続きから動いた回は、Kiro Crew が額を 0 と書くことがあります。その分を、同じモデルの記録とトークンの数から計算しました。`,
-    unpricedNote: (count) => `額の記録が無く、見積もりもできない応答が ${count} 回あります。上の額には入っていません。`,
+    estimatedNote: (amount) => `「約」の付いた額は、一部が見積もりです（見積もりの合計 ${amount}）。`,
+    estimateHow: '見積もりのしかた',
+    estimateWhy: 'Kiro Crew は、前の会話を読み直した最初の応答の額を 0 と書くことがあります。続きから動いたとき、再起動のあと、サブエージェントが前の会話を使い回したときです。その分を、同じモデル・同じ使いみちの記録と、トークンの数から計算しました。',
+    unpricedNote: (count) => `額の記録が無く、見積もりもできない応答が ${count} 回あります。回数には数え、額には入れていません。`,
+    creditsNote: 'クレジットで数えるモデルの分は、ドルに足さず、別の欄に出します。',
+    shareDollars: 'ドルの割合',
+    tableLabel: '費用の表（横にスクロールできます）',
+    partsOf: (name) => `（${name}）`,
     elsewhere: (amount) => `ほかに ${amount} あります。どのプロジェクトの分か、記録からは分かりません。`,
     empty: 'この期間の費用の記録はありません。',
     emptyInProject: 'このプロジェクトには、この期間の費用の記録がありません。',
+    emptyLonger: '期間を長くすると出るかもしれません。',
+    emptyClear: (button) => `「${button}」を押すと、この機械の全部が見えます。`,
     never: '費用の記録がまだありません。Kiro Crew でエージェントが応答すると、ここに出ます。',
-    unreadable: '費用の記録を読めませんでした。理由は下にあります。',
+    unreadable: '費用の記録のフォルダ（~/.kiro/crew/usage/tokens/）を読めませんでした。下の「読めなかった記録」に理由があります。フォルダを読めるようにしてから「読み直す」を押してください。',
     source: 'Kiro Crew が応答のたびに書く使用量の記録（~/.kiro/crew/usage/tokens/）を足したものです。会話の中身は入っていません。',
     problems: '読めなかった記録',
   },
@@ -498,7 +529,7 @@ const EN: Words = {
   },
   spend: {
     heading: 'Spend by agent',
-    intro: 'The most expensive first. Dollars are a guide at API prices, not what a flat-rate plan charges you.',
+    intro: 'The most expensive first. Dollars are counted at API prices, not what a flat-rate plan charges you. Press a name to open its definition under Agents.',
     period: 'Period',
     days: (count) => `${count} days`,
     dollars: 'Dollars',
@@ -513,27 +544,42 @@ const EN: Words = {
       dashboard: 'Chats',
       subagent: 'Subagent runs',
       cron: 'Scheduled jobs',
+      heartbeat: 'Heartbeat tasks',
+      monitor: 'Monitor nudges',
+      webhook: 'Webhook turns',
+      workflow: 'Workflow steps',
       'bg:consolidation': 'Tidying memory',
       'bg:chat_title': 'Naming chats',
       'bg:chat_nav': 'Chat outlines',
+      'bg:session_summary': 'Session summaries',
       'bg:suggestions': 'Suggested replies',
       'bg:tips': 'Tips',
       'bg:contradiction_check': 'Checking memory for contradictions',
     },
     unnamed: 'Kiro Crew’s own background work (no name)',
-    unknown: 'Not recorded',
+    unknown: 'No name recorded',
+    notListed: 'Not in the list: removed, or internal to Kiro Crew',
     noAmount: '–',
     about: (amount) => `about ${amount}`,
     inCredits: (amount) => `${amount} credits`,
+    both: (dollars, credits) => `${dollars} and ${credits}`,
     times: (count) => (count === 1 ? '1 answer' : `${count} answers`),
     recorded: (written, worked) => `Recorded ${written}, estimated ${worked}`,
-    estimatedNote: (amount) => `An amount marked “about” includes an estimate (${amount} in all). When a run is picked up again, Kiro Crew may write its amount as 0. That part is worked out from its tokens, at the rate recorded for the same model.`,
-    unpricedNote: (count) => `Answers with no recorded amount and no way to estimate one: ${count}. They are not in the sums above.`,
+    estimatedNote: (amount) => `An amount marked “about” is partly an estimate (${amount} of estimates in all).`,
+    estimateHow: 'How the estimate is made',
+    estimateWhy: 'Kiro Crew may write 0 for the first answer on a conversation it loads again: a run picked up, the first answer after a restart, a subagent that reuses an earlier conversation. That answer is worked out from its tokens, at the rate recorded for the same model and the same kind of use.',
+    unpricedNote: (count) => `Answers with no recorded amount and no way to estimate one: ${count}. They count as answers, but the amounts leave them out.`,
+    creditsNote: 'Models billed in credits have their own column and are never added to the dollars.',
+    shareDollars: 'Share of dollars',
+    tableLabel: 'Spend table (scrolls sideways)',
+    partsOf: (name) => ` (${name})`,
     elsewhere: (amount) => `There is ${amount} more that the records do not tie to any project.`,
     empty: 'No spend was recorded in this period.',
     emptyInProject: 'No spend was recorded for this project in this period.',
+    emptyLonger: 'A longer period may show some.',
+    emptyClear: (button) => `Press “${button}” to see everything on this machine.`,
     never: 'No spend has been recorded yet. It appears here once an agent answers in Kiro Crew.',
-    unreadable: 'The spend records could not be read. The reason is below.',
+    unreadable: 'The folder of the spend records (~/.kiro/crew/usage/tokens/) could not be read. The reason is under “Records that could not be read” below. Once the folder can be read, press Read again.',
     source: 'Added up from the usage records Kiro Crew writes after every answer (~/.kiro/crew/usage/tokens/). They hold no chat text.',
     problems: 'Records that could not be read',
   },
@@ -691,9 +737,9 @@ export function percent(value: number, words: Words): string {
   return value > 0 && value < 0.01 ? `< ${say(0.01)}` : say(value)
 }
 
-/** A large count in short: 686M, or 6.9億 in Japanese. */
+/** A large count in short, to three significant digits: 10.2M, or 1020万 in Japanese. */
 export function compact(value: number, words: Words): string {
-  return number(value, words, { notation: 'compact', maximumFractionDigits: 1 })
+  return number(value, words, { notation: 'compact', maximumSignificantDigits: 3 })
 }
 
 /** The time of day to the second, for "updated at": the picture is read again every two seconds. */
