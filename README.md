@@ -98,10 +98,11 @@ is in Japanese and in English and follows the dashboard's language.
   folder. Nothing is written outside `~/.kiro/agents/`.
 - **Coordinator.** `ahk-crew` talks with you, makes changes of a few lines,
   joins the results and checks them. Product work goes to the roles even when
-  it could do the work itself: code to `ahk-developer`, screens to
-  `ahk-design`, a new part to `ahk-architect`, the review of a change to
-  `ahk-architecture-reviewer`. It says who does what before it starts, and
-  tells you when an agent waits for your approval. It hands work, by
+  it could do the work itself: code to `ahk-developer`, a new screen or an
+  icon to `ahk-design`, a new part to `ahk-architect`, the review of a change
+  to `ahk-architecture-reviewer`. Your word goes first: name an agent for a
+  job, or tell it to do the job itself. It says who does what before it
+  starts, and tells you when an agent waits for your approval. It hands work, by
   name, to the ten roles and to Kiro Crew's own agents: `kirocrew-worker`,
   `kirocrew-conductor`, `kirocrew-team-lead`, `kirocrew-pipeline-conductor`
   and `kirocrew-security-conductor`. Its prompt says what to hand each role
