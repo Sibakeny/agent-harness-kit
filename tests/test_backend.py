@@ -157,6 +157,15 @@ class ReadingTest(BackendCase):
                 status, body = self.call("GET", f"/api/activity?{bad}")
                 self.assertEqual((status, body["error"]), (400, "bad_request"))
 
+    def test_spend_answers_for_a_period_and_a_project_and_refuses_another_period(self):
+        status, body = self.call("GET", f"/api/spend?days=7&project={quote(PROJECT_A)}")
+        self.assertEqual((status, body["days"], body["project"], body["recorded"]), (200, 7, PROJECT_A, False))
+        self.assertEqual(self.call("GET", "/api/spend")[1]["days"], 30)
+        for bad in ("days=8", "days=", "days=07", "days=7&days=30", "days=-7", "days=7&project=relative"):
+            with self.subTest(query=bad):
+                status, body = self.call("GET", f"/api/spend?{bad}")
+                self.assertEqual((status, body["error"]), (400, "bad_request"))
+
     def test_the_kit_status_and_plan(self):
         status, body = self.call("GET", "/api/kit")
         self.assertEqual(status, 200)
@@ -173,6 +182,7 @@ READS = (
     "/api/agents",
     "/api/agents/detail?path=my-helper.json",
     "/api/activity",
+    "/api/spend",
     "/api/tags",
     "/api/kit",
     "/api/kit/plan?names=ahk-product",

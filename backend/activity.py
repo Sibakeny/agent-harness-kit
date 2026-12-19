@@ -199,9 +199,15 @@ def filter_project(activity: Activity, project: str | None) -> Activity:
     sessions = [s for s in activity.sessions if _folder_text(s.project) == wanted]
     keys = {s.key for s in sessions}
     subagents = [
-        s for s in activity.subagents if s.parent_key in keys or _folder_text(s.cwd) == wanted or _under(s.cwd, wanted)
+        s for s in activity.subagents if ran_in(s.parent_key, s.cwd, keys, project)
     ]
     return Activity(sessions, subagents, activity.problems)
+
+
+def ran_in(parent: str, cwd: str, keys: set[str], project: str) -> bool:
+    """Whether a run belongs to a project: started by one of its sessions (`keys`), or in its folder or one below."""
+    wanted = _folder_text(project)
+    return parent in keys or _folder_text(cwd) == wanted or _under(cwd, wanted)
 
 
 def summarize(activity: Activity, ledger: dict | None = None, project: str | None = None) -> dict[str, dict]:
@@ -239,7 +245,7 @@ def summarize(activity: Activity, ledger: dict | None = None, project: str | Non
         if run_id in on_disk or not isinstance(run, dict):
             continue
         cwd, parent = _text(run.get("cwd")), _text(run.get("parent"))
-        if wanted and not (parent in keys or _folder_text(cwd) == wanted or _under(cwd, wanted)):
+        if wanted and not ran_in(parent, cwd, keys, wanted):
             continue
         note(_text(run.get("agent")), _number(run.get("at")), False)
     older = ledger.get("older")

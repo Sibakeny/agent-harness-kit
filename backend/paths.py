@@ -8,6 +8,7 @@ dashboard then: `check_dashboard_saves_here`):
     project_agents_dir(p)   <project>/.kiro/agents    a project's own definitions
     sessions_dir()          ~/.kiro/crew/sessions     chat and cron records (read only)
     subagents_dir()         ~/.kiro/crew/subagents    subagent records (read only)
+    usage_dir()             ~/.kiro/crew/usage/tokens what each turn was billed (read only)
     app_data_dir()          <app>/data                this app's own files (settings, tags, backups)
 
 Every path a request names goes through `inside(root, path)` before it is
@@ -81,6 +82,10 @@ def sessions_dir() -> Path:
 
 def subagents_dir() -> Path:
     return kiro_home() / "crew" / "subagents"
+
+
+def usage_dir() -> Path:
+    return kiro_home() / "crew" / "usage" / "tokens"
 
 
 def app_data_dir() -> Path:

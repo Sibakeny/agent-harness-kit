@@ -116,6 +116,12 @@ function _(e) {
 			}
 			return c;
 		},
+		spend(n, r) {
+			return e.get(`${m}/spend${t({
+				project: n,
+				days: String(r)
+			})}`);
+		},
 		settings() {
 			return e.get(`${m}/settings`);
 		},
@@ -181,6 +187,7 @@ var T = {
 		tabs: {
 			live: "いま",
 			agents: "エージェント",
+			spend: "費用",
 			kit: "キット"
 		},
 		tabsLabel: "見るもの",
@@ -263,6 +270,62 @@ var T = {
 			tagsNote: "タグはこのアプリの中だけに保存され、定義ファイルには書きません。",
 			pathLabel: "ファイル",
 			markdownTools: "Markdown の定義のツールは、ファイルの中で直してください。"
+		},
+		spend: {
+			heading: "エージェントごとの費用",
+			intro: "費用の多い順です。ドルは API の料金で数えた額で、定額プランの請求額とは違います。名前を押すと、「エージェント」でその定義を開けます。",
+			period: "期間",
+			days: (e) => `${e} 日`,
+			dollars: "ドル",
+			credits: "クレジット",
+			turns: "応答の回数",
+			perTurn: "1 回あたり",
+			share: "割合",
+			tokens: "トークン",
+			parts: "内訳",
+			uses: "使いみち",
+			use: {
+				dashboard: "チャット",
+				subagent: "サブエージェント",
+				cron: "定期実行",
+				heartbeat: "定期の見回り",
+				monitor: "監視役の自動の一言",
+				webhook: "Webhook からの応答",
+				workflow: "ワークフローの手順",
+				"bg:consolidation": "記憶の整理",
+				"bg:chat_title": "チャットの題名付け",
+				"bg:chat_nav": "チャットの目次作り",
+				"bg:session_summary": "セッションの要約",
+				"bg:suggestions": "次の一言の提案",
+				"bg:tips": "ヒント",
+				"bg:contradiction_check": "記憶の食い違いの確認"
+			},
+			unnamed: "Kiro Crew の裏の仕事（名前なし）",
+			unknown: "名前の記録なし",
+			notListed: "一覧に無い名前です（消したものか、Kiro Crew の内部のもの）",
+			noAmount: "–",
+			about: (e) => `約 ${e}`,
+			inCredits: (e) => `${e} クレジット`,
+			both: (e, t) => `${e} と ${t}`,
+			times: (e) => `${e} 回`,
+			recorded: (e, t) => `記録された額 ${e}、見積もり ${t}`,
+			estimatedNote: (e) => `「約」の付いた額は、一部が見積もりです（見積もりの合計 ${e}）。`,
+			estimateHow: "見積もりのしかた",
+			estimateWhy: "Kiro Crew は、前の会話を読み直した最初の応答の額を 0 と書くことがあります。続きから動いたとき、再起動のあと、サブエージェントが前の会話を使い回したときです。その分を、同じモデル・同じ使いみちの記録と、トークンの数から計算しました。",
+			unpricedNote: (e) => `額の記録が無く、見積もりもできない応答が ${e} 回あります。回数には数え、額には入れていません。`,
+			creditsNote: "クレジットで数えるモデルの分は、ドルに足さず、別の欄に出します。",
+			shareDollars: "ドルの割合",
+			tableLabel: "費用の表（横にスクロールできます）",
+			partsOf: (e) => `（${e}）`,
+			elsewhere: (e) => `ほかに ${e} あります。どのプロジェクトの分か、記録からは分かりません。`,
+			empty: "この期間の費用の記録はありません。",
+			emptyInProject: "このプロジェクトには、この期間の費用の記録がありません。",
+			emptyLonger: "期間を長くすると出るかもしれません。",
+			emptyClear: (e) => `「${e}」を押すと、この機械の全部が見えます。`,
+			never: "費用の記録がまだありません。Kiro Crew でエージェントが応答すると、ここに出ます。",
+			unreadable: "費用の記録のフォルダ（~/.kiro/crew/usage/tokens/）を読めませんでした。下の「読めなかった記録」に理由があります。フォルダを読めるようにしてから「読み直す」を押してください。",
+			source: "Kiro Crew が応答のたびに書く使用量の記録（~/.kiro/crew/usage/tokens/）を足したものです。会話の中身は入っていません。",
+			problems: "読めなかった記録"
 		},
 		kit: {
 			heading: "キットの 11 エージェント",
@@ -365,6 +428,7 @@ var T = {
 		tabs: {
 			live: "Now",
 			agents: "Agents",
+			spend: "Spend",
 			kit: "Kit"
 		},
 		tabsLabel: "Views",
@@ -447,6 +511,62 @@ var T = {
 			tagsNote: "Tags are kept inside this app only; they are never written to the definition file.",
 			pathLabel: "File",
 			markdownTools: "For a Markdown definition, change the tools in the file itself."
+		},
+		spend: {
+			heading: "Spend by agent",
+			intro: "The most expensive first. Dollars are counted at API prices, not what a flat-rate plan charges you. Press a name to open its definition under Agents.",
+			period: "Period",
+			days: (e) => `${e} days`,
+			dollars: "Dollars",
+			credits: "Credits",
+			turns: "Answers",
+			perTurn: "Per answer",
+			share: "Share",
+			tokens: "Tokens",
+			parts: "Breakdown",
+			uses: "Used for",
+			use: {
+				dashboard: "Chats",
+				subagent: "Subagent runs",
+				cron: "Scheduled jobs",
+				heartbeat: "Heartbeat tasks",
+				monitor: "Monitor nudges",
+				webhook: "Webhook turns",
+				workflow: "Workflow steps",
+				"bg:consolidation": "Tidying memory",
+				"bg:chat_title": "Naming chats",
+				"bg:chat_nav": "Chat outlines",
+				"bg:session_summary": "Session summaries",
+				"bg:suggestions": "Suggested replies",
+				"bg:tips": "Tips",
+				"bg:contradiction_check": "Checking memory for contradictions"
+			},
+			unnamed: "Kiro Crew’s own background work (no name)",
+			unknown: "No name recorded",
+			notListed: "Not in the list: removed, or internal to Kiro Crew",
+			noAmount: "–",
+			about: (e) => `about ${e}`,
+			inCredits: (e) => `${e} credits`,
+			both: (e, t) => `${e} and ${t}`,
+			times: (e) => e === 1 ? "1 answer" : `${e} answers`,
+			recorded: (e, t) => `Recorded ${e}, estimated ${t}`,
+			estimatedNote: (e) => `An amount marked “about” is partly an estimate (${e} of estimates in all).`,
+			estimateHow: "How the estimate is made",
+			estimateWhy: "Kiro Crew may write 0 for the first answer on a conversation it loads again: a run picked up, the first answer after a restart, a subagent that reuses an earlier conversation. That answer is worked out from its tokens, at the rate recorded for the same model and the same kind of use.",
+			unpricedNote: (e) => `Answers with no recorded amount and no way to estimate one: ${e}. They count as answers, but the amounts leave them out.`,
+			creditsNote: "Models billed in credits have their own column and are never added to the dollars.",
+			shareDollars: "Share of dollars",
+			tableLabel: "Spend table (scrolls sideways)",
+			partsOf: (e) => ` (${e})`,
+			elsewhere: (e) => `There is ${e} more that the records do not tie to any project.`,
+			empty: "No spend was recorded in this period.",
+			emptyInProject: "No spend was recorded for this project in this period.",
+			emptyLonger: "A longer period may show some.",
+			emptyClear: (e) => `Press “${e}” to see everything on this machine.`,
+			never: "No spend has been recorded yet. It appears here once an agent answers in Kiro Crew.",
+			unreadable: "The folder of the spend records (~/.kiro/crew/usage/tokens/) could not be read. The reason is under “Records that could not be read” below. Once the folder can be read, press Read again.",
+			source: "Added up from the usage records Kiro Crew writes after every answer (~/.kiro/crew/usage/tokens/). They hold no chat text.",
+			problems: "Records that could not be read"
 		},
 		kit: {
 			heading: "The kit’s 11 agents",
@@ -567,7 +687,29 @@ function O(e, t) {
 		minute: "2-digit"
 	});
 }
-function k(e, t) {
+function k(e, t, n) {
+	try {
+		return new Intl.NumberFormat(S() || t.locale, n).format(e);
+	} catch {
+		return new Intl.NumberFormat(t.locale, n).format(e);
+	}
+}
+function A(e, t) {
+	let n = (e) => k(e, t, {
+		style: "currency",
+		currency: "USD",
+		currencyDisplay: "narrowSymbol"
+	});
+	return e > 0 && e < .01 ? `< ${n(.01)}` : n(e);
+}
+function j(e, t) {
+	let n = (e) => k(e, t, {
+		minimumFractionDigits: 2,
+		maximumFractionDigits: 2
+	});
+	return e > 0 && e < .01 ? `< ${n(.01)}` : n(e);
+}
+function M(e, t) {
 	if (!e) return "";
 	let n = new Date(e);
 	return Number.isNaN(n.getTime()) ? e : D(n, t, {
@@ -577,7 +719,7 @@ function k(e, t) {
 	}, !0);
 }
 // src/AgentDetail.tsx
-var A = [
+var N = [
 	"fs_read",
 	"fs_write",
 	"execute_bash",
@@ -587,7 +729,7 @@ var A = [
 	"web_fetch",
 	"code"
 ];
-function j({ client: e, row: t, project: r, onSaved: i, onTags: a }) {
+function P({ client: e, row: t, project: r, onSaved: i, onTags: a }) {
 	let s = E(), [c, l] = u(null), [m, h] = u(null), [g, _] = u(!1), [v, y] = u({
 		description: "",
 		model: "",
@@ -602,8 +744,8 @@ function j({ client: e, row: t, project: r, onSaved: i, onTags: a }) {
 				description: n.description,
 				model: n.model,
 				prompt: n.prompt,
-				tools: n.tools.filter((e) => A.includes(e)),
-				extra: n.tools.filter((e) => !A.includes(e)).join(", ")
+				tools: n.tools.filter((e) => N.includes(e)),
+				extra: n.tools.filter((e) => !N.includes(e)).join(", ")
 			});
 		} catch (e) {
 			h(e ?? /* @__PURE__ */ Error("unknown"));
@@ -612,15 +754,15 @@ function j({ client: e, row: t, project: r, onSaved: i, onTags: a }) {
 	o(() => {
 		l(null), _(!1), t.defined && t.path && O();
 	}, [t.path, r]);
-	let k = c?.format === "markdown" && c.origin !== "project", j = () => [...v.tools, ...v.extra.split(",").map((e) => e.trim()).filter(Boolean)], M = () => {
+	let k = c?.format === "markdown" && c.origin !== "project", A = () => [...v.tools, ...v.extra.split(",").map((e) => e.trim()).filter(Boolean)], j = () => {
 		if (!c) return {};
 		let e = {};
 		v.description !== c.description && (e.description = v.description), v.model !== c.model && (e.model = v.model), v.prompt !== c.prompt && (e.prompt = v.prompt);
-		let t = j();
+		let t = A();
 		return c.format === "json" && JSON.stringify(t) !== JSON.stringify(c.tools) && (e.tools = t), e;
-	}, N = async (t) => {
+	}, M = async (t) => {
 		if (t.preventDefault(), !c) return;
-		let n = M();
+		let n = j();
 		if (!Object.keys(n).length) w("nothing");
 		else {
 			S(!0), h(null);
@@ -756,7 +898,7 @@ function j({ client: e, row: t, project: r, onSaved: i, onTags: a }) {
 				}) : null
 			] }) : null,
 			c && g ? /* @__PURE__ */ p("form", {
-				onSubmit: N,
+				onSubmit: M,
 				"data-testid": "agent-form",
 				children: [
 					/* @__PURE__ */ p("label", {
@@ -796,7 +938,7 @@ function j({ client: e, row: t, project: r, onSaved: i, onTags: a }) {
 					}),
 					c.format === "json" ? /* @__PURE__ */ p(d, { children: [/* @__PURE__ */ p("fieldset", {
 						className: "ahk-checks",
-						children: [/* @__PURE__ */ f("legend", { children: s.detail.tools }), A.map((e) => /* @__PURE__ */ p("label", { children: [/* @__PURE__ */ f("input", {
+						children: [/* @__PURE__ */ f("legend", { children: s.detail.tools }), N.map((e) => /* @__PURE__ */ p("label", { children: [/* @__PURE__ */ f("input", {
 							type: "checkbox",
 							checked: v.tools.includes(e),
 							onChange: (t) => y({
@@ -876,7 +1018,7 @@ function j({ client: e, row: t, project: r, onSaved: i, onTags: a }) {
 		]
 	});
 }
-function M({ rows: e, problems: n, project: r, selected: i, onSelect: a }) {
+function F({ rows: e, problems: n, project: r, selected: i, onSelect: a }) {
 	let o = E(), [s, l] = u(""), [d, m] = u(""), h = c(() => Array.from(new Set(e.map((e) => e.origin))).sort(), [e]), g = c(() => Array.from(new Set(e.flatMap((e) => e.tags))).sort(), [e]), _ = e.filter((e) => (!s || e.origin === s) && (!d || e.tags.includes(d)));
 	return /* @__PURE__ */ p("div", {
 		className: "ahk-card",
@@ -1049,13 +1191,13 @@ function M({ rows: e, problems: n, project: r, selected: i, onSelect: a }) {
 	});
 }
 // src/KitPanel.tsx
-var N = "nothing-chosen", P = {
+var I = "nothing-chosen", L = {
 	missing: "muted",
 	unfinished: "warn",
 	installed: "ok",
 	changed: "warn"
-}, F = (e) => e === "missing" || e === "unfinished";
-function I({ client: e, onInstalled: i }) {
+}, R = (e) => e === "missing" || e === "unfinished";
+function z({ client: e, onInstalled: i }) {
 	let a = E(), [s, c] = u(null), [l, m] = u([]), [h, g] = u([]), [_, v] = u(null), [y, x] = u(null), [S, C] = u(!1), [w, T] = u(null), D = async () => {
 		x(null);
 		try {
@@ -1080,7 +1222,7 @@ function I({ client: e, onInstalled: i }) {
 	let O = (e, t) => {
 		T(null), m((n) => t ? Array.from(/* @__PURE__ */ new Set([...n, e])) : n.filter((t) => t !== e));
 	}, k = async () => {
-		if (!l.length) x(N);
+		if (!l.length) x(I);
 		else {
 			C(!0), x(null);
 			try {
@@ -1092,7 +1234,7 @@ function I({ client: e, onInstalled: i }) {
 				C(!1);
 			}
 		}
-	}, A = _ ?? [], j = new Set(A.map((e) => e.name)), M = l.length > 0 && _ !== null && j.size === l.length && l.every((e) => j.has(e)), I = w?.failed ?? [], L = I.filter((e) => e.other), R = Array.from(new Set(I.filter((e) => !e.other).map((e) => b(e.thrown, a).message))), z = (e) => I.some((t) => !t.stays && s?.find((e) => e.name === t.name)?.state === e);
+	}, A = _ ?? [], j = new Set(A.map((e) => e.name)), M = l.length > 0 && _ !== null && j.size === l.length && l.every((e) => j.has(e)), N = w?.failed ?? [], P = N.filter((e) => e.other), F = Array.from(new Set(N.filter((e) => !e.other).map((e) => b(e.thrown, a).message))), z = (e) => N.some((t) => !t.stays && s?.find((e) => e.name === t.name)?.state === e);
 	return /* @__PURE__ */ p("div", {
 		className: "ahk-card",
 		"data-testid": "kit-panel",
@@ -1112,7 +1254,7 @@ function I({ client: e, onInstalled: i }) {
 				"data-tone": "error",
 				role: "alert",
 				"data-testid": "kit-error",
-				children: y === N ? a.kit.nothingChosen : b(y, a).message
+				children: y === I ? a.kit.nothingChosen : b(y, a).message
 			}) : null,
 			!s && !y ? /* @__PURE__ */ f("p", {
 				className: "ahk-muted",
@@ -1122,7 +1264,7 @@ function I({ client: e, onInstalled: i }) {
 				/* @__PURE__ */ f("div", {
 					className: "ahk-bar",
 					children: /* @__PURE__ */ f(n, {
-						onClick: () => m(s.filter((e) => F(e.state)).map((e) => e.name)),
+						onClick: () => m(s.filter((e) => R(e.state)).map((e) => e.name)),
 						"data-testid": "kit-select-missing",
 						children: s.some((e) => e.state === "unfinished") ? a.kit.selectToInstall : a.kit.selectMissing
 					})
@@ -1144,7 +1286,7 @@ function I({ client: e, onInstalled: i }) {
 							children: e.name
 						}),
 						/* @__PURE__ */ f(t, {
-							variant: P[e.state],
+							variant: L[e.state],
 							"data-testid": `kit-state-${e.name}`,
 							children: a.kit[e.state]
 						}),
@@ -1152,7 +1294,7 @@ function I({ client: e, onInstalled: i }) {
 							className: "ahk-kitabout",
 							children: e.description
 						}),
-						F(e.state) ? null : /* @__PURE__ */ p("label", {
+						R(e.state) ? null : /* @__PURE__ */ p("label", {
 							className: "ahk-note",
 							style: { gridColumn: 2 },
 							children: [
@@ -1226,7 +1368,7 @@ ${e.content}
 						children: a.kit.afterInstall
 					})]
 				}),
-				I.length ? /* @__PURE__ */ p("div", {
+				N.length ? /* @__PURE__ */ p("div", {
 					className: "ahk-notice",
 					"data-tone": "error",
 					role: "alert",
@@ -1235,9 +1377,9 @@ ${e.content}
 						/* @__PURE__ */ p("p", { children: [
 							a.kit.failed,
 							": ",
-							I.map((e) => e.name).join(", ")
+							N.map((e) => e.name).join(", ")
 						] }),
-						L.map((e) => /* @__PURE__ */ p("p", { children: [
+						P.map((e) => /* @__PURE__ */ p("p", { children: [
 							/* @__PURE__ */ f("span", {
 								className: "ahk-mono",
 								children: e.name
@@ -1245,7 +1387,7 @@ ${e.content}
 							": ",
 							a.kit.twin(e.other ?? "")
 						] }, e.name)),
-						R.map((e) => /* @__PURE__ */ f("p", { children: e }, e)),
+						F.map((e) => /* @__PURE__ */ f("p", { children: e }, e)),
 						z("unfinished") ? /* @__PURE__ */ f("p", { children: a.kit.hintUnfinished }) : null,
 						z("changed") ? /* @__PURE__ */ f("p", { children: a.kit.hintChanged }) : null
 					]
@@ -1274,7 +1416,7 @@ ${e.content}
 	});
 }
 // src/layout.ts
-var L = {
+var B = {
 	width: 264,
 	height: 60,
 	gapX: 56,
@@ -1285,39 +1427,39 @@ var L = {
 	textRight: 12,
 	labelY: 25,
 	sublabelY: 44
-}, R = .52, z = L.width - L.textX - L.textRight, B = Math.floor(z / (13 * R)), V = Math.floor(z / (11 * R)), H = "…", U = 2;
-function W(e) {
+}, V = .52, H = B.width - B.textX - B.textRight, ee = Math.floor(H / (13 * V)), U = Math.floor(H / (11 * V)), W = "…", G = 2;
+function K(e) {
 	let t = e.codePointAt(0) ?? 0;
 	return t < 128 ? /[ijlI.,:;'!| ftr()[\]/\\-]/.test(e) ? 1 : /[mwMW@%&]/.test(e) ? 1.8 : /[A-Z]/.test(e) ? 1.4 : 1.1 : t >= 65377 && t <= 65439 ? 1 : 2;
 }
-function G(e) {
+function q(e) {
 	return e.replace(/\s+/g, " ").trim();
 }
-function K(e) {
+function J(e) {
 	let t = 0;
-	for (let n of G(e)) t += W(n);
+	for (let n of q(e)) t += K(n);
 	return t;
 }
-function ee(e, t) {
-	let n = G(e);
-	if (K(n) <= t) return n;
-	let r = t - U, i = 0, a = "";
+function te(e, t) {
+	let n = q(e);
+	if (J(n) <= t) return n;
+	let r = t - G, i = 0, a = "";
 	for (let e of n) {
-		let t = W(e);
+		let t = K(e);
 		if (i + t > r) break;
 		i += t, a += e;
 	}
-	return a.trimEnd() + H;
+	return a.trimEnd() + W;
 }
-function q(e, t) {
-	return Number(t.state === "running") - Number(e.state === "running") || (J(t.started) ?? -1e400) - (J(e.started) ?? -1e400) || (e.id < t.id ? -1 : +(e.id > t.id));
+function Y(e, t) {
+	return Number(t.state === "running") - Number(e.state === "running") || (X(t.started) ?? -1e400) - (X(e.started) ?? -1e400) || (e.id < t.id ? -1 : +(e.id > t.id));
 }
-function J(e) {
+function X(e) {
 	if (!e) return null;
 	let t = Date.parse(e);
 	return Number.isNaN(t) ? null : t;
 }
-function Y(e, t) {
+function ne(e, t) {
 	let n = new Set(e.map((e) => e.id)), r = /* @__PURE__ */ new Map();
 	for (let e of t) e.from !== e.to && n.has(e.from) && n.has(e.to) && !r.has(e.to) && r.set(e.to, e.from);
 	let i = /* @__PURE__ */ new Set();
@@ -1334,7 +1476,7 @@ function Y(e, t) {
 	}
 	return r;
 }
-function te(e, t) {
+function re(e, t) {
 	let n = /* @__PURE__ */ new Map(), r = /* @__PURE__ */ new Map(), i = e.filter((t, n) => e.findIndex((e) => e.id === t.id) === n);
 	if (!i.length) return {
 		width: 0,
@@ -1342,13 +1484,13 @@ function te(e, t) {
 		at: n,
 		depth: r
 	};
-	let a = Y(i, t), o = /* @__PURE__ */ new Map(), s = [];
+	let a = ne(i, t), o = /* @__PURE__ */ new Map(), s = [];
 	for (let e of i) {
 		let t = a.get(e.id);
 		t === void 0 ? s.push(e) : o.set(t, [...o.get(t) ?? [], e]);
 	}
-	s.sort(q);
-	for (let e of o.values()) e.sort(q);
+	s.sort(Y);
+	for (let e of o.values()) e.sort(Y);
 	let c = /* @__PURE__ */ new Map(), l = 0, u = 0, d = s.map((e) => ({
 		node: e,
 		depth: 0,
@@ -1366,35 +1508,35 @@ function te(e, t) {
 		} else d.pop(), r.set(e.node.id, e.depth), u = Math.max(u, e.depth), t.length ? c.set(e.node.id, ((c.get(t[0].id) ?? 0) + (c.get(t[t.length - 1].id) ?? 0)) / 2) : c.set(e.node.id, l++);
 	}
 	for (let e of i) n.set(e.id, {
-		x: L.pad + (r.get(e.id) ?? 0) * (L.width + L.gapX),
-		y: L.pad + (c.get(e.id) ?? 0) * (L.height + L.gapY),
-		width: L.width,
-		height: L.height
+		x: B.pad + (r.get(e.id) ?? 0) * (B.width + B.gapX),
+		y: B.pad + (c.get(e.id) ?? 0) * (B.height + B.gapY),
+		width: B.width,
+		height: B.height
 	});
 	return {
-		width: L.pad * 2 + (u + 1) * L.width + u * L.gapX,
-		height: L.pad * 2 + l * L.height + Math.max(l - 1, 0) * L.gapY,
+		width: B.pad * 2 + (u + 1) * B.width + u * B.gapX,
+		height: B.pad * 2 + l * B.height + Math.max(l - 1, 0) * B.gapY,
 		at: n,
 		depth: r
 	};
 }
 // src/LiveGraph.tsx
-var X = 2e3, ne = 6e3, re = 700, ie = [
+var ie = 2e3, ae = 6e3, oe = 700, se = [
 	"running",
 	"idle",
 	"done"
 ];
-function ae() {
+function ce() {
 	try {
 		return typeof window < "u" && typeof window.matchMedia == "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 	} catch {
 		return !1;
 	}
 }
-function oe(e) {
+function le(e) {
 	return e === "running" ? "ok" : e === "done" ? "muted" : "aim";
 }
-function Z({ state: e, cx: t, cy: n }) {
+function ue({ state: e, cx: t, cy: n }) {
 	return e === "running" ? /* @__PURE__ */ f("circle", {
 		className: "ahk-mark",
 		"data-mark": "running",
@@ -1413,16 +1555,16 @@ function Z({ state: e, cx: t, cy: n }) {
 		d: `M ${t - 4.5} ${n + .5} L ${t - 1.25} ${n + 3.75} L ${t + 4.75} ${n - 3.5}`
 	});
 }
-function se({ client: e, project: r, shown: i, pollMs: m = X }) {
-	let h = E(), [g, _] = u(null), [v, y] = u(null), [x, S] = u(null), [C, w] = u("recent"), [T] = u(ae), D = l(null), A = l(/* @__PURE__ */ new Map()), j = l(/* @__PURE__ */ new Map()), M = l(null), [, N] = u(0), P = l(null), F = () => typeof document > "u" || document.visibilityState !== "hidden", I = a(async () => {
+function de({ client: e, project: r, shown: i, pollMs: m = ie }) {
+	let h = E(), [g, _] = u(null), [v, y] = u(null), [x, S] = u(null), [C, w] = u("recent"), [T] = u(ce), D = l(null), k = l(/* @__PURE__ */ new Map()), A = l(/* @__PURE__ */ new Map()), j = l(null), [, N] = u(0), P = l(null), F = () => typeof document > "u" || document.visibilityState !== "hidden", I = a(async () => {
 		try {
 			let t = await e.activity(r, D.current, C);
 			D.current = t.now;
 			let n = Date.now();
-			for (let e of t.recent) A.current.set(e.to, n + ne);
-			if (M.current) for (let e of t.nodes) M.current.has(e.id) || j.current.set(e.id, n + re);
-			M.current = new Set(t.nodes.map((e) => e.id));
-			for (let e of [A.current, j.current]) for (let [t, r] of e) r <= n && e.delete(t);
+			for (let e of t.recent) k.current.set(e.to, n + ae);
+			if (j.current) for (let e of t.nodes) j.current.has(e.id) || A.current.set(e.id, n + oe);
+			j.current = new Set(t.nodes.map((e) => e.id));
+			for (let e of [k.current, A.current]) for (let [t, r] of e) r <= n && e.delete(t);
 			_(t), y(null);
 		} catch (e) {
 			y(e ?? /* @__PURE__ */ Error("unknown"));
@@ -1433,9 +1575,9 @@ function se({ client: e, project: r, shown: i, pollMs: m = X }) {
 		C
 	]);
 	o(() => {
-		D.current = null, A.current.clear(), j.current.clear(), M.current = null, S(null), _(null);
+		D.current = null, k.current.clear(), A.current.clear(), j.current = null, S(null), _(null);
 	}, [r]), o(() => {
-		j.current.clear(), M.current = null;
+		A.current.clear(), j.current = null;
 	}, [C]), o(() => {
 		if (!i) return;
 		let e = !1, t = () => {
@@ -1455,9 +1597,9 @@ function se({ client: e, project: r, shown: i, pollMs: m = X }) {
 		I,
 		m
 	]), s(() => {
-		for (let e of P.current?.querySelectorAll(".ahk-label, .ahk-sublabel") ?? []) e.removeAttribute("textLength"), e.removeAttribute("lengthAdjust"), typeof e.getComputedTextLength == "function" && e.getComputedTextLength() > z && (e.setAttribute("textLength", String(z)), e.setAttribute("lengthAdjust", "spacingAndGlyphs"));
+		for (let e of P.current?.querySelectorAll(".ahk-label, .ahk-sublabel") ?? []) e.removeAttribute("textLength"), e.removeAttribute("lengthAdjust"), typeof e.getComputedTextLength == "function" && e.getComputedTextLength() > H && (e.setAttribute("textLength", String(H)), e.setAttribute("lengthAdjust", "spacingAndGlyphs"));
 	});
-	let R = g?.nodes ?? [], H = g?.edges ?? [], U = c(() => te(R, H), [R, H]), W = c(() => new Map(R.map((e) => [e.id, e])), [R]), G = x ? W.get(x) ?? null : null, K = Date.now(), q = (e) => !T && (A.current.get(e) ?? 0) > K, J = (e) => !T && (j.current.get(e) ?? 0) > K, Y = g?.hidden ?? 0, se = g?.total ?? R.length, le = Math.max(1, Math.round((g?.window_seconds ?? 3600) / 60)), Q = Math.max(1, Math.round((m > 0 ? m : X) / 1e3));
+	let L = g?.nodes ?? [], R = g?.edges ?? [], z = c(() => re(L, R), [L, R]), V = c(() => new Map(L.map((e) => [e.id, e])), [L]), W = x ? V.get(x) ?? null : null, G = Date.now(), K = (e) => !T && (k.current.get(e) ?? 0) > G, q = (e) => !T && (A.current.get(e) ?? 0) > G, J = g?.hidden ?? 0, Y = g?.total ?? L.length, X = Math.max(1, Math.round((g?.window_seconds ?? 3600) / 60)), ne = Math.max(1, Math.round((m > 0 ? m : ie) / 1e3));
 	return /* @__PURE__ */ p("div", {
 		className: "ahk-card",
 		children: [
@@ -1467,7 +1609,7 @@ function se({ client: e, project: r, shown: i, pollMs: m = X }) {
 					className: "ahk-grow",
 					children: [/* @__PURE__ */ f("h2", { children: h.live.heading }), /* @__PURE__ */ f("p", {
 						className: "ahk-muted",
-						children: h.live.intro(Q)
+						children: h.live.intro(ne)
 					})]
 				}), /* @__PURE__ */ p("div", {
 					className: "ahk-seg",
@@ -1496,7 +1638,7 @@ function se({ client: e, project: r, shown: i, pollMs: m = X }) {
 					className: "ahk-counts",
 					"aria-label": h.live.countsLabel,
 					"data-testid": "live-counts",
-					children: ie.map((e) => /* @__PURE__ */ p("li", {
+					children: se.map((e) => /* @__PURE__ */ p("li", {
 						className: "ahk-count",
 						"data-state": e,
 						"data-testid": `live-count-${e}`,
@@ -1507,7 +1649,7 @@ function se({ client: e, project: r, shown: i, pollMs: m = X }) {
 								width: 14,
 								height: 14,
 								"aria-hidden": "true",
-								children: /* @__PURE__ */ f(Z, {
+								children: /* @__PURE__ */ f(ue, {
 									state: e,
 									cx: 7,
 									cy: 7
@@ -1521,15 +1663,15 @@ function se({ client: e, project: r, shown: i, pollMs: m = X }) {
 				}), /* @__PURE__ */ f("span", {
 					className: "ahk-note",
 					"data-testid": "live-updated",
-					children: h.live.updatedAt(k(g.now, h))
+					children: h.live.updatedAt(M(g.now, h))
 				})]
 			}) : null,
 			g ? /* @__PURE__ */ p("p", {
 				className: "ahk-note",
 				"data-testid": "live-scope",
-				children: [C === "recent" ? h.live.recentHint(le) : h.live.allHint(g.limit ?? R.length), Y > 0 ? /* @__PURE__ */ p("span", {
+				children: [C === "recent" ? h.live.recentHint(X) : h.live.allHint(g.limit ?? L.length), J > 0 ? /* @__PURE__ */ p("span", {
 					"data-testid": "live-hidden",
-					children: [" ", h.live.hidden(Y)]
+					children: [" ", h.live.hidden(J)]
 				}) : null]
 			}) : null,
 			T ? /* @__PURE__ */ f("p", {
@@ -1551,10 +1693,10 @@ function se({ client: e, project: r, shown: i, pollMs: m = X }) {
 				children: [/* @__PURE__ */ p("div", {
 					className: "ahk-graphcol",
 					children: [
-						g && R.length === 0 ? /* @__PURE__ */ f("div", {
+						g && L.length === 0 ? /* @__PURE__ */ f("div", {
 							className: "ahk-graphempty",
 							"data-testid": "live-empty",
-							children: se === 0 ? /* @__PURE__ */ f("p", {
+							children: Y === 0 ? /* @__PURE__ */ f("p", {
 								className: "ahk-muted",
 								children: h.live.empty
 							}) : /* @__PURE__ */ p(d, { children: [/* @__PURE__ */ f("p", {
@@ -1566,7 +1708,7 @@ function se({ client: e, project: r, shown: i, pollMs: m = X }) {
 								children: h.live.emptyRecentAction
 							}) : null] })
 						}) : null,
-						R.length > 0 ? /* @__PURE__ */ f("div", {
+						L.length > 0 ? /* @__PURE__ */ f("div", {
 							className: "ahk-graphwrap",
 							role: "group",
 							"aria-label": h.live.frameLabel,
@@ -1575,33 +1717,33 @@ function se({ client: e, project: r, shown: i, pollMs: m = X }) {
 							children: /* @__PURE__ */ p("svg", {
 								ref: P,
 								className: "ahk-graph",
-								width: U.width,
-								height: U.height,
-								viewBox: `0 0 ${U.width} ${U.height}`,
+								width: z.width,
+								height: z.height,
+								viewBox: `0 0 ${z.width} ${z.height}`,
 								role: "img",
 								"aria-label": h.live.heading,
 								"data-testid": "live-graph",
 								"data-reduced-motion": T ? "true" : void 0,
-								children: [H.map((e) => {
-									let t = U.at.get(e.from), n = U.at.get(e.to);
+								children: [R.map((e) => {
+									let t = z.at.get(e.from), n = z.at.get(e.to);
 									return !t || !n ? null : /* @__PURE__ */ f("path", {
-										className: q(e.to) ? "ahk-edge ahk-flow" : "ahk-edge",
-										"data-live": W.get(e.to)?.state === "running" ? "true" : void 0,
+										className: K(e.to) ? "ahk-edge ahk-flow" : "ahk-edge",
+										"data-live": V.get(e.to)?.state === "running" ? "true" : void 0,
 										"data-testid": "live-edge",
 										d: function(e, t) {
 											let n = e.x + e.width, r = e.y + e.height / 2, i = t.x, a = t.y + t.height / 2, o = Math.max((i - n) / 2, 12);
 											return `M ${n} ${r} C ${n + o} ${r}, ${i - o} ${a}, ${i} ${a}`;
 										}(t, n)
 									}, `${e.from}->${e.to}`);
-								}), R.map((e) => {
-									let t = U.at.get(e.id);
+								}), L.map((e) => {
+									let t = z.at.get(e.id);
 									if (!t) return null;
 									let n = e.agent || e.label || e.id, r = function(e, t) {
 										let n = t.kind[e.kind] ?? e.kind;
 										return e.kind === "subagent" ? e.task_preview || n : e.label && e.label !== e.agent && e.label !== e.id ? e.label : n;
-									}(e, h), i = e.state === "running", a = t.x + L.markX, o = t.y + t.height / 2, s = () => S(e.id);
+									}(e, h), i = e.state === "running", a = t.x + B.markX, o = t.y + t.height / 2, s = () => S(e.id);
 									return /* @__PURE__ */ p("g", {
-										className: J(e.id) ? "ahk-cardg ahk-appear" : "ahk-cardg",
+										className: q(e.id) ? "ahk-cardg ahk-appear" : "ahk-cardg",
 										children: [
 											/* @__PURE__ */ f("title", { children: `${n}
 ${r}` }),
@@ -1630,22 +1772,22 @@ ${r}` }),
 												cy: o,
 												r: 5
 											}) : null,
-											/* @__PURE__ */ f(Z, {
+											/* @__PURE__ */ f(ue, {
 												state: e.state,
 												cx: a,
 												cy: o
 											}),
 											/* @__PURE__ */ f("text", {
 												className: "ahk-label",
-												x: t.x + L.textX,
-												y: t.y + L.labelY,
-												children: ee(n, B)
+												x: t.x + B.textX,
+												y: t.y + B.labelY,
+												children: te(n, ee)
 											}),
 											/* @__PURE__ */ f("text", {
 												className: "ahk-sublabel",
-												x: t.x + L.textX,
-												y: t.y + L.sublabelY,
-												children: ee(r, V)
+												x: t.x + B.textX,
+												y: t.y + B.sublabelY,
+												children: te(r, U)
 											})
 										]
 									}, e.id);
@@ -1656,13 +1798,13 @@ ${r}` }),
 							className: "ahk-legend",
 							"aria-label": h.live.legend,
 							children: [
-								ie.map((e) => /* @__PURE__ */ p("li", { children: [/* @__PURE__ */ f("svg", {
+								se.map((e) => /* @__PURE__ */ p("li", { children: [/* @__PURE__ */ f("svg", {
 									className: "ahk-markicon",
 									viewBox: "0 0 14 14",
 									width: 14,
 									height: 14,
 									"aria-hidden": "true",
-									children: /* @__PURE__ */ f(Z, {
+									children: /* @__PURE__ */ f(ue, {
 										state: e,
 										cx: 7,
 										cy: 7
@@ -1678,9 +1820,9 @@ ${r}` }),
 					className: "ahk-card ahk-inset",
 					"aria-live": "polite",
 					"data-testid": "live-detail",
-					children: [/* @__PURE__ */ f("h2", { children: h.live.detail }), G ? /* @__PURE__ */ f(ce, {
-						node: G,
-						nodes: R,
+					children: [/* @__PURE__ */ f("h2", { children: h.live.detail }), W ? /* @__PURE__ */ f(et, {
+						node: W,
+						nodes: L,
 						words: h
 					}) : /* @__PURE__ */ f("p", {
 						className: "ahk-muted",
@@ -1714,7 +1856,7 @@ ${r}` }),
 						scope: "col",
 						children: h.live.started
 					})
-				] }) }), /* @__PURE__ */ f("tbody", { children: R.map((e) => /* @__PURE__ */ p("tr", {
+				] }) }), /* @__PURE__ */ f("tbody", { children: L.map((e) => /* @__PURE__ */ p("tr", {
 					"aria-selected": x === e.id,
 					children: [
 						/* @__PURE__ */ f("td", { children: /* @__PURE__ */ f("button", {
@@ -1732,7 +1874,7 @@ ${r}` }),
 						/* @__PURE__ */ f("td", {
 							className: "ahk-nowrap",
 							children: /* @__PURE__ */ f(t, {
-								variant: oe(e.state),
+								variant: le(e.state),
 								children: h.state[e.state]
 							})
 						}),
@@ -1743,7 +1885,7 @@ ${r}` }),
 					]
 				}, e.id)) })]
 			}),
-			H.length ? /* @__PURE__ */ p("table", {
+			R.length ? /* @__PURE__ */ p("table", {
 				className: "ahk-table",
 				"aria-label": h.live.edgesLabel,
 				children: [/* @__PURE__ */ f("thead", { children: /* @__PURE__ */ p("tr", { children: [
@@ -1759,9 +1901,9 @@ ${r}` }),
 						scope: "col",
 						children: h.live.at
 					})
-				] }) }), /* @__PURE__ */ f("tbody", { children: H.map((e) => /* @__PURE__ */ p("tr", { children: [
-					/* @__PURE__ */ f("td", { children: W.get(e.from)?.label ?? e.from }),
-					/* @__PURE__ */ f("td", { children: W.get(e.to)?.label ?? e.to }),
+				] }) }), /* @__PURE__ */ f("tbody", { children: R.map((e) => /* @__PURE__ */ p("tr", { children: [
+					/* @__PURE__ */ f("td", { children: V.get(e.from)?.label ?? e.from }),
+					/* @__PURE__ */ f("td", { children: V.get(e.to)?.label ?? e.to }),
 					/* @__PURE__ */ f("td", {
 						className: "ahk-nowrap",
 						children: O(e.at, h)
@@ -1771,7 +1913,7 @@ ${r}` }),
 		]
 	});
 }
-function ce({ node: e, nodes: n, words: r }) {
+function et({ node: e, nodes: n, words: r }) {
 	let i = n.filter((t) => t.agent === e.agent && t.state === "running");
 	return /* @__PURE__ */ p("dl", { children: [
 		/* @__PURE__ */ f("dt", {
@@ -1794,7 +1936,7 @@ function ce({ node: e, nodes: n, words: r }) {
 			children: r.live.state
 		}),
 		/* @__PURE__ */ f("dd", { children: /* @__PURE__ */ f(t, {
-			variant: oe(e.state),
+			variant: le(e.state),
 			children: r.state[e.state]
 		}) }),
 		/* @__PURE__ */ f("dt", {
@@ -1828,46 +1970,377 @@ function ce({ node: e, nodes: n, words: r }) {
 		/* @__PURE__ */ f("dd", { children: i.length ? i.map((e) => e.label).join(", ") : r.detail.none })
 	] });
 }
+// src/SpendPanel.tsx
+var tt = [
+	7,
+	30,
+	90
+], Z = (e) => e.cost + e.estimated;
+function Q(e, t) {
+	if (Z(e) === 0) return t.spend.noAmount;
+	let n = A(Z(e), t);
+	return e.estimated > 0 ? t.spend.about(n) : n;
+}
+function nt(e, t) {
+	let n = Z(e) > 0 ? Q(e, t) : "", r = e.credits > 0 ? t.spend.inCredits(j(e.credits, t)) : "";
+	return n && r ? t.spend.both(n, r) : n || r || t.spend.noAmount;
+}
+function rt({ client: e, project: t, shown: r, known: i, onOpen: s }) {
+	let c = E(), [m, h] = u(30), [g, _] = u(null), [v, y] = u(null), [x, S] = u(!1), C = l(0), w = a(async () => {
+		let n = ++C.current;
+		S(!0);
+		try {
+			let r = await e.spend(t, m);
+			if (n !== C.current) return;
+			_(r), y(null);
+		} catch (e) {
+			if (n !== C.current) return;
+			_(null), y(e ?? /* @__PURE__ */ Error("unknown"));
+		} finally {
+			n === C.current && S(!1);
+		}
+	}, [
+		e,
+		t,
+		m
+	]);
+	o(() => {
+		r && w();
+	}, [r, w]);
+	let T = g && g.days === m && g.project === t ? g : null, D = T?.total, M = D ? Z(D) > 0 : !1, N = D ? D.credits > 0 : !1, P = T ? T.problems.length > 0 && !T.recorded : !1, F = (e) => {
+		let [t, n] = M ? [Z(e), D ? Z(D) : 0] : [e.credits, D?.credits ?? 0];
+		return t > 0 && n > 0 ? t / n : null;
+	};
+	return /* @__PURE__ */ p("div", {
+		className: "ahk-card",
+		"data-testid": "spend-panel",
+		children: [
+			/* @__PURE__ */ p("div", {
+				className: "ahk-livehead",
+				children: [
+					/* @__PURE__ */ p("div", {
+						className: "ahk-grow",
+						children: [/* @__PURE__ */ f("h2", { children: c.spend.heading }), /* @__PURE__ */ f("p", {
+							className: "ahk-note",
+							children: c.spend.intro
+						})]
+					}),
+					/* @__PURE__ */ f("div", {
+						className: "ahk-seg",
+						role: "group",
+						"aria-label": c.spend.period,
+						children: tt.map((e) => /* @__PURE__ */ f("button", {
+							type: "button",
+							className: "ahk-segbtn",
+							"aria-pressed": m === e,
+							onClick: () => h(e),
+							"data-testid": `spend-days-${e}`,
+							children: c.spend.days(e)
+						}, e))
+					}),
+					/* @__PURE__ */ f(n, {
+						onClick: () => void w(),
+						busy: x,
+						"data-testid": "spend-reload",
+						children: c.reload
+					})
+				]
+			}),
+			v ? /* @__PURE__ */ f("p", {
+				className: "ahk-notice",
+				"data-tone": "error",
+				role: "alert",
+				children: b(v, c).message
+			}) : null,
+			!T && !v ? /* @__PURE__ */ f("p", {
+				className: "ahk-muted",
+				children: c.loading
+			}) : null,
+			T && D ? /* @__PURE__ */ p(d, { children: [
+				T.agents.length ? /* @__PURE__ */ p(d, { children: [
+					/* @__PURE__ */ p("dl", {
+						className: "ahk-sums",
+						"data-testid": "spend-total",
+						children: [
+							M || !N ? /* @__PURE__ */ p("div", { children: [/* @__PURE__ */ f("dt", { children: c.spend.dollars }), /* @__PURE__ */ f("dd", { children: Q(D, c) })] }) : null,
+							N ? /* @__PURE__ */ p("div", { children: [/* @__PURE__ */ f("dt", { children: c.spend.credits }), /* @__PURE__ */ f("dd", { children: j(D.credits, c) })] }) : null,
+							/* @__PURE__ */ p("div", { children: [/* @__PURE__ */ f("dt", { children: c.spend.turns }), /* @__PURE__ */ f("dd", { children: D.turns.toLocaleString(c.locale) })] })
+						]
+					}),
+					D.estimated > 0 ? /* @__PURE__ */ p("div", {
+						className: "ahk-note",
+						"data-testid": "spend-estimated",
+						children: [/* @__PURE__ */ f("p", { children: c.spend.estimatedNote(A(D.estimated, c)) }), /* @__PURE__ */ p("details", {
+							className: "ahk-parts",
+							children: [/* @__PURE__ */ f("summary", { children: c.spend.estimateHow }), /* @__PURE__ */ f("p", { children: c.spend.estimateWhy })]
+						})]
+					}) : null,
+					D.unpriced > 0 ? /* @__PURE__ */ f("p", {
+						className: "ahk-note",
+						"data-testid": "spend-unpriced",
+						children: c.spend.unpricedNote(D.unpriced)
+					}) : null,
+					N ? /* @__PURE__ */ f("p", {
+						className: "ahk-note",
+						"data-testid": "spend-credits-note",
+						children: c.spend.creditsNote
+					}) : null,
+					/* @__PURE__ */ f("div", {
+						className: "ahk-scroll",
+						role: "region",
+						"aria-label": c.spend.tableLabel,
+						tabIndex: 0,
+						"data-testid": "spend-scroll",
+						children: /* @__PURE__ */ p("table", {
+							className: "ahk-table",
+							"data-testid": "spend-table",
+							children: [/* @__PURE__ */ f("thead", { children: /* @__PURE__ */ p("tr", { children: [
+								/* @__PURE__ */ f("th", {
+									scope: "col",
+									children: c.list.name
+								}),
+								/* @__PURE__ */ f("th", {
+									scope: "col",
+									children: M && N ? c.spend.shareDollars : c.spend.share
+								}),
+								M || !N ? /* @__PURE__ */ f("th", {
+									scope: "col",
+									className: "ahk-num",
+									children: c.spend.dollars
+								}) : null,
+								N ? /* @__PURE__ */ f("th", {
+									scope: "col",
+									className: "ahk-num",
+									children: c.spend.credits
+								}) : null,
+								/* @__PURE__ */ f("th", {
+									scope: "col",
+									className: "ahk-num",
+									children: c.spend.turns
+								}),
+								/* @__PURE__ */ f("th", {
+									scope: "col",
+									className: "ahk-num",
+									children: c.spend.perTurn
+								}),
+								/* @__PURE__ */ f("th", {
+									scope: "col",
+									className: "ahk-num",
+									children: c.spend.tokens
+								}),
+								/* @__PURE__ */ f("th", {
+									scope: "col",
+									children: c.list.lastActive
+								})
+							] }) }), /* @__PURE__ */ f("tbody", { children: T.agents.map((e) => /* @__PURE__ */ p("tr", {
+								"data-testid": `spend-row-${e.name || "unnamed"}`,
+								children: [
+									/* @__PURE__ */ p("td", {
+										className: "ahk-who",
+										children: [e.name && i.has(e.name) ? /* @__PURE__ */ f("button", {
+											type: "button",
+											className: "ahk-rowbtn",
+											onClick: () => s(e.name),
+											"data-testid": `spend-open-${e.name}`,
+											children: e.name
+										}) : /* @__PURE__ */ f("span", {
+											title: c.spend.notListed,
+											children: e.name || c.spend.unnamed
+										}), /* @__PURE__ */ p("details", {
+											className: "ahk-parts",
+											children: [
+												/* @__PURE__ */ p("summary", { children: [c.spend.parts, /* @__PURE__ */ f("span", {
+													className: "ahk-hidden",
+													children: c.spend.partsOf(e.name || c.spend.unnamed)
+												})] }),
+												/* @__PURE__ */ f(ot, {
+													title: c.spend.uses,
+													parts: e.uses,
+													label: (e) => function(e, t) {
+														return Object.hasOwn(t.spend.use, e) ? t.spend.use[e] : e || t.spend.unknown;
+													}(e, c),
+													words: c
+												}),
+												/* @__PURE__ */ f(ot, {
+													title: c.list.model,
+													parts: e.models,
+													label: (e) => e || c.spend.unknown,
+													words: c
+												}),
+												e.estimated > 0 ? /* @__PURE__ */ f("p", {
+													className: "ahk-note",
+													children: c.spend.recorded(A(e.cost, c), A(e.estimated, c))
+												}) : null
+											]
+										})]
+									}),
+									/* @__PURE__ */ f("td", {
+										className: "ahk-nowrap",
+										children: /* @__PURE__ */ f(it, {
+											value: F(e),
+											words: c
+										})
+									}),
+									M || !N ? /* @__PURE__ */ f("td", {
+										className: "ahk-num",
+										children: Q(e, c)
+									}) : null,
+									N ? /* @__PURE__ */ f("td", {
+										className: "ahk-num",
+										children: e.credits > 0 ? j(e.credits, c) : c.spend.noAmount
+									}) : null,
+									/* @__PURE__ */ f("td", {
+										className: "ahk-num",
+										children: e.turns.toLocaleString(c.locale)
+									}),
+									/* @__PURE__ */ f("td", {
+										className: "ahk-num",
+										children: at(e, c)
+									}),
+									/* @__PURE__ */ f("td", {
+										className: "ahk-num",
+										children: function(e, t) {
+											return k(e, t, {
+												notation: "compact",
+												maximumSignificantDigits: 3
+											});
+										}(e.tokens, c)
+									}),
+									/* @__PURE__ */ f("td", {
+										className: "ahk-nowrap",
+										children: O(e.last, c)
+									})
+								]
+							}, e.name)) })]
+						})
+					})
+				] }) : /* @__PURE__ */ f("p", {
+					className: "ahk-muted",
+					"data-testid": "spend-empty",
+					children: P ? c.spend.unreadable : T.recorded ? [
+						t ? c.spend.emptyInProject : c.spend.empty,
+						m < 90 ? c.spend.emptyLonger : "",
+						t ? c.spend.emptyClear(c.project.clear) : ""
+					].filter(Boolean).join(" ") : c.spend.never
+				}),
+				T.elsewhere.turns > 0 ? /* @__PURE__ */ f("p", {
+					className: "ahk-note",
+					"data-testid": "spend-elsewhere",
+					children: c.spend.elsewhere(nt(T.elsewhere, c))
+				}) : null,
+				/* @__PURE__ */ f("p", {
+					className: "ahk-note",
+					children: c.spend.source
+				}),
+				T.problems.length ? /* @__PURE__ */ p("details", {
+					open: P,
+					"data-testid": "spend-problems",
+					children: [/* @__PURE__ */ p("summary", {
+						className: "ahk-warn",
+						children: [
+							c.spend.problems,
+							" (",
+							T.problems.length,
+							")"
+						]
+					}), /* @__PURE__ */ f("ul", {
+						className: "ahk-mono",
+						children: T.problems.map((e) => /* @__PURE__ */ p("li", { children: [
+							e.name,
+							": ",
+							e.reason
+						] }, e.name))
+					})]
+				}) : null
+			] }) : null
+		]
+	});
+}
+function it({ value: e, words: t }) {
+	return e === null ? /* @__PURE__ */ f(d, { children: t.spend.noAmount }) : /* @__PURE__ */ p(d, { children: [/* @__PURE__ */ f("span", {
+		className: "ahk-meter",
+		"aria-hidden": "true",
+		children: /* @__PURE__ */ f("span", { style: { width: `${Math.min(100, e * 100)}%` } })
+	}), function(e, t) {
+		let n = (e) => k(e, t, {
+			style: "percent",
+			maximumFractionDigits: 0
+		});
+		return e > 0 && e < .01 ? `< ${n(.01)}` : n(e);
+	}(e, t)] });
+}
+function at(e, t) {
+	let n = e.turns - e.unpriced;
+	return n <= 0 || Z(e) > 0 && e.credits > 0 ? t.spend.noAmount : Z(e) > 0 ? Q({
+		...e,
+		cost: e.cost / n,
+		estimated: e.estimated / n
+	}, t) : e.credits > 0 ? t.spend.inCredits(j(e.credits / n, t)) : t.spend.noAmount;
+}
+function ot({ title: e, parts: t, label: n, words: r }) {
+	return /* @__PURE__ */ p("dl", {
+		className: "ahk-partlist",
+		children: [/* @__PURE__ */ f("dt", { children: e }), t.map((e) => /* @__PURE__ */ p("dd", { children: [
+			n(e.name),
+			": ",
+			nt(e, r),
+			" · ",
+			r.spend.times(e.turns)
+		] }, e.name))]
+	});
+}
 // src/styles.ts
-var le = "\n.ahk-page { padding: 0 24px 40px; overflow-y: auto; flex: 1; min-height: 0; color: var(--text); }\n.ahk-page input[type=\"checkbox\"], .ahk-page input[type=\"radio\"] { accent-color: var(--accent); }\n.ahk-page input[type=\"text\"], .ahk-page input[type=\"number\"], .ahk-page input:not([type]), .ahk-page textarea, .ahk-page select { box-sizing: border-box; padding: 6px 10px; border: 1px solid var(--border-strong, var(--border)); border-radius: 8px; background: var(--bg); color: var(--text); font: inherit; font-size: 13px; line-height: 1.4; }\n.ahk-page input[type=\"text\"]:hover, .ahk-page input[type=\"number\"]:hover, .ahk-page textarea:hover, .ahk-page select:hover { border-color: var(--muted); }\n.ahk-page input[type=\"text\"]:focus-visible, .ahk-page input[type=\"number\"]:focus-visible, .ahk-page input:not([type]):focus-visible, .ahk-page textarea:focus-visible, .ahk-page select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-color: var(--accent); }\n.ahk-page label > input[type=\"text\"], .ahk-page label > input[type=\"number\"], .ahk-page label > select { margin-left: 6px; }\n.ahk-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 12px; }\n.ahk-grow { flex: 1; min-width: 0; }\n.ahk-path { font-family: var(--mono, monospace); font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }\n.ahk-muted { color: var(--muted); font-size: 13px; }\n.ahk-note { font-size: 12px; color: var(--muted); }\n.ahk-ok { color: var(--ok, var(--text)); font-size: 13px; }\n.ahk-warn { color: var(--danger); font-size: 13px; }\n.ahk-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }\n.ahk-notice { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; margin: 0 0 12px; font-size: 13px; background: var(--bg-elevated); color: var(--text); }\n.ahk-notice[data-tone=\"error\"] { border-color: var(--danger); }\n.ahk-notice[data-tone=\"ok\"] { border-color: var(--ok, var(--border-strong, var(--border))); }\n.ahk-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin: 8px 0 16px; }\n.ahk-tab { padding: 8px 14px; border: 1px solid transparent; border-bottom: 0; border-radius: 8px 8px 0 0; background: transparent; color: var(--muted); font: inherit; font-size: 14px; cursor: pointer; }\n.ahk-tab:hover { color: var(--text); background: var(--bg-hover); }\n.ahk-tab[aria-selected=\"true\"] { color: var(--text-strong, var(--text)); border-color: var(--border); background: var(--card); font-weight: 600; }\n.ahk-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }\n.ahk-card { border: 1px solid var(--border-strong, var(--border)); border-radius: 12px; padding: 16px 18px; background: var(--card); color: var(--card-fg, var(--text)); box-shadow: var(--shadow-sm, none); min-width: 0; }\n.ahk-card h2, .ahk-card h3 { margin: 0 0 8px; font-size: 15px; color: var(--text-strong, var(--text)); }\n.ahk-card h3 { font-size: 13px; color: var(--muted); font-weight: 500; margin-top: 12px; }\n.ahk-card p { margin: 6px 0; font-size: 13px; }\n.ahk-layout { display: grid; grid-template-columns: minmax(0, 3fr) minmax(260px, 2fr); gap: 16px; align-items: start; }\n@media (max-width: 860px) { .ahk-layout { grid-template-columns: minmax(0, 1fr); } }\n.ahk-table { border-collapse: collapse; width: 100%; font-size: 13px; }\n.ahk-table th, .ahk-table td { text-align: left; padding: 6px 10px 6px 0; border-bottom: 1px solid var(--border); vertical-align: top; }\n.ahk-table th { font-weight: 500; color: var(--muted); font-size: 12px; }\n.ahk-table tr[aria-selected=\"true\"] td { background: var(--accent-subtle); color: var(--text-strong, var(--text)); }\n.ahk-table td, .ahk-card dd { overflow-wrap: anywhere; }\n.ahk-table th, .ahk-nowrap { white-space: nowrap; }\n.ahk-table td.ahk-nowrap { overflow-wrap: normal; }\n.ahk-table + .ahk-table { margin-top: 14px; }\n.ahk-rowbtn { background: transparent; border: 0; padding: 0; font: inherit; color: var(--text); cursor: pointer; text-align: left; text-decoration: underline; text-decoration-color: var(--border-strong, var(--border)); }\n.ahk-rowbtn:hover { color: var(--accent); }\n.ahk-mono { font-family: var(--mono, monospace); font-size: 12px; overflow-wrap: anywhere; }\n.ahk-chip { display: inline-block; padding: 1px 8px; margin: 0 4px 2px 0; border: 1px solid var(--border); border-radius: 999px; font-size: 11px; background: var(--bg-elevated); color: var(--text); }\n.ahk-chipbtn { border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 11px; cursor: pointer; padding: 0 0 0 4px; }\n.ahk-chipbtn:hover { color: var(--danger); }\n.ahk-field { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; font-size: 12px; color: var(--muted); }\n.ahk-page .ahk-field > input, .ahk-page .ahk-field > textarea, .ahk-page .ahk-field > select { width: 100%; margin-left: 0; padding: 7px 10px; }\n.ahk-page .ahk-field > textarea { min-height: 180px; font-family: var(--mono, monospace); font-size: 12px; resize: vertical; }\n.ahk-checks { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 4px 0 0; padding: 0; border: 0; font-size: 13px; color: var(--text); }\n.ahk-checks legend { padding: 0; font-size: 12px; color: var(--muted); margin-bottom: 4px; }\n.ahk-checks label { display: inline-flex; align-items: center; gap: 4px; }\n.ahk-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }\n.ahk-pre { font-family: var(--mono, monospace); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-elevated); color: var(--text); max-height: 240px; overflow: auto; margin: 6px 0 0; }\n.ahk-kitrow { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px 12px; align-items: start; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; margin-bottom: 6px; background: var(--bg-elevated); color: var(--text); }\n.ahk-kitrow[data-picked=\"true\"] { border-color: var(--accent); background: var(--accent-subtle); }\n.ahk-kitname { font-family: var(--mono, monospace); font-size: 13px; }\n.ahk-kitabout { grid-column: 2; font-size: 12px; color: var(--muted); }\n.ahk-plan { margin-top: 12px; }\n.ahk-planfile { border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; margin-bottom: 8px; background: var(--bg-elevated); color: var(--text); }\n.ahk-planfile summary { cursor: pointer; font-size: 13px; }\n.ahk-inset { background: var(--bg-elevated); box-shadow: none; }\n.ahk-livehead { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 16px; }\n.ahk-seg { display: inline-flex; padding: 2px; border: 1px solid var(--border-strong, var(--border)); border-radius: 10px; background: var(--bg); }\n.ahk-segbtn { padding: 5px 14px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; }\n.ahk-segbtn:hover { color: var(--text); }\n.ahk-segbtn[aria-pressed=\"true\"] { background: var(--accent-subtle); color: var(--text-strong, var(--text)); font-weight: 600; box-shadow: inset 0 0 0 1px var(--accent); }\n.ahk-segbtn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }\n.ahk-stats { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin: 10px 0 2px; }\n.ahk-counts { display: flex; flex-wrap: wrap; gap: 6px 8px; margin: 0; padding: 0; list-style: none; }\n.ahk-count { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px 3px 8px; border: 1px solid var(--border); border-radius: 999px; background: var(--bg-elevated); color: var(--muted); font-size: 12px; }\n.ahk-count strong { color: var(--text-strong, var(--text)); font-size: 13px; font-variant-numeric: tabular-nums; }\n.ahk-count[data-state=\"running\"] { border-color: var(--ok, var(--border-strong, var(--border))); }\n.ahk-markicon { flex: none; overflow: visible; }\n.ahk-graphcol { min-width: 0; }\n.ahk-graphwrap { position: relative; max-height: 560px; overflow: auto; border: 1px solid var(--border); border-radius: 12px; background: var(--bg-hover); }\n[data-theme=\"dark\"] .ahk-graphwrap { background: var(--bg); }\n.ahk-graphwrap:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }\n.ahk-graph { display: block; flex: none; max-width: none; }\n.ahk-graphempty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; min-height: 160px; padding: 24px 16px; border: 1px dashed var(--border-strong, var(--border)); border-radius: 12px; background: var(--bg); text-align: center; }\n.ahk-edge { stroke: var(--muted); stroke-opacity: 0.55; stroke-width: 1.5; fill: none; stroke-linecap: round; }\n.ahk-edge[data-live=\"true\"] { stroke: var(--ok, var(--accent)); stroke-opacity: 1; stroke-width: 2; }\n.ahk-flow { stroke: var(--accent); stroke-opacity: 1; stroke-width: 2.5; stroke-dasharray: 6 8; animation: ahk-flow 0.9s linear infinite; }\n.ahk-node { cursor: pointer; fill: var(--card); stroke: var(--border-strong, var(--border)); stroke-width: 1.25; filter: drop-shadow(0 1px 2px color-mix(in srgb, var(--text-strong, var(--text)) 14%, transparent)); transition: stroke 0.15s ease; }\n.ahk-node:hover { stroke: var(--muted); }\n.ahk-node[data-state=\"running\"] { stroke: var(--ok, var(--accent)); stroke-width: 1.75; }\n[data-theme=\"dark\"] .ahk-node { fill: var(--bg-hover); }\n.ahk-node[data-state=\"done\"] { fill: var(--bg); filter: none; }\n[data-theme=\"dark\"] .ahk-node[data-state=\"done\"] { fill: var(--bg-elevated); }\n.ahk-node[data-selected=\"true\"] { stroke: var(--accent); stroke-width: 2.5; }\n.ahk-node:focus { outline: none; }\n.ahk-node:focus-visible { outline: none; stroke: var(--accent); stroke-width: 3; }\n.ahk-mark { pointer-events: none; fill: none; stroke: var(--muted); stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }\n.ahk-mark[data-mark=\"running\"] { fill: var(--ok, var(--accent)); stroke: none; }\n.ahk-mark[data-mark=\"idle\"] { stroke: var(--text); }\n.ahk-ring { pointer-events: none; fill: var(--ok, var(--accent)); opacity: 0; }\n.ahk-pulse { animation: ahk-pulse 1.8s ease-out infinite; transform-box: fill-box; transform-origin: center; }\n.ahk-appear { animation: ahk-appear 0.5s ease-out both; }\n.ahk-label { font-size: 13px; font-weight: 600; fill: var(--text-strong, var(--text)); pointer-events: none; }\n.ahk-sublabel { font-size: 11px; fill: var(--muted); pointer-events: none; }\n.ahk-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin: 8px 0 0; padding: 0; list-style: none; font-size: 12px; color: var(--muted); }\n.ahk-legend li { display: inline-flex; align-items: center; gap: 5px; }\n@keyframes ahk-pulse { 0% { transform: scale(1); opacity: 0.55; } 70%, 100% { transform: scale(2.6); opacity: 0; } }\n@keyframes ahk-flow { from { stroke-dashoffset: 28; } to { stroke-dashoffset: 0; } }\n@keyframes ahk-appear { from { opacity: 0; transform: translateX(-8px); } to { opacity: 1; transform: none; } }\n@media (prefers-reduced-motion: reduce) { .ahk-pulse, .ahk-flow, .ahk-appear { animation: none; } .ahk-node { transition: none; } }\n", Q = "agent-harness-kit:project", $ = [
+var st = "\n.ahk-page { padding: 0 24px 40px; overflow-y: auto; flex: 1; min-height: 0; color: var(--text); }\n.ahk-page input[type=\"checkbox\"], .ahk-page input[type=\"radio\"] { accent-color: var(--accent); }\n.ahk-page input[type=\"text\"], .ahk-page input[type=\"number\"], .ahk-page input:not([type]), .ahk-page textarea, .ahk-page select { box-sizing: border-box; padding: 6px 10px; border: 1px solid var(--border-strong, var(--border)); border-radius: 8px; background: var(--bg); color: var(--text); font: inherit; font-size: 13px; line-height: 1.4; }\n.ahk-page input[type=\"text\"]:hover, .ahk-page input[type=\"number\"]:hover, .ahk-page textarea:hover, .ahk-page select:hover { border-color: var(--muted); }\n.ahk-page input[type=\"text\"]:focus-visible, .ahk-page input[type=\"number\"]:focus-visible, .ahk-page input:not([type]):focus-visible, .ahk-page textarea:focus-visible, .ahk-page select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-color: var(--accent); }\n.ahk-page label > input[type=\"text\"], .ahk-page label > input[type=\"number\"], .ahk-page label > select { margin-left: 6px; }\n.ahk-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 12px; }\n.ahk-grow { flex: 1; min-width: 0; }\n.ahk-path { font-family: var(--mono, monospace); font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }\n.ahk-muted { color: var(--muted); font-size: 13px; }\n.ahk-note { font-size: 12px; color: var(--muted); }\n.ahk-ok { color: var(--ok, var(--text)); font-size: 13px; }\n.ahk-warn { color: var(--danger); font-size: 13px; }\n.ahk-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }\n.ahk-notice { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; margin: 0 0 12px; font-size: 13px; background: var(--bg-elevated); color: var(--text); }\n.ahk-notice[data-tone=\"error\"] { border-color: var(--danger); }\n.ahk-notice[data-tone=\"ok\"] { border-color: var(--ok, var(--border-strong, var(--border))); }\n.ahk-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin: 8px 0 16px; }\n.ahk-tab { padding: 8px 14px; border: 1px solid transparent; border-bottom: 0; border-radius: 8px 8px 0 0; background: transparent; color: var(--muted); font: inherit; font-size: 14px; cursor: pointer; }\n.ahk-tab:hover { color: var(--text); background: var(--bg-hover); }\n.ahk-tab[aria-selected=\"true\"] { color: var(--text-strong, var(--text)); border-color: var(--border); background: var(--card); font-weight: 600; }\n.ahk-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }\n.ahk-card { border: 1px solid var(--border-strong, var(--border)); border-radius: 12px; padding: 16px 18px; background: var(--card); color: var(--card-fg, var(--text)); box-shadow: var(--shadow-sm, none); min-width: 0; }\n.ahk-card h2, .ahk-card h3 { margin: 0 0 8px; font-size: 15px; color: var(--text-strong, var(--text)); }\n.ahk-card h3 { font-size: 13px; color: var(--muted); font-weight: 500; margin-top: 12px; }\n.ahk-card p { margin: 6px 0; font-size: 13px; }\n.ahk-layout { display: grid; grid-template-columns: minmax(0, 3fr) minmax(260px, 2fr); gap: 16px; align-items: start; }\n@media (max-width: 860px) { .ahk-layout { grid-template-columns: minmax(0, 1fr); } }\n.ahk-table { border-collapse: collapse; width: 100%; font-size: 13px; }\n.ahk-table th, .ahk-table td { text-align: left; padding: 6px 10px 6px 0; border-bottom: 1px solid var(--border); vertical-align: top; }\n.ahk-table th { font-weight: 500; color: var(--muted); font-size: 12px; }\n.ahk-table tr[aria-selected=\"true\"] td { background: var(--accent-subtle); color: var(--text-strong, var(--text)); }\n.ahk-table td, .ahk-card dd { overflow-wrap: anywhere; }\n.ahk-table th, .ahk-nowrap { white-space: nowrap; }\n.ahk-table td.ahk-nowrap { overflow-wrap: normal; }\n.ahk-scroll { overflow-x: auto; background-image: linear-gradient(to right, var(--card) 40%, transparent), linear-gradient(to left, var(--card) 40%, transparent), linear-gradient(to right, color-mix(in srgb, var(--text-strong, var(--text)) 18%, transparent), transparent), linear-gradient(to left, color-mix(in srgb, var(--text-strong, var(--text)) 18%, transparent), transparent); background-position: left center, right center, left center, right center; background-size: 48px 100%, 48px 100%, 16px 100%, 16px 100%; background-repeat: no-repeat; background-attachment: local, local, scroll, scroll; }\n.ahk-scroll:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }\n.ahk-table th.ahk-num, .ahk-table td.ahk-num { text-align: right; padding-right: 16px; white-space: nowrap; overflow-wrap: normal; font-variant-numeric: tabular-nums; }\n.ahk-table td.ahk-who { min-width: 168px; }\n.ahk-meter { display: inline-block; width: 72px; height: 6px; margin-right: 8px; border-radius: 999px; background: var(--bg-hover); vertical-align: middle; overflow: hidden; }\n.ahk-meter > span { display: block; height: 100%; border-radius: 999px; background: var(--accent); }\n.ahk-sums { display: flex; flex-wrap: wrap; gap: 8px 28px; margin: 12px 0 8px; }\n.ahk-sums dt { font-size: 12px; color: var(--muted); }\n.ahk-sums dd { margin: 0; font-size: 22px; font-weight: 600; color: var(--text-strong, var(--text)); font-variant-numeric: tabular-nums; }\n.ahk-parts { margin-top: 2px; font-size: 12px; color: var(--muted); }\n.ahk-parts summary { cursor: pointer; }\n.ahk-partlist { margin: 4px 0; }\n.ahk-partlist dt { font-size: 12px; color: var(--muted); }\n.ahk-partlist dd { margin: 0 0 0 12px; color: var(--text); }\n.ahk-table + .ahk-table { margin-top: 14px; }\n.ahk-rowbtn { background: transparent; border: 0; padding: 0; font: inherit; color: var(--accent); cursor: pointer; text-align: left; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }\n.ahk-rowbtn:hover { color: var(--text-strong, var(--text)); text-decoration-thickness: 2px; }\n.ahk-rowbtn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }\n.ahk-mono { font-family: var(--mono, monospace); font-size: 12px; overflow-wrap: anywhere; }\n.ahk-chip { display: inline-block; padding: 1px 8px; margin: 0 4px 2px 0; border: 1px solid var(--border); border-radius: 999px; font-size: 11px; background: var(--bg-elevated); color: var(--text); }\n.ahk-chipbtn { border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 11px; cursor: pointer; padding: 0 0 0 4px; }\n.ahk-chipbtn:hover { color: var(--danger); }\n.ahk-field { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; font-size: 12px; color: var(--muted); }\n.ahk-page .ahk-field > input, .ahk-page .ahk-field > textarea, .ahk-page .ahk-field > select { width: 100%; margin-left: 0; padding: 7px 10px; }\n.ahk-page .ahk-field > textarea { min-height: 180px; font-family: var(--mono, monospace); font-size: 12px; resize: vertical; }\n.ahk-checks { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 4px 0 0; padding: 0; border: 0; font-size: 13px; color: var(--text); }\n.ahk-checks legend { padding: 0; font-size: 12px; color: var(--muted); margin-bottom: 4px; }\n.ahk-checks label { display: inline-flex; align-items: center; gap: 4px; }\n.ahk-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }\n.ahk-pre { font-family: var(--mono, monospace); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-elevated); color: var(--text); max-height: 240px; overflow: auto; margin: 6px 0 0; }\n.ahk-kitrow { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px 12px; align-items: start; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; margin-bottom: 6px; background: var(--bg-elevated); color: var(--text); }\n.ahk-kitrow[data-picked=\"true\"] { border-color: var(--accent); background: var(--accent-subtle); }\n.ahk-kitname { font-family: var(--mono, monospace); font-size: 13px; }\n.ahk-kitabout { grid-column: 2; font-size: 12px; color: var(--muted); }\n.ahk-plan { margin-top: 12px; }\n.ahk-planfile { border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; margin-bottom: 8px; background: var(--bg-elevated); color: var(--text); }\n.ahk-planfile summary { cursor: pointer; font-size: 13px; }\n.ahk-inset { background: var(--bg-elevated); box-shadow: none; }\n.ahk-livehead { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 16px; }\n.ahk-livehead > .ahk-grow { flex-basis: 280px; }\n.ahk-seg { display: inline-flex; padding: 2px; border: 1px solid var(--border-strong, var(--border)); border-radius: 10px; background: var(--bg); }\n.ahk-segbtn { padding: 5px 14px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; }\n.ahk-segbtn:hover { color: var(--text); }\n.ahk-segbtn[aria-pressed=\"true\"] { background: var(--accent-subtle); color: var(--text-strong, var(--text)); font-weight: 600; box-shadow: inset 0 0 0 1px var(--accent); }\n.ahk-segbtn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }\n.ahk-stats { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin: 10px 0 2px; }\n.ahk-counts { display: flex; flex-wrap: wrap; gap: 6px 8px; margin: 0; padding: 0; list-style: none; }\n.ahk-count { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px 3px 8px; border: 1px solid var(--border); border-radius: 999px; background: var(--bg-elevated); color: var(--muted); font-size: 12px; }\n.ahk-count strong { color: var(--text-strong, var(--text)); font-size: 13px; font-variant-numeric: tabular-nums; }\n.ahk-count[data-state=\"running\"] { border-color: var(--ok, var(--border-strong, var(--border))); }\n.ahk-markicon { flex: none; overflow: visible; }\n.ahk-graphcol { min-width: 0; }\n.ahk-graphwrap { position: relative; max-height: 560px; overflow: auto; border: 1px solid var(--border); border-radius: 12px; background: var(--bg-hover); }\n[data-theme=\"dark\"] .ahk-graphwrap { background: var(--bg); }\n.ahk-graphwrap:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }\n.ahk-graph { display: block; flex: none; max-width: none; }\n.ahk-graphempty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; min-height: 160px; padding: 24px 16px; border: 1px dashed var(--border-strong, var(--border)); border-radius: 12px; background: var(--bg); text-align: center; }\n.ahk-edge { stroke: var(--muted); stroke-opacity: 0.55; stroke-width: 1.5; fill: none; stroke-linecap: round; }\n.ahk-edge[data-live=\"true\"] { stroke: var(--ok, var(--accent)); stroke-opacity: 1; stroke-width: 2; }\n.ahk-flow { stroke: var(--accent); stroke-opacity: 1; stroke-width: 2.5; stroke-dasharray: 6 8; animation: ahk-flow 0.9s linear infinite; }\n.ahk-node { cursor: pointer; fill: var(--card); stroke: var(--border-strong, var(--border)); stroke-width: 1.25; filter: drop-shadow(0 1px 2px color-mix(in srgb, var(--text-strong, var(--text)) 14%, transparent)); transition: stroke 0.15s ease; }\n.ahk-node:hover { stroke: var(--muted); }\n.ahk-node[data-state=\"running\"] { stroke: var(--ok, var(--accent)); stroke-width: 1.75; }\n[data-theme=\"dark\"] .ahk-node { fill: var(--bg-hover); }\n.ahk-node[data-state=\"done\"] { fill: var(--bg); filter: none; }\n[data-theme=\"dark\"] .ahk-node[data-state=\"done\"] { fill: var(--bg-elevated); }\n.ahk-node[data-selected=\"true\"] { stroke: var(--accent); stroke-width: 2.5; }\n.ahk-node:focus { outline: none; }\n.ahk-node:focus-visible { outline: none; stroke: var(--accent); stroke-width: 3; }\n.ahk-mark { pointer-events: none; fill: none; stroke: var(--muted); stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }\n.ahk-mark[data-mark=\"running\"] { fill: var(--ok, var(--accent)); stroke: none; }\n.ahk-mark[data-mark=\"idle\"] { stroke: var(--text); }\n.ahk-ring { pointer-events: none; fill: var(--ok, var(--accent)); opacity: 0; }\n.ahk-pulse { animation: ahk-pulse 1.8s ease-out infinite; transform-box: fill-box; transform-origin: center; }\n.ahk-appear { animation: ahk-appear 0.5s ease-out both; }\n.ahk-label { font-size: 13px; font-weight: 600; fill: var(--text-strong, var(--text)); pointer-events: none; }\n.ahk-sublabel { font-size: 11px; fill: var(--muted); pointer-events: none; }\n.ahk-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin: 8px 0 0; padding: 0; list-style: none; font-size: 12px; color: var(--muted); }\n.ahk-legend li { display: inline-flex; align-items: center; gap: 5px; }\n@keyframes ahk-pulse { 0% { transform: scale(1); opacity: 0.55; } 70%, 100% { transform: scale(2.6); opacity: 0; } }\n@keyframes ahk-flow { from { stroke-dashoffset: 28; } to { stroke-dashoffset: 0; } }\n@keyframes ahk-appear { from { opacity: 0; transform: translateX(-8px); } to { opacity: 1; transform: none; } }\n@media (prefers-reduced-motion: reduce) { .ahk-pulse, .ahk-flow, .ahk-appear { animation: none; } .ahk-node { transition: none; } }\n", ct = "agent-harness-kit:project", $ = [
 	"live",
 	"agents",
+	"spend",
 	"kit"
 ];
-function ue() {
+function lt() {
 	try {
-		return window.localStorage.getItem(Q) ?? "";
+		return window.localStorage.getItem(ct) ?? "";
 	} catch {
 		return "";
 	}
 }
-function de() {
-	let t = E(), r = e.useAppApi(), s = c(() => _(r), [r]), [m, h] = u(ue), [g, v] = u(!1), [y, S] = u(""), C = l(null), [w, T] = u("live"), D = l(null), [O, k] = u(null), [A, N] = u(null), [P, F] = u(null), [L, R] = u(""), [z, B] = u(null), V = (x("APP_SDK_LEVEL") ?? 0) >= 7 ? x("ProjectPicker") : void 0, H = a(async () => {
-		N(null);
+function ut() {
+	let t = E(), r = e.useAppApi(), s = c(() => _(r), [r]), [m, h] = u(lt), [g, v] = u(!1), [y, S] = u(""), C = l(null), [w, T] = u("live"), D = l(null), [O, k] = u(null), [A, j] = u(null), [M, N] = u(null), [I, L] = u(""), [R, B] = u(null), V = (x("APP_SDK_LEVEL") ?? 0) >= 7 ? x("ProjectPicker") : void 0, H = a(async () => {
+		j(null);
 		try {
 			let e = await s.agents(m);
-			k(e), R((t) => t || String(e.dormant_days)), F((t) => t ? e.agents.find((e) => e.name === t.name && e.origin === t.origin) ?? null : null);
+			k(e), L((t) => t || String(e.dormant_days)), N((t) => t ? e.agents.find((e) => e.name === t.name && e.origin === t.origin) ?? null : null);
 		} catch (e) {
-			N(e ?? /* @__PURE__ */ Error("unknown"));
+			j(e ?? /* @__PURE__ */ Error("unknown"));
 		}
 	}, [s, m]);
 	o(() => {
 		H();
 	}, [H]);
-	let U = (e) => {
+	let ee = (e) => {
 		let t = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
 		if (!t) return;
 		e.preventDefault();
 		let n = $[($.indexOf(w) + t + $.length) % $.length];
 		T(n), D.current?.querySelector(`#ahk-tab-${n}`)?.focus();
-	}, W = (e) => {
-		h(e), v(!1), F(null), k(null);
+	}, U = (e) => {
+		h(e), v(!1), N(null), k(null);
 		try {
-			e ? window.localStorage.setItem(Q, e) : window.localStorage.removeItem(Q);
+			e ? window.localStorage.setItem(ct, e) : window.localStorage.removeItem(ct);
 		} catch {}
-	};
+	}, W = (e) => {
+		e.preventDefault(), y.trim() && U(y.trim());
+	}, G = async (e) => {
+		e.preventDefault(), B(null);
+		let t = Number(I);
+		try {
+			let e = await s.saveSettings(Number.isInteger(t) ? t : -1);
+			L(String(e.dormant_days)), B({ saved: !0 }), await H();
+		} catch (e) {
+			B({ thrown: e });
+		}
+	}, K = c(() => new Set((O?.agents ?? []).map((e) => e.name)), [O]);
 	return /* @__PURE__ */ p(d, { children: [
-		/* @__PURE__ */ f("style", { children: le }),
+		/* @__PURE__ */ f("style", { children: st }),
 		/* @__PURE__ */ f(i, {
 			title: t.title,
 			subtitle: t.subtitle
@@ -1893,12 +2366,10 @@ function de() {
 							onOpenChange: v,
 							anchorRef: C,
 							startPath: m,
-							onSelect: W
+							onSelect: U
 						})] }) : /* @__PURE__ */ p("form", {
 							className: "ahk-bar",
-							onSubmit: (e) => {
-								e.preventDefault(), y.trim() && W(y.trim());
-							},
+							onSubmit: W,
 							children: [/* @__PURE__ */ p("label", {
 								className: "ahk-note",
 								children: [t.project.typed, /* @__PURE__ */ f("input", {
@@ -1913,22 +2384,13 @@ function de() {
 							})]
 						}),
 						m ? /* @__PURE__ */ f(n, {
-							onClick: () => W(""),
+							onClick: () => U(""),
 							"data-testid": "project-clear",
 							children: t.project.clear
 						}) : null,
 						/* @__PURE__ */ p("form", {
 							className: "ahk-bar",
-							onSubmit: async (e) => {
-								e.preventDefault(), B(null);
-								let t = Number(L);
-								try {
-									let e = await s.saveSettings(Number.isInteger(t) ? t : -1);
-									R(String(e.dormant_days)), B({ saved: !0 }), await H();
-								} catch (e) {
-									B({ thrown: e });
-								}
-							},
+							onSubmit: G,
 							"data-testid": "settings-form",
 							children: [
 								/* @__PURE__ */ p("label", {
@@ -1941,8 +2403,8 @@ function de() {
 											type: "number",
 											min: 1,
 											max: 3650,
-											value: L,
-											onChange: (e) => R(e.target.value),
+											value: I,
+											onChange: (e) => L(e.target.value),
 											style: { width: 72 },
 											"data-testid": "settings-days"
 										})
@@ -1953,10 +2415,10 @@ function de() {
 									"data-testid": "settings-save",
 									children: t.settings.save
 								}),
-								z ? /* @__PURE__ */ f("span", {
+								R ? /* @__PURE__ */ f("span", {
 									className: "ahk-note",
 									role: "status",
-									children: "saved" in z ? t.settings.saved : b(z.thrown, t).message
+									children: "saved" in R ? t.settings.saved : b(R.thrown, t).message
 								}) : null
 							]
 						})
@@ -1967,7 +2429,7 @@ function de() {
 					role: "tablist",
 					"aria-label": t.tabsLabel,
 					ref: D,
-					onKeyDown: U,
+					onKeyDown: ee,
 					children: $.map((e) => /* @__PURE__ */ f("button", {
 						type: "button",
 						role: "tab",
@@ -1986,7 +2448,7 @@ function de() {
 					id: "ahk-panel-live",
 					"aria-labelledby": "ahk-tab-live",
 					hidden: w !== "live",
-					children: /* @__PURE__ */ f(se, {
+					children: /* @__PURE__ */ f(de, {
 						client: s,
 						project: m,
 						shown: w === "live"
@@ -2017,38 +2479,54 @@ function de() {
 						}) : null,
 						O ? /* @__PURE__ */ p("div", {
 							className: "ahk-layout",
-							children: [/* @__PURE__ */ f(M, {
+							children: [/* @__PURE__ */ f(F, {
 								rows: O.agents,
 								problems: O.problems,
 								project: m,
-								selected: P?.name ?? null,
-								onSelect: F
-							}), P ? /* @__PURE__ */ f(j, {
+								selected: M?.name ?? null,
+								onSelect: N
+							}), M ? /* @__PURE__ */ f(P, {
 								client: s,
-								row: P,
+								row: M,
 								project: m,
 								onSaved: () => void H(),
 								onTags: (e) => {
-									if (!P) return;
+									if (!M) return;
 									let t = {
-										...P,
+										...M,
 										tags: e
 									};
-									F(t), k((e) => e && {
+									N(t), k((e) => e && {
 										...e,
 										agents: e.agents.map((e) => e.name === t.name && e.origin === t.origin ? t : e)
 									});
 								}
-							}, `${P.origin}:${P.path || P.name}`) : null]
+							}, `${M.origin}:${M.path || M.name}`) : null]
 						}) : null
 					]
+				}),
+				/* @__PURE__ */ f("div", {
+					role: "tabpanel",
+					id: "ahk-panel-spend",
+					"aria-labelledby": "ahk-tab-spend",
+					hidden: w !== "spend",
+					children: /* @__PURE__ */ f(rt, {
+						client: s,
+						project: m,
+						shown: w === "spend",
+						known: K,
+						onOpen: (e) => {
+							let t = O?.agents.find((t) => t.name === e);
+							t && (N(t), T("agents"), D.current?.querySelector("#ahk-tab-agents")?.focus());
+						}
+					})
 				}),
 				/* @__PURE__ */ f("div", {
 					role: "tabpanel",
 					id: "ahk-panel-kit",
 					"aria-labelledby": "ahk-tab-kit",
 					hidden: w !== "kit",
-					children: w === "kit" || O ? /* @__PURE__ */ f(I, {
+					children: w === "kit" || O ? /* @__PURE__ */ f(z, {
 						client: s,
 						onInstalled: () => void H()
 					}) : null
@@ -2057,4 +2535,4 @@ function de() {
 		})
 	] });
 }
-export { de as default };
+export { ut as default };

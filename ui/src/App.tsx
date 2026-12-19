@@ -1,4 +1,4 @@
-// The page: a project to narrow by, three tabs (the live picture, the agents, the kit), and the dormant threshold.
+// The page: a project to narrow by, four tabs (the live picture, the agents, what they cost, the kit), and the dormant threshold.
 
 import * as sdk from '@kirocrew/app-sdk'
 import { Btn, PageHeader } from '@kirocrew/app-sdk/ui'
@@ -9,6 +9,7 @@ import { client as makeClient, failure } from './api'
 import { KitPanel } from './KitPanel'
 import { LiveGraph } from './LiveGraph'
 import { hostPart } from './hostParts'
+import { SpendPanel } from './SpendPanel'
 import { STYLES } from './styles'
 import type { AgentRow, Inventory } from './types'
 import { useWords } from './words'
@@ -16,7 +17,7 @@ import { useWords } from './words'
 const REMEMBERED = 'agent-harness-kit:project'
 
 // The tabs by name only; what each is called comes from the words of the language in use.
-const TABS = ['live', 'agents', 'kit'] as const
+const TABS = ['live', 'agents', 'spend', 'kit'] as const
 type Tab = (typeof TABS)[number]
 
 function remembered(): string {
@@ -103,6 +104,16 @@ export default function AgentHarnessKit() {
     } catch (thrown) {
       setDaysSaid({ thrown })
     }
+  }
+
+  const known = useMemo(() => new Set((inventory?.agents ?? []).map((row) => row.name)), [inventory])
+
+  const openAgent = (name: string) => {
+    const row = inventory?.agents.find((one) => one.name === name)
+    if (!row) return
+    setSelected(row)
+    setTab('agents')
+    tabs.current?.querySelector<HTMLElement>('#ahk-tab-agents')?.focus()
   }
 
   const tagged = (tags: string[]) => {
@@ -192,6 +203,9 @@ export default function AgentHarnessKit() {
               {selected ? <AgentDetail key={`${selected.origin}:${selected.path || selected.name}`} client={client} row={selected} project={project} onSaved={() => void readAgents()} onTags={tagged} /> : null}
             </div>
           ) : null}
+        </div>
+        <div role="tabpanel" id="ahk-panel-spend" aria-labelledby="ahk-tab-spend" hidden={tab !== 'spend'}>
+          <SpendPanel client={client} project={project} shown={tab === 'spend'} known={known} onOpen={openAgent} />
         </div>
         <div role="tabpanel" id="ahk-panel-kit" aria-labelledby="ahk-tab-kit" hidden={tab !== 'kit'}>
           {tab === 'kit' || inventory ? <KitPanel client={client} onInstalled={() => void readAgents()} /> : null}

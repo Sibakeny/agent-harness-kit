@@ -131,6 +131,48 @@ export interface Picture {
   problems: Problem[]
 }
 
+export type SpendDays = 7 | 30 | 90
+
+export interface SpendAmount {
+  /** US dollars Kiro Crew wrote down. */
+  cost: number
+  /** US dollars the backend worked out from tokens, for turns written with no amount. Not part of `cost`. */
+  estimated: number
+  /** Another unit than dollars; the two are never added. */
+  credits: number
+  turns: number
+  /** Turns with no amount and no way to work one out. */
+  unpriced: number
+  tokens: number
+  last: string | null
+}
+
+export interface SpendPart extends SpendAmount {
+  name: string
+}
+
+export interface SpendRow extends SpendPart {
+  models: SpendPart[]
+  /** By where the turns ran: `dashboard`, `subagent`, `cron`, `bg:consolidation` and others. */
+  uses: SpendPart[]
+}
+
+export interface Spend {
+  project: string
+  days: SpendDays
+  /** The first day of the period, on this machine's calendar. */
+  since: string
+  now: string
+  /** False when Kiro Crew has written no usage file, or the folder could not be read. */
+  recorded: boolean
+  total: SpendAmount
+  /** The most expensive first. An empty name is Kiro Crew's own work that names no agent. */
+  agents: SpendRow[]
+  /** With a project: what nothing ties to a project. */
+  elsewhere: SpendAmount
+  problems: Problem[]
+}
+
 /** `unfinished`: an install made the agent and could not fill it in; installing again does. */
 export type KitState = 'missing' | 'unfinished' | 'installed' | 'changed'
 
