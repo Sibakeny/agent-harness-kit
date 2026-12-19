@@ -36,7 +36,7 @@
     "One list of every agent on the machine and in the chosen project, with where it comes from, when it last ran, how often, and a dormant mark after a number of days you choose. Open one to read its description, model, prompt, tools, MCP servers and skills; change the first four from the page and only those fields are rewritten.",
     "What each agent cost over 7, 30 or 90 days, the most expensive first, split by model and by what it was used for. Dollars are a guide at API prices; an amount the app had to estimate is marked \"about\".",
     "A live graph of chats and the subagents they spawn: running nodes pulse, new spawns flow along the edge, and the same facts stand in a table for a screen reader.",
-    "The app reads only your agents folder, a project's .kiro/agents and Kiro Crew's own records, changes agent files only when you press install or save, keeps a small run log (agent name, time, run id, parent session and folder) in its own data folder, and follows the dashboard theme, language and reduced-motion setting."
+    "The app reads only your agents folder, a project's .kiro/agents and three kinds of Kiro Crew records (the first line of each session file, the subagent records, and the usage files), changes agent files only when you press install or save, keeps a small run log (agent name, time, run id, parent session and folder) in its own data folder, and follows the dashboard theme, language and reduced-motion setting."
   ],
   "links": [
     {
@@ -59,7 +59,7 @@
         "この機械と選んだプロジェクトのエージェントを 1 つの一覧に。出どころ、最後に動いた時刻、回数、そしてあなたが決めた日数を過ぎたものには休眠の印。開くと、説明・モデル・プロンプト・ツール・MCP サーバー・スキルが読めます。最初の 4 つはページから変えられ、変えた項目だけが書き戻されます。",
         "エージェントごとの費用を、7 日・30 日・90 日で、多い順に。モデルと使いみちの内訳つき。ドルは API の料金で数えた目安で、アプリが見積もった額には「約」が付きます。",
         "チャットと、そこから生まれたサブエージェントの図がリアルタイムに動きます。動いているノードは脈打ち、新しい呼び出しは線が流れ、同じ内容が読み上げ用の表にもあります。",
-        "アプリが読むのは、あなたのエージェントフォルダ、プロジェクトの .kiro/agents、Kiro Crew 自身の記録だけ。エージェントのファイルを書くのは、導入か保存を押したときだけ。実行の控え（エージェント名、時刻、実行 ID、親のセッション、フォルダ）だけを自分のデータ領域に残します。ダッシュボードのテーマ、言語、「動きを減らす」設定に従います。"
+        "アプリが読むのは、あなたのエージェントフォルダ、プロジェクトの .kiro/agents、そして Kiro Crew の記録 3 種類（セッションのファイルの 1 行目、サブエージェントの記録、使用量のファイル）だけ。エージェントのファイルを書くのは、導入か保存を押したときだけ。実行の控え（エージェント名、時刻、実行 ID、親のセッション、フォルダ）だけを自分のデータ領域に残します。ダッシュボードのテーマ、言語、「動きを減らす」設定に従います。"
       ]
     }
   },

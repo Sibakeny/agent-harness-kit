@@ -51,7 +51,8 @@ export const STYLES = `
 .ahk-table td, .ahk-card dd { overflow-wrap: anywhere; }
 .ahk-table th, .ahk-nowrap { white-space: nowrap; }
 .ahk-table td.ahk-nowrap { overflow-wrap: normal; }
-.ahk-scroll { overflow-x: auto; }
+.ahk-scroll { overflow-x: auto; background-image: linear-gradient(to right, var(--card) 40%, transparent), linear-gradient(to left, var(--card) 40%, transparent), linear-gradient(to right, color-mix(in srgb, var(--text-strong, var(--text)) 18%, transparent), transparent), linear-gradient(to left, color-mix(in srgb, var(--text-strong, var(--text)) 18%, transparent), transparent); background-position: left center, right center, left center, right center; background-size: 48px 100%, 48px 100%, 16px 100%, 16px 100%; background-repeat: no-repeat; background-attachment: local, local, scroll, scroll; }
+.ahk-scroll:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .ahk-table th.ahk-num, .ahk-table td.ahk-num { text-align: right; padding-right: 16px; white-space: nowrap; overflow-wrap: normal; font-variant-numeric: tabular-nums; }
 .ahk-table td.ahk-who { min-width: 168px; }
 .ahk-meter { display: inline-block; width: 72px; height: 6px; margin-right: 8px; border-radius: 999px; background: var(--bg-hover); vertical-align: middle; overflow: hidden; }
@@ -65,8 +66,9 @@ export const STYLES = `
 .ahk-partlist dt { font-size: 12px; color: var(--muted); }
 .ahk-partlist dd { margin: 0 0 0 12px; color: var(--text); }
 .ahk-table + .ahk-table { margin-top: 14px; }
-.ahk-rowbtn { background: transparent; border: 0; padding: 0; font: inherit; color: var(--text); cursor: pointer; text-align: left; text-decoration: underline; text-decoration-color: var(--border-strong, var(--border)); }
-.ahk-rowbtn:hover { color: var(--accent); }
+.ahk-rowbtn { background: transparent; border: 0; padding: 0; font: inherit; color: var(--accent); cursor: pointer; text-align: left; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+.ahk-rowbtn:hover { color: var(--text-strong, var(--text)); text-decoration-thickness: 2px; }
+.ahk-rowbtn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }
 .ahk-mono { font-family: var(--mono, monospace); font-size: 12px; overflow-wrap: anywhere; }
 .ahk-chip { display: inline-block; padding: 1px 8px; margin: 0 4px 2px 0; border: 1px solid var(--border); border-radius: 999px; font-size: 11px; background: var(--bg-elevated); color: var(--text); }
 .ahk-chipbtn { border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 11px; cursor: pointer; padding: 0 0 0 4px; }
@@ -88,6 +90,7 @@ export const STYLES = `
 .ahk-planfile summary { cursor: pointer; font-size: 13px; }
 .ahk-inset { background: var(--bg-elevated); box-shadow: none; }
 .ahk-livehead { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 16px; }
+.ahk-livehead > .ahk-grow { flex-basis: 280px; }
 .ahk-seg { display: inline-flex; padding: 2px; border: 1px solid var(--border-strong, var(--border)); border-radius: 10px; background: var(--bg); }
 .ahk-segbtn { padding: 5px 14px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; }
 .ahk-segbtn:hover { color: var(--text); }

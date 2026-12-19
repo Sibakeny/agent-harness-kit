@@ -30,6 +30,19 @@ export function money(one: SpendAmount, words: Words): string {
   return one.estimated > 0 ? words.spend.about(text) : text
 }
 
+/** Dollars and credits as the two units they are: one of them, both joined in words, or no amount. */
+function units(one: SpendAmount, words: Words): string {
+  const inDollars = whole(one) > 0 ? money(one, words) : ''
+  const inCredits = one.credits > 0 ? words.spend.inCredits(credits(one.credits, words)) : ''
+  if (inDollars && inCredits) return words.spend.both(inDollars, inCredits)
+  return inDollars || inCredits || words.spend.noAmount
+}
+
+/** What Kiro Crew calls a kind of use, in words where there are some. `hasOwn`: a name such as `constructor` is not a word. */
+function useLabel(name: string, words: Words): string {
+  return Object.hasOwn(words.spend.use, name) ? words.spend.use[name] : name || words.spend.unknown
+}
+
 export function SpendPanel({ client, project, shown, known, onOpen }: SpendPanelProps) {
   const words = useWords()
   const [days, setDays] = useState<SpendDays>(30)
@@ -65,6 +78,8 @@ export function SpendPanel({ client, project, shown, known, onOpen }: SpendPanel
   const total = current?.total
   const inDollars = total ? whole(total) > 0 : false
   const hasCredits = total ? total.credits > 0 : false
+  // The folder itself could not be read: there is nothing to add up, and the reason is the thing to show.
+  const unreadable = current ? current.problems.length > 0 && !current.recorded : false
   // A share of the dollars, or of the credits where nothing was billed in dollars. None for an agent billed only in the other unit.
   const share = (one: SpendAmount): number | null => {
     const [part, all] = inDollars ? [whole(one), total ? whole(total) : 0] : [one.credits, total?.credits ?? 0]
@@ -118,21 +133,31 @@ export function SpendPanel({ client, project, shown, known, onOpen }: SpendPanel
                 </div>
               </dl>
               {total.estimated > 0 ? (
-                <p className="ahk-note" data-testid="spend-estimated">
-                  {words.spend.estimatedNote(dollars(total.estimated, words))}
-                </p>
+                <div className="ahk-note" data-testid="spend-estimated">
+                  <p>{words.spend.estimatedNote(dollars(total.estimated, words))}</p>
+                  <details className="ahk-parts">
+                    <summary>{words.spend.estimateHow}</summary>
+                    <p>{words.spend.estimateWhy}</p>
+                  </details>
+                </div>
               ) : null}
               {total.unpriced > 0 ? (
                 <p className="ahk-note" data-testid="spend-unpriced">
                   {words.spend.unpricedNote(total.unpriced)}
                 </p>
               ) : null}
-              <div className="ahk-scroll">
+              {hasCredits ? (
+                <p className="ahk-note" data-testid="spend-credits-note">
+                  {words.spend.creditsNote}
+                </p>
+              ) : null}
+              {/* The table may be wider than the page: it scrolls, a shade at an edge says there is more, and the keyboard reaches it. */}
+              <div className="ahk-scroll" role="region" aria-label={words.spend.tableLabel} tabIndex={0} data-testid="spend-scroll">
                 <table className="ahk-table" data-testid="spend-table">
                   <thead>
                     <tr>
                       <th scope="col">{words.list.name}</th>
-                      <th scope="col">{words.spend.share}</th>
+                      <th scope="col">{inDollars && hasCredits ? words.spend.shareDollars : words.spend.share}</th>
                       {inDollars || !hasCredits ? <th scope="col" className="ahk-num">{words.spend.dollars}</th> : null}
                       {hasCredits ? <th scope="col" className="ahk-num">{words.spend.credits}</th> : null}
                       <th scope="col" className="ahk-num">{words.spend.turns}</th>
@@ -150,11 +175,14 @@ export function SpendPanel({ client, project, shown, known, onOpen }: SpendPanel
                               {row.name}
                             </button>
                           ) : (
-                            row.name || words.spend.unnamed
+                            <span title={words.spend.notListed}>{row.name || words.spend.unnamed}</span>
                           )}
                           <details className="ahk-parts">
-                            <summary>{words.spend.parts}</summary>
-                            <Parts title={words.spend.uses} parts={row.uses} label={(name) => words.spend.use[name] ?? (name || words.spend.unknown)} words={words} />
+                            <summary>
+                              {words.spend.parts}
+                              <span className="ahk-hidden">{words.spend.partsOf(row.name || words.spend.unnamed)}</span>
+                            </summary>
+                            <Parts title={words.spend.uses} parts={row.uses} label={(name) => useLabel(name, words)} words={words} />
                             <Parts title={words.list.model} parts={row.models} label={(name) => name || words.spend.unknown} words={words} />
                             {row.estimated > 0 ? <p className="ahk-note">{words.spend.recorded(dollars(row.cost, words), dollars(row.estimated, words))}</p> : null}
                           </details>
@@ -176,17 +204,22 @@ export function SpendPanel({ client, project, shown, known, onOpen }: SpendPanel
             </>
           ) : (
             <p className="ahk-muted" data-testid="spend-empty">
-              {current.problems.length && !current.recorded ? words.spend.unreadable : current.recorded ? (project ? words.spend.emptyInProject : words.spend.empty) : words.spend.never}
+              {unreadable
+                ? words.spend.unreadable
+                : current.recorded
+                  ? // Nothing in this period: say so, and what to try next (a longer period, the whole machine).
+                    [project ? words.spend.emptyInProject : words.spend.empty, days < 90 ? words.spend.emptyLonger : '', project ? words.spend.emptyClear(words.project.clear) : ''].filter(Boolean).join(' ')
+                  : words.spend.never}
             </p>
           )}
           {current.elsewhere.turns > 0 ? (
             <p className="ahk-note" data-testid="spend-elsewhere">
-              {words.spend.elsewhere([whole(current.elsewhere) > 0 ? money(current.elsewhere, words) : '', current.elsewhere.credits > 0 ? words.spend.inCredits(credits(current.elsewhere.credits, words)) : ''].filter(Boolean).join(' + ') || words.spend.noAmount)}
+              {words.spend.elsewhere(units(current.elsewhere, words))}
             </p>
           ) : null}
           <p className="ahk-note">{words.spend.source}</p>
           {current.problems.length ? (
-            <details>
+            <details open={unreadable} data-testid="spend-problems">
               <summary className="ahk-warn">
                 {words.spend.problems} ({current.problems.length})
               </summary>
@@ -231,7 +264,7 @@ function Parts({ title, parts, label, words }: { title: string; parts: SpendPart
       <dt>{title}</dt>
       {parts.map((part) => (
         <dd key={part.name}>
-          {label(part.name)}: {[whole(part) > 0 ? money(part, words) : '', part.credits > 0 ? words.spend.inCredits(credits(part.credits, words)) : ''].filter(Boolean).join(' + ') || words.spend.noAmount} · {words.spend.times(part.turns)}
+          {label(part.name)}: {units(part, words)} · {words.spend.times(part.turns)}
         </dd>
       ))}
     </dl>
