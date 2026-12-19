@@ -82,7 +82,7 @@ Kiro Crew は、正常に終わったサブエージェントの記録（`subage
 
 | 項目 | 合格条件 | 確かめ方 |
 |---|---|---|
-| FR1.1 キットの中身 | `kit/agents/` に `ahk-` の 11 個。キーは `name, description, model, prompt, tools, allowedTools` だけで、`allowedTools` は空（先に承認するツールは無い）。ファイルが持つのは道具の名前だけ（`mcpServers`、`resources`、機械のパスは無い）。レビュー役 2 つに書き込みツールが無い。まとめ役 `ahk-crew` だけが、ウェブを読む道具（`web_fetch`、`web_search`）と Kiro Crew 自身の 2 つのサーバー（`@kirocrew-core`、`@kirocrew-cron`）を `tools` に持ち、そのプロンプトに、10 役それぞれに何をいつ渡すか、Kiro Crew に元からいるエージェントのうち呼んでよいもの（worker、conductor、team-lead、pipeline-conductor、security-conductor）、渡し方、名前が断られたときの振る舞いが書いてある | `tests/test_kit_specs.py` |
+| FR1.1 キットの中身 | `kit/agents/` に `ahk-` の 11 個。キーは `name, description, model, prompt, tools, allowedTools` だけで、`allowedTools` は空（先に承認するツールは無い）。ファイルが持つのは道具の名前だけ（`mcpServers`、`resources`、機械のパスは無い）。レビュー役 2 つに書き込みツールが無い。まとめ役 `ahk-crew` だけが、ウェブを読む道具（`web_fetch`、`web_search`）と Kiro Crew 自身の 2 つのサーバー（`@kirocrew-core`、`@kirocrew-cron`）を `tools` に持ち、そのプロンプトに、自分でしてよい仕事と、自分でできても役に渡す仕事の線引き、誰がするかは本人の言葉が先なこと、始める前に分担を言うこと、承認待ちの相手をすぐ本人に伝え、断られたら自分で代わりにせず本人に聞くこと、10 役それぞれに何をいつ渡すか、Kiro Crew に元からいるエージェントのうち呼んでよいもの（worker、conductor、team-lead、pipeline-conductor、security-conductor）、渡し方、名前が断られたときの振る舞いが書いてある | `tests/test_kit_specs.py` |
 | FR1.2 移し方 | prompt が英語で「Answer in the language the person writes in.」で終わる | `tests/test_kit_specs.py` |
 | FR1.3 導入先 | 書くのは `~/.kiro/agents/` だけ。書くのはダッシュボードで、画面が本人の操作で頼む（バックエンドは Kiro Crew のサンドボックスの中で、このフォルダを読めるが書けない） | `tests/test_kit.py`、`ui/test/KitPanel.test.tsx` |
 | FR1.4 導入の流れ | プレビュー（`/api/kit/plan`）は何も書かない。導入は、バックエンドが書く中身を答え（`/api/kit/prepare`）、画面がダッシュボードに 1 つずつ保存を頼む。同名のファイルは `overwrite` に無いと頼まない。上書き前に退避。上書きはキットの項目だけを戻し、足した MCP サーバーやスキルは残る。保存できなかったものは名前と理由を出す | `tests/test_kit.py`、`tests/test_backend.py`、`ui/test/KitPanel.test.tsx` |
