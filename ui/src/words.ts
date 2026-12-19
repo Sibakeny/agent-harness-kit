@@ -15,7 +15,7 @@ export interface Words {
   locale: string
   title: string
   subtitle: string
-  tabs: { live: string; agents: string; kit: string }
+  tabs: { live: string; agents: string; spend: string; kit: string }
   tabsLabel: string
   project: { none: string; pick: string; clear: string; typed: string; open: string }
   settings: { dormantDays: string; save: string; saved: string; hint: string }
@@ -68,6 +68,39 @@ export interface Words {
     tagsNote: string
     pathLabel: string
     markdownTools: string
+  }
+  spend: {
+    heading: string
+    intro: string
+    period: string
+    days: (count: number) => string
+    dollars: string
+    credits: string
+    /** One sentence the agent finished: a row of Kiro Crew's usage file. */
+    turns: string
+    perTurn: string
+    share: string
+    tokens: string
+    parts: string
+    uses: string
+    /** What Kiro Crew calls each kind of use, in words. One not listed is shown as Kiro Crew writes it. */
+    use: Record<string, string>
+    unnamed: string
+    unknown: string
+    noAmount: string
+    about: (amount: string) => string
+    inCredits: (amount: string) => string
+    times: (count: number) => string
+    recorded: (written: string, worked: string) => string
+    estimatedNote: (amount: string) => string
+    unpricedNote: (count: number) => string
+    elsewhere: (amount: string) => string
+    empty: string
+    emptyInProject: string
+    never: string
+    unreadable: string
+    source: string
+    problems: string
   }
   kit: {
     heading: string
@@ -152,6 +185,7 @@ const JA: Words = {
   tabs: {
     live: 'いま',
     agents: 'エージェント',
+    spend: '費用',
     kit: 'キット',
   },
   tabsLabel: '見るもの',
@@ -234,6 +268,47 @@ const JA: Words = {
     tagsNote: 'タグはこのアプリの中だけに保存され、定義ファイルには書きません。',
     pathLabel: 'ファイル',
     markdownTools: 'Markdown の定義のツールは、ファイルの中で直してください。',
+  },
+  spend: {
+    heading: 'エージェントごとの費用',
+    intro: '費用の多い順です。ドルは API の料金で数えた目安です。定額プランの請求額とは違います。',
+    period: '期間',
+    days: (count) => `${count} 日`,
+    dollars: 'ドル',
+    credits: 'クレジット',
+    turns: '応答の回数',
+    perTurn: '1 回あたり',
+    share: '割合',
+    tokens: 'トークン',
+    parts: '内訳',
+    uses: '使いみち',
+    use: {
+      dashboard: 'チャット',
+      subagent: 'サブエージェント',
+      cron: '定期実行',
+      'bg:consolidation': '記憶の整理',
+      'bg:chat_title': 'チャットの題名付け',
+      'bg:chat_nav': 'チャットの目次作り',
+      'bg:suggestions': '次の一言の提案',
+      'bg:tips': 'ヒント',
+      'bg:contradiction_check': '記憶の食い違いの確認',
+    },
+    unnamed: 'Kiro Crew の裏の仕事（名前なし）',
+    unknown: '記録なし',
+    noAmount: '–',
+    about: (amount) => `約 ${amount}`,
+    inCredits: (amount) => `${amount} クレジット`,
+    times: (count) => `${count} 回`,
+    recorded: (written, worked) => `記録された額 ${written}、見積もり ${worked}`,
+    estimatedNote: (amount) => `「約」の付いた額は、見積もりを含みます（全体で ${amount}）。続きから動いた回は、Kiro Crew が額を 0 と書くことがあります。その分を、同じモデルの記録とトークンの数から計算しました。`,
+    unpricedNote: (count) => `額の記録が無く、見積もりもできない応答が ${count} 回あります。上の額には入っていません。`,
+    elsewhere: (amount) => `ほかに ${amount} あります。どのプロジェクトの分か、記録からは分かりません。`,
+    empty: 'この期間の費用の記録はありません。',
+    emptyInProject: 'このプロジェクトには、この期間の費用の記録がありません。',
+    never: '費用の記録がまだありません。Kiro Crew でエージェントが応答すると、ここに出ます。',
+    unreadable: '費用の記録を読めませんでした。理由は下にあります。',
+    source: 'Kiro Crew が応答のたびに書く使用量の記録（~/.kiro/crew/usage/tokens/）を足したものです。会話の中身は入っていません。',
+    problems: '読めなかった記録',
   },
   kit: {
     heading: 'キットの 11 エージェント',
@@ -337,6 +412,7 @@ const EN: Words = {
   tabs: {
     live: 'Now',
     agents: 'Agents',
+    spend: 'Spend',
     kit: 'Kit',
   },
   tabsLabel: 'Views',
@@ -419,6 +495,47 @@ const EN: Words = {
     tagsNote: 'Tags are kept inside this app only; they are never written to the definition file.',
     pathLabel: 'File',
     markdownTools: 'For a Markdown definition, change the tools in the file itself.',
+  },
+  spend: {
+    heading: 'Spend by agent',
+    intro: 'The most expensive first. Dollars are a guide at API prices, not what a flat-rate plan charges you.',
+    period: 'Period',
+    days: (count) => `${count} days`,
+    dollars: 'Dollars',
+    credits: 'Credits',
+    turns: 'Answers',
+    perTurn: 'Per answer',
+    share: 'Share',
+    tokens: 'Tokens',
+    parts: 'Breakdown',
+    uses: 'Used for',
+    use: {
+      dashboard: 'Chats',
+      subagent: 'Subagent runs',
+      cron: 'Scheduled jobs',
+      'bg:consolidation': 'Tidying memory',
+      'bg:chat_title': 'Naming chats',
+      'bg:chat_nav': 'Chat outlines',
+      'bg:suggestions': 'Suggested replies',
+      'bg:tips': 'Tips',
+      'bg:contradiction_check': 'Checking memory for contradictions',
+    },
+    unnamed: 'Kiro Crew’s own background work (no name)',
+    unknown: 'Not recorded',
+    noAmount: '–',
+    about: (amount) => `about ${amount}`,
+    inCredits: (amount) => `${amount} credits`,
+    times: (count) => (count === 1 ? '1 answer' : `${count} answers`),
+    recorded: (written, worked) => `Recorded ${written}, estimated ${worked}`,
+    estimatedNote: (amount) => `An amount marked “about” includes an estimate (${amount} in all). When a run is picked up again, Kiro Crew may write its amount as 0. That part is worked out from its tokens, at the rate recorded for the same model.`,
+    unpricedNote: (count) => `Answers with no recorded amount and no way to estimate one: ${count}. They are not in the sums above.`,
+    elsewhere: (amount) => `There is ${amount} more that the records do not tie to any project.`,
+    empty: 'No spend was recorded in this period.',
+    emptyInProject: 'No spend was recorded for this project in this period.',
+    never: 'No spend has been recorded yet. It appears here once an agent answers in Kiro Crew.',
+    unreadable: 'The spend records could not be read. The reason is below.',
+    source: 'Added up from the usage records Kiro Crew writes after every answer (~/.kiro/crew/usage/tokens/). They hold no chat text.',
+    problems: 'Records that could not be read',
   },
   kit: {
     heading: 'The kit’s 11 agents',
@@ -548,6 +665,35 @@ export function when(iso: string | null | undefined, words: Words): string {
   const date = new Date(iso)
   if (Number.isNaN(date.getTime())) return iso
   return hostDateTime(date) ?? inLocale(date, words, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+}
+
+function number(value: number, words: Words, options: Intl.NumberFormatOptions): string {
+  try {
+    return new Intl.NumberFormat(localeTag() || words.locale, options).format(value)
+  } catch {
+    return new Intl.NumberFormat(words.locale, options).format(value) // a tag the browser does not know
+  }
+}
+
+/** US dollars to the cent; an amount under a cent is said as that, not as nothing. */
+export function dollars(value: number, words: Words): string {
+  const say = (amount: number) => number(amount, words, { style: 'currency', currency: 'USD', currencyDisplay: 'narrowSymbol' })
+  return value > 0 && value < 0.01 ? `< ${say(0.01)}` : say(value)
+}
+
+export function credits(value: number, words: Words): string {
+  const say = (amount: number) => number(amount, words, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+  return value > 0 && value < 0.01 ? `< ${say(0.01)}` : say(value)
+}
+
+export function percent(value: number, words: Words): string {
+  const say = (amount: number) => number(amount, words, { style: 'percent', maximumFractionDigits: 0 })
+  return value > 0 && value < 0.01 ? `< ${say(0.01)}` : say(value)
+}
+
+/** A large count in short: 686M, or 6.9億 in Japanese. */
+export function compact(value: number, words: Words): string {
+  return number(value, words, { notation: 'compact', maximumFractionDigits: 1 })
 }
 
 /** The time of day to the second, for "updated at": the picture is read again every two seconds. */

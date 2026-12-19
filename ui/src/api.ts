@@ -4,7 +4,7 @@
 // this is. So the backend checks and says what to save, and the page asks.
 
 import type { AppApi } from '@kirocrew/app-sdk'
-import type { AgentDetail, Changes, EditAnswer, InstallResult, Inventory, KitRow, Picture, PlanFile, Prepared, Settings, Show } from './types'
+import type { AgentDetail, Changes, EditAnswer, InstallResult, Inventory, KitRow, Picture, PlanFile, Prepared, Settings, Show, Spend, SpendDays } from './types'
 import type { Words } from './words'
 
 const BASE = '/apps/agent-harness-kit/api'
@@ -24,6 +24,8 @@ export interface Client {
   kit(): Promise<KitRow[]>
   plan(names: string[]): Promise<PlanFile[]>
   install(names: string[], overwrite: string[]): Promise<InstallResult>
+  /** What each agent cost over the last `days` days, today included. */
+  spend(project: string, days: SpendDays): Promise<Spend>
   settings(): Promise<Settings>
   saveSettings(dormantDays: number): Promise<Settings>
 }
@@ -93,6 +95,9 @@ export function client(api: Pick<AppApi, 'get' | 'post' | 'patch'>): Client {
         }
       }
       return done
+    },
+    spend(project, days) {
+      return api.get<Spend>(`${BASE}/spend${query({ project, days: String(days) })}`)
     },
     settings() {
       return api.get<Settings>(`${BASE}/settings`)

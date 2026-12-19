@@ -5,12 +5,12 @@ import { fakeBackend, setApi } from './sample-app'
 import { setLocale } from './sdk-stub'
 
 describe('App', () => {
-  it('has three tabs that the arrow keys move between', async () => {
+  it('has four tabs that the arrow keys move between', async () => {
     const { api } = fakeBackend()
     setApi(api)
     render(<App />)
     const tabs = screen.getAllByRole('tab')
-    expect(tabs.map((tab) => tab.textContent)).toEqual(['いま', 'エージェント', 'キット'])
+    expect(tabs.map((tab) => tab.textContent)).toEqual(['いま', 'エージェント', '費用', 'キット'])
     expect(screen.getByTestId('tab-live').getAttribute('aria-selected')).toBe('true')
     fireEvent.keyDown(screen.getByRole('tablist'), { key: 'ArrowRight' })
     expect(screen.getByTestId('tab-agents').getAttribute('aria-selected')).toBe('true')
@@ -62,14 +62,14 @@ describe('App', () => {
     const { api } = fakeBackend()
     setApi(api)
     const english = render(<App />)
-    expect(tabs()).toEqual(['Now', 'Agents', 'Kit'])
+    expect(tabs()).toEqual(['Now', 'Agents', 'Spend', 'Kit'])
     expect(screen.getByRole('tablist').getAttribute('aria-label')).toBe('Views')
     expect(screen.getByTestId('project-path').textContent).toContain('No project chosen')
     await waitFor(() => screen.getByTestId('agent-table'))
     english.unmount()
     setLocale('ja-JP')
     render(<App />)
-    expect(tabs()).toEqual(['いま', 'エージェント', 'キット'])
+    expect(tabs()).toEqual(['いま', 'エージェント', '費用', 'キット'])
     await waitFor(() => screen.getByTestId('agent-table'))
   })
 
@@ -84,7 +84,7 @@ describe('App', () => {
     expect(screen.getByTestId('agent-state-my-helper').textContent).toBe('休眠')
     expect(screen.getByTestId('agent-edit').textContent).toBe('編集する')
     act(() => setLocale('en'))
-    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Now', 'Agents', 'Kit'])
+    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Now', 'Agents', 'Spend', 'Kit'])
     expect(screen.getByTestId('agent-state-my-helper').textContent).toBe('Dormant')
     expect(screen.getByTestId('agent-edit').textContent).toBe('Edit')
     expect(screen.getByTestId('settings-save').textContent).toBe('Save')

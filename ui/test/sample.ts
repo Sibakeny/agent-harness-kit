@@ -1,6 +1,6 @@
 // Sample answers from the backend, shaped as it answers them.
 
-import type { AgentDetail, AgentRow, Inventory, KitRow, Picture, PlanFile } from '../src/types'
+import type { AgentDetail, AgentRow, Inventory, KitRow, Picture, PlanFile, Spend, SpendAmount } from '../src/types'
 import type { FakeApi } from './sdk-stub'
 
 export const NOW = '2026-12-17T12:00:00Z'
@@ -72,6 +72,28 @@ export const inventory: Inventory = {
   problems: [{ name: 'broken.json', reason: 'not valid JSON' }],
 }
 
+export function amount(over: Partial<SpendAmount>): SpendAmount {
+  return { cost: 0, estimated: 0, credits: 0, turns: 0, unpriced: 0, tokens: 0, last: '2026-12-17T11:00:00Z', ...over }
+}
+
+const helperSpend = amount({ cost: 50, estimated: 19.5, turns: 5, tokens: 1_200_000 })
+export const spend: Spend = {
+  project: '',
+  days: 30,
+  since: '2026-11-18',
+  now: NOW,
+  recorded: true,
+  total: amount({ cost: 80.5, estimated: 19.5, credits: 8, turns: 22, unpriced: 2, tokens: 1_300_000 }),
+  agents: [
+    { name: 'my-helper', ...helperSpend, models: [{ name: 'fable', ...helperSpend }], uses: [{ name: 'subagent', ...helperSpend }] },
+    { name: 'kirocrew', ...amount({ cost: 30, turns: 10, tokens: 25_000 }), models: [], uses: [] },
+    { name: 'kas-agent', ...amount({ credits: 8, turns: 4 }), models: [], uses: [] },
+    { name: '', ...amount({ cost: 0.5, turns: 3, unpriced: 2 }), models: [], uses: [] },
+  ],
+  elsewhere: amount({ last: null }),
+  problems: [],
+}
+
 export const helperDetail: AgentDetail = {
   name: 'my-helper',
   origin: 'machine',
@@ -122,6 +144,7 @@ export function fakeBackend(over: Partial<Record<string, (path: string, body?: u
       if (bare.endsWith('/activity')) return picture
       if (bare.endsWith('/agents/detail')) return { ...helperDetail, ...saved }
       if (bare.endsWith('/agents')) return inventory
+      if (bare.endsWith('/spend')) return { ...spend, days: Number(params.get('days')), project: params.get('project') ?? '' }
       if (bare.endsWith('/kit/plan')) return { files: planFor((params.get('names') ?? '').split(',').filter(Boolean)) }
       if (bare.endsWith('/kit')) return { agents: kitRows }
       if (bare.endsWith('/settings')) return { dormant_days: 30 }

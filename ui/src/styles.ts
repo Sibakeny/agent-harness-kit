@@ -49,6 +49,19 @@ export const STYLES = `
 .ahk-table td, .ahk-card dd { overflow-wrap: anywhere; }
 .ahk-table th, .ahk-nowrap { white-space: nowrap; }
 .ahk-table td.ahk-nowrap { overflow-wrap: normal; }
+.ahk-scroll { overflow-x: auto; }
+.ahk-table th.ahk-num, .ahk-table td.ahk-num { text-align: right; padding-right: 16px; white-space: nowrap; overflow-wrap: normal; font-variant-numeric: tabular-nums; }
+.ahk-table td.ahk-who { min-width: 168px; }
+.ahk-meter { display: inline-block; width: 72px; height: 6px; margin-right: 8px; border-radius: 999px; background: var(--bg-hover); vertical-align: middle; overflow: hidden; }
+.ahk-meter > span { display: block; height: 100%; border-radius: 999px; background: var(--accent); }
+.ahk-sums { display: flex; flex-wrap: wrap; gap: 8px 28px; margin: 12px 0 8px; }
+.ahk-sums dt { font-size: 12px; color: var(--muted); }
+.ahk-sums dd { margin: 0; font-size: 22px; font-weight: 600; color: var(--text-strong, var(--text)); font-variant-numeric: tabular-nums; }
+.ahk-parts { margin-top: 2px; font-size: 12px; color: var(--muted); }
+.ahk-parts summary { cursor: pointer; }
+.ahk-partlist { margin: 4px 0; }
+.ahk-partlist dt { font-size: 12px; color: var(--muted); }
+.ahk-partlist dd { margin: 0 0 0 12px; color: var(--text); }
 .ahk-table + .ahk-table { margin-top: 14px; }
 .ahk-rowbtn { background: transparent; border: 0; padding: 0; font: inherit; color: var(--text); cursor: pointer; text-align: left; text-decoration: underline; text-decoration-color: var(--border-strong, var(--border)); }
 .ahk-rowbtn:hover { color: var(--accent); }

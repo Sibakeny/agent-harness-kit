@@ -4,7 +4,8 @@ A Kiro Crew app that gives a team a ready-made set of agents (a harness) and
 shows what the agents on this machine are doing. It installs a kit of eleven
 agent definitions, one of them a coordinator you talk to, lists every agent
 definition with where it came from and when it
-last ran, lets you read and change what each agent may do, and draws the running
+last ran, shows what each agent cost, lets you read and change what each agent
+may do, and draws the running
 sessions and the subagents they started as a live graph. What it is for, and
 the conditions it has to meet, are in [docs/spec.md](docs/spec.md). The page
 is in Japanese and in English and follows the dashboard's language.
@@ -51,6 +52,19 @@ is in Japanese and in English and follows the dashboard's language.
   else (no task text, prompt, model or result). At most 2,000 runs are kept one
   by one; older ones are folded into a count and a last time per agent. Runs
   from before the app was installed cannot be counted.
+- **Spend.** What each agent cost over 7, 30 or 90 days, the most expensive
+  first: its share, dollars, credits, how many times it answered, the average
+  per answer and the tokens, and a breakdown by model and by what it was used
+  for (chats, subagent runs, tidying memory and so on). The numbers are Kiro
+  Crew's own usage records, one per answer. Dollars are a guide at API prices,
+  not what a flat-rate plan charges; dollars and credits are never added
+  together. When a run is picked up again, Kiro Crew may write its first answer
+  with tokens and no amount. The page works that amount out from the tokens, at
+  the rate recorded for the same model and the same kind of use, marks it
+  "about", and shows the recorded and the estimated part apart. With fewer than
+  three recorded amounts to go by it gives none and says how many answers are
+  missing. Pick a project to see what its chats and the runs they started cost;
+  what the records do not tie to any project is said on a line of its own.
 - **Read and edit.** Open an agent to see its description, model, prompt,
   tools, MCP servers, skills and resources. Change the description, model,
   prompt and tool list and save: the file is validated first, a copy of it as
@@ -148,13 +162,14 @@ is in Japanese and in English and follows the dashboard's language.
 
 | Part | Where | Job |
 |---|---|---|
-| Page | `ui/src/` | React. `api.ts` holds every call the page makes, with the two that have the dashboard save an agent. Built to `ui/dist/index.mjs`, which is committed: Kiro Crew loads that file. `LiveGraph.tsx` and `layout.ts` (the picture and where its cards go), `AgentList.tsx`, `AgentDetail.tsx`, `KitPanel.tsx`. Every sentence is in `words.ts`, in a Japanese and an English table of the same shape; the page uses the dashboard's language (`activeLocale()`), or the browser's on an older dashboard, and is drawn again when the language is switched. |
+| Page | `ui/src/` | React. `api.ts` holds every call the page makes, with the two that have the dashboard save an agent. Built to `ui/dist/index.mjs`, which is committed: Kiro Crew loads that file. `LiveGraph.tsx` and `layout.ts` (the picture and where its cards go), `AgentList.tsx`, `AgentDetail.tsx`, `SpendPanel.tsx`, `KitPanel.tsx`. Every sentence is in `words.ts`, in a Japanese and an English table of the same shape; the page uses the dashboard's language (`activeLocale()`), or the browser's on an older dashboard, and is drawn again when the language is switched. |
 | Backend | `backend/server.py` | Listens on `127.0.0.1` only. Kiro Crew forwards `/apps/agent-harness-kit/api/<path>` to it as `/api/<path>`. Bodies over 64 KB are refused; every failure is a JSON answer: a method the app does not use (405), a malformed length (400), and a request the HTTP library itself turns away. None of them repeats what was sent. |
 | Paths | `backend/paths.py` | The folders the app may read and write, and the check that a requested path stays inside them (no `..`, no symlink out). The home folder and its parents are refused as a project, by whatever spelling they are reached (other capitals, another path to the same folder). A project whose agents folder is the machine's own `~/.kiro/agents` is refused as well, so the backend never writes there. A project whose `.kiro` or `.kiro/agents` is itself a symbolic link is not followed: a project that came from somewhere else could point it at any folder. |
 | Definitions | `backend/agents.py` | Reads JSON and Markdown agent definitions into one shape and records what could not be read, with the reason. A file over 4 MB or nested deeper than 64 levels is such a file; the rest of the list still shows. From one folder it reads at most 16 MB and 2,000 definitions, and looks at no more than 20,000 files of any kind; what is past that is listed as not read. It keeps a digest of each file, not the file. |
 | Records | `backend/activity.py` | Reads the first line of each `~/.kiro/crew/sessions/*.jsonl` (at most 256 KB of it) and each `~/.kiro/crew/subagents/*/state.json` (whole, at most 1 MB), decides what is running, and counts runs per agent. No session file is read past its first line, so no message of a chat is read. A record that cannot be read, or holds a number that is not a time, is listed as a problem or shown without that time; the others still show. |
 | Inventory and graph | `backend/inventory.py`, `backend/graph.py` | Join definitions and records into the list and the graph; filter by project. The graph answers what is recent (or everything, with `show=all`), at most 40 nodes, with the totals of what it left out. |
 | Run ledger | `backend/ledger.py` | `runs.json` under the app's data folder: which agent ran as which subagent, kept after Kiro Crew removes the record. Written by a timer in `server.py` (at start and every 600 seconds), never by a request. |
+| Spend | `backend/spend.py` | Adds up `~/.kiro/crew/usage/tokens/<day>.jsonl` per agent, model and use. It reads the files of the last 90 days (each at most 64 MB), again only when one changed, and writes nothing. A line that is not a row is counted and reported; the others still count. |
 | Edits | `backend/edits.py` | Changes description, model, prompt and tools in a project's definition file; for one in `~/.kiro/agents` it makes the same checks and the backup, and the page has the dashboard save it. The dashboard finds an agent by name, so the edit is refused when the name is not a plain one, when another entry in the folder answers to it (a hidden file and a link count), or when the file is one the dashboard would not read by that name (a link, one file under two names, a file in a folder below, a file the disk spells another way than it was asked for: the dashboard compares names letter for letter). After the save the page reads the agent again and reports a difference. There is a version check so a stale page cannot overwrite a newer file (409). Before anything is written the result is read back: it must be the file as it was plus exactly what was asked. A value with a line break in a Markdown definition is written quoted on one line, so it cannot become a second field. A Markdown definition whose frontmatter is not one field a line (YAML allows more) is shown but not edited here. |
 | Kit | `backend/kit.py`, `kit/agents/` | The eleven specs, their install state, the preview plan, and what to ask the dashboard to save. A kit agent that is there already is handed to the dashboard only when its name means that one file; otherwise it is reported and left as it is. The state is judged on the file without what the dashboard writes into the two `mcpServers` entries for `@kirocrew-core` and `@kirocrew-cron` and Kiro Crew rebuilds at every session start (`agents.comparable`); a restriction written there by hand still counts. |
 | App data | `backend/store.py` | `settings.json`, `tags.json` and `backups/` under the app's data folder; atomic writes that keep the replaced file's permissions. A backup is the whole file as it was, so it holds whatever the definition held, a key in an MCP server's settings included. It can be read by you alone, and the app makes the `backups` folder yours alone as well (where the system does not allow that, the copy is still made and is still yours alone); the next backup of the same file replaces it, and it is removed after 30 days. Backups are made one at a time, so two saves at once do not remove each other's copy. Only files named the way the app names a backup are removed; a `backups` folder that is a link is not used. |
@@ -235,8 +250,10 @@ only) that Kiro Crew starts on your machine. It listens on `127.0.0.1` only,
 starts no other program, and has no install script and no hook.
 
 It reads `~/.kiro/agents/`, the picked project's `.kiro/agents/`, the first
-line of each file under `~/.kiro/crew/sessions/`, and each `state.json` under
-`~/.kiro/crew/subagents/`. It writes only when you press save or install on the
+line of each file under `~/.kiro/crew/sessions/`, each `state.json` under
+`~/.kiro/crew/subagents/`, and the usage files under
+`~/.kiro/crew/usage/tokens/` (agent, model, tokens and amount per answer; no
+chat text). It writes only when you press save or install on the
 page, and only to `~/.kiro/agents/`, the picked project's `.kiro/agents/`, and
 its own data folder (tags, the dormancy threshold, one backup per edited
 file). A backup is a whole copy of the definition as it was: if the definition
@@ -286,7 +303,7 @@ well, and every other app with it; this app does not need it.
 |---|---|
 | `icon.svg`, `icon.png` | The icon: three nodes and two lines on a dark rounded square. The PNG is 512 by 512, written by `python3 scripts/make_icon.py 512` with the standard library alone. |
 | `hero-light.svg`, `hero-dark.svg`, and a `.png` of each | The picture on store cards: the live graph as shapes, with no words. One drawing in the two themes' colours. `app.json` names the PNGs, the SVGs drawn at 1600 by 900: the store's catalog takes no SVG. |
-| `screenshots/` | Five views in light and in dark, 1200 wide: the live graph, an agent's capabilities, the edit form, the kit, and the files an install would write. They show the page as it is built from `ui/src/`, in English, with made-up agents and chats and the dashboard's own stylesheet. Buttons and badges come from the dashboard at run time; in these pictures a plain stand-in draws them. File paths are shown as a made-up home folder (`/Users/sam/.kiro`), not the folder the pictures were taken in. The script that drew them is not kept here: pictures taken from a running dashboard can take their place. |
+| `screenshots/` | Six views in light and in dark, 1200 wide: the live graph, an agent's capabilities, what each agent cost, the edit form, the kit, and the files an install would write. They show the page as it is built from `ui/src/`, in English, with made-up agents and chats and the dashboard's own stylesheet. Buttons and badges come from the dashboard at run time; in these pictures a plain stand-in draws them. File paths are shown as a made-up home folder (`/Users/sam/.kiro`), not the folder the pictures were taken in. The script that drew them is not kept here: pictures taken from a running dashboard can take their place. |
 
 ## License
 

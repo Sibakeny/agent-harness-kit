@@ -12,6 +12,7 @@ gateway forwards it here as `/api/<path>`, signed.
     GET  /api/tags                the tags this app keeps
     POST /api/tags                {name, tags}: replace one agent's tags
     GET  /api/activity            ?project=<folder>&since=<iso or epoch>&show=<recent|all>: the live picture
+    GET  /api/spend               ?days=<7|30|90>[&project=<folder>]: what each agent cost
     GET  /api/kit                 the kit's ten agents and their state here
     GET  /api/kit/plan            ?names=<a,b,c>: what installing those would write
     POST /api/kit/prepare         {names, overwrite}: what the page then asks the dashboard to save
@@ -55,6 +56,7 @@ import kit  # noqa: E402
 import ledger  # noqa: E402
 import paths  # noqa: E402
 import proxy_auth  # noqa: E402
+import spend  # noqa: E402
 import store  # noqa: E402
 
 APP_NAME = os.environ.get("KIROCREW_APP_NAME", "agent-harness-kit")
@@ -69,6 +71,7 @@ ROUTES = {
     "/api/agents/edit": "POST",
     "/api/tags": ("GET", "POST"),
     "/api/activity": "GET",
+    "/api/spend": "GET",
     "/api/kit": "GET",
     "/api/kit/plan": "GET",
     "/api/kit/prepare": "POST",
@@ -180,6 +183,8 @@ class Handler(BaseHTTPRequestHandler):
             return {"tags": store.set_tags(data.get("name"), data.get("tags"))}
         if url.path == "/api/activity":
             return graph.build(_project(query), now, _since(query), self.server.alive, _show(query))
+        if url.path == "/api/spend":
+            return spend.build(_project(query), _days(query), now, self.server.alive)
         if url.path == "/api/kit":
             return {"agents": kit.status()}
         if url.path == "/api/kit/plan":
@@ -271,6 +276,16 @@ def _show(query: dict[str, list[str]]) -> str:
     if show not in graph.SHOWS:
         raise Refused(400, "bad_request", "show is 'recent' or 'all'")
     return show
+
+
+def _days(query: dict[str, list[str]]) -> int:
+    """How many days of spend are asked for: one of `spend.DAYS`, or the default when nothing is asked."""
+    if "days" not in query:
+        return spend.DEFAULT_DAYS
+    text = _one(query, "days")
+    if text not in {str(days) for days in spend.DAYS}:
+        raise Refused(400, "bad_request", "days is 7, 30 or 90")
+    return int(text)
 
 
 def _object(body: bytes) -> dict:
