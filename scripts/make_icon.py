@@ -5,9 +5,9 @@
 
 The drawing is assets/icon.svg. Its shapes are read from that file and painted
 in their order, so the two pictures cannot part ways. Only what the file uses
-is known here: rectangles (with round corners), circles, polygons that never
-bend inwards, a `#rrggbb` fill, and a stroke on a rectangle or a circle.
-Anything else in the file is an error, not a guess.
+is known here: rectangles (with round corners), circles, polygons that cover
+one stretch of any line, a `#rrggbb` fill, and a stroke on a rectangle or a
+circle. Anything else in the file is an error, not a guess.
 """
 from __future__ import annotations
 
@@ -52,6 +52,10 @@ def shapes(svg: str) -> tuple[float, list]:
             x, y, wide, high, corner = get["cx"] - r, get["cy"] - r, 2 * r, 2 * r, r
         else:
             x, y, wide, high, corner = get["x"], get["y"], get["width"], get["height"], get["rx"]
+        if not 0 <= corner <= min(wide, high) / 2:
+            raise ValueError("a corner rounder than half the side it is on")
+        if ("stroke" in node.keys()) != ("stroke-width" in node.keys()):
+            raise ValueError("a stroke needs both a colour and a width")
         half = 0.0
         if node.get("stroke"):  # it lies half outside the outline and half inside: paint the outer shape, then the inner
             half = get["stroke-width"] / 2
@@ -78,11 +82,13 @@ def box(x: float, y: float, wide: float, high: float, corner: float):
 
 
 def polygon(points: list[tuple[float, float]]):
-    """A shape that never bends inwards, so it covers one stretch of any line."""
+    """A shape that covers one stretch of any line: a line meets its outline twice, or not at all."""
     edges = list(zip(points, points[1:] + points[:1]))
 
     def stretch(at: float) -> tuple[float, float] | None:
         crossed = [ax + (at - ay) * (bx - ax) / (by - ay) for (ax, ay), (bx, by) in edges if min(ay, by) <= at < max(ay, by)]
+        if len(crossed) > 2:
+            raise ValueError("a polygon with a notch: a line meets its outline more than twice")
         return (min(crossed), max(crossed)) if crossed else None
     return stretch
 

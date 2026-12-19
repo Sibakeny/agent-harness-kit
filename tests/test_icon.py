@@ -59,6 +59,9 @@ class IconTest(unittest.TestCase):
             '<rect x="0" y="0" width="8" height="8" fill="#000000" opacity="0.5"/>',
             '<circle cx="8" cy="8" r="4" fill="none" stroke="#000000" stroke-width="2"/>',
             '<g><rect x="0" y="0" width="8" height="8" fill="#000000"/></g>',
+            '<polygon points="0,0 16,0 16,16 12,16 8,4 4,16 0,16" fill="#000000"/>',  # a notch from below
+            '<rect x="0" y="0" width="8" height="8" rx="5" fill="#000000"/>',
+            '<rect x="0" y="0" width="8" height="8" fill="#000000" stroke="#ffffff"/>',
         ):
             with self.subTest(shape=shape), self.assertRaises(ValueError):
                 make_icon.pixels(drawing(shape), 16)
