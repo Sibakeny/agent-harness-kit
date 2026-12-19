@@ -102,8 +102,8 @@ class KitSpecsTest(unittest.TestCase):
             ("whose rules nobody has settled yet", "ahk-product,"),
             ("a new screen", "ahk-design,"),
             ("contract between parts", "ahk-architect,"),
-            ("a review of any change larger than a few lines", "ahk-architecture-reviewer."),
-            ("touches sign-in, permissions or secrets", "ahk-devsecops"),
+            ("a review of any change larger than a few lines", "ahk-architecture-reviewer;"),
+            ("of any size that touches sign-in, permissions or secrets", "ahk-devsecops."),
         ):
             line = next(line for line in theirs.splitlines() if job in line)
             self.assertIn(role, line)
