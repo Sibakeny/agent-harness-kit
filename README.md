@@ -96,7 +96,12 @@ is in Japanese and in English and follows the dashboard's language.
   the page reads each file again and counts it as written only when it holds
   what the kit defines; otherwise it says so and tells you to look in the
   folder. Nothing is written outside `~/.kiro/agents/`.
-- **Coordinator.** `ahk-crew` does small work itself and hands the rest, by
+- **Coordinator.** `ahk-crew` talks with you, makes changes of a few lines,
+  joins the results and checks them. Product work goes to the roles even when
+  it could do the work itself: code to `ahk-developer`, screens to
+  `ahk-design`, a new part to `ahk-architect`, the review of a change to
+  `ahk-architecture-reviewer`. It says who does what before it starts, and
+  tells you when an agent waits for your approval. It hands work, by
   name, to the ten roles and to Kiro Crew's own agents: `kirocrew-worker`,
   `kirocrew-conductor`, `kirocrew-team-lead`, `kirocrew-pipeline-conductor`
   and `kirocrew-security-conductor`. Its prompt says what to hand each role

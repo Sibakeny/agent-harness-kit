@@ -87,10 +87,21 @@ class KitSpecsTest(unittest.TestCase):
         for name in CREW_AGENTS_NOT_TO_CALL:
             self.assertNotIn(name, prompt)
         self.assertIn("kirocrew-ledger-conductor is a deprecated alias", prompt)
-        # The two reviewers write nothing, a role never reviews its own work, and small work is not handed off.
+        # The two reviewers write nothing, and a role never reviews its own work.
         self.assertEqual(prompt.count("Reviews only"), 2)
         self.assertIn("never ask ahk-architect to review its own design or ahk-developer to review its own change", prompt)
-        self.assertIn("Do it yourself when it is small", prompt)
+        # Product work goes to the roles, even where the spawn tool's own description advises against it.
+        mine = prompt[prompt.index("- Yours:"):prompt.index("- A role's,")]
+        theirs = prompt[prompt.index("- A role's,"):prompt.index("- When you are not sure")]
+        for role in ROLES:
+            self.assertNotIn(role, mine)
+        for role in ("ahk-developer", "ahk-product,", "ahk-design", "ahk-architect,", "ahk-architecture-reviewer", "ahk-devsecops"):
+            self.assertIn(role, theirs)
+        for sentence in ("even when that would be faster", "Say the split before the work", "This list decides who does the work, not that sentence", "a role of this kit before another agent"):
+            self.assertIn(sentence, prompt)
+        # A tool listed by name only, and a run that waits for an approval, both look like a team that does not answer.
+        for sentence in ("a tool not loaded yet is not a missing tool", "awaiting approval", "Tell them at once which agents wait"):
+            self.assertIn(sentence, prompt)
         # How to hand over, how to check, and what to do when a name is refused: true on every harness.
         for sentence in ("spawn_run with agent", "full paths", "the mark of done", "check it yourself before you tell the person", "refuses a name it does not know", "Never report a hand-off that did not happen"):
             self.assertIn(sentence, prompt)
