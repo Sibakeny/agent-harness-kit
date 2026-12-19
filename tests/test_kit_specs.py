@@ -87,10 +87,35 @@ class KitSpecsTest(unittest.TestCase):
         for name in CREW_AGENTS_NOT_TO_CALL:
             self.assertNotIn(name, prompt)
         self.assertIn("kirocrew-ledger-conductor is a deprecated alias", prompt)
-        # The two reviewers write nothing, a role never reviews its own work, and small work is not handed off.
+        # The two reviewers write nothing, and a role never reviews its own work.
         self.assertEqual(prompt.count("Reviews only"), 2)
         self.assertIn("never ask ahk-architect to review its own design or ahk-developer to review its own change", prompt)
-        self.assertIn("Do it yourself when it is small", prompt)
+        # Product work goes to the roles, even where the spawn tool's own description advises against it.
+        yours, roles, unsure = (prompt.index(mark) for mark in ("\n- Yours: ", "\n- A role's, even when you could do it yourself and even when that would be faster:\n", "\n- When you are not sure, it is a role's.\n"))
+        self.assertTrue(yours < roles < unsure)
+        mine, theirs = prompt[yours:roles], prompt[roles:unsure]
+        self.assertIn("a fix or change of a few lines in one file", mine)
+        for other in (*ROLES, "feature", "screen", "review"):
+            self.assertNotIn(other, mine)
+        for job, role in (
+            ("a new feature, a change to more than one source file", "ahk-developer"),
+            ("whose rules nobody has settled yet", "ahk-product,"),
+            ("a new screen", "ahk-design,"),
+            ("contract between parts", "ahk-architect,"),
+            ("a review of any change larger than a few lines", "ahk-architecture-reviewer;"),
+            ("of any size that touches sign-in, permissions or secrets", "ahk-devsecops."),
+        ):
+            line = next(line for line in theirs.splitlines() if job in line)
+            self.assertIn(role, line)
+        for sentence in ("Say the split before the work", "This list decides who does the work, not that sentence", "a role of this kit before another agent"):
+            self.assertIn(sentence, prompt)
+        # What the person said about who does a job goes before the list, and so does a run they declined.
+        for sentence in ("an agent they named for a job does it, and a job they told you to do yourself is yours", "a declined run is not a refused name, and it does not make the job yours"):
+            self.assertIn(sentence, prompt)
+        self.assertIn("It has no shell, so hand it the changed files, the diff as text and the output of the test run", prompt)
+        # A tool listed by name only, and a run that waits for an approval, both look like a team that does not answer.
+        for sentence in ("a tool not loaded yet is not a missing tool", "awaiting approval", "Tell them at once which agents wait"):
+            self.assertIn(sentence, prompt)
         # How to hand over, how to check, and what to do when a name is refused: true on every harness.
         for sentence in ("spawn_run with agent", "full paths", "the mark of done", "check it yourself before you tell the person", "refuses a name it does not know", "Never report a hand-off that did not happen"):
             self.assertIn(sentence, prompt)

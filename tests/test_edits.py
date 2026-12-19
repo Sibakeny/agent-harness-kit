@@ -77,6 +77,40 @@ class EditJsonTest(unittest.TestCase):
             self.assertEqual(edits.read_version(target), version)
             self.assertEqual(edits.detail(str(target))["origin"], "builtin")
 
+    def test_every_agent_of_kiro_crews_own_cannot_be_edited(self):
+        """Each name on Kiro Crew's list is refused outright, with a reason that is true of every one of them, and the dashboard is not asked."""
+        with fixture_home() as home:
+            for file_name in agents.BUILTIN_FILES:
+                with self.subTest(file=file_name):
+                    target = home / "agents" / file_name
+                    if not target.exists():
+                        target.write_text(json.dumps({"name": file_name[:-5], "prompt": "Kiro Crew's own"}), encoding="utf-8")
+                    version = edits.read_version(target)
+                    with self.assertRaises(paths.BadRequest) as refused:
+                        edits.apply(str(target), version, {"description": "x"})
+                    self.assertNotIsInstance(refused.exception, paths.EditInFile)
+                    self.assertNotIn("kirocrew.json", str(refused.exception))
+                    self.assertEqual(edits.read_version(target), version)
+                    self.assertEqual(edits.detail(str(target))["origin"], "builtin")
+            self.assertFalse((paths.app_data_dir() / "backups").exists())
+
+    def test_a_persons_own_kirocrew_custom_json_is_still_edited(self):
+        """The rule is a list of names, not the prefix: a file that only shares the prefix is the person's."""
+        with fixture_home() as home:
+            target = home / "agents" / "kirocrew-custom.json"
+            target.write_text('{"name": "kirocrew-custom", "prompt": "mine"}', encoding="utf-8")
+            answer = edits.apply(str(target), edits.read_version(target), {"description": "x"})
+            self.assertEqual(answer, {"ask_dashboard": {"name": "kirocrew-custom", "changes": {"description": "x"}}})
+            self.assertEqual(edits.detail(str(target))["origin"], "machine")
+
+    def test_a_projects_file_of_one_of_kiro_crews_names_is_edited_like_any_project_file(self):
+        with fixture_home() as home:
+            target = in_project(home, "kirocrew-worker.json")
+            target.write_text('{"name": "kirocrew-worker", "prompt": "the project\'s own"}', encoding="utf-8")
+            result = edit(target, {"description": "x"})
+            self.assertEqual((result["origin"], result["description"]), ("project", "x"))
+            self.assertEqual(json.loads(target.read_text(encoding="utf-8"))["description"], "x")
+
     def test_a_path_outside_the_agents_folders_is_refused(self):
         with fixture_home() as home:
             outside = home.parent / "elsewhere.json"
@@ -366,16 +400,19 @@ class MachineFolderTest(unittest.TestCase):
                 with self.assertRaises(paths.EditInFile):
                     edits.apply(str(target), edits.read_version(target), {"prompt": "hello"})
 
-    def test_kirocrew_json_under_another_spelling_cannot_be_edited_either(self):
-        with fixture_home() as home:
-            folder = home / "agents"
-            (folder / "kirocrew.json").rename(folder / "Kirocrew.json")
-            if not (folder / "kirocrew.json").exists():
-                self.skipTest("this disk tells capitals from small letters, so that is another file")
-            target = folder / "Kirocrew.json"
-            with self.assertRaises(paths.BadRequest) as refused:
-                edits.apply(str(target), edits.read_version(target), {"description": "x"})
-            self.assertNotIsInstance(refused.exception, paths.EditInFile)
+    def test_one_of_kiro_crews_files_under_another_spelling_cannot_be_edited_either(self):
+        for file_name, spelled in (("kirocrew.json", "Kirocrew.json"), ("kirocrew-worker.json", "Kirocrew-Worker.json")):
+            with self.subTest(file=file_name), fixture_home() as home:
+                folder = home / "agents"
+                if not (folder / file_name).exists():
+                    (folder / file_name).write_text('{"name": "' + file_name[:-5] + '", "prompt": "Kiro Crew\'s own"}', encoding="utf-8")
+                (folder / file_name).rename(folder / spelled)
+                if not (folder / file_name).exists():
+                    self.skipTest("this disk tells capitals from small letters, so that is another file")
+                target = folder / spelled
+                with self.assertRaises(paths.BadRequest) as refused:
+                    edits.apply(str(target), edits.read_version(target), {"description": "x"})
+                self.assertNotIsInstance(refused.exception, paths.EditInFile)
 
     def test_what_is_refused_is_refused_before_the_dashboard_is_asked(self):
         with fixture_home() as home:

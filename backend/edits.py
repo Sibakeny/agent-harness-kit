@@ -26,7 +26,12 @@ Markdown spec whose frontmatter is not one field a line (YAML allows more) is
 refused: replacing a line there could change another field.
 Either way the result is read back first: it must hold exactly what was asked,
 and nothing else may differ from the file as it was. Only then is the file
-backed up and replaced. `kirocrew.json` is never written.
+backed up and replaced. Kiro Crew's own definitions (`agents.BUILTIN_FILES`,
+`kirocrew.json` and `kirocrew-worker.json` among them) are never written.
+
+A JSON spec is written back as 2-space JSON with a newline at the end. A file
+laid out another way (on one line, with tabs) keeps its keys, their order and
+its values, and still changes on every line in a git diff.
 """
 from __future__ import annotations
 
@@ -94,7 +99,7 @@ def apply(path: str, version: str, changes: dict, project: str | None = None) ->
     """`{"saved": <the new detail>}` for a project's file, `{"ask_dashboard": {"name", "changes"}}` for the machine's."""
     found, origin = locate(path, project)
     if origin == "builtin":
-        raise paths.BadRequest("kirocrew.json is rewritten by Kiro Crew and cannot be edited here")
+        raise paths.BadRequest("this is one of Kiro Crew's own agents, which Kiro Crew writes itself; it cannot be edited here")
     if not found.is_file():
         raise paths.NotFound("no such definition")
     _check_changes(changes)

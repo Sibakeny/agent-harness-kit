@@ -3,86 +3,134 @@
 
     python3 scripts/make_icon.py [size]      (default 256; writes assets/icon.png)
 
-The drawing is the one in assets/icon.svg: a dark rounded square, three nodes
-and two lines from the top node to the lower two, the lower-left one lit as
-"running". It is rasterized here by hand (filled circles, thick lines, a
-rounded rectangle), so no image library is needed to rebuild it.
+The drawing is assets/icon.svg. Its shapes are read from that file and painted
+in their order, so the two pictures cannot part ways. Only what the file uses
+is known here: rectangles (with round corners), circles, polygons that cover
+one stretch of any line, a `#rrggbb` fill, and a stroke on a rectangle or a
+circle. Anything else in the file is an error, not a guess.
 """
 from __future__ import annotations
 
+import math
+import re
 import struct
 import sys
 import zlib
 from pathlib import Path
+from xml.etree import ElementTree
 
-BACKGROUND = (24, 30, 46)
-LINE = (120, 140, 200)
-NODE = (190, 200, 230)
-RUNNING = (96, 210, 160)
-CORNER = 0.18  # of the side
-
-# Positions as fractions of the side: the parent at the top, two children below.
-PARENT = (0.50, 0.30)
-LEFT = (0.28, 0.70)
-RIGHT = (0.72, 0.70)
-NODE_RADIUS = 0.11
-LINE_WIDTH = 0.045
+ASSETS = Path(__file__).resolve().parent.parent / "assets"
+OUTSIDE = (255, 255, 255)
+SAMPLES = 8  # points looked at across a pixel, each way; their average makes the edges smooth
+KNOWN = {
+    "rect": {"x", "y", "width", "height", "rx", "fill", "stroke", "stroke-width"},
+    "circle": {"cx", "cy", "r", "fill", "stroke", "stroke-width"},
+    "polygon": {"points", "fill"},
+}
 
 
-def draw(size: int) -> bytes:
-    """The PNG bytes of an icon `size` pixels square."""
-    rows = []
-    for y in range(size):
-        row = bytearray([0])  # filter type: none
-        for x in range(size):
-            row += bytes(pixel(x + 0.5, y + 0.5, size))
-        rows.append(bytes(row))
-    return png(size, size, b"".join(rows))
+def shapes(svg: str) -> tuple[float, list]:
+    """The side of the drawing's square, and what to paint in order: a colour, and where it lies on a line."""
+    root = ElementTree.fromstring(svg)
+    left, top, side, height = (float(number) for number in root.get("viewBox", "0 0 0 0").split())
+    if (left, top) != (0, 0) or side != height or side <= 0:
+        raise ValueError("the viewBox is not a square that starts at 0 0")
+    paints = []
+    for node in root:
+        kind = node.tag.rpartition("}")[2]
+        if kind == "title":
+            continue
+        if kind not in KNOWN or not set(node.keys()) <= KNOWN[kind] or len(node):
+            raise ValueError(f"not a shape this script can draw: {kind} with {', '.join(sorted(node.keys()))}")
+        if kind == "polygon":
+            numbers = [float(number) for number in node.get("points", "").replace(",", " ").split()]
+            paints.append((colour(node.get("fill")), polygon(list(zip(numbers[::2], numbers[1::2])))))
+            continue
+        get = {name: float(node.get(name, 0)) for name in KNOWN[kind] - {"fill", "stroke"}}
+        if kind == "circle":
+            r = get["r"]
+            x, y, wide, high, corner = get["cx"] - r, get["cy"] - r, 2 * r, 2 * r, r
+        else:
+            x, y, wide, high, corner = get["x"], get["y"], get["width"], get["height"], get["rx"]
+        if not 0 <= corner <= min(wide, high) / 2:
+            raise ValueError("a corner rounder than half the side it is on")
+        if ("stroke" in node.keys()) != ("stroke-width" in node.keys()):
+            raise ValueError("a stroke needs both a colour and a width")
+        half = 0.0
+        if node.get("stroke"):  # it lies half outside the outline and half inside: paint the outer shape, then the inner
+            half = get["stroke-width"] / 2
+            paints.append((colour(node.get("stroke")), box(x - half, y - half, wide + 2 * half, high + 2 * half, corner + half if corner else 0)))
+        paints.append((colour(node.get("fill")), box(x + half, y + half, wide - 2 * half, high - 2 * half, max(0, corner - half))))
+    return side, paints
 
 
-def pixel(x: float, y: float, size: float) -> tuple[int, int, int]:
-    """The colour at one point. Later shapes cover earlier ones."""
-    if not in_rounded_square(x, y, size):
-        return (255, 255, 255)
-    colour = BACKGROUND
-    for end in (LEFT, RIGHT):
-        if near_segment(x, y, PARENT, end, LINE_WIDTH * size / 2, size):
-            colour = LINE
-    for centre, fill in ((PARENT, NODE), (RIGHT, NODE), (LEFT, RUNNING)):
-        cx, cy = centre[0] * size, centre[1] * size
-        if (x - cx) ** 2 + (y - cy) ** 2 <= (NODE_RADIUS * size) ** 2:
-            colour = fill
-        elif (x - cx) ** 2 + (y - cy) ** 2 <= (NODE_RADIUS * size + 1.5) ** 2:
-            colour = blend(colour, fill, 0.5)  # a soft edge
-    return colour
+def colour(text: str | None) -> tuple[int, int, int]:
+    if not re.fullmatch(r"#[0-9a-f]{6}", text or ""):
+        raise ValueError(f"not a colour this script can paint: {text}")
+    return tuple(bytes.fromhex(text[1:]))
 
 
-def in_rounded_square(x: float, y: float, size: float) -> bool:
-    r = CORNER * size
-    inner_x = min(max(x, r), size - r)
-    inner_y = min(max(y, r), size - r)
-    return (x - inner_x) ** 2 + (y - inner_y) ** 2 <= r * r
+def box(x: float, y: float, wide: float, high: float, corner: float):
+    """A rectangle with round corners. A circle is one whose corners meet."""
+    def stretch(at: float) -> tuple[float, float] | None:
+        if not y <= at < y + high:
+            return None
+        deep = min(corner, max(y + corner - at, at - (y + high - corner), 0))  # how far into the rounded part this line is
+        cut = corner - math.sqrt(corner * corner - deep * deep)
+        return x + cut, x + wide - cut
+    return stretch
 
 
-def near_segment(x: float, y: float, a: tuple, b: tuple, half_width: float, size: float) -> bool:
-    ax, ay, bx, by = a[0] * size, a[1] * size, b[0] * size, b[1] * size
-    dx, dy = bx - ax, by - ay
-    length_squared = dx * dx + dy * dy
-    t = max(0.0, min(1.0, ((x - ax) * dx + (y - ay) * dy) / length_squared))
-    px, py = ax + t * dx, ay + t * dy
-    return (x - px) ** 2 + (y - py) ** 2 <= half_width * half_width
+def polygon(points: list[tuple[float, float]]):
+    """A shape that covers one stretch of any line: a line meets its outline twice, or not at all."""
+    edges = list(zip(points, points[1:] + points[:1]))
+
+    def stretch(at: float) -> tuple[float, float] | None:
+        crossed = [ax + (at - ay) * (bx - ax) / (by - ay) for (ax, ay), (bx, by) in edges if min(ay, by) <= at < max(ay, by)]
+        if len(crossed) > 2:
+            raise ValueError("a polygon with a notch: a line meets its outline more than twice")
+        return (min(crossed), max(crossed)) if crossed else None
+    return stretch
 
 
-def blend(under: tuple, over: tuple, amount: float) -> tuple[int, int, int]:
-    return tuple(int(round(u * (1 - amount) + o * amount)) for u, o in zip(under, over))
+def pixels(svg: str, size: int) -> bytes:
+    """The drawing as a PNG holds it: for each row a filter byte, then red, green and blue of each pixel."""
+    side, paints = shapes(svg)
+    colours = [OUTSIDE, *(paint for paint, _stretch in paints)]
+    across = size * SAMPLES
+
+    def sample(place: float) -> int:
+        """The first point looked at that is not left of `place`."""
+        return min(across, max(0, math.ceil(place * across / side - 0.5)))
+
+    def line(number: int) -> bytes:
+        """Which colour each point of one line has. Later shapes cover earlier ones."""
+        points = bytearray(across)
+        for index, (_paint, stretch) in enumerate(paints, 1):
+            found = stretch((number + 0.5) * side / across)
+            if found:
+                start, end = sample(found[0]), sample(found[1])
+                points[start:end] = bytes([index]) * (end - start)
+        return bytes(points)
+
+    rows, mixed = bytearray(), {}
+    for top in range(0, across, SAMPLES):
+        lines = [line(number) for number in range(top, top + SAMPLES)]
+        rows.append(0)  # filter type: none
+        for left in range(0, across, SAMPLES):
+            points = b"".join([one[left:left + SAMPLES] for one in lines])
+            if points not in mixed:
+                mixed[points] = bytes(round(sum(colours[point][part] for point in points) / len(points)) for part in range(3))
+            rows += mixed[points]
+    return bytes(rows)
 
 
-def png(width: int, height: int, raw: bytes) -> bytes:
+def png(size: int, rows: bytes) -> bytes:
     def chunk(kind: bytes, data: bytes) -> bytes:
         return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
 
-    header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)  # 8-bit RGB, no alpha
-    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b"")
+    header = struct.pack(">IIBBBBB", size, size, 8, 2, 0, 0, 0)  # 8-bit RGB, no alpha
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(rows, 9)) + chunk(b"IEND", b"")
 
 
 def main(argv: list[str]) -> int:
@@ -90,9 +138,8 @@ def main(argv: list[str]) -> int:
     if size < 16 or size > 2048:
         print("size is between 16 and 2048", file=sys.stderr)
         return 2
-    target = Path(__file__).resolve().parent.parent / "assets" / "icon.png"
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_bytes(draw(size))
+    target = ASSETS / "icon.png"
+    target.write_bytes(png(size, pixels((ASSETS / "icon.svg").read_text(encoding="utf-8"), size)))
     print(f"wrote {target} ({size}x{size})")
     return 0
 

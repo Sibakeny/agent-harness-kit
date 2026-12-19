@@ -57,6 +57,18 @@ export function useAppApi(): FakeApi {
   return api
 }
 
+/** What the dashboard says about the app. */
+function appInfo() {
+  return { name: 'agent-harness-kit', version: '9.8.7' }
+}
+
+/** A dashboard that has the hook, or an older one that lacks it. */
+export let useAppInfo: typeof appInfo | undefined = appInfo
+
+export function setAppInfo(there: boolean): void {
+  useAppInfo = there ? appInfo : undefined
+}
+
 /** An HTTP failure as the dashboard's client throws it: a status and the unparsed body. */
 export class FakeApiError extends Error {
   constructor(

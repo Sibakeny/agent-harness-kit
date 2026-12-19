@@ -27,6 +27,6 @@ body:
     id: version
     attributes:
       label: App version
-      description: The App Store page of Agent Harness Kit shows it. Leave it empty if you do not know.
+      description: Filled in for you when you open this form from the link at the top of the app's page. The App Store page of Agent Harness Kit shows it too. It can stay empty.
     validations:
       required: false

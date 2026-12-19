@@ -15,6 +15,8 @@ export interface Words {
   locale: string
   title: string
   subtitle: string
+  /** The link to the request form on GitHub; `newWindow` is for a screen reader only. */
+  request: { label: string; newWindow: string }
   tabs: { live: string; agents: string; spend: string; kit: string }
   tabsLabel: string
   project: { none: string; pick: string; clear: string; typed: string; open: string }
@@ -198,6 +200,7 @@ const JA: Words = {
   locale: 'ja-JP',
   title: 'Agent Harness Kit',
   subtitle: '手元のエージェントを見渡し、キットを入れ、いま動いているものを図で追います',
+  request: { label: 'GitHub で要望・不具合を送る', newWindow: '（別の画面で開きます）' },
   tabs: {
     live: 'いま',
     agents: 'エージェント',
@@ -268,7 +271,7 @@ const JA: Words = {
     skills: 'スキル',
     prompt: 'プロンプト',
     none: 'なし',
-    readonly: 'この定義は Kiro Crew が起動のたびに作り直します。ここでは読むだけです。',
+    readonly: 'この定義は Kiro Crew 自身のもので、Kiro Crew が書き直します。ここでは読むだけです。',
     undefined: '定義ファイルがありません。記録に名前だけが残っています。',
     edit: '編集する',
     cancel: 'やめる',
@@ -440,6 +443,7 @@ const EN: Words = {
   locale: 'en-US',
   title: 'Agent Harness Kit',
   subtitle: 'See the agents on this machine, install the kit, and follow what is running now in a live picture',
+  request: { label: 'Send a request or bug report on GitHub', newWindow: '(opens in a new window)' },
   tabs: {
     live: 'Now',
     agents: 'Agents',
@@ -510,7 +514,7 @@ const EN: Words = {
     skills: 'Skills',
     prompt: 'Prompt',
     none: 'None',
-    readonly: 'Kiro Crew rewrites this definition every time it starts. It is read-only here.',
+    readonly: 'This definition is Kiro Crew’s own, and Kiro Crew writes it itself. It is read-only here.',
     undefined: 'There is no definition file. Only the name remains in the records.',
     edit: 'Edit',
     cancel: 'Cancel',
