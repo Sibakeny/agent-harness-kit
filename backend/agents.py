@@ -5,7 +5,8 @@ A JSON spec is one object. A Markdown spec is YAML-like frontmatter between
 same fields, so the rest of the app sees one shape.
 
 Origins:
-    builtin   `kirocrew.json`, which Kiro Crew rewrites at every start (read only)
+    builtin   one of Kiro Crew's own agents (`BUILTIN_FILES`: `kirocrew.json`,
+              `kirocrew-worker.json` and the rest), which Kiro Crew writes itself (read only)
     machine   any other file under ~/.kiro/agents
     project   a file under <project>/.kiro/agents
     kit       a `machine` file whose name starts with `ahk-` and whose content
@@ -45,7 +46,30 @@ from typing import NamedTuple
 
 import paths
 
-BUILTIN_FILE = "kirocrew.json"
+# Kiro Crew's own agents: the exact file names Kiro Crew writes into ~/.kiro/agents (the two mate specs go to
+# ~/.kiro/mates/agents). Copied from OWNED_KIRO_AGENT_FILES in kiro_crew/agent_files.py of Kiro Crew 0.15.0; this
+# app does not import kiro_crew. The dashboard refuses to change any of them (template_read_only, "runtime") and
+# `kirocrew setup` writes them anew, so here they are read only. It is a list of whole names, not a prefix: a
+# person's own `kirocrew-custom.json` is not on it and stays editable. A file of one of these names in a project's
+# .kiro/agents is the project's, not Kiro Crew's (`scan` and `edits.locate` ask only for the machine's folder).
+BUILTIN_FILES = (
+    "kirocrew.json",
+    "kirocrew-lite.json",
+    "kirocrew-guest.json",
+    "kirocrew-conductor.json",
+    "kirocrew-pipeline-conductor.json",
+    "kirocrew-ledger-conductor.json",
+    "kirocrew-security-conductor.json",
+    "kirocrew-worker.json",
+    "kirocrew-mate-conductor.json",
+    "kirocrew-mate-worker.json",
+    "kirocrew-dashboard-author.json",
+    "kirocrew-knowledge.json",
+    "kirocrew-research.json",
+    "kirocrew-team-lead.json",
+    "kirocrew-heartbeat.json",
+    "kirocrew-dashboard-manager.json",
+)
 SPEC_SUFFIXES = (".json", ".md")
 MARKDOWN_FIELDS = ("name", "description", "model", "tools")
 MAX_SPEC_BYTES = 4 * 1024 * 1024
@@ -172,16 +196,17 @@ def _persons_part(entry):
 
 
 def is_builtin(path: Path) -> bool:
-    """Whether a file in the machine's folder is Kiro Crew's own `kirocrew.json`, by any spelling of its name.
+    """Whether a file in the machine's folder is one of Kiro Crew's own (`BUILTIN_FILES`), by any spelling of its name.
 
-    A disk that does not tell capitals from small letters opens the same file as `Kirocrew.json`.
+    A disk that does not tell capitals from small letters opens the same file as `Kirocrew.json` or `Kirocrew-Worker.json`.
     """
-    if path.name == BUILTIN_FILE:
+    if path.name in BUILTIN_FILES:
         return True
-    if path.name.casefold() != BUILTIN_FILE:
+    folded = path.name.casefold()
+    if folded not in BUILTIN_FILES:
         return False
     try:
-        return os.path.samefile(path, path.with_name(BUILTIN_FILE))
+        return os.path.samefile(path, path.with_name(folded))
     except OSError:
         return False
 

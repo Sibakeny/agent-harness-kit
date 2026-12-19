@@ -145,14 +145,47 @@ class AgentsTest(unittest.TestCase):
         found, problems = agents.scan(FIXTURES / "no-such-folder", "machine")
         self.assertEqual((found, problems), ([], []))
 
-    def test_kirocrew_json_under_another_spelling_is_still_kiro_crews_own(self):
+    def test_every_agent_of_kiro_crews_own_is_built_in_and_read_only(self):
+        """The names are Kiro Crew 0.15.0's OWNED_KIRO_AGENT_FILES: whole file names, not a prefix."""
+        self.assertEqual(len(agents.BUILTIN_FILES), 16)
+        self.assertIn("kirocrew-worker.json", agents.BUILTIN_FILES)
         with fixture_home() as home:
-            folder = home / "agents"
-            os.rename(folder / "kirocrew.json", folder / "Kirocrew.json")
-            one_file = (folder / "kirocrew.json").exists()  # a disk that does not tell capitals from small letters
+            for file_name in agents.BUILTIN_FILES:
+                (home / "agents" / file_name).write_text(json.dumps({"name": file_name[:-5], "prompt": "Kiro Crew's own"}), encoding="utf-8")
+            (home / "agents" / "kirocrew-custom.json").write_text('{"name": "kirocrew-custom", "prompt": "mine"}', encoding="utf-8")
             found, _problems = agents.load_all()
-        origin = next(d.origin for d in found if d.path.endswith("Kirocrew.json"))
-        self.assertEqual(origin, "builtin" if one_file else "machine")
+        by_file = {os.path.basename(d.path): d for d in found}
+        for file_name in agents.BUILTIN_FILES:
+            with self.subTest(file=file_name):
+                self.assertEqual(by_file[file_name].origin, "builtin")
+                self.assertTrue(by_file[file_name].readonly)
+        # A person's own file that shares the prefix is theirs.
+        self.assertEqual(by_file["kirocrew-custom.json"].origin, "machine")
+        self.assertFalse(by_file["kirocrew-custom.json"].readonly)
+
+    def test_a_projects_file_of_one_of_kiro_crews_names_is_the_projects(self):
+        with fixture_home() as home:
+            folder = home.parent / "project" / ".kiro" / "agents"
+            folder.mkdir(parents=True)
+            for file_name in ("kirocrew.json", "kirocrew-worker.json"):
+                (folder / file_name).write_text(json.dumps({"name": file_name[:-5], "prompt": "the project's own"}), encoding="utf-8")
+            found, _problems = agents.load_all(str(home.parent / "project"))
+        theirs = [d for d in found if d.origin == "project"]
+        self.assertEqual(sorted(d.name for d in theirs), ["kirocrew", "kirocrew-worker"])
+        self.assertFalse(any(d.readonly for d in theirs))
+        self.assertEqual(next(d.origin for d in found if d.path.endswith(os.sep + "kiro/agents/kirocrew.json")), "builtin")  # the machine's is still Kiro Crew's
+
+    def test_one_of_kiro_crews_files_under_another_spelling_is_still_kiro_crews_own(self):
+        for file_name, spelled in (("kirocrew.json", "Kirocrew.json"), ("kirocrew-worker.json", "Kirocrew-Worker.json")):
+            with self.subTest(file=file_name), fixture_home() as home:
+                folder = home / "agents"
+                if not (folder / file_name).exists():
+                    (folder / file_name).write_text(json.dumps({"name": file_name[:-5], "prompt": "Kiro Crew's own"}), encoding="utf-8")
+                os.rename(folder / file_name, folder / spelled)
+                one_file = (folder / file_name).exists()  # a disk that does not tell capitals from small letters
+                found, _problems = agents.load_all()
+                origin = next(d.origin for d in found if d.path.endswith(spelled))
+                self.assertEqual(origin, "builtin" if one_file else "machine")
 
 
 class FolderLimitsTest(unittest.TestCase):

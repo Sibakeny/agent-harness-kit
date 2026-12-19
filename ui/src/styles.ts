@@ -25,6 +25,8 @@ export const STYLES = `
 .ahk-path { font-family: var(--mono, monospace); font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
 .ahk-muted { color: var(--muted); font-size: 13px; }
 .ahk-note { font-size: 12px; color: var(--muted); }
+.ahk-request { color: var(--text); font-size: 13px; text-decoration: underline; text-underline-offset: 3px; }
+.ahk-request:hover { color: var(--text-strong, var(--text)); }
 .ahk-ok { color: var(--ok, var(--text)); font-size: 13px; }
 .ahk-warn { color: var(--danger); font-size: 13px; }
 .ahk-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

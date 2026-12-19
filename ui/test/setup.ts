@@ -2,7 +2,7 @@
 // reduced motion replaces this with its own answer.
 import { afterEach } from 'vitest'
 import { cleanup } from '@testing-library/react'
-import { setApi, setLocale } from './sdk-stub'
+import { setApi, setAppInfo, setLocale } from './sdk-stub'
 
 if (typeof window !== 'undefined' && !window.matchMedia) {
   window.matchMedia = (query: string) =>
@@ -22,5 +22,6 @@ afterEach(() => {
   cleanup()
   setApi(null)
   setLocale('ja') // each test starts in Japanese; one that wants English says so
+  setAppInfo(true) // and on a dashboard that says the app's version; one that wants an older dashboard says so
   window.localStorage.clear()
 })

@@ -9,6 +9,7 @@ import { client as makeClient, failure } from './api'
 import { KitPanel } from './KitPanel'
 import { LiveGraph } from './LiveGraph'
 import { hostPart } from './hostParts'
+import { requestAddress } from './request'
 import { SpendPanel } from './SpendPanel'
 import { STYLES } from './styles'
 import type { AgentRow, Inventory } from './types'
@@ -47,6 +48,9 @@ export default function AgentHarnessKit() {
 
   const level = hostPart<number>('APP_SDK_LEVEL') ?? 0
   const Picker = level >= 7 ? hostPart<NonNullable<typeof sdk.ProjectPicker>>('ProjectPicker') : undefined
+  // The app's version as the dashboard says it, for the request link. An older dashboard has no such hook; the link then
+  // carries no version. Whether the host has the hook does not change while the page lives, so the hooks stay in one order.
+  const version = hostPart<typeof sdk.useAppInfo>('useAppInfo')?.()?.version
 
   const readAgents = useCallback(async () => {
     setListError(null)
@@ -126,7 +130,17 @@ export default function AgentHarnessKit() {
   return (
     <>
       <style>{STYLES}</style>
-      <PageHeader title={words.title} subtitle={words.subtitle} />
+      <PageHeader
+        title={words.title}
+        subtitle={words.subtitle}
+        actions={
+          <a className="ahk-request" href={requestAddress(version)} target="_blank" rel="noopener noreferrer" data-testid="request-link">
+            {words.request.label}
+            {/* Said, not shown: the page stays where it is. A browser opens a tab, the desktop app the person's own browser. */}
+            <span className="ahk-hidden">{words.request.newWindow}</span>
+          </a>
+        }
+      />
       <div className="ahk-page">
         <div className="ahk-bar">
           <span className="ahk-path ahk-grow" data-testid="project-path">

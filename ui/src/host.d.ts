@@ -21,6 +21,9 @@ declare module '@kirocrew/app-sdk' {
 
   export function useAppApi(): AppApi
 
+  /** What the dashboard knows about this app. Missing on an older dashboard; read by name (hostParts.ts). */
+  export const useAppInfo: (() => { readonly name: string; readonly version: string }) | undefined
+
   export interface ProjectPickerProps {
     open: boolean
     onOpenChange: (open: boolean) => void

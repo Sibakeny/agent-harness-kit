@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import App from '../src/App'
 import { fakeBackend, setApi } from './sample-app'
-import { setLocale } from './sdk-stub'
+import { setAppInfo, setLocale } from './sdk-stub'
 
 describe('App', () => {
   it('has four tabs that the arrow keys move between', async () => {
@@ -94,5 +94,45 @@ describe('App', () => {
     act(() => setLocale('ja'))
     expect(screen.getByTestId('kit-state-ahk-quality').textContent).toBe('導入済み（中身が変わっている）')
     expect(screen.getByTestId('ledger-note').textContent).toContain('10 分ごと')
+  })
+})
+
+describe('sending a request', () => {
+  const link = () => screen.getByTestId('request-link') as HTMLAnchorElement
+
+  it('opens the form in the repository in a new window, with the version and nothing about the project', async () => {
+    const { api } = fakeBackend()
+    setApi(api)
+    render(<App />)
+    expect(screen.getByTestId('project-path').textContent).toContain('選んでいません') // there before a project is picked
+    const address = new URL(link().href)
+    expect(address.origin + address.pathname).toBe('https://github.com/Sibakeny/agent-harness-kit/issues/new')
+    expect([...address.searchParams]).toEqual([
+      ['template', 'request.yml'],
+      ['version', '9.8.7'],
+    ])
+    expect(link().target).toBe('_blank')
+    expect(link().rel).toBe('noopener noreferrer')
+    // A screen reader hears that it opens elsewhere; a sighted person sees the label alone.
+    expect(screen.getByRole('link', { name: /^GitHub で要望・不具合を送る\s*（別の画面で開きます）$/ })).toBe(link())
+    // Picking a project and moving between the tabs changes nothing about the link: no project path, agent name or error text.
+    fireEvent.click(screen.getByTestId('project-pick'))
+    fireEvent.click(screen.getByText('pick /work/picked'))
+    await waitFor(() => expect(screen.getByTestId('project-path').textContent).toBe('/work/picked'))
+    for (const tab of ['agents', 'spend', 'kit', 'live']) {
+      fireEvent.click(screen.getByTestId(`tab-${tab}`))
+      expect(link().href).toBe(address.href)
+    }
+    await waitFor(() => screen.getByTestId('kit-panel'))
+  })
+
+  it('carries no version on a dashboard that does not say one, and speaks the dashboard\'s language', () => {
+    setAppInfo(false)
+    setLocale('en')
+    const { api } = fakeBackend()
+    setApi(api)
+    render(<App />)
+    expect([...new URL(link().href).searchParams]).toEqual([['template', 'request.yml']])
+    expect(screen.getByRole('link', { name: /^Send a request or bug report on GitHub\s*\(opens in a new window\)$/ })).toBe(link())
   })
 })
