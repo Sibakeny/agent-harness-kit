@@ -1,0 +1,20 @@
+version: 2
+updates:
+  # The pinned actions in .github/workflows: one grouped pull request a week.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+
+  # The page's npm packages: one grouped pull request a week.
+  # A bump that changes the built page also needs ui/dist rebuilt and committed on that branch.
+  - package-ecosystem: npm
+    directory: /ui
+    schedule:
+      interval: weekly
+    groups:
+      npm:
+        patterns: ["*"]

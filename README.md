@@ -213,7 +213,9 @@ can still be edited.
 
 ## Check
 
-One command says pass or fail. CI runs the same one.
+One command says pass or fail. CI runs the same one on Ubuntu with Python
+3.12 and 3.14, and on macOS with Python 3.12 (3.12 is the Python Kiro Crew
+ships for app backends), and reports one result named `check`.
 
 ```bash
 bash scripts/check.sh
