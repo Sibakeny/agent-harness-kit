@@ -143,14 +143,18 @@ _ROW = re.compile(r"\s{1,3}(\S+)\s+([0-9a-f]{16})  (.*)\Z")
 _STARTED = re.compile(r"(?:Spawned|Queued) subagent ([0-9a-f]{16})\b")
 _RUN_ID = re.compile(r"[0-9a-f]{16}\Z")
 # How Kiro Crew 0.16.1 words a refusal that passes: 429 and 503 come as these words, without the number.
-_PASSES = r"spawn refused: gateway admission is closed\b|spawn refused: task store unavailable\b|never started: waiting for memory\b"
+_PASSES = (
+    r"spawn refused: gateway admission is closed\b|spawn refused: task store unavailable\b"
+    r"|spawn refused: the task store could not record\b|never started: waiting for memory\b"
+)
 _BUSY = re.compile(
     rf"Error: (?:capacity reached \(|subagents not available\b|The durable work queue is unavailable\b|429\b|{_PASSES})"
 )
 # Why a run ended, for one that never began. Only the beginning of the reason says so (`match`): in the middle of one these words
-# are what a run that did work ended with, and that is a failure.
+# are what a run that did work ended with, and that is a failure. Kiro Crew writes these texts down as they are, but the one on
+# the model it raises, and an exception is written `Type: message`, with the module before a type that is not Python's own.
 _NOT_BEGUN = re.compile(rf"{_PASSES}|spawn rejected: the gateway closed admission\b")  # it passes by itself
-_NO_SUCH_MODEL = re.compile(r"model_unavailable:")
+_NO_SUCH_MODEL = re.compile(r"(?:[\w.<>]+: )?model_unavailable:")
 _NOT_APPROVED = re.compile(r"spawn rejected\b|Reaped after [0-9]+s while still awaiting an unanswered spawn approval\b")
 # The phrases Kiro Crew itself reads as a spent allowance, and the ones Claude Code answers with.
 _LIMIT = re.compile(

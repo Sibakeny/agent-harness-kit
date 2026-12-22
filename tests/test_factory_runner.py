@@ -122,6 +122,7 @@ class StartTests(LauncherCase):
             "spawn refused: gateway admission is closed", "429 Too Many Requests", "spawn refused: task store unavailable (database is busy)",
             "never started: waiting for memory (macOS memory pressure did not ease in time); retry once it eases or a running agent finishes",
             "never started: waiting for memory (not enough memory freed up in time); retry once memory frees up",
+            "spawn refused: the task store could not record this start's memory wait (low memory: 0.4 GB free, needs 1.5 GB; close other apps to free some)",
         ):
             with self.subTest(said), self.assertRaises(runner.Busy) as raised:
                 self.launcher(spawn_run=(1, "", f"a line before\nError: {said}\n")).start("ahk-product", "haiku", LABEL)
@@ -177,12 +178,45 @@ class BoardTests(LauncherCase):
                 look = self.launcher(spawn_list=(0, f"  {icon} {B}  {text}\n", "")).board().of(B)
                 self.assertEqual((look.state, look.ending), (state, ending))
 
+    def ending(self, reason: str) -> tuple[str | None, str | None]:
+        """What a failed run's reason is read as: in the list, which cuts it at 80 characters, and in the record, which does not."""
+        listed = self.launcher(spawn_list=(0, f"  ❌ {B}  x  (failed: {reason[:80]})\n", "")).board().of(B).ending
+        with tempfile.TemporaryDirectory() as folder:
+            self.records = Path(folder)
+            self.record(B, state={"task": LABEL}, tombstone={"cause": "error", "outcome": "failed", "detail": reason})
+            return listed, self.launcher(spawn_list=(0, "", "")).board().of(B).ending
+
+    # As `run_turn.py` of Kiro Crew 0.16.1 raises it, and `_describe_exception` of its `run_output.py` writes an exception down.
+    NOT_SERVED = (
+        "model_unavailable: model 'opus' is not served to this account on this backend, so the run stopped before its prompt instead of "
+        "running on the backend default. Spawn again with a model from the backend's list, or without model."
+    )
+
+    def test_a_model_that_is_refused_is_read_with_the_type_of_the_exception_in_front(self):
+        lost = "kiro_crew.acp.transport_errors.AcpProcessDied: the runtime ended"
+        for reason in (
+            f"RuntimeError: {self.NOT_SERVED}", f"kiro_crew.acp.transport_errors.AcpError: {self.NOT_SERVED}", f"kiro_crew.a.<locals>.Refused: {self.NOT_SERVED}", self.NOT_SERVED,
+            f"RuntimeError: {self.NOT_SERVED} <- caused by {lost}", f"RuntimeError: {self.NOT_SERVED} <- caused by {lost} <- caused by TimeoutError",
+            f"RuntimeError: {self.NOT_SERVED} [tried opus, sonnet]", f"RuntimeError: {self.NOT_SERVED}; kill failed: it is still there",
+        ):
+            with self.subTest(reason):
+                self.assertEqual(self.ending(reason), (MODEL_UNAVAILABLE, MODEL_UNAVAILABLE))
+
+    def test_an_exception_that_only_quotes_a_refused_model_is_a_failure(self):
+        for reason in (
+            f"RuntimeError: the reviewer wrote: {self.NOT_SERVED}", f"RuntimeError: ValueError: {self.NOT_SERVED}", f"RuntimeError: \"{self.NOT_SERVED}\"", f"RuntimeError:{self.NOT_SERVED}",
+            f"kiro_crew.acp.transport_errors.AcpError: Internal error <- caused by RuntimeError: {self.NOT_SERVED}", f"The answer was RuntimeError: {self.NOT_SERVED}",
+        ):
+            with self.subTest(reason):
+                self.assertEqual(self.ending(reason), (FAILED, FAILED))
+
     def test_the_words_of_a_refusal_in_the_middle_of_a_reason_are_a_failure(self):
         """A run that worked and then failed can quote any of them. Read from the list, and from the record once the list forgot it."""
         for words in (
             "spawn refused: gateway admission is closed", "spawn refused: task store unavailable (x)", "never started: waiting for memory (x)",
             "spawn rejected: the gateway closed admission before this approved spawn could start", "spawn rejected",
             "Reaped after 900s while still awaiting an unanswered spawn approval (never started)", "model_unavailable: model 'opus' is not served",
+            "spawn refused: the task store could not record this start's memory wait (x)",
         ):
             for reason in (f"Agent error: {words}", f"the tool said\u300c{words}\u300d", f"x{words}", f" {words}"):
                 with self.subTest(reason):

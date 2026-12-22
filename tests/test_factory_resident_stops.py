@@ -502,7 +502,10 @@ class ClosingWordsTests(Case):
 class ModelTests(Case):
     """A model Kiro Crew does not take is refused every time: a person is told at once which name it is and what to do."""
 
-    REFUSED = "model_unavailable: model 'x' is not served to this account on this backend; available: auto"
+    REFUSED = (  # as Kiro Crew 0.16.1 writes it: the exception's type comes first
+        "RuntimeError: model_unavailable: model 'x' is not served to this account on this backend, so the run stopped before its prompt "
+        "instead of running on the backend default. Spawn again with a model from the backend's list, or without model."
+    )
 
     def test_a_refused_name_stops_at_once_and_another_name_goes_on(self):
         for step, unit_id, role, state in (("-/intake", None, "ahk-product", "intake"), ("u1/implement", "u1", "ahk-developer", "implementing")):
