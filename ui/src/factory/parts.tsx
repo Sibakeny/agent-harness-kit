@@ -4,11 +4,12 @@
 // times into words.
 
 import { Btn } from '@kirocrew/app-sdk/ui'
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { failure } from '../api'
-import { REQUEST_STATES, UNIT_STATES, type Action, type Cost, type Current, type FactoryStatus, type Outcome, type Request, type RequestState, type Stage, type StageRun, type Unit, type UnitState } from '../factoryTypes'
+import { REQUEST_STATES, UNIT_STATES, type Action, type Cost, type Current, type FactoryStatus, type Outcome, type Request, type RequestState, type Settings, type Stage, type StageRun, type Unit, type UnitState } from '../factoryTypes'
 import { dollars, credits, when, type Words } from '../words'
 import type { FactoryClient } from './api'
+import { marked } from './marked'
 import { nameOf, type FactoryWords } from './words'
 
 /** How often the pages read again: looser than the live picture's two seconds, since the factory moves in rounds of sixty. */
@@ -171,7 +172,7 @@ export function costText(cost: Cost, base: Words): string {
   return inDollars || inCredits || base.spend.noAmount
 }
 
-/** What the amount does not say by itself, one short sentence each: that it is so far, runs still going, runs and answers whose cost is not known. */
+/** What the amount does not say by itself, one short sentence each: that it is so far, runs still going, runs and answers whose cost is not known, credits the ceiling does not see. */
 export function costNotes(request: Request, cost: Cost, words: FactoryWords): string[] {
   const over = request.state === 'done' || request.state === 'cancelled'
   // A run is over and counted, still going, or over with no usage row found (docs/factory.md, the cost section).
@@ -181,6 +182,8 @@ export function costNotes(request: Request, cost: Cost, words: FactoryWords): st
     cost.runs_pending > 0 ? words.cost.pending(cost.runs_pending) : '',
     unknown > 0 ? words.cost.unknownRuns(unknown) : '',
     cost.unpriced > 0 ? words.cost.unpriced(cost.unpriced) : '',
+    // `credits_not_in_ceiling` of backend/factory/cost.py, worked out the same way: no route sends it.
+    cost.credits > 0 ? words.cost.creditsNotInCeiling : '',
   ].filter(Boolean)
 }
 
@@ -204,14 +207,28 @@ export function Outward({ href, children, words, testId }: { href: string; child
   )
 }
 
+/** Several texts from outside in one line. Each keeps to itself: letters that run from right to left do not move the ones beside it. */
+export function Each({ texts, by }: { texts: string[]; by: string }) {
+  return texts.map((text, index) => (
+    <Fragment key={index}>
+      {index ? by : ''}
+      <bdi dir="ltr">{text}</bdi>
+    </Fragment>
+  ))
+}
+
 /** A run that is not over: `starting` may be waiting for the person to allow the start, on the dashboard. */
 export const isLive = (run: StageRun) => run.status === 'running' || run.status === 'starting'
 
-/** An answer with the lists a broken one left out put back empty, so a page shows the rest instead of going blank. */
+/**
+ * An answer as a page may show it: every text in it with its marks (`marked.ts`), and the lists a broken one left out put
+ * back empty, so a page shows the rest instead of going blank.
+ */
 export function filled<T extends { request: Request; cost: Cost; current: Current }>(answer: T): T {
-  const { request, cost, current } = answer
+  const plain = marked(answer).value
+  const { request, cost, current } = plain
   return {
-    ...answer,
+    ...plain,
     request: { ...request, plan_units: request.plan_units ?? [], units: request.units ?? [], runs: request.runs ?? [], events: request.events ?? [] },
     cost: cost ?? { cost: 0, estimated: 0, credits: 0, turns: 0, unpriced: 0, runs_counted: 0, runs_pending: 0 },
     current: { ...current, stages: current?.stages ?? [], unit_id: current?.unit_id ?? null },
@@ -235,7 +252,7 @@ export function nowOf(request: Request, stages: string[], unitId: string | null,
 /** The sentence for what was thrown: the factory's own codes first, then the page's. */
 export function said(thrown: unknown, words: FactoryWords, base: Words): string {
   const read = failure(thrown, base)
-  return Object.hasOwn(words.errors, read.code) ? words.errors[read.code] : read.message
+  return Object.hasOwn(words.errors, read.code) ? words.errors[read.code] : marked(read.message).value
 }
 
 /** Run `tick` now and every `EVERY_MS` while `on`, and stop when the page is left. */
@@ -282,6 +299,13 @@ export function useStatus(client: FactoryClient, on: boolean): FactoryStatus | n
     [client],
   )
   return status
+}
+
+/** The factory's settings, read while `on`: undefined until read, null while they cannot be. */
+export function useSettings(client: FactoryClient, on: boolean): Settings | null | undefined {
+  const [settings, setSettings] = useState<Settings | null | undefined>(undefined)
+  useEvery(on, async () => setSettings(await client.settings().catch(() => null)), [client])
+  return settings
 }
 
 /** The line at the top of a page while the factory is not running: it is started by hand, and until then nothing on the page moves. */

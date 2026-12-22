@@ -17,7 +17,9 @@ export interface Words {
   subtitle: string
   /** The link to the request form on GitHub; `newWindow` is for a screen reader only. */
   request: { label: string; newWindow: string }
-  tabs: { live: string; agents: string; spend: string; kit: string }
+  tabs: { live: string; factory: string; agents: string; spend: string; kit: string }
+  /** In place of the project and the dormant days while the factory tab is open. */
+  factoryBar: string
   tabsLabel: string
   project: { none: string; pick: string; clear: string; typed: string; open: string }
   settings: { dormantDays: string; save: string; saved: string; hint: string }
@@ -201,8 +203,10 @@ const JA: Words = {
   title: 'Agent Harness Kit',
   subtitle: '手元のエージェントを見渡し、キットを入れ、いま動いているものを図で追います',
   request: { label: 'GitHub で要望・不具合を送る', newWindow: '（別の画面で開きます）' },
+  factoryBar: '工場は、選んだプロジェクトに関係なく、工場の設定にあるリポジトリで動きます。',
   tabs: {
     live: 'いま',
+    factory: '工場',
     agents: 'エージェント',
     spend: '費用',
     kit: 'キット',
@@ -444,8 +448,10 @@ const EN: Words = {
   title: 'Agent Harness Kit',
   subtitle: 'See the agents on this machine, install the kit, and follow what is running now in a live picture',
   request: { label: 'Send a request or bug report on GitHub', newWindow: '(opens in a new window)' },
+  factoryBar: 'The factory works on the repository in its own settings, whichever project is chosen.',
   tabs: {
     live: 'Now',
+    factory: 'Factory',
     agents: 'Agents',
     spend: 'Spend',
     kit: 'Kit',
