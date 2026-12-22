@@ -222,6 +222,7 @@ class CallerTest(BackendCase):
     def test_these_checks_cover_every_route_that_reads(self):
         routes = self.server_module.ROUTES
         reads = {path for path, methods in routes.items() if "GET" in (methods if isinstance(methods, tuple) else (methods,))}
+        reads = {path for path in reads if not path.startswith("/api/factory/")}  # tests/test_factory_server.py asks those
         self.assertEqual(reads, {target.split("?")[0] for target in READS} | self.server_module.OPEN_ROUTES)
 
     def test_callers_that_are_not_the_person_cannot_use_up_the_persons_ids(self):

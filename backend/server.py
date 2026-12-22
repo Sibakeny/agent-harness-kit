@@ -19,6 +19,19 @@ gateway forwards it here as `/api/<path>`, signed.
     GET  /api/settings            {dormant_days}
     POST /api/settings            {dormant_days}
 
+    The software factory (`docs/factory.md`, section 12; the answers are the types of `factory/model.py`):
+    GET  /api/factory/requests          every request, with its cost and what is at work
+    POST /api/factory/requests          {title, body[, repo]}: ask for a new one
+    GET  /api/factory/requests/detail   ?id=<request>: one request, whole
+    GET  /api/factory/requests/text     ?id=<request>&of=<plan|input>: the full text, checked against its recorded hash
+    POST /api/factory/requests/approve  {id, plan_hash}: approve the plan the page was showing
+    POST /api/factory/requests/resume   {id}
+    POST /api/factory/requests/cancel   {id}
+    GET  /api/factory/settings          the factory's settings
+    POST /api/factory/settings          the fields that change
+    GET  /api/factory/status            whether the resident process runs, and what it warns of
+    GET  /api/factory/actions           the person's presses: waiting, and settled
+
 Every `/api/` request must carry the gateway's signature. Every route but
 `/api/status` also needs the person's own dashboard session, to read as much
 as to write: an agent, a cron or another app gets nothing through this backend.
@@ -76,7 +89,17 @@ ROUTES = {
     "/api/kit/plan": "GET",
     "/api/kit/prepare": "POST",
     "/api/settings": ("GET", "POST"),
+    "/api/factory/requests": ("GET", "POST"),
+    "/api/factory/requests/detail": "GET",
+    "/api/factory/requests/text": "GET",
+    "/api/factory/requests/approve": "POST",
+    "/api/factory/requests/resume": "POST",
+    "/api/factory/requests/cancel": "POST",
+    "/api/factory/settings": ("GET", "POST"),
+    "/api/factory/status": "GET",
+    "/api/factory/actions": "GET",
 }
+FACTORY = "/api/factory/"
 # What any caller Kiro Crew lets in may ask. Every other route is for the person at the dashboard
 # alone: the answers hold agent prompts, chat titles, the start of tasks and folder names.
 OPEN_ROUTES = frozenset({"/api/status"})
@@ -158,8 +181,12 @@ class Handler(BaseHTTPRequestHandler):
         allowed = ROUTES[url.path]
         if method != allowed and method not in allowed:
             raise Refused(405, "method_not_allowed", "method not allowed")
-        if url.path not in OPEN_ROUTES and gateway.caller(method, self.path, body, self.headers) != proxy_auth.OWNER_SESSION:
-            raise Refused(403, "person_only", "only the person at the dashboard can do this")
+        person = ""
+        if url.path not in OPEN_ROUTES:
+            caller = gateway.principal(method, self.path, body, self.headers)
+            if caller is None or caller.kind != proxy_auth.OWNER_SESSION:
+                raise Refused(403, "person_only", "only the person at the dashboard can do this")
+            person = caller.owner_id
         query = parse_qs(url.query, keep_blank_values=True)
         now = self.server.clock()
 
@@ -197,6 +224,8 @@ class Handler(BaseHTTPRequestHandler):
             if method == "GET":
                 return store.settings()
             return store.save_settings(_object(body).get("dormant_days"))
+        if url.path.startswith(FACTORY):
+            return self.server.factory(method, url.path.removeprefix(FACTORY), query, body, person, now)
         raise Refused(404, "not_found", "not found")
 
     def _body(self) -> bytes:
@@ -224,6 +253,48 @@ class Handler(BaseHTTPRequestHandler):
 
     def log_message(self, *args):
         pass
+
+
+class Factory:
+    """The factory's routes, over the state and the actions in `<app data>/factory`.
+
+    Its modules are read at the first call: an app whose person has no factory starts as fast as it did without them.
+    One of these is kept for the whole process, because the store remembers the state file it read last.
+    """
+
+    def __init__(self):
+        self._store = None
+
+    def __call__(self, method: str, route: str, query: dict[str, list[str]], body: bytes, person: str, now: float) -> dict:
+        """The answer to one signed request of `person`, the `ownerId` of the signature: nothing the request says itself."""
+        from factory import api, texts
+        from factory.cost import cost_of
+        from factory.disk_store import DiskStore
+        from factory.model import to_json
+
+        folder = paths.app_data_dir() / "factory"
+        if self._store is None or self._store.folder != folder:
+            self._store = DiskStore(folder)
+        kept = self._store
+        try:
+            if method == "POST":
+                kind = {"requests": "create"}.get(route, route.rpartition("/")[2])  # approve, resume, cancel, settings
+                answer = api.post_action(kept, kind, person, _object(body))
+            elif route == "requests":
+                answer = api.list_requests(kept, cost_of, now)
+            elif route == "requests/detail":
+                answer = api.detail(kept, _one(query, "id"), cost_of, now)
+            elif route == "requests/text":
+                answer = texts.request_text(kept, folder, _one(query, "id"), _one(query, "of"))
+            elif route == "settings":
+                answer = api.settings(kept)
+            elif route == "status":
+                answer = api.status(kept, now)
+            else:
+                answer = api.actions(kept)
+        except api.Refused as refused:
+            raise Refused(refused.status, refused.code, refused.message) from None
+        return to_json(answer)
 
 
 def _one(query: dict[str, list[str]], name: str) -> str:
@@ -322,6 +393,7 @@ class Server(ThreadingHTTPServer):
         self.gateway = proxy_auth.Gateway(secret, clock)
         self.clock = clock
         self.alive = alive or activity.pid_alive
+        self.factory = Factory()
         self._ledger_stop = threading.Event()
         self.ledger_thread: threading.Thread | None = None
         if ledger_every is not None:
