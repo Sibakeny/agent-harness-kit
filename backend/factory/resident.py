@@ -761,8 +761,9 @@ class Resident:
         answer = self.launcher.answer(run.ref.id)
         if answer is None:
             return  # kept before, or there is none: the form of the file says which
+        report = runner.report_in(answer, self._label(request, run))
         try:
-            self._write(self._folder(request) / runner.outputs_of(run.stage, run.unit_id)[0], self.redact(runner.report_in(answer, self._label(request, run))))
+            self._write(self._folder(request) / runner.outputs_of(run.stage, run.unit_id)[0], runner.with_its_verdict(run.stage, report, self.redact(report)))
         except NotInForm:
             return  # said when the form is checked
 

@@ -285,7 +285,7 @@ class FormTests(unittest.TestCase):
                         self.put(name, runner.report_in(f"I look around.\n{line}\n{body}{end}\n", LABEL))
                         self.refused(stage, f"{name} does not end in a line with the verdict of its first line", unit_id)
                 for end in (
-                    one, f"{one}\n\n \n", f"**{one}**", f"`{one}`", f"## {one}", f"  {one}\t\n---", f"{one}\n```", f"{one}\n\n---\n", f"{one}\n***\n~~~~", f"---\n{one}", f"{one}\n{line}\n{one}\n\nfinal\n{one}",
+                    one, f"{one}\n\n \n", f"**{one}**", f"`{one}`", f"## {one}", f"  {one}\t\n---", f"{one}\n```", f"{one}\n\n---\n", f"{one}\n***\n~~~~", f"{one}\n- - -", f"{one}\n\u3000\n", f"---\n{one}", f"{one}\n{line}\n{one}\n\nfinal\n{one}",
                 ):
                     for text in (body + end, (body + end).replace("\n", "\r\n")):
                         with self.subTest(stage, one=one, text=text):
@@ -311,11 +311,49 @@ class FormTests(unittest.TestCase):
                 ):
                     with self.subTest(stage, one=one, line=line):
                         self.put(name, f"{one}\n\n| 1 | Minor | a.py | x | y |\n\n{line}\n{one}\n")
-                        self.refused(stage, f"{name} has a line with the other verdict", unit_id)
+                        if one == good:
+                            self.refused(stage, f"{name} has a line with the other verdict", unit_id)
+                        else:  # "Summary: Ready to merge once 1 is fixed": it merges nothing, whatever stands there
+                            self.assertEqual(runner.verdict(stage, self.folder, unit_id), bad)
                 for line in (one, f"判定: {one}", f"Final verdict: {one}", f"Summary: {one} or {other}", f"Verdict {other} sends it back", f"判定 {other} の時の試験", "判定の根拠: 下の表", f"Verdict: {other}2 is a name", f"判定: {other}_LIMIT は 2"):
                     with self.subTest(stage, one=one, line=line):
                         self.put(name, f"{one}\n\n{line}\n\n{one}\n")
                         self.assertEqual(runner.verdict(stage, self.folder, unit_id), one)
+
+    def test_a_masked_secret_does_not_take_the_verdict_along(self):
+        head, key = "-----BEGIN RSA PRIVATE" + " KEY-----", "MIIEpAIBAAKCAQEA7bq1"
+        redact = Redactor({})
+        for stage, unit_id in self.REVIEWS:
+            name = runner.outputs_of(stage, unit_id)[0]
+            for word in runner.VERDICTS[stage]:
+                for body in (
+                    f"must fix: key.pem:1: a private key (`{head}`). Remove it.", f"x\n{head}", f"x\n{head}\n{key}", f"x\n\n```\n{head}\n{key}\n```\nSummary: one key.",
+                    "The page asks for a password:", "**Secrets:**", "x\n\ntoken =\\",
+                ):
+                    for end in (word, f"**{word}**", f"`{word}`", f"{word}`", f"## {word}", f"{word}\n```", f"{word}\n\n---\n", f"{word}\n\n"):
+                        with self.subTest(stage, body=body, end=end):
+                            report = f"{word}\n\n{body}\n\n{end}\n"
+                            kept = runner.with_its_verdict(stage, report, redact(report))
+                            self.put(name, kept)
+                            self.assertEqual(runner.verdict(stage, self.folder, unit_id), word)
+                            self.assertNotIn(key, kept)
+                            self.assertIn(kept.removeprefix(redact(report)), ("", f"\n{word}\n"))  # nothing but our own word
+        report = f'READY\n\npassword: "x\n{key}\n\nREADY`\n'  # what stands before the last line is masked only when that line is read with it
+        self.assertEqual(runner.with_its_verdict("review", report, redact(report)), 'READY\n\npassword: "[redacted]`\n\nREADY\n')
+        for report in (  # it had no verdict, so it gets none
+            f"READY\n\n{head}\n\nNOT-READY\n", f"READY\n\n{head}\n\nREADY {key}\n", f"READY\n\n{head}\n\nREADY.\n", f"READY\n\n{head}\n", f"READY\n\n{head}\nVerdict: NOT-READY\n\nREADY\n",
+            f"READY\n\n{head}\nNOT-READY\n\nREADY\n", f"READY\n\n{head}\n\nREADY\nWait.\n", f"x\n\n{head}\n\nREADY\n", "password:\nREADY\n",
+        ):
+            with self.subTest(report=report):
+                kept = runner.with_its_verdict("review", report, redact(report))
+                self.assertEqual(kept, redact(report))
+                self.put("units/u1/review.md", kept)
+                self.refused("review", "review.md")
+        for end in ("READY", "**READY**", "READY\n```", "READY\n\n- - -\n", "READY\n\u3000"):  # still there: nothing is put back
+            self.assertEqual(runner.with_its_verdict("review", f"READY\n\nx\n\n{end}\n", f"READY\n\ny\n\n{end}\n"), f"READY\n\ny\n\n{end}\n")
+        whole = f"READY\n\n{head}\n{key}\n{head.replace('BEGIN', 'END')}\nSummary: one key.\n\nREADY\n"  # a key with its end takes nothing along
+        self.assertEqual(runner.with_its_verdict("review", whole, redact(whole)), "READY\n\n[redacted]\nSummary: one key.\n\nREADY\n")
+        self.assertEqual(runner.with_its_verdict("design", "x", "y"), "y")  # a stage without a verdict
 
     def test_what_a_report_tells_of_the_words_is_not_read(self):
         """A review of the factory's own code speaks of both words, in sentences, tables and code. G is the word of the report, B the other."""
@@ -757,10 +795,10 @@ class RedactTests(unittest.TestCase):
                 self.assertNotIn("example", redact(text))
 
     def test_a_count_of_what_passed_is_no_secret_and_a_longer_value_is_one(self):
-        for line in ("password: 1234", "db_auth: 12/12", "API key: 0.5"):
+        for line in ("password: 1234", "db_auth: 12/12", "API key: 0.5", 'DB_PASS="1234,"'):
             with self.subTest(line):
                 self.assertIn("[redacted]", Redactor({})(line))
-        for value, stays in (("3", True), ("1024", True), ("12/12", True), ("0.5", True), ("98.75, then", True), ("12345", False), ("12/12345", False), ("1/2/3", False), ("1.2.3", False), ("12a", False), ("hunt3r2", False), ("RenderPassDescriptor", False)):
+        for value, stays in (("3", True), ("1024", True), ("12/12", True), ("0.5", True), ("98.75, then", True), ("1234.", True), ("12/12)", True), ("12/12).", True), ("0.5}],", True), ("1234,aZ9kQ2", False), ("12;Xk9mmQ", False), ("99|aB3dE6", False), ("1234!", False), ("1234,5678", False), ("12)aZ9kQ2", False), ("1234" + "." * 300 + "aZ9kQ2", False), ("1234\\\naZ9kQ2", False), ("1234,", True), ("12345", False), ("12/12345", False), ("1/2/3", False), ("1.2.3", False), ("12a", False), ("hunt3r2", False), ("RenderPassDescriptor", False)):
             for name in ("test_pass", "mysql_pass", "DB_PASS"):
                 for sign in (": ", "=", " = "):
                     with self.subTest(name + sign + value):
