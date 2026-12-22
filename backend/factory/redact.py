@@ -39,6 +39,7 @@ _SHAPES = re.compile(
     r"|\bxox[abeoprs]-[A-Za-z0-9-]{10,}"
     r"|(?<=hooks\.slack\.com/services/)[A-Za-z0-9/]+"
     r"|\bAIza[A-Za-z0-9_-]{30,}"
+    r"|(?<=:)[0-9]{12}(?=:)"  # the account in the name of a thing at AWS, such as a model of Bedrock
     # A JWT, or another JSON object in base64. It is taken whole or not looked at again, so no text makes this slow.
     r"|(?<![A-Za-z0-9])eyJ[A-Za-z0-9_=-]{10,}(?:\.[A-Za-z0-9_-]+){0,4}",
     re.DOTALL,

@@ -16,7 +16,7 @@ from unittest import mock
 import backend_path  # noqa: F401
 from test_factory_resident import REPO, T0, UNITS, WHOLE_WAY, Crash, GitTrees, World
 
-from factory import machine, resident
+from factory import machine, resident, runner
 from factory.disk_store import DiskStore
 from factory.model import empty_state
 from factory.ports import STATE_MOVING_WRITES, BranchProtection, GitHubError, zero_cost
@@ -78,6 +78,8 @@ class BehindTests(Case):
         self.assertEqual([event.data["head"] for event in world.request.events if event.kind == "merged"], [unit.pr.head for unit in world.request.units])
         self.assertEqual((world.kinds().count("branch_behind"), world.kinds().count("merge_failed")), (1, 0))
         self.assertEqual(len(world.hub.prs), 2)  # the same pull request went on
+        text = (world.home / "units/u1/pull-request/body.md").read_text(encoding="utf-8")
+        self.assertNotIn(runner.DATA_MARK, text)  # that line is for the reviewer, who read the first one
 
     def test_the_default_branch_moves_at_the_last_moment(self):
         for moment in ("after the draft was made ready", "while the merge looks at the checks"):
@@ -172,15 +174,15 @@ class ShopTrees(GitTrees):
         super().merged(number)
         self.landed.append(self.passes(self.side))
 
-    def holds_main(self, head: str) -> bool:
-        return subprocess.run(["git", "-C", str(self.origin), "merge-base", "--is-ancestor", "main", head], env=self.environ).returncode == 0
+    def holds_main(self, head: str, main: str = "main") -> bool:
+        return subprocess.run(["git", "-C", str(self.origin), "merge-base", "--is-ancestor", main, head], env=self.environ).returncode == 0
 
 
 class TogetherTests(Case):
     """Requests side by side, each good by itself: the default branch passes its checks after every merge."""
 
-    def shop(self, *titles: str) -> World:
-        world = World(self, trees=ShopTrees, units=UNITS[:1], max_parallel_runs=3)
+    def shop(self, *titles: str, at_once: int = 3) -> World:
+        world = World(self, trees=ShopTrees, units=UNITS[:1], max_parallel_runs=at_once)
         world.hub.up_to_date = world.trees.holds_main
         for title in titles:
             world.press("create", title=title, body="B")
@@ -204,6 +206,41 @@ class TogetherTests(Case):
                 kinds = [event.kind for one in self.all_of(world) for event in one.events]
                 self.assertIn("branch_behind", kinds)  # they did stand side by side
                 self.assertNotIn("merge_failed", kinds)
+
+    def test_a_github_that_names_the_commit_before_the_merge_as_the_newest(self):
+        """Its answer about the branch is as old as the tick: the second of two that are ready together waits for the next one."""
+        for titles in (("TICKET", "RENAME"), ("RENAME", "TICKET", "TOTAL")):
+            with self.subTest(titles):
+                world = self.shop(*titles, at_once=8)
+                named: dict[float, str] = {}
+                world.hub.up_to_date = lambda head: world.trees.holds_main(head, named.setdefault(world.now, world.trees.git(world.trees.origin, "rev-parse", "main")))
+                merges, together = [], 0
+                while {one.state for one in self.all_of(world)} != {"done"}:
+                    before = [one.units[0].state for one in self.all_of(world) if one.units]
+                    world.tick()
+                    merges.append(len(world.trees.landed) - sum(merges))
+                    together += merges[-1] == 1 and before.count("merging") > 1
+                    self.assertLess(len(merges), 200)
+                self.assertEqual((world.trees.landed, max(merges)), ([True] * len(titles), 1))
+                self.assertGreater(together, 0)  # there was a second one that could have gone in
+                self.assertNotIn("merge_failed", [event.kind for one in self.all_of(world) for event in one.events])
+
+    def test_a_merge_nobody_answered_for_may_have_gone_in(self):
+        world = self.shop("RENAME", "TICKET", at_once=8)
+        merge, asked = world.hub.merge, []
+
+        def silent(number: int, head: str, method: str):
+            asked.append((world.now, number))
+            merge(number, head, method)
+            raise GitHubError("gh merged it and GitHub does not show it yet")
+
+        world.until(lambda: sum(unit.state == "merging" for one in self.all_of(world) for unit in one.units) == 2 and not any(pr.draft for pr in world.hub.prs.values()))
+        world.hub.merge = silent
+        world.tick()
+        self.assertEqual(len(asked), 1)
+        world.hub.merge = merge
+        world.until(lambda: {one.state for one in self.all_of(world)} == {"done"}, 200)
+        self.assertEqual((set(world.trees.landed), [what for what, _number in self.moves(world)].count("merge")), ({True}, 2))
 
 
 class DefaultBranchTests(Case):
@@ -262,6 +299,44 @@ class DefaultBranchTests(Case):
                 self.assertEqual((self.moves(world), world.request.units[0].state, world.request.units[0].merge_failed_count), (before, "merging", 0))
                 self.moved(world, "main")
                 world.until_state("done")
+
+    def test_the_time_the_names_differed_is_no_failed_merge(self):
+        for ready in (False, True):
+            for restarted in (False, True):
+                with self.subTest(ready=ready, restarted=restarted):
+                    world = self.reviewed(stage_timeout_seconds=600)
+                    if ready:
+                        world.until(lambda: ("mark_ready", 100) in self.moves(world))
+                    self.moved(world, "trunk")
+                    self.ticks(world, 30)
+                    self.moved(world, "main")
+                    if restarted:  # and corrected while no process ran
+                        world.start()
+                    world.until_state("done")
+                    self.assertEqual((world.kinds().count("merge_failed"), world.host.labels()), (0, WHOLE_WAY))
+
+    def test_a_merge_that_does_not_go_on_after_the_names_agree_is_still_a_failure(self):
+        world = self.reviewed(stage_timeout_seconds=600)
+        self.moved(world, "trunk")
+        self.ticks(world, 30)
+        self.moved(world, "main")
+        world.hub.mark_ready = lambda number: None
+        self.ticks(world, 9)
+        self.assertEqual(world.kinds().count("merge_failed"), 0)
+        self.ticks(world, 2)
+        self.assertEqual(world.kinds().count("merge_failed"), 1)
+
+    def test_a_pull_request_github_refuses_right_after_the_names_agree_is_asked_for_again(self):
+        world = self.building(stage_timeout_seconds=600)
+        world.until(lambda: world.runs("prepare_pr") and world.host.runs[world.runs("prepare_pr")[0].ref.id]["state"] == "completed")
+        self.moved(world, "trunk")
+        self.ticks(world, 30)
+        self.moved(world, "main")
+        world.hub.broken = ("create_pr",)
+        self.ticks(world, 3)
+        world.hub.broken = ()
+        world.until_state("done")
+        self.assertEqual((world.kinds().count("run_failed"), world.host.labels()), (0, WHOLE_WAY))
 
     def test_a_name_that_changes_between_the_look_and_the_merge(self):
         world = self.reviewed()
@@ -427,7 +502,10 @@ class ClosingWordsTests(Case):
 class ModelTests(Case):
     """A model Kiro Crew does not take is refused every time: a person is told at once which name it is and what to do."""
 
-    REFUSED = "model_unavailable: model 'x' is not served to this account on this backend; available: auto"
+    REFUSED = (  # as Kiro Crew 0.16.1 writes it: the exception's type comes first
+        "RuntimeError: model_unavailable: model 'x' is not served to this account on this backend, so the run stopped before its prompt "
+        "instead of running on the backend default. Spawn again with a model from the backend's list, or without model."
+    )
 
     def test_a_refused_name_stops_at_once_and_another_name_goes_on(self):
         for step, unit_id, role, state in (("-/intake", None, "ahk-product", "intake"), ("u1/implement", "u1", "ahk-developer", "implementing")):
@@ -447,6 +525,24 @@ class ModelTests(Case):
                 world.press("resume", world.request.id)
                 world.until_state("done" if unit_id else "awaiting_approval")
                 self.assertEqual([run.model for run in world.request.runs if run.role == role][1], "claude-sonnet-5-6")
+
+    def test_a_long_name_goes_the_whole_way_and_its_account_not_to_github(self):
+        account = "1234" * 3
+        names = {"ahk-developer": f"arn:aws:bedrock:us-east-1:{account}:application-inference-profile/{'x' * 150}", "ahk-quality": "provider/org/model:tag", "ahk-design": "claude-opus-5.5[1m]"}
+        world = self.building(role_models=names)
+        world.host.scripts["u1/implement"] = [self.REFUSED]
+        self.stopped(world, "model_unavailable")
+        said = self.comment(world)
+        world.press("resume", world.request.id)
+        world.until_state("done")
+        for role, name in names.items():
+            self.assertEqual({run["model"] for run in world.host.runs.values() if run["role"] == role}, {name})
+        report = (world.home / "final-report.md").read_text(encoding="utf-8")
+        for text in (said, self.comment(world), report):
+            self.assertNotIn(account, text)
+        self.assertIn("application-inference-profile/xxx", said)
+        for name in ("provider/org/model:tag", "claude-opus-5.5[1m]"):
+            self.assertIn(f"| {name} |", report)
 
     def test_two_that_are_refused_side_by_side_are_one_stop(self):
         world = World(self, max_parallel_runs=2)
@@ -469,7 +565,9 @@ class ModelTests(Case):
 class BusyTests(Case):
     """Kiro Crew takes nothing just now: no failure, no attempt, and the next tick asks again."""
 
-    SAID = ("capacity reached (4 subagents running)", "subagents not available", "spawn refused: gateway admission is closed", "The durable work queue is unavailable.")
+    MEMORY = "never started: waiting for memory (not enough memory freed up in time); retry once memory frees up"
+    STORE = "spawn refused: task store unavailable (database is locked)"
+    SAID = ("capacity reached (4 subagents running)", "subagents not available", "spawn refused: gateway admission is closed", "The durable work queue is unavailable.", MEMORY, STORE)
 
     def test_a_start_that_is_not_taken_just_now_is_asked_for_again(self):
         for said in self.SAID:
@@ -504,13 +602,150 @@ class BusyTests(Case):
         world.until_state("done")
         self.assertEqual(world.host.labels(), WHOLE_WAY)
 
-    def test_a_gateway_that_closes_after_the_start_was_taken_is_no_failure(self):
+    def test_a_start_that_was_taken_and_never_began_is_no_failure(self):
+        for said in ("spawn rejected: the gateway closed admission before the run began", self.MEMORY, self.STORE):
+            for where in ("-/intake", "u1/verify"):
+                with self.subTest(said, where=where):
+                    world = World(self)
+                    world.host.scripts[where] = [said] * 5
+                    world.ask()
+                    warned = []
+                    for _ in range(80):
+                        if world.store.load().requests and world.request.state == "awaiting_approval":
+                            world.approve()
+                        world.tick()
+                        warned.append("kiro_crew_busy" in world.status.warnings)
+                        if world.request.state == "done":
+                            break
+                    self.assertEqual((world.request.state, world.kinds().count("run_failed"), world.kinds().count("run_blocked_on_approval")), ("done", 0, 0))
+                    self.assertEqual([run.status for run in world.runs(where.partition("/")[2]) if run.unit_id in (None, "u1")], ["failed"] * 5 + ["finished"])
+                    self.assertEqual(sum(warned), 5)
+
+    def test_a_run_that_worked_and_quotes_a_refusal_when_it_fails_is_a_failure(self):
+        for said in (*self.SAID, "spawn rejected: the gateway closed admission", "spawn rejected", "model_unavailable: model 'opus' is not served"):
+            with self.subTest(said):
+                world = World(self)
+                world.host.scripts["-/intake"] = [f"Agent error: {said}"] * 30
+                world.ask()
+                self.stopped(world, "run_failed_repeatedly", None)
+                self.assertEqual((len(world.runs("intake")), world.kinds().count("run_failed")), (3, 3))
+
+    def test_a_start_that_waits_for_memory_is_ended_by_kiro_crew_and_not_by_the_factory(self):
         world = World(self)
-        world.host.scripts["-/intake"] = ["spawn rejected: the gateway closed admission before the run began"] * 5
+        world.host.queues = True
         world.ask()
+        world.tick()
+        first, asked = world.host.last(), world.now - 60
+        while world.now < asked + 1800:  # as long as Kiro Crew waits, unless it is set otherwise
+            world.tick()
+            self.assertIn("kiro_crew_busy", world.status.warnings)
+        world.tick()  # a tick can come between the end of that time and the moment Kiro Crew looks
+        self.assertEqual((world.request.runs[0].status, len(world.host.runs)), ("starting", 1))
+        world.host.fail(first, self.MEMORY)
+        world.host.queues = False
         world.until_state("awaiting_approval")
-        self.assertEqual((world.kinds().count("run_failed"), world.kinds().count("run_blocked_on_approval"), world.request.stage_failures), (0, 0, 0))
-        self.assertEqual([run.status for run in world.runs("intake")], ["failed"] * 5 + ["finished"])
+        self.assertEqual((world.kinds().count("run_failed"), world.kinds().count("run_timed_out")), (0, 0))
+
+    def test_a_start_a_person_allowed_that_then_waits_for_a_place_does_not_wait_for_the_person(self):
+        world = World(self)
+        world.host.asks_to_start = True
+        world.ask()
+        world.tick()
+
+        def saves() -> int:
+            before = world.points.count("before a save")
+            world.tick()
+            return world.points.count("before a save") - before
+
+        saves()
+        usual = saves()  # of a tick in which nothing changes
+        self.assertEqual((world.request.runs[0].status, world.request.runs[0].note), ("starting", resident.WAITS))
+        self.assertIn("runs_waiting_for_start_approval", world.status.warnings)
+        world.host.runs[world.host.last()]["state"] = "queued"
+        self.assertEqual([saves() for _ in range(4)], [usual + 1, usual, usual, usual])
+        self.assertEqual((world.request.runs[0].status, world.request.runs[0].note), ("starting", ""))
+        self.assertNotIn("runs_waiting_for_start_approval", world.status.warnings)
+        world.host.runs[world.host.last()]["state"] = "running"
+        world.tick(work=False)
+        self.assertEqual(world.request.runs[0].status, "running")
+        self.assertIs(world.status.unattended_possible, False)  # it did not start without a person
+
+    def let_start_after(self, minutes: int) -> World:
+        """A person lets the first run start after so long, and Kiro Crew has no free place for it."""
+        world = World(self)
+        world.host.asks_to_start = True
+        world.ask()
+        self.ticks(world, minutes)
+        self.assertEqual((world.request.runs[0].status, world.request.runs[0].note), ("starting", resident.WAITS))
+        world.host.asks_to_start = False
+        world.host.runs[world.host.last()]["state"] = "queued"
+        return world
+
+    def given_up_after(self, world: World, since: float, seconds: float) -> None:
+        """The first run is still waited for a second before that time, and given up at it."""
+        world.now = since + seconds - 1
+        world.tick(work=False, seconds=1)
+        self.assertNotIn("run_timed_out", world.kinds())
+        self.assertIn(world.request.runs[0].status, ("starting", "running"))
+        world.tick(work=False)
+        self.assertEqual((world.request.runs[0].status, world.kinds().count("run_timed_out")), ("timed_out", 1))
+
+    def test_the_time_a_person_took_is_not_in_the_wait_for_a_free_place(self):
+        for restarted in ("never", "before the wait for a place is seen", "after it"):
+            with self.subTest(restarted=restarted):
+                world = self.let_start_after(40)
+                if restarted.startswith("before"):
+                    world.start()
+                seen = world.now
+                world.tick()
+                if restarted.startswith("after"):
+                    world.start()
+                self.assertEqual(world.request.runs[0].status, "starting")
+                self.given_up_after(world, seen, 1800 + resident.START_GRACE)
+                self.assertIn("free place", world.request.runs[0].note)
+
+    def test_a_start_that_waited_for_a_place_from_the_first_is_timed_from_when_it_was_asked_for(self):
+        for restarted in (False, True):
+            with self.subTest(restarted=restarted):
+                world = World(self)
+                world.host.queues = True
+                world.ask()
+                world.tick()
+                asked = world.request.runs[0].started_at
+                self.ticks(world, 10)
+                if restarted:
+                    world.start()
+                self.given_up_after(world, asked, 1800 + resident.START_GRACE)
+
+    def test_the_clock_of_a_stage_starts_when_it_runs_also_after_both_waits(self):
+        world = self.let_start_after(40)
+        self.ticks(world, 20)
+        world.host.runs[world.host.last()]["state"] = "running"
+        seen = world.now
+        world.tick(work=False)
+        self.assertEqual((world.request.runs[0].status, world.request.runs[0].started_at), ("running", seen))
+        self.given_up_after(world, seen, 1800)
+
+    def test_a_run_for_an_older_text_does_not_count_for_the_new_one_after_it_waited_for_a_place(self):
+        world = self.let_start_after(5)
+        asked = world.request.runs[0].started_at
+        world.hub.edit_issue(42, "TITLE", "ANOTHER BODY")
+        self.ticks(world, 3)
+        self.assertEqual((world.request.runs[0].status, world.request.runs[0].started_at), ("starting", asked))
+        world.host.runs[world.host.last()]["state"] = "running"
+        self.ticks(world, 2)
+        self.assertEqual((world.request.runs[0].status, world.request.runs[0].started_at), ("finished", asked))
+        self.assertIn("not used", world.request.runs[0].note)
+        world.until_state("awaiting_approval")
+        self.assertEqual([run.attempt for run in world.runs("intake")], [1, 2])
+
+    def test_a_start_that_is_never_ended_is_given_up(self):
+        world = World(self)
+        world.host.queues = True
+        world.ask()
+        self.ticks(world, 33)
+        self.assertEqual(world.request.runs[0].status, "timed_out")
+        self.assertIn("free place", world.request.runs[0].note)
 
     def test_every_other_refusal_still_counts(self):
         world = World(self)

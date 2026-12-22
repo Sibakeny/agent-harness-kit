@@ -36,7 +36,7 @@ from pathlib import Path
 import activity
 import paths
 
-from .model import MAX_UNITS, ROLES, Event, Malformed, UnitSpec, check_plan_order, from_json
+from .model import MAX_UNITS, MODEL_NAME, ROLES, Event, Malformed, UnitSpec, check_plan_order, from_json
 from .worktree import in_place
 
 # --- how a run stands -------------------------------------------------------------------------------------------------
@@ -55,7 +55,7 @@ STOPPED = "stopped"  # a person stopped it
 NOT_APPROVED = "not_approved"  # the approval to start it was refused or ran out
 MODEL_LIMIT = "model_limit"  # the model's usage limit
 MODEL_UNAVAILABLE = "model_unavailable"  # Kiro Crew does not take the name of the model; the run ended before its task was read
-NOT_TAKEN = "not_taken"  # Kiro Crew was closing: the run never began, and that says nothing about it
+NOT_TAKEN = "not_taken"  # Kiro Crew was closing, or no memory came free: the run never began, and that says nothing about it
 
 
 @dataclass(frozen=True)
@@ -90,8 +90,8 @@ class NotStarted(Exception):
 
 
 class Busy(Exception):
-    """Nothing was started, for a reason that passes by itself: no free place, or Kiro Crew is starting or closing. The message
-    is what the machine said."""
+    """Nothing was started, for a reason that passes by itself: no free place or memory, or Kiro Crew is starting, closing, or
+    cannot write the start down just now. The message is what the machine said."""
 
 
 class Unsure(Exception):
@@ -142,15 +142,20 @@ _LABEL = re.compile(r"(Factory run: req-[0-9a-f]{12}/(?:-|u[1-9][0-9]?)/[a-z_]+/
 _ROW = re.compile(r"\s{1,3}(\S+)\s+([0-9a-f]{16})  (.*)\Z")
 _STARTED = re.compile(r"(?:Spawned|Queued) subagent ([0-9a-f]{16})\b")
 _RUN_ID = re.compile(r"[0-9a-f]{16}\Z")
-_MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,63}\Z")
-_NOT_APPROVED = re.compile(r"unanswered spawn approval|spawn rejected", re.IGNORECASE)
 # How Kiro Crew 0.16.1 words a refusal that passes: 429 and 503 come as these words, without the number.
-_BUSY = re.compile(
-    r"Error: (?:capacity reached \(|subagents not available\b|The durable work queue is unavailable\b|spawn refused: gateway admission is closed\b|429\b)"
+_PASSES = (
+    r"spawn refused: gateway admission is closed\b|spawn refused: task store unavailable\b"
+    r"|spawn refused: the task store could not record\b|never started: waiting for memory\b"
 )
-# The gateway closed after a start was accepted, before the run began.
-_CLOSED = re.compile(r"spawn refused: gateway admission is closed|spawn rejected: the gateway closed admission", re.IGNORECASE)
-_NO_SUCH_MODEL = re.compile(r"\bmodel_unavailable:")
+_BUSY = re.compile(
+    rf"Error: (?:capacity reached \(|subagents not available\b|The durable work queue is unavailable\b|429\b|{_PASSES})"
+)
+# Why a run ended, for one that never began. Only the beginning of the reason says so (`match`): in the middle of one these words
+# are what a run that did work ended with, and that is a failure. Kiro Crew writes these texts down as they are, but the one on
+# the model it raises, and an exception is written `Type: message`, with the module before a type that is not Python's own.
+_NOT_BEGUN = re.compile(rf"{_PASSES}|spawn rejected: the gateway closed admission\b")  # it passes by itself
+_NO_SUCH_MODEL = re.compile(r"(?:[\w.<>]+: )?model_unavailable:")
+_NOT_APPROVED = re.compile(r"spawn rejected\b|Reaped after [0-9]+s while still awaiting an unanswered spawn approval\b")
 # The phrases Kiro Crew itself reads as a spent allowance, and the ones Claude Code answers with.
 _LIMIT = re.compile(
     r"\b(?:monthly|daily|weekly|session|usage|(?:5|five)[\s-]?hour|overage)\s+(?:usage\s+)?limit\b"
@@ -192,7 +197,7 @@ class SpawnLauncher(Launcher):
         self._alive = alive or activity.pid_alive
 
     def start(self, role: str, model: str, task: str) -> str:
-        if role not in ROLES or not _MODEL.match(model):
+        if role not in ROLES or not MODEL_NAME.match(model):
             raise NotStarted("the role or the model has no usable name")
         code, out, err = self._run(["kirocrew", "spawn", "run", "--async", "--agent", role, "--model", model, task])
         if code == 0:
@@ -313,11 +318,11 @@ def _read_record(folder: Path, alive: Callable[[int], bool]) -> tuple[Look, str]
 
 
 def _why(reason: str) -> str:
-    if _NO_SUCH_MODEL.search(reason):
+    if _NO_SUCH_MODEL.match(reason):
         return MODEL_UNAVAILABLE
-    if _CLOSED.search(reason):
+    if _NOT_BEGUN.match(reason):
         return NOT_TAKEN
-    if _NOT_APPROVED.search(reason):
+    if _NOT_APPROVED.match(reason):
         return NOT_APPROVED
     return MODEL_LIMIT if says_model_limit(reason) else FAILED
 

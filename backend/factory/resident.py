@@ -169,12 +169,15 @@ class Resident:
         self._notes: dict[str, set[str]] = {}
         self._known: dict[tuple[str, str], float] = {}  # when a run was last seen on a board, for as long as we live
         self._alone: bool | None = None  # whether the run that started last did so without a person
+        self._let_start: set[tuple[str, str]] = set()  # the runs a person let start that were seen waiting for a free place after it
         self._began = self._said_alive = self.now
         self._behind = False  # whether the machine's clock is behind the times on record
         self._protection: tuple[float, bool | None] | None = None
         self._goes_into: str | None = None  # the default branch as GitHub named it last
         self._one_base = False  # whether that is, in this tick, the branch the settings name
         self._said_base: tuple[str, str] | None = None  # the two names the log has
+        self._two_bases_at = self.now  # when the two were last seen to differ; before this process nobody knows. Until then nothing could go on
+        self._merged = False  # whether a merge went in in this tick, or may have
         self._heard: set[str] = set()  # the requests whose issue was looked at in this tick and has no stop label that counts
         self._asked = False  # whether what a person asked for on the page was read in this tick
         self._undone: set[str | None] = set()  # the requests for which something was read there and could not be done
@@ -207,7 +210,7 @@ class Resident:
         self._mode = self.launcher.approval_mode()
         if not self._board.reachable:
             self._warnings.add("gateway_unreachable")
-        self._one_base = False
+        self._one_base = self._merged = False
         if self.github is not None:
             self._guard("the default branch", self._compare_bases)
             self._guard("the trigger label", self._triggers)
@@ -238,6 +241,7 @@ class Resident:
         ours, self._goes_into = self.settings.default_branch, self.github.default_branch()
         self._one_base = ours == self._goes_into
         if not self._one_base:
+            self._two_bases_at = self.now
             self._warnings.add("default_branch_mismatch")
             if self._said_base != (ours, self._goes_into):
                 self._say(f"nothing is started or merged: {self._two_bases()}")
@@ -722,11 +726,23 @@ class Resident:
                 self._save(self._with(request, run, note=WAITS))
             return
         if look.state == runner.QUEUED and run.status == "starting":
-            if self.now - run.started_at >= timeout:
+            self._warnings.add("kiro_crew_busy")
+            if run.note == WAITS:  # not for a person any more, and the page would still say so
+                self._let_start.add((request.id, run.id))
+                # The wait for a place is timed from here: how long the person took is not in it. As in `machine.run_started`,
+                # a run launched for an older text or visit keeps its time, or its answer would count.
+                since = self._since(request, run.unit_id)
+                run = dataclasses.replace(run, note="", started_at=run.started_at if run.started_at < since else self.now)
+                request = self._with(request, run)
+                self._save(request)
+            # Kiro Crew ends a start that no memory came free for by itself, after 1800 seconds unless it is set otherwise. That is
+            # no failure, so its word is waited for a moment longer than a stage may take.
+            if self.now - run.started_at >= timeout + START_GRACE:
                 self._time_out(request, run, "it waited too long for a free place in Kiro Crew", counts)
             return
         if look.ending == runner.NOT_TAKEN or (look.ending == runner.MODEL_UNAVAILABLE and request.state == "needs_attention"):
             # It never began, and nobody has to look at it: its stage is due again, or will be once a person resumes.
+            # shortcut: each one takes a number, and a stage has 99. A wait for memory takes half an hour, so that is two days.
             if look.ending == runner.NOT_TAKEN:
                 self._warnings.add("kiro_crew_busy")
             self._save(self._with(request, run, status="failed", ended_at=self.now, note=self.redact.line(look.note) or "it never began"))
@@ -753,7 +769,7 @@ class Resident:
                 self._time_out(request, run, "Kiro Crew does not say whether the run started", counts)
             return
         if run.status == "starting":
-            waited = run.note == WAITS
+            waited = run.note == WAITS or (request.id, run.id) in self._let_start
             if look.ending == runner.NOT_APPROVED or (look.state == runner.GONE and waited and not self._in_form(request, run)):
                 self._not_approved(request, run, look, counts)
                 return
@@ -988,7 +1004,7 @@ class Resident:
             else:
                 known = self.github.edit_pr(known.number, str(title), str(body))
         except GitHubError as error:
-            if self.now - max(run.ended_at or self.now, request.updated_at) < self.settings.stage_timeout_seconds:
+            if self.now - max(run.ended_at or self.now, request.updated_at, self._two_bases_at) < self.settings.stage_timeout_seconds:
                 raise
             self._say(f"{request.id}: {error}")
             return self._apply(request, "run_failed", "factory", unit_id, detail="prepare_pr: GitHub does not take the pull request")
@@ -1036,7 +1052,7 @@ class Resident:
         hub, number, head = self._reach(), unit.pr.number, unit.pr.head
         if not self._one_base:
             raise Later
-        late = self.now - unit.state_since >= self.settings.stage_timeout_seconds
+        late = self.now - max(unit.state_since, self._two_bases_at) >= self.settings.stage_timeout_seconds
         unknown = "" if self._asked else "what was asked for on the page could not be read"
         if request.id in self._undone:
             unknown = "what was asked for on the page could not be done"
@@ -1065,8 +1081,12 @@ class Resident:
                         return refused("GitHub leaves the pull request a draft")
                     hub.mark_ready(number)
                     return None  # checks can start when a draft becomes ready: the next tick reads them again, then merges
+                if self._merged:
+                    return None  # GitHub may still name the commit before that merge as the newest one: the next tick asks again
             # Also of one that is merged already: `merge` says whether this head went into the branch it had to go into.
+            before, self._merged = self._merged, True  # also when no answer comes: it may have gone in
             answer = hub.merge(number, head, self.settings.merge_method)
+            self._merged = before or answer.result == "merged"
             if answer.result == "other_head":
                 return refused("the head moved before the merge")
             if answer.result == "behind":
@@ -1172,6 +1192,8 @@ class Resident:
             head = unit.pr.head if run.stage == "review" else ""
             if run.stage in ("security", "review"):
                 self._write(home / "diff.patch", runner.as_data(trees.diff(request.id, unit_id, head or None)))
+            if run.stage == "review":  # the pull request's text was made from it before, without the mark
+                runner.mark_as_data(home / "pr-body.md", self._write)
         elif briefs.BRIEFS[run.stage].where == "clone":
             trees.refresh()
         for name in runner.outputs_of(run.stage, unit_id):
@@ -1345,7 +1367,7 @@ class Resident:
         for run in request.runs:
             key = (run.stage, run.unit_id or "", run.role, run.model)
             seen[key] = seen.get(key, 0) + 1
-        lines += [f"| {stage} | {unit} | {role} | {model} | {count} |" for (stage, unit, role, model), count in seen.items()]
+        lines += [f"| {stage} | {unit} | {role} | {self._public(model)} | {count} |" for (stage, unit, role, model), count in seen.items()]
         return "\n".join(lines) + "\n"
 
     # --- housekeeping -----------------------------------------------------------------------------------------------

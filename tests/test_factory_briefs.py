@@ -101,8 +101,17 @@ class BriefTests(unittest.TestCase):
     def test_the_default_branch_is_merged_in_and_a_red_check_is_pushed(self):
         text = text_of("prepare_pr")
         self.assertIn("then merge origin/main", text)
-        self.assertIn("resolve them so that both changes stay", text)
-        self.assertIn("When a check fails, push all the same and say so in pr-body.md", text)
+        self.assertIn(
+            "When the rebase or a merge has conflicts, resolve them so that both changes stay. "
+            "Say in pr-body.md that there were conflicts, in which files, and how you resolved them.\n", text,
+        )
+        self.assertIn("When a check fails, push all the same and say in pr-body.md which one fails", text)
+
+    def test_the_reviewer_is_handed_the_note_on_a_red_check_and_told_what_it_means(self):
+        self.assertIn("units/u1/pr-body.md", briefs.reads_of("review", "u1"))
+        text = text_of("review")
+        self.assertIn(f"- {FOLDER}/units/u1/pr-body.md", text)
+        self.assertIn("When it says that a check fails, the verdict is NOT-READY, also when ci.txt is green and verification.md says that all passed", text)
 
     def test_the_function_takes_no_text_of_a_person_or_a_role(self):
         # Ids, paths, names of branches and commits: there is no argument a title or a finding could come in by.

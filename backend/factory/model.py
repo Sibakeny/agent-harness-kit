@@ -201,6 +201,19 @@ _SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 _REPO = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}/[A-Za-z0-9][A-Za-z0-9._-]{0,99}\Z")
 _SUBAGENT_ID = re.compile(r"[0-9a-f]{16}\Z")
 MAX_TEXT = 4096
+MAX_MODEL_NAME = 256
+# The names `--model` of Kiro Crew 0.16.1 takes: `opus`, `claude-opus-5.5[1m]`, `provider/org/model:tag`, and the ARN of a Bedrock
+# model. Every part begins with a letter or a digit, so none is an option, a path or a blank. Kiro Crew takes no colon in a name
+# without a `/`; here one is allowed as it always was, or settings that hold one could not be read any more.
+_PART = r"[A-Za-z0-9][A-Za-z0-9._-]*"
+MODEL_NAME = re.compile(
+    rf"(?=.{{1,{MAX_MODEL_NAME}}}\Z)(?:"
+    r"[A-Za-z0-9][A-Za-z0-9._:-]*(?:\[[A-Za-z0-9._-]+\])?"
+    rf"|{_PART}(?:/{_PART})+(?::{_PART})?"
+    r"|arn:aws(?:-[a-z]+)*:bedrock:[a-z]{2,}(?:-[a-z0-9]+)+:(?:[0-9]{12}:(?:application-)?inference-profile|:foundation-model)/"
+    rf"{_PART}(?::{_PART}){{0,2}}(?:\[1m\])?"
+    r")\Z"
+)
 MAX_UNITS = 12
 
 
@@ -310,7 +323,7 @@ class Settings:
                 raise Malformed(f"{name} is a whole number from {low} to {high}")
         for role, model in self.role_models.items():
             _one_of(role, ROLES, "role_models key")
-            _matches(model, re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,63}\Z"), "role_models value")
+            _matches(model, MODEL_NAME, "role_models value")
 
 
 # --- the request and its parts ---------------------------------------------------------------------------------------
@@ -395,7 +408,8 @@ class StageRun:
     `starting` with a `ref` is a run the person has not let start yet (the start approval on the dashboard). When it
     really starts it becomes `running` and `started_at` is set to that moment, which is what the timeout counts from. A
     run launched before the request (or unit) entered its state keeps the `started_at` it has: moving it would make an
-    answer about an older text count for the new one. `machine.run_started` does both.
+    answer about an older text count for the new one. `machine.run_started` does both. When a person let it start and it
+    has to wait for a free place first, `started_at` is set in the same way to when that wait was seen.
     """
 
     id: str  # `<unit or ->:<stage>:<attempt>`
@@ -416,7 +430,7 @@ class StageRun:
         _one_of(self.role, ROLES, "run.role")
         if STAGES[self.stage]["role"] != self.role:
             raise Malformed(f"stage {self.stage} is run by {STAGES[self.stage]['role']}")
-        _text(self.model, "run.model", 64)
+        _text(self.model, "run.model", MAX_MODEL_NAME)
         if self.unit_id is not None:
             _matches(self.unit_id, _UNIT_ID, "run.unit_id")
         if STAGES[self.stage]["unit"] != (self.unit_id is not None):
