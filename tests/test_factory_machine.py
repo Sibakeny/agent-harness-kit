@@ -52,7 +52,7 @@ class HappyPathTest(unittest.TestCase):
         self.assertEqual(request.unit("u1").pr.merged_sha, MERGE_SHA)
         self.assertEqual(machine.next_unit(request).spec.id, "u2")
         request = sample.unit_to_merged(request, "u2", 102)
-        self.assertEqual(request.state, "done")
+        self.assertEqual((request.state, request.state_since), ("done", request.updated_at))  # done since the last merge
         self.assertEqual([e.kind for e in request.events][:5], ["created", "intake_started", "intake_done", "plan_done", "plan_check_ready"])
         self.assertEqual(request.events[-1].kind, "merged")
 
@@ -561,6 +561,37 @@ class InputChangeTest(unittest.TestCase):
         again = self.with_run(changed, "intake", t + 21, "finished", attempt=2)
         self.assertEqual(machine.apply(again, event("intake_done", "role:ahk-product", t + 30), SETTINGS).state, "planning")
 
+    def test_a_run_of_the_old_text_that_starts_after_the_change_still_does_not_count(self):
+        """Launched for the old text, it waited for the person's start approval and was let go after the text changed."""
+        request = sample.issue_request()
+        t = request.updated_at
+        request = machine.apply(request, event("intake_started", "factory", t + 1), SETTINGS)
+        waiting = self.with_run(request, "intake", t + 1, "starting")
+        started = machine.run_started(waiting, "-:intake:1", t + 500)  # no change: its clock is the real start
+        self.assertEqual([(run.status, run.started_at) for run in started.runs], [("running", t + 500)])
+        for change, start in ((t + 60, t + 60), (t + 60, t + 90)):  # in the tick that saw the change, and later
+            with self.subTest(start=start - t):
+                changed = machine.apply(waiting, event("input_changed", "github", change, hash=sample.HASH_B), SETTINGS)
+                started = machine.run_started(changed, "-:intake:1", start)
+                self.assertEqual([(run.status, run.started_at) for run in started.runs], [("running", t + 1)])
+                self.assertEqual(machine.stages_due(started), ())  # alive: not twice at once
+                ended = dataclasses.replace(started, runs=(dataclasses.replace(started.runs[0], status="finished", ended_at=t + 120),))
+                with self.assertRaises(machine.IllegalTransition):
+                    machine.apply(ended, event("intake_done", "role:ahk-product", t + 120), SETTINGS)
+                self.assertEqual(machine.stages_due(ended), (("intake", None),))
+
+    def test_a_units_run_from_an_older_visit_keeps_its_start_too_and_only_a_starting_run_starts(self):
+        request = sample.to_building(sample.issue_request())
+        t = request.updated_at
+        request = machine.apply(request, event("unit_started", "factory", t + 10, "u1"), SETTINGS)
+        runs = (sample.run("implement", t + 5, "starting", unit_id="u1"), sample.run("implement", t + 10, "starting", unit_id="u1", attempt=2))
+        request = dataclasses.replace(request, runs=runs)
+        request = machine.run_started(machine.run_started(request, "u1:implement:1", t + 20), "u1:implement:2", t + 20)
+        self.assertEqual([run.started_at for run in request.runs], [t + 5, t + 20])
+        for run_id in ("u1:implement:1", "u1:implement:9"):  # running already, and unknown
+            with self.subTest(run=run_id), self.assertRaises(machine.IllegalTransition):
+                machine.run_started(request, run_id, t + 30)
+
     def test_a_run_of_the_old_text_never_moves_the_request_once_it_is_back_in_the_same_state(self):
         """Text changed during planning or plan_check, with a run going on. It answers after the new text got that far."""
         plan = {"units": sample.UNITS, "plan_hash": PLAN_HASH}
@@ -755,6 +786,7 @@ class ResumeTest(unittest.TestCase):
             if request.state == "building":
                 request = machine.apply(request, event("fix_done", "role:ahk-developer", t + 12 + round_ * 10, "u1"), SETTINGS)
         self.assertEqual((request.state, request.unit("u1").resume_to), ("needs_attention", "fixing"))
+        self.assertEqual(request.unit("u1").state_since, request.attention.since)  # not the clock of `verifying`
         resumed = machine.apply(request, event("resumed", "person:page", t + 50), SETTINGS)
         self.assertEqual(machine.stages_due(resumed), (("fix", "u1"),))
 

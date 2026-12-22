@@ -372,7 +372,9 @@ class StageRun:
     """One start of one role for one stage. Written before the spawn (`starting`), given its `ref` right after.
 
     `starting` with a `ref` is a run the person has not let start yet (the start approval on the dashboard). When it
-    really starts it becomes `running` and `started_at` is set to that moment, which is what the timeout counts from.
+    really starts it becomes `running` and `started_at` is set to that moment, which is what the timeout counts from. A
+    run launched before the request (or unit) entered its state keeps the `started_at` it has: moving it would make an
+    answer about an older text count for the new one. `machine.run_started` does both.
     """
 
     id: str  # `<unit or ->:<stage>:<attempt>`

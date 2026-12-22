@@ -250,6 +250,20 @@ def stages_due(request: Request) -> tuple[tuple[str, str | None], ...]:
     return tuple(due)
 
 
+def run_started(request: Request, run_id: str, at: float) -> Request:
+    """The request with a `starting` run now `running`. Its clock starts at `at`, when it really started.
+
+    A run launched before the request (or its unit) entered the state keeps the `started_at` it has. It was launched
+    for an older text or visit and only waited for its start approval; with a new `started_at` its answer would count.
+    """
+    run = next((one for one in request.runs if one.id == run_id), None)
+    if run is None or run.status != "starting":
+        raise IllegalTransition(f"{run_id} is not a run that is starting")
+    since = request.state_since if run.unit_id is None else request.unit(run.unit_id).state_since
+    running = dataclasses.replace(run, status="running", started_at=run.started_at if run.started_at < since else at)
+    return dataclasses.replace(request, runs=tuple(running if one is run else one for one in request.runs))
+
+
 def unit_in_flight(request: Request) -> Unit | None:
     """The unit between `queued` and a terminal state, if any. One unit moves at a time."""
     for unit in request.units:
@@ -438,6 +452,7 @@ def _apply_unit(request: Request, unit: Unit, row: Transition, event: Event) -> 
         request_changes["resume_to"] = "building"
     elif consequence == "done_when_last" and all(one.state == "merged" for one in units):
         state = "done"
+        request_changes["state_since"] = event.at
     return dataclasses.replace(request, state=state, **request_changes)
 
 
