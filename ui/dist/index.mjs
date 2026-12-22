@@ -1278,28 +1278,12 @@ var te = [
 	"changed",
 	"unreadable",
 	"none"
-], W = String.raw`[\p{Default_Ignorable_Code_Point}\0-\x08\x0B-\x1F\x7F-\x9F\u2028\u2029\u2800\uFFF9-\uFFFB]`, G = [
+], W = String.raw`[\p{Default_Ignorable_Code_Point}\p{Cf}\p{Cn}\0-\x08\x0B-\x1F\x7F-\x9F\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u2800\uFFFC]`, G = [
 	String.raw`\r(?=\n)`,
-	String.raw`(?<=\p{Extended_Pictographic})[\uFE0E\uFE0F]`,
+	String.raw`(?<=\p{Extended_Pictographic})\uFE0F`,
 	String.raw`(?<=[0-9#*])\uFE0F(?=\u20E3)`,
 	String.raw`(?<=[\p{Extended_Pictographic}\p{Emoji_Modifier}]\uFE0F?)\u200D(?=\p{Extended_Pictographic})`,
-	String.raw`(?<=\u{1F3F4})\u{E0067}\u{E0062}(?:\u{E0065}\u{E006E}\u{E0067}|\u{E0073}\u{E0063}\u{E0074}|\u{E0077}\u{E006C}\u{E0073})\u{E007F}`,
-	String.raw`(?<=\p{Unified_Ideograph})[\uFE00-\uFE02\u{E0100}-\u{E011F}]`,
-	String.raw`(?<=[${[
-		"Arabic",
-		"Syriac",
-		"Devanagari",
-		"Bengali",
-		"Gurmukhi",
-		"Gujarati",
-		"Oriya",
-		"Tamil",
-		"Telugu",
-		"Kannada",
-		"Malayalam",
-		"Sinhala",
-		"Khmer"
-	].map((e) => String.raw`\p{Script=${e}}`).join("")}])[\u200C\u200D]`
+	String.raw`(?<=\u{1F3F4})\u{E0067}\u{E0062}(?:\u{E0065}\u{E006E}\u{E0067}|\u{E0073}\u{E0063}\u{E0074}|\u{E0077}\u{E006C}\u{E0073})\u{E007F}`
 ].join("|"), ie = RegExp(`(?=${W})(?:${G}|(${W}))`, "gu");
 function ae(e) {
 	let t = 0, n = (e) => typeof e == "string" ? e.replace(ie, (e, n) => n === void 0 ? e : (t += 1, `[U+${n.codePointAt(0).toString(16).toUpperCase().padStart(4, "0")}]`)) : Array.isArray(e) ? e.map(n) : e && typeof e == "object" ? Object.fromEntries(Object.entries(e).map(([e, t]) => [e, n(t)])) : e;
