@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import signal
 import subprocess
 import tempfile
 import time
@@ -13,7 +14,7 @@ from unittest import mock
 import backend_path  # noqa: F401
 
 from factory import worktree
-from factory.worktree import Worktrees, WorktreeError, in_place
+from factory.worktree import Worktrees, WorktreeError, drop, in_place
 
 REPO = "example-org/example-app"
 REQUEST = "req-0123456789ab"
@@ -68,6 +69,8 @@ class WorktreeTests(WorktreeCase):
         done = subprocess.run(["git", "-C", str(path), "push"], env=self.environ, capture_output=True, check=False)
         self.assertNotEqual(done.returncode, 0)
         self.assertEqual(self.git(self.origin, "rev-parse", "main"), before)
+        settings = self.git(path, "config", "--list")
+        self.assertNotIn(f"branch.{BRANCH}.".casefold(), settings.casefold())  # nothing names the default branch as this one's place
 
     def test_what_an_earlier_try_left_is_replaced(self):
         path = self.trees.fresh(REQUEST, "u1", BRANCH)
@@ -260,6 +263,55 @@ class PlaceTests(WorktreeCase):
         self.assertEqual(self.all_of(mine), self.before)
         self.assertEqual(self.trees.work_problem(REQUEST, "u1", BRANCH), "the unit's worktree is not there any more")
 
+    def test_the_worktree_of_another_unit_is_not_the_units(self):
+        first = self.trees.fresh(REQUEST, "u1", BRANCH)
+        head = self.commit(first, "work.txt")
+        second = first.with_name("u2")
+        def by_a_link() -> None:
+            second.symlink_to(first)
+
+        def by_its_git_file() -> None:
+            second.mkdir()
+            shutil.copy(first / ".git", second / ".git")
+
+        for name, put in {"a link": by_a_link, "its .git file": by_its_git_file}.items():
+            with self.subTest(name):
+                put()
+                for step in (lambda: self.trees.diff(REQUEST, "u2"), lambda: self.trees.diff(REQUEST, "u2", head), lambda: self.trees.remove(REQUEST, "u2")):
+                    with self.assertRaises(WorktreeError):
+                        step()
+                self.assertTrue((first / "work.txt").exists())
+                drop(second)
+        self.assertIn("+work.txt", self.trees.diff(REQUEST, "u1"))
+        self.trees.fresh(REQUEST, "u2", f"factory/{REQUEST}-u2-page")  # and a real one that a link takes the place of
+        second.rename(second.with_name("moved"))
+        second.symlink_to(first)
+        for step in (lambda: self.trees.diff(REQUEST, "u2"), lambda: self.trees.remove(REQUEST, "u2")):
+            with self.assertRaises(WorktreeError):
+                step()
+        self.assertTrue((first / "work.txt").exists())
+
+    def test_a_clone_that_says_it_is_part_of_another_repository_is_made_again(self):
+        """`.git/commondir` sends git to another repository, without a link."""
+        mine = self.owners()
+        self.trees.refresh()
+        before = self.all_of(mine)
+        (self.trees.clone / ".git/commondir").write_text(f"{mine}/.git\n", encoding="utf-8")
+        self.land("later.txt")
+        self.assertTrue((self.trees.refresh() / "later.txt").exists())
+        self.assertFalse((self.trees.clone / ".git/commondir").exists())
+        self.assertEqual(self.all_of(mine), before)
+
+    def test_a_link_where_a_new_clone_is_made_is_replaced(self):
+        mine = self.owners()
+        before = self.all_of(mine)
+        self.trees.clone.parent.mkdir(parents=True)
+        for end in (".new", ".old"):
+            self.trees.clone.with_name(self.trees.clone.name + end).symlink_to(mine)
+        self.assertTrue((self.trees.refresh() / "README").exists())
+        self.assertEqual([path.name for path in self.trees.clone.parent.iterdir()], [self.trees.clone.name])
+        self.assertEqual(self.all_of(mine), before)
+
     def test_a_damaged_clone_is_not_taken_for_the_checkout_around_it(self):
         # The data folder of an app that is developed lies in the owner's own checkout, and git looks upwards.
         mine = self.owners()
@@ -327,6 +379,59 @@ class ForeignSettingsTests(WorktreeCase):
         self.git(self.folder, "config", "--global", "core.hooksPath", str(hooks))
         self.trees.fresh(REQUEST, "u1", BRANCH)
         self.assertEqual(self.ran(), [])
+
+    def test_the_machines_own_settings_change_nothing_a_reviewer_reads(self):
+        """The factory leaves the owner's settings alone. What in them runs a program or changes a diff is switched off per call."""
+        path = self.trees.fresh(REQUEST, "u1", BRANCH)
+        (path / ".gitattributes").write_text("*.txt diff=d\n", encoding="utf-8")
+        self.git(path, "add", ".gitattributes")
+        head = self.commit(path, "work.txt")
+        plain = self.trees.diff(REQUEST, "u1")
+        other = self.folder / "other.git"
+        self.git(self.folder, "init", "--quiet", "--bare", "-b", "main", str(other))
+        for name, value in (
+            ("color.ui", "always"), ("core.fsmonitor", self.program("fsmonitor")), ("diff.external", self.program("external")),
+            ("diff.d.textconv", self.program("textconv", "echo nothing")), ("diff.d.command", self.program("command")), ("remote.origin.url", str(other)),
+        ):
+            with self.subTest(name):
+                self.git(self.folder, "config", "--global", name, value)
+                self.assertEqual(self.trees.diff(REQUEST, "u1"), plain)
+                self.assertEqual(self.trees.diff(REQUEST, "u1", head), plain)
+                (path / "loose.txt").write_text("x", encoding="utf-8")
+                self.assertEqual(self.trees.work_problem(REQUEST, "u1", BRANCH), "the worktree has changes that are not committed")
+                (path / "loose.txt").unlink()
+                later = self.land(f"after-{name}")
+                self.assertEqual(self.git(self.trees.refresh(), "rev-parse", "HEAD"), later)
+                self.git(path, "push", "--quiet", str(self.origin), f"HEAD:refs/heads/{BRANCH}")
+                self.assertEqual(self.trees.pushed_head(BRANCH), head)
+                for made in self.folder.glob("ran-*"):
+                    if name != "core.fsmonitor":
+                        made.unlink()  # the test's own `git push` and `rev-parse` may run some; the factory's part is compared above
+        self.trees.remove(REQUEST, "u1")
+
+    def test_a_program_the_machine_names_for_watching_files_is_not_asked(self):
+        path = self.trees.fresh(REQUEST, "u1", BRANCH)
+        self.git(self.folder, "config", "--global", "core.fsmonitor", self.program("fsmonitor"))
+        self.trees.work_problem(REQUEST, "u1", BRANCH)
+        self.trees.refresh()
+        self.trees.diff(REQUEST, "u1")
+        self.assertEqual(self.ran(), [])
+        self.git(path, "status")
+        self.assertEqual(self.ran(), ["ran-fsmonitor"])  # git by itself asks it
+
+    def test_a_submodule_hides_no_change(self):
+        path = self.trees.fresh(REQUEST, "u1", BRANCH)
+        inner = path / "sub"
+        self.git(self.folder, "init", "--quiet", "-b", "main", str(inner))
+        first = self.commit(inner, "one.txt")
+        (path / ".gitmodules").write_text('[submodule "sub"]\n\tpath = sub\n\turl = https://example.com/x\n\tignore = all\n', encoding="utf-8")
+        self.git(path, "add", ".gitmodules")
+        self.git(path, "update-index", "--add", "--cacheinfo", f"160000,{first},sub")
+        self.git(path, "commit", "--quiet", "-m", "x")
+        self.assertIn(f"+Subproject commit {first}", self.trees.diff(REQUEST, "u1"))
+        self.assertIsNone(self.trees.work_problem(REQUEST, "u1", BRANCH))
+        self.commit(inner, "two.txt")
+        self.assertEqual(self.trees.work_problem(REQUEST, "u1", BRANCH), "the worktree has changes that are not committed")
 
     def test_what_is_pushed_is_asked_of_the_repository_of_the_settings(self):
         path = self.trees.fresh(REQUEST, "u1", BRANCH)
@@ -446,7 +551,7 @@ class SlowGitTests(unittest.TestCase):
                 if child.exists() and child.read_text(encoding="utf-8").strip():
                     raise OSError("the status could not be written")
 
-            trees = self.trees(folder, f'sleep 60 & echo $! > "{child}"; wait', beat)
+            trees = self.trees(folder, f'sleep 60 >/dev/null 2>&1 & echo $! > "{child}"; wait', beat)
             with self.assertRaisesRegex(OSError, "status"):
                 trees._run(Path(folder), ("x",))
             number = int(child.read_text(encoding="utf-8"))
@@ -456,7 +561,19 @@ class SlowGitTests(unittest.TestCase):
                 except ProcessLookupError:
                     return
                 time.sleep(0.05)
+            os.kill(number, signal.SIGKILL)
             self.fail("what git had started still runs")
+
+    def test_a_git_that_cannot_be_started_is_an_error_with_our_words(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for mode, content in ((0o644, "#!/bin/sh\n"), (0o755, "\x00\x01")):
+                trees = self.trees(folder, "true", lambda: None)
+                (Path(folder) / "git").write_text(content, encoding="utf-8")
+                (Path(folder) / "git").chmod(mode)
+                with self.subTest(mode), mock.patch.dict(trees._env, {"PATH": folder}):
+                    code, out, said = trees._run(Path(folder), ("x",))
+                    self.assertEqual((code, out), (127, ""))
+                    self.assertIn("git could not be started", said)
 
 
 if __name__ == "__main__":

@@ -828,7 +828,7 @@ class Resident:
             self._unread.pop(asked, None)
         except GitHubError as error:
             # As long as a stage may take: a token without the right to read checks would otherwise be asked for ever.
-            if self.now - self._unread.setdefault(asked, self.now) < limit and waited < CHECKS_PATIENCE * limit:
+            if self.now - self._unread.setdefault(asked, self.now) < limit:
                 raise
             del self._unread[asked]
             self._say(f"{request.id}: {error}")

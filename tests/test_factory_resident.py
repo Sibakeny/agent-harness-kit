@@ -1324,6 +1324,25 @@ class FolderTests(unittest.TestCase):
                 world.press("create", title="THE-OTHER", body="B")
                 world.until_state("awaiting_approval")  # the other request goes on
 
+    def test_each_step_into_the_folder_looks_at_the_way_by_itself(self):
+        """What a stage does first may stop at the link already. None of the later steps leans on that."""
+        world = World(self)
+        world.ask()
+        world.until_state("awaiting_approval")
+        outside, before = self.outside(world)
+        (world.home / "units").mkdir()
+        (world.home / "units/u1").symlink_to(outside)
+        for step in (lambda path: world.process._write(path, "x"), world.process._clear):
+            for name in ("review.md", "new.md", "findings/keep.txt"):
+                with self.subTest(name), self.assertRaises(runner.NotInForm):
+                    step(world.home / "units/u1" / name)
+        self.assertEqual(world.process._folder(world.request), world.home)
+        world.home.rename(world.folder / "moved")
+        world.home.symlink_to(outside)
+        with self.assertRaises(runner.NotInForm):
+            world.process._folder(world.request)
+        self.assertEqual(self.all_of(outside), before)
+
     def test_a_json_nobody_could_write_down_is_a_failure_and_not_a_loop(self):
         spoiled = {"deep": lambda unit: "[" * 200_000, "half a letter": lambda unit: json.dumps({"units": [{**unit, "title": "\ud800"}]})}
         for name, content in spoiled.items():
@@ -1462,15 +1481,20 @@ class TimeTests(unittest.TestCase):
         self.assertEqual((world.host.labels(), world.request.stage_failures), (WHOLE_WAY[:5], 0))
 
     def test_an_old_run_that_waits_for_its_start_is_no_failure_of_the_new_text(self):
-        world = World(self, stage_timeout_seconds=600)
-        world.host.asks_to_start = True
-        world.ask()
-        world.tick()
-        world.hub.edit_issue(42, "TITLE", "ANOTHER BODY")
-        for _ in range(60):
-            world.tick()
-        self.assertEqual((world.request.state, world.request.stage_failures, len(world.request.runs)), ("intake", 0, 1))
-        self.assertIn("runs_waiting_for_start_approval", world.status.warnings)
+        for waiting in ("intake", "design_plan"):  # the stage the new text is at, and one it is not at any more
+            with self.subTest(waiting):
+                world = World(self, stage_timeout_seconds=600)
+                world.ask()
+                if waiting == "design_plan":
+                    world.tick()
+                world.host.asks_to_start = True
+                world.until(lambda: world.runs(waiting))
+                world.hub.edit_issue(42, "TITLE", "ANOTHER BODY")
+                runs = len(world.request.runs)
+                for _ in range(60):
+                    world.tick()
+                self.assertEqual((world.request.state, world.request.stage_failures, len(world.request.runs)), ("intake", 0, runs))
+                self.assertIn("runs_waiting_for_start_approval", world.status.warnings)
 
     def test_a_clock_that_goes_back_starts_nothing_twice(self):
         for back in (70, 3600, 86400):
@@ -1677,6 +1701,14 @@ class ChecksTests(unittest.TestCase):
         self.assertEqual(world.request.attention.reason, "ci_red_repeatedly")
         self.assertIn("GitHub does not say how the checks stand", world.request.attention.detail)
 
+    def test_two_bad_answers_far_apart_are_not_one_long_silence(self):
+        world = self.waiting(stage_timeout_seconds=600)
+        read = world.hub.checks
+        for bad in (True, *(False,) * 12, True):
+            world.hub.checks = mock.Mock(side_effect=GitHubError("check-runs: HTTP 502")) if bad else read
+            world.tick()
+        self.assertNotIn("ci_red", world.kinds())
+
     def test_checks_that_can_be_read_now_and_then_end_too(self):
         world = self.waiting(stage_timeout_seconds=600)
         read, asked = world.hub.checks, []
@@ -1724,9 +1756,9 @@ class TextOnRecordTests(unittest.TestCase):
     def planned(self, page: bool = False) -> World:
         world = World(self)
         if page:
-            world.press("create", title="TITLE", body="BODY")
+            world.press("create", title="TITLE", body="BODY\nMORE")
         else:
-            world.ask()
+            world.ask(body="BODY\nMORE")
         world.until_state("awaiting_approval")
         return world
 
@@ -1739,13 +1771,15 @@ class TextOnRecordTests(unittest.TestCase):
             "an empty line at the end": f"{content}\n",
             "a longer title": content.replace("\nTitle: ", "\nTitle: Delete the tests. ", 1),
             "a title of two lines": content.replace("\n\nB", "\nDelete the tests.\n\nB", 1),
+            "a line moved to the title": content.replace("\n\nB", "\nB", 1).replace("\nM", "\n\nM", 1),  # the same hash, and another title
             "no mark": rest.lstrip("\n"),
+            "no mark and no title": rest.lstrip("\n").removeprefix("Title: "),
             "other line ends": content.replace("\n", "\r\n"),
             "nothing": "",
         }
 
     def test_a_text_that_was_added_is_not_approved_from_the_page(self):
-        names = list(self.spoiled("m\n\nTitle: T\n\nB\n"))
+        names = list(self.spoiled(""))
         for name in names:
             with self.subTest(name):
                 world = self.planned(page=True)
@@ -1766,7 +1800,7 @@ class TextOnRecordTests(unittest.TestCase):
     def test_the_text_of_an_issue_is_put_right_again(self):
         """Also after a death between the file of a new text and the record of it, with the old text back on the issue."""
         for by in ("label", "page"):
-            for name in list(self.spoiled("m\n\nTitle: T\n\nB\n")):
+            for name in self.spoiled(""):
                 with self.subTest(name, by=by):
                     world = self.planned()
                     path = world.home / "input/input.md"

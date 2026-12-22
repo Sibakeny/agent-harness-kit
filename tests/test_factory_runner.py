@@ -89,6 +89,10 @@ class StartTests(LauncherCase):
         for answer, kind in cases.items():
             with self.subTest(answer), self.assertRaises(kind):
                 self.launcher(spawn_run=answer).start("ahk-product", "haiku", LABEL)
+        for said, why in (("gateway ownership not verified: x", "gateway does not answer"), ("unknown agent", "check that the kit is installed")):
+            with self.subTest(said), self.assertRaisesRegex(NotStarted, why) as raised:
+                self.launcher(spawn_run=(1, "", f"Error: {said}\n")).start("ahk-product", "haiku", LABEL)
+            self.assertEqual(raised.exception.note, f"Error: {said}")
 
     def test_the_command_runs_without_a_shell_and_without_the_github_token(self):
         with mock.patch.object(subprocess, "run", return_value=mock.Mock(returncode=0, stdout="", stderr="")) as started:
@@ -355,6 +359,26 @@ class FormTests(unittest.TestCase):
                 self.assertEqual((outside / "security.md").read_text(encoding="utf-8"), "APPROVE\n")
                 here.unlink() if here.is_symlink() else shutil.rmtree(here)
 
+    def test_a_good_file_behind_a_link_is_no_output(self):
+        outside = self.folder / "outside"
+        outside.mkdir()
+        (outside / "implementation.md").write_text("done\n", encoding="utf-8")
+        (self.folder / "units/u1").rmdir()
+        (self.folder / "units/u1").symlink_to(outside)
+        self.refused("implement", "units/u1/implementation.md is a link, or behind one")
+
+    def test_bytes_that_are_no_text_are_read_as_signs(self):
+        path = self.folder / "units/u1/implementation.md"
+        path.write_bytes(b"done \xff\xfe \xed\xa0\x80 \xe3\x81\n")
+        runner.check_form("implement", self.folder, "u1")
+        self.assertTrue(runner.handed_text(path).startswith("done \ufffd"))
+        runner.handed_text(path).encode()  # it can be written again
+        (self.folder / "units/u1/verification.md").write_bytes(b"\xff")
+        (self.folder / "units/u1/verification.json").write_bytes(b'{"passed": true, "command": "\xff\x00", "summary": "x", "failures": []}')
+        self.refused("verify", "verification.json is not a JSON object")
+        (self.folder / "units/u1/review.md").write_bytes(b"READY\xff\n")
+        self.refused("review", "the first line")
+
     def test_a_missing_heading_key_or_file(self):
         self.refused("design", "units/u1/design.md is missing or empty")
         self.put("units/u1/design.md", f"<!-- {runner.DATA_MARK} -->\n \n")
@@ -536,6 +560,7 @@ class RedactTests(unittest.TestCase):
             ("Authorization: token abc123def456", "abc123"), ("Authorization: abc123def456", "abc123"), ("Authorization: abcdefghijkl", "abcdefghijkl"),
             ('Authorization: Digest username="bob", nonce="dcd98b71", response="6629fae49393"', "bob", "dcd98b71", "6629fae49393"),
             ("Authorization: AWS4-HMAC-SHA256 Credential=AKID/2015/iam, SignedHeaders=host, Signature=5d672d79c15b", "AKID", "5d672d79c15b"),
+            ("redis://:hunter2@cache:6379/0", "hunter2"), ("https://x-access-token:abc123@localhost/a", "abc123"), ("see Bearer abcdef0123456789abcdef and", "abcdef0123"), ("sent as Basic dXNlcjpodW50ZXIy to", "dXNlcjpo"),
             ("password: lPpiFYRhBlWjOhnZZnmcmXRogrYigBYWcKEyFNO", "lPpiFYRh"), ("api_key: qWxKeyRtYuIoP", "qWxKey"), ("token: xQzTokenBvNmLkJh", "xQzToken"),  # letters that happen to hold such a name
             ("https://example.com/a?access_token=abcd1234", "abcd1234"), ("npm_" + "aB3" * 12, "aB3"), ("glpat-" + "aB3_" * 5, "aB3"), ("sk_live_" + "4eC39Hq" * 3, "4eC39Hq"), ("ya29." + "a0AfH6SM-x_" * 4, "a0AfH6"),
             ("-----BEGIN PGP PRIVATE KEY BLOCK-----\n\nlQOYBF\n-----END PGP PRIVATE KEY BLOCK-----\nafter", "lQOYBF"), ("-----BEGIN RSA PRIVATE KEY-----\nMIIEpA", "MIIEpA"),
@@ -633,6 +658,7 @@ class RedactTests(unittest.TestCase):
             "a", "a.", "x@", "a@a.", "%40", "-", "--token ", "eyJ-", "eyJ", "://", "x://a", "-----BEGIN ", "\\", 'token=\\"', "token", "token=", "token: ", "token:\n", "token: |\n x\n", 'token="', "token='\"", 'token="x\n',
             "token='''", "token=None,", "token" + " " * 50, "token: str ", "x-token-", "password: a ", "?a", "?token=", "<token>", "bearer ", "/private/var/", "-Users-", "/home/a", "\n", " ", "9",
             "eyJaaaaaaaaaa-", "eyJaaaaaaaaaa.", "://a:", "://a:b/", "x://a:b@", "Authorization: Digest ", "Authorization: Digest =", "kentaro", "ya29.",
+            "token: " + "a" * 60 + "aX ", "token: " + "A" * 60 + "aXy ", "token: " + "Ab" * 30 + "X ",
         )
         letters = [(piece, "token: ", "1") for piece in ("a", "A", "Ab", "aab", "AAb", "_a", "Key")]
         for piece, lead, tail in [*((piece, lead, "") for piece in pieces for lead in ("", 'token="')), *letters]:
