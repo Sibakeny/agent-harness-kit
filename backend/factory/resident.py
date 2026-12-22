@@ -158,7 +158,8 @@ class Resident:
         if behind >= START_GRACE and not self._behind:
             self._say(f"the machine's clock went back: for {behind:.0f} seconds no time-out passes, and a label set in them may not count")
         self._behind = behind >= START_GRACE
-        self._warnings = set()
+        # A request may stand still for as long. The page's words for this code send a person to the log, which has the reason.
+        self._warnings = {"request_step_failed"} if self._behind else set()
         self._notes = {}
         self._heard = set()
         self.github = self._hub(self.settings) if self.settings.repo else None
@@ -1121,7 +1122,8 @@ class Resident:
             plan, more = "(The file of the plan cannot be read.)", 0
         lines = [""]
         if hidden + more:
-            lines += [f"Characters in this plan that are drawn as nothing or turn the direction of the text: {hidden + more}. Each is shown as a mark, such as `[U+202E]`.", ""]
+            lines += ["Characters in this plan that are drawn as nothing or turn the direction of the text, and runs of blanks at the end of a line: "
+                      f"{hidden + more}. Each is shown as a mark, such as `[U+202E]` or `[448 blanks]`.", ""]
         whole, cut = block(plan, PLAN_EXCERPT)
         lines += [block(units)[0], "", "<details><summary>The plan</summary>", "", whole, "", "</details>", ""]
         if cut:
@@ -1232,7 +1234,7 @@ def _calling_nobody(text: str) -> str:
 def _unit_to_read(spec: UnitSpec) -> str:
     """One unit of the plan with everything its roles are handed of it."""
     def line(text: str) -> str:
-        return re.sub(r"[ \t\n]+", " ", text)  # and no other blank: `seen` marks those
+        return text.replace("\n", " ")  # and nothing else: `seen` marks the rest
 
     after = f"\n    after: {', '.join(spec.depends_on)}" if spec.depends_on else ""
     files = "".join(f"\n    - {line(path)}" for path in spec.files) or " none named"

@@ -243,13 +243,17 @@ _ORDINARY = "|".join((
     "(?<=\U0001f3f4)\U000e0067\U000e0062(?:\U000e0065\U000e006e\U000e0067|\U000e0073\U000e0063\U000e0074|\U000e0077\U000e006c\U000e0073)\U000e007f",  # the flags of England, Scotland, Wales
 ))
 _HIDDEN = re.compile(f"(?=[{_UNSEEN}])(?:{_ORDINARY}|([{_UNSEEN}]))")
-_MARK_OR_ONE = re.compile(r"\[U\+[0-9A-F]{4,6}\]|.", re.DOTALL)
+# At the end of a line, or all of it: nobody sees how many there are, and the number can spell a text. Two of them are a line
+# break in Markdown. In front of a word they are drawn as what they are.
+_BLANKS = re.compile("(?<![ \t\u00a0\u3000])[ \t\u00a0\u3000]{3,}+(?![^\n])")
+_MARK_OR_ONE = re.compile(r"\[U\+[0-9A-F]{4,6}\]|\[[0-9]{1,9} blanks\]|.", re.DOTALL)
 COLUMNS = 100  # as wide as a block of code on GitHub is before it has to be scrolled sideways
 EMPTY_LINES = 5  # more of them in a row are said in words: what comes after an empty screen is not looked for
 
 
 def seen(text: str) -> tuple[str, int]:
-    """The text with a mark such as `[U+202E]` for each character a person would not see, and how many there are."""
+    """The text with a mark such as `[U+202E]` for each character a person would not see, and one such as `[448 blanks]` for
+    each run of blanks at the end of a line, and how many marks there are."""
     hidden = 0
 
     def mark(found: re.Match) -> str:
@@ -260,8 +264,9 @@ def seen(text: str) -> tuple[str, int]:
         return f"[U+{ord(found[1]):04X}]"
 
     text = _HIDDEN.sub(mark, text.replace("\r\n", "\n"))
+    text, runs = _BLANKS.subn(lambda run: f"[{len(run[0])} blanks]", text)
     unassigned = {ord(one): count for one, count in Counter(text).items() if unicodedata.category(one) == "Cn"}
-    return text.translate({code: f"[U+{code:04X}]" for code in unassigned}), hidden + sum(unassigned.values())
+    return text.translate({code: f"[U+{code:04X}]" for code in unassigned}), hidden + runs + sum(unassigned.values())
 
 
 def block(text: str, limit: int | None = None) -> tuple[str, bool]:
@@ -285,7 +290,8 @@ def block(text: str, limit: int | None = None) -> tuple[str, bool]:
 
 
 def _pieces(line: str) -> Iterator[str]:
-    """One line in pieces of at most `COLUMNS`, broken behind a blank where there is one, never inside a mark."""
+    """One line in pieces of at most `COLUMNS`, broken behind a blank where there is one, never inside a mark. Of a run of
+    blanks it is the first one: the others stand in front of the next piece, where they are seen."""
     piece, blank, width = "", 0, 0
     for part in _MARK_OR_ONE.findall(line):
         step = _columns(part)
@@ -294,9 +300,9 @@ def _pieces(line: str) -> Iterator[str]:
             yield piece[:at]
             piece, blank = piece[at:], 0
             width = sum(map(_columns, piece))
+        if part.isspace() and piece and not piece[-1].isspace():
+            blank = len(piece) + 1
         piece, width = piece + part, width + step
-        if part.isspace():
-            blank = len(piece)
     yield piece
 
 

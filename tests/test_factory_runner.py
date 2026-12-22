@@ -530,8 +530,21 @@ class SeenTests(unittest.TestCase):
         self.assertEqual(redact.seen("\U0001f3f4\U000e0067\U000e0062\U000e0064\U000e0065\U000e007f")[1], 5)  # no such flag
         self.assertEqual(redact.seen("a\u200db \U0001f468\u200d. .\u200d\U0001f468 a\ufe0f 1\ufe0f")[1], 5)
 
+    def test_blanks_at_the_end_of_a_line_are_counted(self):
+        for text, shown in {
+            "a   ": "a[3 blanks]", "a" + " " * 448 + "\nb": "a[448 blanks]\nb", "a \t \t\nb": "a[4 blanks]\nb", "a\u3000\u3000\u3000\n": "a[3 blanks]\n", "a \u00a0\u3000\t": "a[4 blanks]",
+            "a\t\t\t\r\nb": "a[3 blanks]\nb", "   ": "[3 blanks]", "a\n    \n\t\t\t\nb": "a\n[4 blanks]\n[3 blanks]\nb", "    a    \n    b": "    a[4 blanks]\n    b",
+        }.items():
+            with self.subTest(text[:12]):
+                self.assertEqual(redact.seen(text), (shown, shown.count(" blanks]")))
+        for text in ("a  \nb", "a\u3000\u3000\n", "a \t", "  ", "    a", "\t\t\tdef x():\n\t\t\t\tpass", "a      b", "\u3000\u3000\u3000x", "a\n\n\n\n\nb", "a  \n  \n  \nb"):
+            with self.subTest(text):
+                self.assertEqual(redact.seen(text), (text, 0))
+        self.assertEqual(redact.seen("a   \u200b   \u2009\n   \r"), ("a   [U+200B]   [U+2009]\n   [U+000D]", 3))  # a mark stands behind them, so they are seen
+        self.assertEqual(redact.seen("\n".join("x" + " " * ord(one) for one in "SKIP"))[1], 4)
+
     def test_a_block_keeps_every_word_and_ends_where_it_should(self):
-        for text in ("a", "", "```", "x ```` y\n`````\n", "~~~\n```python\n", "word " * 300, "\u3042" * 500, "[U+202E]" * 100, " " * 700 + "far to the right", "\t" * 90 + "far", "a" * 1000):
+        for text in ("a", "", "```", "x ```` y\n`````\n", "~~~\n```python\n", "word " * 300, "\u3042" * 500, "[U+202E]" * 100, "[448 blanks]" * 100, " " * 700 + "far to the right", "\t" * 90 + "far", "a" * 1000):
             with self.subTest(text[:12]):
                 shown, cut = redact.block(text)
                 fence, *lines, end = shown.split("\n")
@@ -541,16 +554,29 @@ class SeenTests(unittest.TestCase):
                 self.assertEqual("".join("".join(lines).split()), "".join(text.split()) if "far" not in text else "".join("".join(lines).split()))
                 for line in lines:
                     self.assertLessEqual(sum(2 if one == "\u3042" else 1 for one in line), 100)
-                    self.assertNotRegex(line, r"\[U\+[0-9A-F]*\Z|\A[0-9A-F]+\]")
+                    self.assertNotRegex(line, r"\[U\+[0-9A-F]*\Z|\A[0-9A-F]+\]|\[[0-9]+( [a-z]*)?\Z|\A[a-z]*\]")
         self.assertIn("far to the right", redact.block(" " * 700 + "far to the right")[0])
+        self.assertLessEqual(max(map(len, redact.block(f"[{'1' * 5000} blanks]")[0].split("\n"))), 100)  # looks like a mark, and is none
 
     def test_a_long_text_made_to_be_slow_ends_soon(self):
-        for piece in ("a", "`", " ", "\n", "\t", "\u200d", "\ufe0f", "\U0001f468\u200d", "[U+", "[U+202E]", "\U0001f3f4\U000e0067\U000e0062", "\u3042", "a ", "".join(map(chr, range(0x30000, 0x40000)))):
+        for piece in ("a", "`", " ", "\n", "\t", "\u200d", "\ufe0f", "\U0001f468\u200d", "[U+", "[U+202E]", "\U0001f3f4\U000e0067\U000e0062", "\u3042", "a ", "   a", "a   \n", "\u3000\t\u00a0", "[1", "".join(map(chr, range(0x30000, 0x40000)))):
             for limit in (None, 6000):
                 with self.subTest(piece, limit=limit):
                     before = time.process_time()
-                    redact.block(redact.seen(piece * (200_000 // len(piece)))[0], limit)
+                    for end in ("", "x"):
+                        redact.block(redact.seen(piece * (200_000 // len(piece)) + end)[0], limit)
                     self.assertLess(time.process_time() - before, 5)
+
+    def test_a_broken_line_hides_no_run_of_blanks_at_its_end(self):
+        for before in (0, 1, 50, 97, 98, 99, 100, 101):
+            for blanks in (1, 2, 3, 40, 99, 100, 101, 250):
+                with self.subTest(before, blanks=blanks):
+                    text = "a" * before + " " * blanks + "b" * 60
+                    self.assertEqual(redact.seen(text), (text, 0))
+                    lines = redact.block(text)[0].split("\n")[1:-1]
+                    self.assertFalse([line for line in lines if line.strip() and len(line) - len(line.rstrip()) > 1])
+                    self.assertEqual(sum(len(line) or 100 for line in lines), len(text))  # an empty line is one of blanks
+        self.assertEqual(redact.block("word " * 30)[0].split("\n")[1:-1], ["word " * 20, "word " * 10])
 
     def test_an_empty_screen_is_said_in_words(self):
         self.assertEqual(redact.block("a\n\n\nb")[0], "```\na\n\n\nb\n```")

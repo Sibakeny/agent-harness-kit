@@ -1518,13 +1518,16 @@ class TimeTests(unittest.TestCase):
         world.now -= 70 + 60  # less than a start is waited for
         world.tick()
         self.assertEqual(world.logged, [])
+        self.assertNotIn("request_step_failed", world.store.load().status.warnings)
         world.now -= 3600
         for _ in range(3):
             world.tick()
+            self.assertIn("request_step_failed", world.store.load().status.warnings)  # whose words on the page send a person to the log
         (line,) = world.logged
         self.assertIn("the machine's clock went back", line)
         world.now += 7200
         world.tick()
+        self.assertNotIn("request_step_failed", world.store.load().status.warnings)
         world.now -= 3600
         world.tick()
         self.assertEqual(len(world.logged), 2)
@@ -1963,7 +1966,7 @@ class ReadByAPersonTests(unittest.TestCase):
                     comment = self.comment(f"# Plan\n\n{trick}\n\nthe end\n") if where == "plan" else self.comment(**{where: trick if where == "title" else [trick, "LAST"]})
                     blocks, outside = self.drawn(comment)
                     self.assertEqual(len(blocks), 2)
-                    self.assertIn(trick if where == "plan" else " ".join(trick.split()), blocks[1 if where == "plan" else 0])
+                    self.assertIn(trick if where == "plan" else trick.replace("\n", " "), blocks[1 if where == "plan" else 0])
                     self.assertIn("the end" if where == "plan" else "done when:", blocks[1 if where == "plan" else 0])
                     self.assertNotIn("DELETE", outside)
                     self.assertEqual((outside.count("<details>"), outside.count("</details>")), (1, 1))
@@ -1978,11 +1981,22 @@ class ReadByAPersonTests(unittest.TestCase):
                     comment = self.comment(**{where: text if where in ("plan", "title") else [text]})
                     self.assertIn(f"be[U+{code:04X}]fore", self.drawn(comment)[0][1 if where == "plan" else 0])
                     self.assertNotIn(chr(code), comment)
-                    self.assertIn("direction of the text: 1. Each", self.drawn(comment)[1])
+                    self.assertIn("at the end of a line: 1. Each", self.drawn(comment)[1])
+
+    def test_blanks_at_the_end_of_a_line_are_a_mark_with_their_number(self):
+        for where in ("plan", "title", "done_when", "files"):
+            with self.subTest(where):
+                text = "the end \t\u00a0\u3000" + " " * 44
+                comment = self.comment(text + "\n    four in front\ntwo  \n") if where == "plan" else self.comment(**{where: text if where == "title" else [text, "LAST"]})
+                blocks, outside = self.drawn(comment)
+                self.assertIn("the end[48 blanks]\n", blocks[1 if where == "plan" else 0])
+                self.assertIn("at the end of a line: 1. Each", outside)
+                if where == "plan":
+                    self.assertIn("\n    four in front\ntwo  ", blocks[1])
 
     def test_the_number_is_of_the_plan_and_not_of_the_factorys_own(self):
         text = self.comment("ask @someone\u200b and @other\u202e\n" + "x\n" * resident.PLAN_EXCERPT + "\u2066", done_when=["\u200b\u200b", "y"])
-        self.assertIn("direction of the text: 5. Each", text)  # also the one that only the page shows
+        self.assertIn("at the end of a line: 5. Each", text)  # also the one that only the page shows
         self.assertIn("ask @\u200bsomeone[U+200B] and @\u200bother[U+202E]", text)
         plain = self.comment("ask @someone\r\nand \u8fbb \U0001f468\u200d\U0001f469\u200d\U0001f467 \u2764\ufe0f 1\ufe0f\u20e3\n")
         self.assertNotIn("direction of the text", plain)
