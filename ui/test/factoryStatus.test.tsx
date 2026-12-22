@@ -40,7 +40,7 @@ describe('FactoryStatus', () => {
 
   it('makes "not running" and the start command plain when the process is down, and says the warnings in words', async () => {
     const status = example<Status>('status.json')
-    Object.assign(status, { alive: false, pid: null, last_tick: null, gateway_reachable: null, unattended_possible: false, token_source: 'gh', default_branch_protected: false, warnings: ['token_is_owner_login', 'default_branch_unprotected', 'solar_flare'], inbox_pending: 0 } satisfies Partial<Status>)
+    Object.assign(status, { alive: false, pid: null, last_tick: null, gateway_reachable: null, unattended_possible: false, token_source: 'gh', default_branch_protected: false, warnings: ['token_is_owner_login', 'default_branch_unprotected', 'timed_out_run_still_alive', 'solar_flare'], inbox_pending: 0 } satisfies Partial<Status>)
     await show({ status: async () => status })
     expect(text('factory-status-alive')).toBe('動いていません')
     expect(screen.getByTestId('factory-status-alive').getAttribute('data-tone')).toBe('warn')
@@ -56,7 +56,8 @@ describe('FactoryStatus', () => {
     const warnings = [...screen.getByTestId('factory-status-warnings').querySelectorAll('li')].map((one) => one.textContent)
     expect(warnings[0]).toContain('gh のログイン')
     expect(warnings[1]).toContain('必須チェック')
-    expect(warnings[2]).toBe('solar_flare')
+    expect(warnings[2]).toBe('時間切れにした実行がまだ動いています。ダッシュボードで止めてください。')
+    expect(warnings[3]).toBe('solar_flare')
   })
 
   it('shows the writes alone when the settings cannot be read, and a token source it does not know as it is', async () => {
