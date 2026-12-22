@@ -53,6 +53,7 @@ TOKEN_VARIABLE = "AHK_FACTORY_GITHUB_TOKEN"
 CALL_SECONDS = 60  # one `gh` call, all its pages
 MAX_TITLE = 256  # GitHub refuses a longer pull request title
 MAX_BODY = 65536  # and a longer body or comment
+PASSING = ("success", "skipped", "neutral")  # the ends GitHub lets through a required check; `checks` wants a success among them
 CUT = "\n\n(Cut here: the text is longer than GitHub takes.)"
 MERGE_QUEUE = (  # only GraphQL says it for rulesets and branch protection alike
     "query($owner: String!, $name: String!, $number: Int!) "
@@ -144,14 +145,14 @@ class GitHub(GitHubApi):
         if self._login is None:
             user = self._api("GET", "user")
             with _shape("user"):
-                self._login = str(user["login"])
+                self._login = _name(user["login"])
         return self._login
 
     # --- reads
 
     def trigger_events(self, since: float) -> list[LabelEvent]:
         """Reads the open issues that carry the trigger label now, then the timeline of each."""
-        query = f"state=open&labels={quote(self.labels.trigger, safe='')}"
+        query = f"state=open&labels={_part(self.labels.trigger)}"
         if since >= 1:  # setting a label updates the issue, so one that was not updated since has no new event
             query += f"&since={datetime.fromtimestamp(math.floor(since), timezone.utc):%Y-%m-%dT%H:%M:%SZ}"
         found: list[LabelEvent] = []
@@ -161,31 +162,30 @@ class GitHub(GitHubApi):
                 number, is_pull_request = issue["number"], "pull_request" in issue
             if is_pull_request:  # GitHub lists pull requests as issues
                 continue
-            for entry in self._label_entries(number, self.labels.trigger):
-                if entry["event"] == "labeled" and _epoch(entry) > since:
-                    found.append(self._label_event(number, self.labels.trigger, entry, permissions))
+            event = self._standing_event(number, self.labels.trigger, lambda at: at > since, permissions)
+            if event is not None:
+                found.append(event)
         return sorted(found, key=lambda event: (event.at, event.event_id))
 
     def approval_event(self, issue: int, since: float) -> LabelEvent | None:
-        return self._standing_event(issue, self.labels.approve, lambda at: approval_at_or_after(at, since))
+        return self._standing_event(issue, self.labels.approve, lambda at: approval_at_or_after(at, since), {})
 
     def stop_event(self, issue: int, since: float) -> LabelEvent | None:
-        return self._standing_event(issue, self.labels.stop, lambda at: at > since)
+        return self._standing_event(issue, self.labels.stop, lambda at: at > since, {})
 
-    def _standing_event(self, issue: int, label: str, counts: Callable[[float], bool]) -> LabelEvent | None:
+    def _standing_event(self, issue: int, label: str, counts: Callable[[float], bool], permissions: dict[str, str]) -> LabelEvent | None:
         """The event that put `label` on the issue as it is now, when that event counts.
 
-        A label that was taken off again says nothing. So a person who puts it back is the one who set it, and a
-        label set by someone without the permission does not hide the maintainer who takes it off and sets it again.
+        A label that was taken off again says nothing. So whoever puts it back is the one who set it: a maintainer's name
+        does not stay on a label someone else set again, and someone without the permission does not hide the maintainer
+        who takes the label off and sets it. `permissions` holds what was read of each account in this call.
         """
         _positive(issue, "issue")
-        standing = None
-        for entry in self._label_entries(issue, label):
-            if entry["event"] == "unlabeled":
-                standing = None
-            elif standing is None and counts(_epoch(entry)):
-                standing = entry
-        return None if standing is None else self._label_event(issue, label, standing, {})
+        entries = self._label_entries(issue, label)
+        # The last entry says who set the label as it is now, also when it went off in between without an entry of its own.
+        if not entries or entries[-1]["event"] == "unlabeled" or not counts(_epoch(entries[-1])):
+            return None
+        return self._label_event(issue, label, entries[-1], permissions)
 
     def _label_entries(self, issue: int, label: str) -> list[dict[str, Any]]:
         """The `labeled` and `unlabeled` entries of one label on an issue's timeline, oldest first."""
@@ -201,7 +201,7 @@ class GitHub(GitHubApi):
     def _label_event(self, issue: int, label: str, entry: dict[str, Any], permissions: dict[str, str]) -> LabelEvent:
         with _shape("timeline"):
             actor = entry.get("actor") or {"login": "ghost", "type": "User"}  # an account that is gone: GitHub shows it as ghost
-            login = actor["login"]
+            login = _name(actor["login"])
         if entry.get("actor") is None:
             permission = "none"
         else:
@@ -216,7 +216,7 @@ class GitHub(GitHubApi):
         """What the account may do on the repository now. GitHub's `permission` decides; `role_name` only tells maintain from
         write and triage from read, so a custom role with a big name gets nothing by it."""
         try:
-            answer = self._api("GET", f"repos/{self.repo}/collaborators/{quote(login, safe='')}/permission")
+            answer = self._api("GET", f"repos/{self.repo}/collaborators/{_part(login)}/permission")
         except _Refused as error:
             if error.status == 404:  # not an account any more
                 return "none"
@@ -239,10 +239,16 @@ class GitHub(GitHubApi):
             return IssueInput(issue, title, body, input_hash(title, body), found["html_url"], self._clock())
 
     def checks(self, head: str) -> CheckResult:
-        """Check runs, commit statuses and check suites of this head. Green needs every one of them to be a success.
+        """Check runs, commit statuses and check suites of this head. Red when one failed. Green when all of this holds:
 
-        A skipped or neutral check did not fail and did not pass, so it leaves the head pending. The suites are read
-        because a job that waits for another (`needs:`) has no check run yet: only its unfinished suite shows it.
+        - every check, status and suite ended as success, skipped or neutral, and at least one check or status is a success.
+          The suites are read because a job that waits for another (`needs:`) has no check run yet: only its suite shows it;
+        - when GitHub Actions has a suite here, one of its own jobs is a success, so that another app's green does not stand
+          in for a workflow that was skipped whole;
+        - every check the default branch requires is there, as far as this token can read their names.
+
+        shortcut: with no required checks and no suite of GitHub Actions yet, another app's green is all there is to see.
+        A required check in the repository's ruleset closes that.
         """
         _matches(head, _SHA, "head")
         commit = f"repos/{self.repo}/commits/{head}"
@@ -250,71 +256,79 @@ class GitHub(GitHubApi):
         statuses = self._list(f"{commit}/status", "statuses")  # the newest of each context
         suites = self._list(f"{commit}/check-suites", "check_suites")
         with _shape("checks"):
-            seen = [(run["name"], run["conclusion"] if run["status"] == "completed" else "pending") for run in runs]
-            seen += [(status["context"], status["state"]) for status in statuses]
-            failed = tuple(name[:200] for name, result in seen if result not in ("success", "pending", "skipped", "neutral"))
+            seen = [(run["name"], run["conclusion"] if run["status"] == "completed" else "pending", _of_actions(run)) for run in runs]
+            seen += [(status["context"], status["state"], False) for status in statuses]
+            failed = tuple(name[:200] for name, result, _ in seen if result not in ("pending", *PASSING))
             # Every app with access to checks gets a suite; one without a run says nothing, unless it is GitHub Actions'.
-            counted = [suite for suite in suites if suite["latest_check_runs_count"] or (suite["app"] or {}).get("slug") == "github-actions"]
-            passed = all(result == "success" for _, result in seen) and all(suite["conclusion"] == "success" for suite in counted)
-            result = "red" if failed else "green" if seen and passed else "pending"
-            return CheckResult(head, result, len(seen), failed)
+            counted = [suite for suite in suites if suite["latest_check_runs_count"] or _of_actions(suite)]
+            ended = all(result in PASSING for _, result, _ in seen) and all(suite["conclusion"] in PASSING for suite in counted)
+            by_actions = any(_of_actions(suite) for suite in suites)
+            passed = any(result == "success" and (ours or not by_actions) for _, result, ours in seen)
+        names = {name for name, _, _ in seen}
+        green = ended and passed and self._branch_rules(self._default_branch())[0] <= names
+        with _shape("checks"):
+            return CheckResult(head, "red" if failed else "green" if green else "pending", len(seen), failed)
 
     def find_pr(self, branch: str) -> PullRequestRef | None:
         owner = self.repo.partition("/")[0]
-        for found in self._list(f"repos/{self.repo}/pulls?state=open&head={quote(f'{owner}:{branch}', safe='')}"):
+        for found in self._list(f"repos/{self.repo}/pulls?state=open&head={_part(f'{owner}:{branch}')}"):
             with _shape("pulls"):
                 head = found["head"]
-                if head["ref"] == branch and _same((head["repo"] or {}).get("full_name"), self.repo):  # not a fork's branch of that name
+                ours = head["ref"] == branch and _same((head["repo"] or {}).get("full_name"), self.repo)  # not a fork's branch of that name
+                if ours and found["base"]["ref"] == self._default_branch():
                     return _pull_request(found)
         return None
 
     def pr(self, number: int) -> PullRequestRef:
+        return self._pr_and_base(number)[0]
+
+    def _pr_and_base(self, number: int) -> tuple[PullRequestRef, str]:
         _positive(number, "number")
         found = self._api("GET", f"repos/{self.repo}/pulls/{number}")
         with _shape(f"pull request {number}"):
-            return _pull_request(found)
+            return _pull_request(found), _name(found["base"]["ref"])
 
     def find_status_comment(self, issue: int) -> int | None:
         _positive(issue, "issue")
         login = self._own_login()
         for comment in self._list(f"repos/{self.repo}/issues/{issue}/comments"):  # oldest first
             with _shape("comments"):
-                if _same((comment["user"] or {}).get("login"), login) and (comment["body"] or "").startswith(STATUS_COMMENT_MARK):
+                if _marked_by(comment, login):
                     return comment["id"]
         return None
 
     def default_branch_protection(self) -> BranchProtection:
         """What the rulesets and the branch's own protection say together.
 
-        shortcut: the branch's own protection needs a token that may read administration. Without it only the rulesets
-        count, and a branch protected the other way reads as unprotected: a warning too many, never one too few.
+        shortcut: the branch's own protection needs a token that may read administration. What a token may not read does not
+        count, so a branch protected only that way reads as unprotected: a warning too many, never one too few.
         """
         branch = self._default_branch()
+        names, force_push_blocked = self._branch_rules(branch)
+        with _shape("protection"):
+            return BranchProtection(branch, tuple(sorted(name[:200] for name in names)), force_push_blocked, self._clock())
+
+    def _branch_rules(self, branch: str) -> tuple[set[str], bool]:
+        """(the names of the required checks, whether force pushes are blocked), as far as this token may read them."""
         names: set[str] = set()
         force_push_blocked = False
-        rules = self._list(f"repos/{self.repo}/rules/branches/{quote(branch, safe='')}")
+        rules = _if_readable(lambda: self._list(f"repos/{self.repo}/rules/branches/{_part(branch)}"))
+        own = _if_readable(lambda: self._api("GET", f"repos/{self.repo}/branches/{_part(branch)}/protection"))
         with _shape("rules"):
-            for rule in rules:
+            for rule in rules or ():
                 if rule["type"] == "non_fast_forward":
                     force_push_blocked = True
                 elif rule["type"] == "required_status_checks":
-                    names.update(check["context"] for check in rule["parameters"]["required_status_checks"])
-        try:
-            own = self._api("GET", f"repos/{self.repo}/branches/{quote(branch, safe='')}/protection")
-        except _Refused as error:
-            if error.status not in (403, 404) or "rate limit" in str(error):  # 404: no protection of its own; 403: this token may not look
-                raise
-            own = None
-        with _shape("protection"):
+                    names.update(_name(check["context"]) for check in rule["parameters"]["required_status_checks"])
             if own is not None:
-                names.update((own.get("required_status_checks") or {}).get("contexts") or ())
-                force_push_blocked = force_push_blocked or not own["allow_force_pushes"]["enabled"]
-            return BranchProtection(branch, tuple(sorted(name[:200] for name in names)), force_push_blocked, self._clock())
+                names.update(_name(context) for context in (own.get("required_status_checks") or {}).get("contexts") or ())
+                force_push_blocked = force_push_blocked or own["allow_force_pushes"]["enabled"] is False
+        return names, force_push_blocked
 
     def _default_branch(self) -> str:
         found = self._api("GET", f"repos/{self.repo}")
         with _shape("repository"):
-            return str(found["default_branch"])
+            return _name(found["default_branch"])
 
     def writes_last_hour(self, now: float) -> int:
         return self.budget.used(now)
@@ -343,17 +357,19 @@ class GitHub(GitHubApi):
         return self.pr(number)
 
     def merge(self, number: int, head: str, method: str) -> MergeResult:
-        """Merges this head or nothing; one that is already merged at this head is `merged`.
+        """Merges this head into the default branch or nothing; one that is already merged there at this head is `merged`.
 
-        A base branch with a merge queue is `not_mergeable`: there `gh` queues the pull request, or sets it to merge by
-        itself later, and by then its head may be another.
+        A pull request into another branch is `not_mergeable`. So is one into a branch with a merge queue: there `gh` queues
+        it, or sets it to merge by itself later, and by then its head may be another.
         """
         if method not in MERGE_METHODS:
             raise Malformed(f"method is one of {', '.join(MERGE_METHODS)}")
         _matches(head, _SHA, "head")
-        before = self.pr(number)
+        before, base = self._pr_and_base(number)
         if before.head != head:
             return MergeResult(number, "other_head", None)
+        if base != self._default_branch():
+            return MergeResult(number, "not_mergeable", None)
         if before.merged_sha is not None:
             return MergeResult(number, "merged", before.merged_sha)
         if self._has_merge_queue(number):
@@ -372,6 +388,8 @@ class GitHub(GitHubApi):
             return MergeResult(number, "other_head", None)
         if after.merged_sha is not None:
             return MergeResult(number, "merged", after.merged_sha)
+        if "Base branch was modified" in refusal:  # another merge came first: GitHub asks to try again, and nothing is wrong here
+            raise GitHubError(refusal)
         if refusal:
             return MergeResult(number, "not_mergeable", None)
         raise GitHubError(f"pull request {number}: gh merged it and GitHub does not show it yet")  # the next call reads it
@@ -414,25 +432,34 @@ class GitHub(GitHubApi):
     def remove_label(self, issue: int, label: str) -> None:
         _positive(issue, "issue")
         try:
-            self._write("remove_label", "DELETE", f"repos/{self.repo}/issues/{issue}/labels/{quote(label, safe='')}")
+            self._write("remove_label", "DELETE", f"repos/{self.repo}/issues/{issue}/labels/{_part(label)}")
         except _Refused as error:
             if error.status != 404:  # it is not there: nothing to do
                 raise
 
     def upsert_status_comment(self, issue: int, text_path: str, comment_id: int | None) -> int:
-        """When someone deleted the comment, a new one takes its place."""
+        """Reads the comment before it writes: an id that is not the factory's status comment on this issue is never written to."""
         _positive(issue, "issue")
         self._room("upsert_status_comment")
         text = {"body": _body(text_path, f"{STATUS_COMMENT_MARK}\n")}
-        if comment_id is not None:
-            _positive(comment_id, "comment_id")
-            try:
-                self._write("upsert_status_comment", "PATCH", f"repos/{self.repo}/issues/comments/{comment_id}", text)
-                return comment_id
-            except _Refused as error:
-                if error.status != 404:
-                    raise
-        return self._comment("upsert_status_comment", issue, text)
+        if comment_id is not None and not self._is_status_comment(issue, comment_id):
+            comment_id = self.find_status_comment(issue)
+        if comment_id is None:
+            return self._comment("upsert_status_comment", issue, text)
+        self._write("upsert_status_comment", "PATCH", f"repos/{self.repo}/issues/comments/{comment_id}", text)
+        return comment_id
+
+    def _is_status_comment(self, issue: int, comment_id: int) -> bool:
+        _positive(comment_id, "comment_id")
+        try:
+            comment = self._api("GET", f"repos/{self.repo}/issues/comments/{comment_id}")
+        except _Refused as error:
+            if error.status == 404:  # someone deleted it
+                return False
+            raise
+        login = self._own_login()
+        with _shape("comment"):
+            return comment["issue_url"].endswith(f"/issues/{issue}") and _marked_by(comment, login)
 
     def final_report(self, issue: int, text_path: str) -> int:
         _positive(issue, "issue")
@@ -508,6 +535,39 @@ def _shape(what: str) -> Iterator[None]:
         yield
     except (KeyError, TypeError, AttributeError, IndexError, ValueError) as error:
         raise GitHubError(f"{what}: GitHub's answer has another shape ({type(error).__name__})") from None
+
+
+def _if_readable(read: Callable[[], Any]) -> Any:
+    """What `read` gives, or None when GitHub has nothing there (404) or this token may not look (403)."""
+    try:
+        return read()
+    except _Refused as error:
+        if error.status not in (403, 404) or "rate limit" in str(error):
+            raise
+        return None
+
+
+def _of_actions(found: dict[str, Any]) -> bool:
+    """Whether a check run or a suite is GitHub Actions' own."""
+    return (found["app"] or {}).get("slug") == "github-actions"
+
+
+def _marked_by(comment: dict[str, Any], login: str) -> bool:
+    """Whether a comment is a status comment that `login` wrote."""
+    return _same((comment["user"] or {}).get("login"), login) and (comment["body"] or "").startswith(STATUS_COMMENT_MARK)
+
+
+def _name(value: Any) -> str:
+    """A name GitHub gave. Used inside `_shape`: anything but text is an answer of another shape."""
+    if not isinstance(value, str) or not value:
+        raise TypeError
+    return value
+
+
+def _part(text: str) -> str:
+    """Text as one part of a path or one value of a query."""
+    with _shape("a name"):
+        return quote(text, safe="")
 
 
 def _pull_request(found: dict[str, Any]) -> PullRequestRef:
