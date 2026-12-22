@@ -56,8 +56,9 @@ def in_place(path: Path) -> bool:
     """Whether a path is where it says: no symbolic link stands on the way to it, nor in its place. Asked before the
     factory reads, writes or removes anything in a folder a role can write in. A path that is not there yet can be in place."""
     try:
-        return path.resolve() == path
-    except (OSError, RuntimeError):  # a link that points at itself
+        # Since Python 3.13 `resolve` leaves a link that points at itself as it is, so each step is looked at too.
+        return path.resolve() == path and not any(one.is_symlink() for one in (path, *path.parents))
+    except (OSError, RuntimeError):  # what it raised before that
         return False
 
 

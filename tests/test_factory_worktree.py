@@ -13,7 +13,7 @@ from unittest import mock
 import backend_path  # noqa: F401
 
 from factory import worktree
-from factory.worktree import Worktrees, WorktreeError
+from factory.worktree import Worktrees, WorktreeError, in_place
 
 REPO = "example-org/example-app"
 REQUEST = "req-0123456789ab"
@@ -208,6 +208,18 @@ class PlaceTests(WorktreeCase):
                 step()
             except WorktreeError:
                 continue
+
+    def test_a_path_is_in_place_only_without_a_link_on_the_way(self):
+        home = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, home)
+        (home / "real/inner").mkdir(parents=True)
+        for name, target in {"link": "real", "loop": "loop", "one": "other", "other": "one", "nowhere": "gone"}.items():
+            (home / name).symlink_to(home / target)
+        for path in ("real", "real/inner", "real/not/there/yet"):
+            self.assertTrue(in_place(home / path), path)
+        for path in ("link", "link/inner", "link/not/there", "loop", "loop/x", "one", "one/x", "nowhere", "nowhere/x", "real/../real", "real/inner/../../link/x"):
+            self.assertFalse(in_place(home / path), path)
+        self.assertFalse(in_place(Path("real")))
 
     def test_a_link_to_the_owners_checkout_is_never_followed(self):
         def link(place: Path, to: Path) -> None:

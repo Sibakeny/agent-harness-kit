@@ -93,6 +93,7 @@ _REFERENCE = re.compile(
 )
 _CODE = re.compile(r"[A-Za-z_]+(?:\.[A-Za-z_]+)*[(\[]|[(\[{]|(?:self|this|cls)\.\w+")  # a call, an index, a literal that goes on
 _SAME_THING = re.compile(r"(?:\A|[_.]|[a-z](?=[A-Z]))(?i:token|password|secret|credential|key)[sS]?(?=\Z|[_.A-Z])")  # `token=self.token`, `a: AuthToken`
+_IDENTIFIER = re.compile(r"(?:[_.]|[A-Z]?[a-z]{2,}+|[A-Z]{2,}+)+")  # made of whole words, as random letters hardly are; `}+` never gives back, so it is quick
 _ABOUT = re.compile(r"(?i)[_-]?(?:type|source|name|url|uri|endpoint|count|limit|budget|usage|size|length|path|file|field|ttl|expir\w*)s?\Z")
 _CHOSEN_BY_A_PERSON = re.compile(r"(?i)pass|pwd|secret|credential|パス")  # may be a short plain word; a token or a key never is
 _SECRET_NAME = re.compile(r"(?i)token|secret|passw|credential|api_?key|access_?key|private_?key|auth(?!or(?!iz))|session_key")
@@ -190,7 +191,7 @@ def _is_no_secret(found: re.Match, kind: str) -> bool:
         return True  # `max_tokens: 4096`
     if _ABOUT.search(found["rest"]) and not (len(first) >= 12 and re.search(r"\d", first) and re.search(r"[A-Za-z]", first)):
         return True  # `token_source: environment`
-    if re.fullmatch(r"[A-Za-z_.]+", first) and _SAME_THING.search(first) and not (bare and _as_in_a_shell(found)):
+    if _IDENTIFIER.fullmatch(first) and _SAME_THING.search(first) and not (bare and _as_in_a_shell(found)):
         return True
     if not bare or _as_in_a_shell(found):
         return False

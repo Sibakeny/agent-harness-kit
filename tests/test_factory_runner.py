@@ -504,6 +504,14 @@ class SeenTests(unittest.TestCase):
                     self.assertNotRegex(line, r"\[U\+[0-9A-F]*\Z|\A[0-9A-F]+\]")
         self.assertIn("far to the right", redact.block(" " * 700 + "far to the right")[0])
 
+    def test_a_long_text_made_to_be_slow_ends_soon(self):
+        for piece in ("a", "`", " ", "\n", "\t", "\u200d", "\ufe0f", "\U0001f468\u200d", "[U+", "[U+202E]", "\U0001f3f4\U000e0067\U000e0062", "\u3042", "a "):
+            for limit in (None, 6000):
+                with self.subTest(piece, limit=limit):
+                    before = time.process_time()
+                    redact.block(redact.seen(piece * (200_000 // len(piece)))[0], limit)
+                    self.assertLess(time.process_time() - before, 5)
+
     def test_an_empty_screen_is_said_in_words(self):
         self.assertEqual(redact.block("a\n\n\nb")[0], "```\na\n\n\nb\n```")
         self.assertEqual(redact.block("a" + "\n \t" * 400 + "\nb")[0], "```\na\n[400 empty lines]\nb\n```")
@@ -528,6 +536,7 @@ class RedactTests(unittest.TestCase):
             ("Authorization: token abc123def456", "abc123"), ("Authorization: abc123def456", "abc123"), ("Authorization: abcdefghijkl", "abcdefghijkl"),
             ('Authorization: Digest username="bob", nonce="dcd98b71", response="6629fae49393"', "bob", "dcd98b71", "6629fae49393"),
             ("Authorization: AWS4-HMAC-SHA256 Credential=AKID/2015/iam, SignedHeaders=host, Signature=5d672d79c15b", "AKID", "5d672d79c15b"),
+            ("password: lPpiFYRhBlWjOhnZZnmcmXRogrYigBYWcKEyFNO", "lPpiFYRh"), ("api_key: qWxKeyRtYuIoP", "qWxKey"), ("token: xQzTokenBvNmLkJh", "xQzToken"),  # letters that happen to hold such a name
             ("https://example.com/a?access_token=abcd1234", "abcd1234"), ("npm_" + "aB3" * 12, "aB3"), ("glpat-" + "aB3_" * 5, "aB3"), ("sk_live_" + "4eC39Hq" * 3, "4eC39Hq"), ("ya29." + "a0AfH6SM-x_" * 4, "a0AfH6"),
             ("-----BEGIN PGP PRIVATE KEY BLOCK-----\n\nlQOYBF\n-----END PGP PRIVATE KEY BLOCK-----\nafter", "lQOYBF"), ("-----BEGIN RSA PRIVATE KEY-----\nMIIEpA", "MIIEpA"),
             ("-----BEGIN OPENSSH PRIVATE KEY-----\nb3Blbn\n-----END OPENSSH PRIVATE KEY-----", "b3Blbn"), ("-----BEGIN PRIVATE KEY-----\nMIIEpA\n-----END PRIVATE KEY-----", "MIIEpA"),
@@ -625,13 +634,13 @@ class RedactTests(unittest.TestCase):
             "token='''", "token=None,", "token" + " " * 50, "token: str ", "x-token-", "password: a ", "?a", "?token=", "<token>", "bearer ", "/private/var/", "-Users-", "/home/a", "\n", " ", "9",
             "eyJaaaaaaaaaa-", "eyJaaaaaaaaaa.", "://a:", "://a:b/", "x://a:b@", "Authorization: Digest ", "Authorization: Digest =", "kentaro", "ya29.",
         )
-        for piece in pieces:
-            for lead in ("", 'token="'):
-                with self.subTest(piece, lead=lead):
-                    text = lead + piece * (60_000 // len(piece))
-                    before = time.process_time()
-                    without_paths(redact(text), ())
-                    self.assertLess(time.process_time() - before, 3)  # it takes a tenth of a second; a pattern that goes back over it takes minutes
+        letters = [(piece, "token: ", "1") for piece in ("a", "A", "Ab", "aab", "AAb", "_a", "Key")]
+        for piece, lead, tail in [*((piece, lead, "") for piece in pieces for lead in ("", 'token="')), *letters]:
+            with self.subTest(piece, lead=lead):
+                text = lead + piece * (60_000 // len(piece)) + tail
+                before = time.process_time()
+                without_paths(redact(text), ())
+                self.assertLess(time.process_time() - before, 3)  # it takes a tenth of a second; a pattern that goes back over it takes minutes
 
     def test_a_line_is_one_line_and_is_redacted_before_it_is_cut(self):
         redact = Redactor({"SOME_API_KEY": "abcd-efgh-ijkl"})
