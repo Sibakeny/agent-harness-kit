@@ -182,7 +182,10 @@ class BranchProtection:
 
 class WriteBudget:
     """At most `per_hour` writes in any sliding hour. `take(now)` records one and answers True, or answers False and
-    records nothing when the hour is full. Reads never go through it."""
+    records nothing when the hour is full. Reads never go through it.
+
+    The count lives in memory. A process that keeps `times` with its state and gives them to `restore` when it starts
+    does not begin a new hour by starting again."""
 
     def __init__(self, per_hour: int):
         if isinstance(per_hour, bool) or not isinstance(per_hour, int) or per_hour < 1:
@@ -190,9 +193,22 @@ class WriteBudget:
         self.per_hour = per_hour
         self._times: list[float] = []
 
-    def used(self, now: float) -> int:
+    def times(self, now: float) -> list[float]:
+        """When the writes of the last hour were made, as plain numbers for a JSON file."""
         self._times = [at for at in self._times if at > now - 3600]
-        return len(self._times)
+        return list(self._times)
+
+    def restore(self, times: list[float], now: float) -> None:
+        """Take these as the writes made so far, in place of what was counted. One later than `now` (the clock was set
+        back) counts as made now, so it is out of the count in an hour."""
+        if not isinstance(times, list):
+            raise Malformed("write_budget.times is a list")
+        for at in times:
+            _time(at, "write_budget.times[]")
+        self._times = [min(at, now) for at in times]
+
+    def used(self, now: float) -> int:
+        return len(self.times(now))
 
     def take(self, now: float) -> bool:
         if self.used(now) >= self.per_hour:
@@ -207,7 +223,9 @@ class GitHubApi:
     # --- reads: not counted against the budget
 
     def trigger_events(self, since: float) -> list[LabelEvent]:
-        """Every `labeled` event of the trigger label on an open issue after `since`, authorized or not, oldest first."""
+        """For every open issue that carries the trigger label now, the `labeled` event that put it there, when that was
+        after `since`: authorized or not, oldest first. A label that was taken off starts nothing, and one that was put
+        back is the event of who put it back, not of who set it before."""
         raise NotImplementedError
 
     def approval_event(self, issue: int, since: float) -> LabelEvent | None:
@@ -231,7 +249,8 @@ class GitHubApi:
         raise NotImplementedError
 
     def find_pr(self, branch: str) -> PullRequestRef | None:
-        """The open pull request from `branch`, if any: read before `create_pr`, so a restart never opens a second one."""
+        """The open pull request from `branch` into the default branch, if any: read before `create_pr`, so a restart never
+        opens a second one."""
         raise NotImplementedError
 
     def pr(self, number: int) -> PullRequestRef:
@@ -262,7 +281,7 @@ class GitHubApi:
         raise NotImplementedError
 
     def merge(self, number: int, head: str, method: str) -> MergeResult:
-        """`gh pr merge <number> --<method> --match-head-commit <head>`: merges this head or nothing."""
+        """`gh pr merge <number> --<method> --match-head-commit <head>`: merges this head into the default branch or nothing."""
         raise NotImplementedError
 
     # --- mirrors: on WriteDeferred the caller moves the state on and writes the mirror next tick
@@ -282,7 +301,10 @@ class GitHubApi:
 
     def upsert_status_comment(self, issue: int, text_path: str, comment_id: int | None) -> int:
         """Replace the status comment `comment_id`, or create it when None; answers the comment's id. The body written
-        is `STATUS_COMMENT_MARK`, a line break, then the file at `text_path`, whatever the file starts with."""
+        is `STATUS_COMMENT_MARK`, a line break, then the file at `text_path`, whatever the file starts with.
+
+        Only the factory's own status comment on this issue is ever replaced. For any other id (deleted, someone else's,
+        another issue's) it looks with `find_status_comment` and replaces that one, or creates it when there is none."""
         raise NotImplementedError
 
     def final_report(self, issue: int, text_path: str) -> int:
@@ -335,6 +357,10 @@ class FakeGitHub(GitHubApi):
         self.issue_labels.setdefault(issue, set()).add(label)
         return event
 
+    def unlabel(self, issue: int, label: str) -> None:
+        """Someone takes a label off (not a write of the factory's)."""
+        self.issue_labels.setdefault(issue, set()).discard(label)
+
     def set_checks(self, head: str, result: str, failed: tuple[str, ...] = (), total: int | None = None) -> None:
         self.check_results[head] = CheckResult(head, result, len(failed) if total is None else total, failed)
 
@@ -354,7 +380,10 @@ class FakeGitHub(GitHubApi):
     # --- reads
 
     def trigger_events(self, since: float) -> list[LabelEvent]:
-        return [event for event in self.label_events if event.label == self.labels.trigger and event.at > since]
+        # GitHub has no event for a label that is there already, so the last one is who set the label as it is now.
+        last = {event.issue: event for event in self.label_events if event.label == self.labels.trigger}
+        standing = [event for event in last.values() if event.label in self.issue_labels.get(event.issue, ()) and event.at > since]
+        return sorted(standing, key=lambda event: (event.at, event.event_id))
 
     def approval_event(self, issue: int, since: float) -> LabelEvent | None:
         for event in self.label_events:
@@ -388,10 +417,11 @@ class FakeGitHub(GitHubApi):
         return self.prs[number]
 
     def find_status_comment(self, issue: int) -> int | None:
-        for comment_id in sorted(self.comments.get(issue, {})):
-            if self.comment_authors.get(comment_id) == self.login and self.comment_heads.get(comment_id, "").startswith(STATUS_COMMENT_MARK):
-                return comment_id
-        return None
+        return next((comment_id for comment_id in sorted(self.comments.get(issue, {})) if self._is_status_comment(issue, comment_id)), None)
+
+    def _is_status_comment(self, issue: int, comment_id: int) -> bool:
+        mine = comment_id in self.comments.get(issue, {}) and self.comment_authors.get(comment_id) == self.login
+        return mine and self.comment_heads.get(comment_id, "").startswith(STATUS_COMMENT_MARK)
 
     def default_branch_protection(self) -> BranchProtection:
         return self.protection
@@ -451,6 +481,8 @@ class FakeGitHub(GitHubApi):
 
     def upsert_status_comment(self, issue: int, text_path: str, comment_id: int | None) -> int:
         self._write("upsert_status_comment", issue, text_path)
+        if comment_id is not None and not self._is_status_comment(issue, comment_id):
+            comment_id = self.find_status_comment(issue)
         if comment_id is None:
             comment_id = self._next_comment
             self._next_comment += 1
