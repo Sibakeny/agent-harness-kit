@@ -385,12 +385,13 @@ python3 -I <app>/backend/factory/resident.py --data <app>/data
 | 一覧 | 1 依頼 1 行: 出どころ（issue 番号か「画面」）、題名、状態、今の工程と役（`current.stages`）、unit の列（各 unit の状態を小さな段で。PR 番号へのリンク）、費用（約の印）、要注意の印と理由。状態で絞る。要注意を上に | `GET /api/factory/requests` → `RequestList` |
 | 作成 | 題名、本文（Manual の intake template の項目を見出しとして入れておく: What & why / Acceptance criteria / Pointers / Out of scope）、対象リポジトリ（設定の既定）。送ると「工場が受け取るまで待っている」を出し、`settled` で結果を出す | `POST /api/factory/requests`（`CreateBody`）→ `ActionAccepted`、`GET /api/factory/actions` |
 | 詳細 | 題名と出どころ、状態、凍結した入力へのリンク、計画（unit の表、`plan.md`）、承認（誰が・いつ・経路）、unit ごとの PR と状態、実行の表（工程、役、モデル、状態、時間、費用、出力ファイル）、出来事の時系列、要注意の枠（理由、人ができること、「再開」「取り消し」）、`awaiting_approval` なら「計画を承認」ボタン（見せている計画の `plan_hash` を一緒に送る。§4）、`edited_after_approval` の注意 | `GET /api/factory/requests/detail?id=`、`POST /api/factory/requests/approve`（`ApproveBody`）、`resume` / `cancel`（`RequestBody`） |
+| 詳細の中の全文 | 承認する計画の全文（`parts` に 5 つのファイル）か、依頼の題名と本文。`status` が `recorded` の時だけ文が付き、ディスクの文が記録したハッシュの文だと確かめてある。計画の `hash` を承認の `plan_hash` に送る。`changed`（記録と違う）、`unreadable`（大きすぎる、読めない）、`none`（まだ無い）の時は文を返さず、承認ボタンを出さない | `GET /api/factory/requests/text?id=&of=`（`of` は `plan` か `input`）→ `RequestText` |
 | 設定 | §10 の項目とラベル名。保存は Action で届くので「工場が受け取るまで待っている」を出す | `GET/POST /api/factory/settings`（`Settings` / `SettingsBody`） |
 | 工場の状態 | 常駐プロセスの生存と最後の tick、起動コマンド、gateway に届くか、道具の承認の設定と無人運転の可否（分からない間は「まだ分からない」）、始める承認を待つ実行があればその警告、トークンの出どころ、1 時間の書き込み数と上限（上限で待っている書き込みがあれば `github_writes_waiting` の印）、既定ブランチの保護、警告、待っている要求の数 | `GET /api/factory/status` → `FactoryStatus` |
 
 - ルートはすべて `/api/factory/...`、既存と同じく署名付きで本人のセッションだけ（`OWNER_SESSION`）。失敗は `{error, message}`（`FactoryError`）。
 - 答えの形は Python と TypeScript の両方に同じ名前の型がある: `Current`（`stages` は `machine.stages_of(request)`、`unit_id`、`label`）、`RequestRow`、`RequestList`、`RequestDetail`、`ActionAccepted`、`ActionList`、`FactoryError`（`backend/factory/model.py`、`ui/src/factoryTypes.ts`）。部品 1 の `api.py` はこの dataclass を組んで `to_json` し、見本 JSON は `from_json` で読めることをテストが確かめる。
-- 答えと本文の見本は `tests/fixtures/factory/api/`（12 ファイル）。`requests.json` には `received`、`awaiting_approval`、`building`、`needs_attention`、`done` の 5 状態の行がある。
+- 答えと本文の見本は `tests/fixtures/factory/api/`（13 ファイル）。`requests.json` には `received`、`awaiting_approval`、`building`、`needs_attention`、`done` の 5 状態の行がある。
 - 一覧は 5 秒ごとに読み直す（ライブ図の 2 秒より緩く。工場は 60 秒刻みで動く）。
 - status の `warnings` の名前（`model.WARNINGS`、`factoryTypes.ts` の `WARNINGS`。画面はそれぞれに言葉を持つ）:
 

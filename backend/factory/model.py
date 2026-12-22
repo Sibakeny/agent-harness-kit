@@ -776,6 +776,35 @@ class RequestDetail:
     outcomes: tuple[Outcome, ...]  # of the person's actions on this request, newest first
 
 
+TEXTS = ("plan", "input")  # what a `RequestText` can be of
+TEXT_STATUSES = (
+    "recorded",  # `parts` is the text the request records: it was checked against the recorded hash
+    "changed",  # what is on disk is another text than the recorded one, or a part of it is missing; it is not shown
+    "unreadable",  # too large, not UTF-8, or not to be opened; it is not shown
+    "none",  # the request has no such text yet
+)
+
+
+@dataclass(frozen=True)
+class RequestText:
+    """GET /api/factory/requests/text?id=&of=: the whole plan a person approves, or the text the request was made with."""
+
+    id: str
+    of: str
+    status: str
+    hash: str | None  # of the text in `parts`, None without one; of a plan, it is the `plan_hash` its approval carries
+    parts: dict[str, str]  # a plan: its files by name, in reading order; an input: `title` and `body`; {} unless `recorded`
+
+    def __post_init__(self):
+        _matches(self.id, _REQUEST_ID, "text.id")
+        _one_of(self.of, TEXTS, "text.of")
+        _one_of(self.status, TEXT_STATUSES, "text.status")
+        if self.hash is not None:
+            _matches(self.hash, _SHA256, "text.hash")
+        if not (self.status == "recorded") == (self.hash is not None) == bool(self.parts):
+            raise Malformed("a text has its hash and its parts when it is the recorded one, and neither otherwise")
+
+
 @dataclass(frozen=True)
 class ActionAccepted:
     """The answer to every POST that posts an action: the action as the inbox holds it. The outcome comes later."""
