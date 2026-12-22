@@ -1,0 +1,201 @@
+// The settings form: the values as read, only the changes sent, the wait for the factory, and what it refuses.
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { changes, FactorySettings } from '../src/factory/FactorySettings'
+import { FACTORY_TABLES } from '../src/factory/words'
+import type { ActionList, Settings, SettingsBody } from '../src/factoryTypes'
+import { TABLES } from '../src/words'
+import { example, fakeFactory, refusal, settledAs } from './factorySample'
+
+const ja = FACTORY_TABLES.ja
+
+async function show(over: Parameters<typeof fakeFactory>[0] = {}) {
+  const fake = fakeFactory(over)
+  await act(async () => {
+    render(<FactorySettings client={fake.client} words={ja} base={TABLES.ja} onStatus={() => undefined} />)
+  })
+  return fake
+}
+const field = (name: string) => screen.getByTestId(`factory-settings-${name}`) as HTMLInputElement
+const type = (name: string, value: string) => fireEvent.change(field(name), { target: { value } })
+const save = () =>
+  act(async () => {
+    fireEvent.click(screen.getByTestId('factory-settings-save'))
+  })
+const text = (id: string) => screen.getByTestId(id).textContent ?? ''
+
+describe('FactorySettings', () => {
+  afterEach(() => vi.useRealTimers())
+
+  it('shows every setting as read, the repository as text that cannot change', async () => {
+    await show()
+    expect(text('factory-settings-repo')).toBe('example-org/example-app')
+    expect(field('default_branch').value).toBe('main')
+    expect(field('merge_method').value).toBe('merge')
+    expect(field('label-trigger').value).toBe('factory')
+    expect(field('label-approve').value).toBe('factory:approved')
+    expect(field('label-stop').value).toBe('factory:stop')
+    expect(field('label-state_prefix').value).toBe('factory:')
+    expect(field('cost_ceiling_usd').value).toBe('20')
+    expect(field('stage_timeout_seconds').value).toBe('1800')
+    expect(field('max_parallel_runs').value).toBe('1')
+    expect(field('model-ahk-developer').value).toBe('')
+    expect(field('model-ahk-developer').getAttribute('placeholder')).toBe('キットの既定')
+    expect(screen.getByText(ja.cost.ceilingNote)).toBeTruthy()
+  })
+
+  it('says so when nothing changed, and sends nothing', async () => {
+    const { calls } = await show()
+    await save()
+    expect(text('factory-settings-told')).toBe('変わった項目がありません。')
+    expect(calls.some((call) => call.name === 'saveSettings')).toBe(false)
+  })
+
+  it('refuses a number that is not one, naming the field', async () => {
+    const { calls } = await show()
+    type('max_ci_red', '-1')
+    await save()
+    expect(text('factory-settings-told')).toBe('「unit ごとの赤い CI の回数」は 1 から 20 の整数で書いてください。')
+    type('max_ci_red', '2.5')
+    await save()
+    expect(text('factory-settings-told')).toContain('unit ごとの赤い CI の回数')
+    type('max_ci_red', '')
+    await save()
+    expect(text('factory-settings-told')).toContain('unit ごとの赤い CI の回数')
+    expect(calls.some((call) => call.name === 'saveSettings')).toBe(false)
+  })
+
+  it('sends only what changed, waits for the factory, then reads the settings again', async () => {
+    vi.useFakeTimers()
+    let actions: ActionList = example<ActionList>('actions.json')
+    const { calls } = await show({ actions: async () => actions })
+    type('cost_ceiling_usd', '30')
+    type('label-approve', 'factory:go')
+    type('model-ahk-developer', 'opus')
+    type('merge_method', 'squash')
+    await save()
+    expect(calls.find((call) => call.name === 'saveSettings')?.args).toEqual([
+      {
+        merge_method: 'squash',
+        labels: { trigger: 'factory', approve: 'factory:go', stop: 'factory:stop', state_prefix: 'factory:' },
+        cost_ceiling_usd: 30,
+        role_models: { 'ahk-developer': 'opus' },
+      } satisfies SettingsBody,
+    ])
+    expect(text('factory-waiting')).toContain('工場が受け取るまで待っています')
+    expect(screen.queryByTestId('factory-settings-form')).toBeNull()
+    actions = settledAs(true, 'taken', null)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000)
+    })
+    expect(text('factory-settings-saved')).toBe('工場が設定を受け取りました。')
+    expect(calls.filter((call) => call.name === 'settings')).toHaveLength(2)
+    fireEvent.click(screen.getByTestId('factory-settings-again'))
+    expect(screen.getByTestId('factory-settings-form')).toBeTruthy()
+  })
+
+  it('shows a save made before the page was opened as waiting, not the old values as if nothing was sent', async () => {
+    vi.useFakeTimers()
+    const before = example<ActionList>('actions.json')
+    const saved = { ...before.pending[0], id: 'act-0000000000cc', kind: 'settings' as const, request_id: null, data: { cost_ceiling_usd: 50 } }
+    let actions: ActionList = { ...before, pending: [...before.pending, saved] }
+    const settings = example<Settings>('settings.json')
+    await show({ actions: async () => actions, settings: async () => ({ ...settings }) })
+    expect(text('factory-waiting')).toContain('act-0000000000cc')
+    expect(screen.queryByTestId('factory-settings-form')).toBeNull()
+    // Taken; for a moment the inbox still holds it too, and it is not waited for again.
+    settings.cost_ceiling_usd = 50
+    actions = { pending: [saved], settled: [{ action_id: saved.id, at: saved.at + 60, ok: true, request_id: null, code: 'taken' }] }
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000)
+    })
+    expect(text('factory-settings-saved')).toBe('工場が設定を受け取りました。')
+    fireEvent.click(screen.getByTestId('factory-settings-again'))
+    expect(field('cost_ceiling_usd').value).toBe('50')
+  })
+
+  it('shows the form when only another kind of action waits, or when the inbox cannot be read', async () => {
+    await show()
+    expect(example<ActionList>('actions.json').pending.map((one) => one.kind)).toEqual(['approve'])
+    expect(screen.getByTestId('factory-settings-form')).toBeTruthy()
+    cleanup()
+    await show({ actions: async () => Promise.reject(refusal(500, 'server_error', 'x')) })
+    expect(screen.getByTestId('factory-settings-form')).toBeTruthy()
+  })
+
+  it('says when the repository is set, for a factory that has none yet', async () => {
+    await show()
+    expect(text('factory-settings-form')).toContain('ここでは変えられません。')
+    expect(text('factory-settings-form')).not.toContain('工場を起動する時に決めます。')
+    cleanup()
+    await show({ settings: async () => ({ ...example<Settings>('settings.json'), repo: '' }) })
+    expect(text('factory-settings-form')).toContain('工場を起動する時に決めます。')
+    expect(text('factory-settings-form')).not.toContain('ここでは変えられません。')
+  })
+
+  it('works out the example body from the example settings', () => {
+    const settings = example<Settings>('settings.json')
+    const wanted = example<SettingsBody>('settings.body.json')
+    const draft = {
+      default_branch: settings.default_branch,
+      merge_method: settings.merge_method,
+      labels: { ...settings.labels },
+      numbers: Object.fromEntries(Object.entries(settings).filter(([, value]) => typeof value === 'number').map(([key, value]) => [key, String(value)])) as Record<string, string>,
+      role_models: {},
+    }
+    draft.numbers.cost_ceiling_usd = String(wanted.cost_ceiling_usd)
+    const { body, bad } = changes(settings, draft as Parameters<typeof changes>[1])
+    expect(bad).toBeNull()
+    // The example body also carries fields that did not change; the page sends only the change.
+    expect(body).toEqual({ cost_ceiling_usd: 30 })
+  })
+
+  it('shows the backend’s refusal of the read and of the save', async () => {
+    await show({ settings: async () => Promise.reject(refusal(403, 'owner_only', 'x')) })
+    expect(text('factory-settings-error')).toBe('これは、この Kiro Crew の持ち主だけができます。')
+    const { calls } = await show({ saveSettings: async () => Promise.reject(refusal(400, 'bad_request', 'x')) })
+    type('poll_seconds', '30')
+    await save()
+    expect(calls.some((call) => call.name === 'saveSettings')).toBe(true)
+    expect(screen.getAllByTestId('factory-settings-error').at(-1)!.textContent).toBe('受け付けられない内容でした。入力を確かめてください。')
+  })
+
+  it('refuses a number the factory would refuse, with the range of that field, and takes both ends of it', async () => {
+    const { calls } = await show()
+    const outside: [string, string, string][] = [
+      ['cost_ceiling_usd', '0', '「依頼ごとの費用の上限（ドル）」は 0 より大きく 100000 以下の数で書いてください。'],
+      ['cost_ceiling_usd', '100001', '「依頼ごとの費用の上限（ドル）」は 0 より大きく 100000 以下の数で書いてください。'],
+      ['poll_seconds', '0', '「見回りの間隔（秒）」は 5 から 3600 の整数で書いてください。'],
+      ['poll_seconds', '3601', '「見回りの間隔（秒）」は 5 から 3600 の整数で書いてください。'],
+      ['max_parallel_runs', '0', '「同時に動かす実行の数」は 1 から 8 の整数で書いてください。'],
+      ['max_parallel_runs', '9', '「同時に動かす実行の数」は 1 から 8 の整数で書いてください。'],
+    ]
+    for (const [name, value, told] of outside) {
+      const before = field(name).value
+      type(name, value)
+      await save()
+      expect(text('factory-settings-told'), `${name} ${value}`).toBe(told)
+      type(name, before)
+    }
+    expect(calls.some((call) => call.name === 'saveSettings')).toBe(false)
+    type('poll_seconds', '3600')
+    type('max_parallel_runs', '8')
+    type('stage_retries', '0') // no retry at all is allowed
+    type('cost_ceiling_usd', '0.5')
+    await save()
+    expect(calls.find((call) => call.name === 'saveSettings')?.args).toEqual([{ cost_ceiling_usd: 0.5, stage_retries: 0, poll_seconds: 3600, max_parallel_runs: 8 }])
+  })
+
+  it('offers a model for the ten roles the factory runs, not for ahk-crew, and keeps a model already set for another', async () => {
+    const settings = { ...example<Settings>('settings.json'), role_models: { 'ahk-crew': 'opus' } }
+    const { calls } = await show({ settings: async () => structuredClone(settings) })
+    const shown = [...screen.getByTestId('factory-settings-form').querySelectorAll('[data-testid^="factory-settings-model-"]')].map((one) => one.getAttribute('data-testid')!.replace('factory-settings-model-', ''))
+    expect(shown).toHaveLength(10)
+    expect(shown).not.toContain('ahk-crew')
+    await save()
+    expect(text('factory-settings-told')).toBe('変わった項目がありません。')
+    type('model-ahk-quality', 'sonnet')
+    await save()
+    expect(calls.find((call) => call.name === 'saveSettings')?.args).toEqual([{ role_models: { 'ahk-crew': 'opus', 'ahk-quality': 'sonnet' } }])
+  })
+})

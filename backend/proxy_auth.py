@@ -29,6 +29,7 @@ import re
 import threading
 import time
 from collections.abc import Callable, Mapping
+from typing import NamedTuple
 
 NONCE_HEADER = "X-KiroCrew-Proxy-Nonce"
 SIGNATURE_HEADER = "X-KiroCrew-Proxy-V2"
@@ -48,6 +49,13 @@ _HEX_ID = re.compile(r"[0-9a-f]{32}\Z")
 _TIMESTAMP = re.compile(r"[0-9]{1,12}\Z")
 _HEX_MAC = re.compile(r"[0-9a-f]{64}\Z")
 _PRINCIPAL_DOMAIN = "kirocrew-proxy-principal-v1"
+
+
+class Principal(NamedTuple):
+    """Who the gateway let in: the kind of caller, and the signed-in person's id. Only an owner's session has an id."""
+
+    kind: str
+    owner_id: str
 
 
 class Gateway:
@@ -75,11 +83,19 @@ class Gateway:
         return self._use_once("proxy:" + nonce, bool(claim) and claim["kind"] == OWNER_SESSION)
 
     def caller(self, method: str, target: str, body: bytes, headers: Mapping[str, str]) -> str | None:
-        """Who the gateway let in for this request, or None without a valid claim."""
+        """What kind of caller the gateway let in for this request, or None without a valid claim."""
+        found = self.principal(method, target, body, headers)
+        return found.kind if found else None
+
+    def principal(self, method: str, target: str, body: bytes, headers: Mapping[str, str]) -> Principal | None:
+        """The kind of caller and the person's id from the one signed claim, or None without a valid claim.
+
+        Asking uses the claim up, here and in `caller`: a request is asked about once, with one of the two.
+        """
         claim = self._claim_of(method, target, body, headers)
         if claim is None or not self._use_once("principal:" + claim["requestId"], claim["kind"] == OWNER_SESSION):
             return None
-        return claim["kind"]
+        return Principal(claim["kind"], claim["ownerId"])
 
     def _claim_of(self, method: str, target: str, body: bytes, headers: Mapping[str, str]) -> dict | None:
         """The claim the gateway signed for exactly this request, still fresh, or None. Uses up no id."""
