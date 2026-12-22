@@ -409,12 +409,12 @@ nothing below happens.
   shell can also push with your git login. Their instructions tell them not to
   stray; nothing on the machine stops them. A ruleset on GitHub can: on the
   default branch, require your CI checks, require branches to be up to date
-  before merging, and block force pushes. The factory warns when it sees no required check or no block on
-  force pushes. GitHub gives a private repository on its free plan no rules at
-  all. The factory works there too, but then only its own checks guard the
-  default branch, and it says so on its status page and in its comment on the
-  issue. If you need GitHub's guard, make the repository public or take a plan
-  that has rulesets.
+  before merging, and block force pushes. The factory warns when it sees no
+  required check or no block on force pushes. GitHub gives a private repository
+  on its free plan no rules at all. The factory works there too, but then only
+  its own checks guard the default branch, and it says so on its status page and
+  in its comment on the issue. If you need GitHub's guard, make the repository
+  public or take a plan that has rulesets.
 - **It costs money.** Each request has a ceiling, 20 US dollars unless you
   change it. The factory looks at it before it starts a role and never cuts a
   role off, so the last one can carry the amount past it. Amounts billed in
