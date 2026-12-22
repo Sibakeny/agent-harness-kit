@@ -513,6 +513,13 @@ To cancel the request:
 gh issue edit 12 --repo owner/name --add-label factory:stop
 ```
 
+To ask again for the same issue, once the request is cancelled, take both
+labels off with this, and set `factory` again:
+
+```bash
+gh issue edit 12 --repo owner/name --remove-label factory --remove-label factory:stop
+```
+
 When the issue's text changes before the approval, the plan is made again. A
 change after the approval is not followed.
 
@@ -526,6 +533,9 @@ only the list of units and the beginning of one file, `plan.md`. In both,
 what you would not see is written out as a mark: an invisible character as
 `[U+202E]`, a long run of blanks as `[blank x448]`. Line ends and the parts of
 an emoji get no mark.
+
+When the page or the comment says that the plan's files have changed, that plan
+cannot be approved as it stands: cancel the request and ask again.
 
 Cancelling leaves the open pull requests and the branches as they are, and does
 not stop a role that is running: stop that one in the dashboard. Closing a pull
