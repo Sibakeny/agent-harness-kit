@@ -43,7 +43,7 @@ export const MERGE_METHODS = ['merge', 'squash'] as const
 export type MergeMethod = (typeof MERGE_METHODS)[number]
 
 /** The short names `FactoryStatus.warnings` carries; the status page has words for each. */
-export const WARNINGS = ['token_is_owner_login', 'default_branch_unprotected', 'github_writes_waiting', 'gateway_unreachable', 'timed_out_run_still_alive', 'runs_waiting_for_start_approval'] as const
+export const WARNINGS = ['token_is_owner_login', 'default_branch_unprotected', 'github_writes_waiting', 'gateway_unreachable', 'timed_out_run_still_alive', 'runs_waiting_for_start_approval', 'inbox_unreadable', 'github_unreachable', 'request_step_failed'] as const
 export type Warning = (typeof WARNINGS)[number]
 
 /** The short names `Outcome.code` carries: `taken` when the action was done, the others when it was refused. */

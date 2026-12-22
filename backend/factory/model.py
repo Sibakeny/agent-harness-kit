@@ -161,6 +161,9 @@ WARNINGS = (
     "gateway_unreachable",  # `kirocrew spawn list` did not answer
     "timed_out_run_still_alive",  # a run recorded as timed out is still listed by the gateway; stop it on the dashboard
     "runs_waiting_for_start_approval",  # a spawned run waits for the person's start approval on the dashboard
+    "inbox_unreadable",  # an action in the inbox cannot be read, so none is taken or posted; `inbox_pending` is the last count known
+    "github_unreachable",  # GitHub did not answer, or refused; the next tick tries again
+    "request_step_failed",  # a step of one request failed in a way nobody foresaw; the next tick tries again
 )
 # The short names `Outcome.code` carries, `taken` when the action was done and the others when it was refused. The page
 # has words for each (the design document lists them).
@@ -237,8 +240,11 @@ class Labels:
     def __post_init__(self):
         for name in ("trigger", "approve", "stop", "state_prefix"):
             _matches(getattr(self, name), _LABEL, f"labels.{name}")
-        if len({self.trigger, self.approve, self.stop}) != 3:
-            raise Malformed("the three labels differ")
+        # GitHub takes `Factory` and `factory` for one label. A state label that is also one a maintainer sets would let
+        # the factory give itself that signal, so no two of all the names are the same.
+        names = [self.trigger, self.approve, self.stop, *map(self.of_state, REQUEST_STATES)]
+        if len({" ".join(name.lower().split()) for name in names}) != len(names):
+            raise Malformed("the labels differ from each other and from the label of every state, in more than upper and lower case")
 
     def of_state(self, state: str) -> str:
         """The mirror label of a request state, such as `factory:awaiting-approval`."""

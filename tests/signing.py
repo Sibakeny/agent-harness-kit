@@ -9,8 +9,9 @@ import time
 SECRET = "test-secret-not-a-real-one"
 
 
-def gateway_headers(method, target, body=b"", *, kind="owner-session", secret=SECRET, now=None, nonce=None, request_id=None, owner_id="owner-1"):
-    """The headers the gateway adds when it forwards this request for that kind of caller."""
+def gateway_headers(method, target, body=b"", *, kind="owner-session", secret=SECRET, now=None, nonce=None, request_id=None, owner_id="owner-1", claim_changes=None):
+    """The headers the gateway adds when it forwards this request for that kind of caller. `claim_changes` are put into
+    the claim before it is signed: a claim the gateway never makes, with a good signature."""
     now = int(time.time() if now is None else now)
     nonce = nonce or secrets.token_hex(16)
     digest = hashlib.sha256(body).hexdigest()
@@ -25,6 +26,7 @@ def gateway_headers(method, target, body=b"", *, kind="owner-session", secret=SE
             "ownerId": owner_id if kind == "owner-session" else "",
             "requestId": request_id or secrets.token_hex(16),
             "version": 1,
+            **(claim_changes or {}),
         }
         encoded = encode_claim(claim)
         lines = ["kirocrew-proxy-principal-v1", str(now), method, target, digest, encoded]

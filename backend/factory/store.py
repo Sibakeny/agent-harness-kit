@@ -17,7 +17,9 @@ Rules every store keeps:
   ones oldest first. Posting an action whose id is already known is
   `DuplicateAction`, so a page that retries does not ask twice.
 - `settle` moves an action out of the inbox with its outcome; `outcomes`
-  lists the settled ones newest first, at most `KEEP_OUTCOMES`.
+  lists the settled ones newest first, at most `KEEP_OUTCOMES`. An action or
+  outcome that is there and cannot be read just now is an `OSError`; with
+  `skip_unreadable`, `outcomes` leaves such an outcome out instead.
 """
 from __future__ import annotations
 
@@ -58,7 +60,7 @@ class Store:
     def settle(self, outcome: Outcome) -> None:
         raise NotImplementedError
 
-    def outcomes(self) -> list[Outcome]:
+    def outcomes(self, skip_unreadable: bool = False) -> list[Outcome]:
         raise NotImplementedError
 
 
@@ -99,6 +101,6 @@ class MemoryStore(Store):
             self._outcomes.insert(0, outcome)
             del self._outcomes[KEEP_OUTCOMES:]
 
-    def outcomes(self) -> list[Outcome]:
+    def outcomes(self, skip_unreadable: bool = False) -> list[Outcome]:
         with self._lock:
             return list(self._outcomes)

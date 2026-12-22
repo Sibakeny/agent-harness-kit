@@ -3,10 +3,14 @@
 Damaged and foreign files, a program that dies in the middle of a write, and two programs at once. The last two run
 real processes, because one process cannot show that a rename or a lock holds between two.
 """
+import contextlib
 import dataclasses
+import errno
+import io
 import json
 import os
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -73,6 +77,10 @@ class Folder(unittest.TestCase):
         self.addCleanup(made.cleanup)
         self.folder = Path(made.name).resolve() / "data" / "factory"
         self.store = disk_store.DiskStore(self.folder)
+        # Waiting for the disk takes some milliseconds each time; ToDiskTest and the other programs below do wait.
+        quick = mock.patch.object(disk_store.app_files, "_flush")
+        self.flushed = quick.start()
+        self.addCleanup(quick.stop)
 
     def again(self) -> disk_store.DiskStore:
         """The same folder after a restart: nothing remembered."""
@@ -186,6 +194,164 @@ class StateFileTest(Folder):
         (self.folder / "state.json").chmod(0o000)
         with self.assertRaises(disk_store.UnreadableState):
             self.again().load()
+
+
+    @unittest.skipIf(os.name == "nt", "permission bits are POSIX")
+    def test_a_folder_someone_made_first_is_closed_to_others_by_the_next_write(self):
+        first = dataclasses.replace(sample.sample_state(), revision=1)
+        writes = (lambda: self.store.save(first), lambda: self.store.post(approve()), lambda: self.store.settle(taken(approve())))
+        for write, mode, after in zip(writes, (0o755, 0o777, 0o710), (0o700, 0o700, 0o700), strict=True):
+            with self.subTest(oct(mode)):
+                self.folder.mkdir(parents=True, exist_ok=True)
+                self.folder.chmod(mode)
+                write()
+                self.assertEqual(self.folder.stat().st_mode & 0o777, after)
+        self.folder.chmod(0o755)
+        self.store.load(), self.store.inbox(), self.store.outcomes()
+        self.assertEqual(self.folder.stat().st_mode & 0o777, 0o755)  # a read changes nothing
+
+    @unittest.skipIf(os.name == "nt", "permission bits are POSIX")
+    def test_where_the_folder_cannot_be_closed_the_write_goes_on_and_says_so_once(self):
+        self.folder.mkdir(parents=True)
+        self.folder.chmod(0o755)
+        said = io.StringIO()
+        with mock.patch.object(Path, "chmod", side_effect=PermissionError(errno.EPERM, "Operation not permitted")), contextlib.redirect_stderr(said):
+            self.store.post(approve(1))
+            self.store.post(approve(2))
+        self.assertEqual(len(self.store.inbox()), 2)
+        self.assertEqual(said.getvalue().count("could not be made its owner's alone"), 1)
+
+    def test_a_link_in_place_of_the_factorys_folder_is_not_written_through(self):
+        away = self.folder.parent / "away"
+        away.mkdir(parents=True)
+        away.chmod(0o755)
+        self.folder.symlink_to(away)
+        with self.assertRaises(OSError):
+            self.store.post(approve())
+        self.assertEqual((list(away.iterdir()), away.stat().st_mode & 0o777), ([], 0o755))
+
+    def test_a_save_looks_at_the_file_and_not_at_what_it_remembers(self):
+        """Another state file with the same time, size and number, as a disk that uses numbers again can give."""
+        self.store.save(dataclasses.replace(empty_state(), revision=1))
+        self.store.load()
+        path = self.folder / "state.json"
+        found = path.stat()
+        path.write_bytes(path.read_bytes().replace(b'"revision": 1', b'"revision": 7'))  # another writer's, in the same file
+        os.utime(path, ns=(found.st_atime_ns, found.st_mtime_ns))
+        self.assertEqual((path.stat().st_mtime_ns, path.stat().st_size, path.stat().st_ino), (found.st_mtime_ns, found.st_size, found.st_ino))
+        with self.assertRaises(factory_store.StaleState):
+            self.store.save(dataclasses.replace(empty_state(), revision=2))
+        self.store.save(dataclasses.replace(empty_state(), revision=8))
+        self.assertEqual(self.again().load().revision, 8)
+
+
+class CannotOpenTest(Folder):
+    """A file that is there and cannot be opened just now is not a file that is not there."""
+
+    def setUp(self):
+        super().setUp()
+        self.store.post(approve(1))
+        self.store.post(approve(2))
+        self.store.settle(taken(approve(2)))
+
+    def failing(self, what: str, part: str, code: int):
+        """`Path.read_bytes`, `os.lstat` or `os.listdir` failing for the paths that end with `part`."""
+        holder, name = (Path, what) if what == "read_bytes" else (os, what)
+        real = getattr(holder, name)
+
+        def fail(path, *rest, **named):
+            if str(path).endswith(part):
+                raise OSError(code, os.strerror(code), str(path))
+            return real(path, *rest, **named)
+
+        return mock.patch.object(holder, name, fail)
+
+    def test_too_many_open_files_or_a_disk_error_is_said_with_the_files_name(self):
+        for code in (errno.EMFILE, errno.EIO, errno.EACCES):
+            for what in ("read_bytes", "lstat"):
+                with self.subTest(what, code=errno.errorcode[code]), self.failing(what, "inbox/act-000000000001.json", code):
+                    for call in (self.store.inbox, lambda: self.store.settle(taken(approve(1)))):
+                        with self.assertRaises(OSError) as caught:
+                            call()
+                        self.assertEqual((caught.exception.errno, caught.exception.strerror), (code, f"the factory's inbox/act-000000000001.json cannot be read: {os.strerror(code)}"))
+                        self.assertNotIn(str(self.folder), str(caught.exception))
+        self.assertEqual(self.store.inbox(), [approve(1)])  # and nothing was lost by it
+
+    def test_an_outcome_and_the_folders_say_so_too(self):
+        cases = (
+            ("read_bytes", "settled/act-000000000002.json", self.store.outcomes),
+            ("lstat", "settled/act-000000000002.json", self.store.outcomes),
+            ("listdir", "/inbox", self.store.inbox),
+            ("listdir", "/settled", self.store.inbox),
+            ("lstat", "settled/act-000000000002.json", lambda: self.store.post(approve(2))),  # it cannot tell that this one was settled,
+            ("lstat", "settled/act-000000000002.json", lambda: self.store.settle(taken(approve(2)))),  # here neither
+        )
+        for what, part, call in cases:
+            with self.subTest(what, part=part), self.failing(what, part, errno.EMFILE), self.assertRaisesRegex(OSError, "the factory's .*(inbox|settled).* cannot be read: Too many open files"):
+                call()
+
+    def test_outcomes_without_the_unreadable_ones_are_the_others_in_their_order(self):
+        for number in (3, 4):
+            self.store.post(approve(number))
+            self.store.settle(taken(approve(number)))
+        everything = self.store.outcomes()
+        self.assertEqual(self.store.outcomes(skip_unreadable=True), everything)
+        for what in ("read_bytes", "lstat"):
+            with self.subTest(what), self.failing(what, "settled/act-000000000003.json", errno.EACCES):
+                self.assertEqual(self.store.outcomes(skip_unreadable=True), [everything[0], everything[2]])
+                with self.assertRaises(PermissionError):
+                    self.store.outcomes()
+        with self.failing("listdir", "/settled", errno.EACCES):
+            self.assertEqual(self.store.outcomes(skip_unreadable=True), [])
+
+    @unittest.skipIf(not hasattr(os, "geteuid") or os.geteuid() == 0, "root reads everywhere")
+    def test_one_action_nobody_may_read_does_not_vanish_from_the_count(self):
+        path = self.folder / "inbox" / "act-000000000001.json"
+        path.chmod(0o000)
+        with self.assertRaisesRegex(PermissionError, "inbox/act-000000000001.json cannot be read"):
+            self.store.inbox()
+        path.unlink()
+        self.assertEqual(self.store.inbox(), [])  # one that is gone is gone
+
+
+class ToDiskTest(Folder):
+    """No test can cut the power. These hold the order that keeps a whole file: the content to the disk, then the name."""
+
+    def setUp(self):
+        super().setUp()
+        self.steps = []
+        replace = os.replace
+
+        def flush(opened: int) -> None:
+            found = os.fstat(opened)
+            self.steps.append("folder" if stat.S_ISDIR(found.st_mode) else ("content", found.st_size))
+
+        self.flushed.side_effect = flush
+        renamed = mock.patch.object(disk_store.app_files.os, "replace", lambda old, new: (replace(old, new), self.steps.append(Path(new).name)))
+        renamed.start()
+        self.addCleanup(renamed.stop)
+
+    def test_every_write_of_the_store_is_on_the_disk_before_it_takes_its_place(self):
+        action = approve()
+        for write, path in (
+            (lambda: self.store.save(dataclasses.replace(sample.sample_state(), revision=1)), "state.json"),
+            (lambda: self.store.post(action), f"inbox/{action.id}.json"),
+            (lambda: self.store.settle(taken(action)), f"settled/{action.id}.json"),
+        ):
+            with self.subTest(path):
+                self.steps.clear()
+                write()
+                size = (self.folder / path).stat().st_size
+                self.assertEqual(self.steps, [("content", size), Path(path).name, "folder"])
+
+    def test_content_the_disk_did_not_take_replaces_nothing(self):
+        first = dataclasses.replace(sample.sample_state(), revision=1)
+        self.store.save(first)
+        self.flushed.side_effect = OSError(errno.EIO, "Input/output error")
+        with self.assertRaises(OSError):
+            self.store.save(dataclasses.replace(first, revision=2))
+        self.assertEqual(self.again().load(), first)
+        self.assertEqual(sorted(path.name for path in self.folder.iterdir()), [".lock", "state.json"])
 
 
 class ActionFilesTest(Folder):

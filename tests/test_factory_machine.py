@@ -561,6 +561,19 @@ class InputChangeTest(unittest.TestCase):
         again = self.with_run(changed, "intake", t + 21, "finished", attempt=2)
         self.assertEqual(machine.apply(again, event("intake_done", "role:ahk-product", t + 30), SETTINGS).state, "planning")
 
+    def test_a_run_started_in_the_tick_that_entered_the_state_counts(self):
+        request = sample.issue_request()
+        t = request.updated_at
+        request = machine.apply(request, event("intake_started", "factory", t + 1), SETTINGS)
+        for started, state in ((t + 1, "planning"), (t + 0.999, None)):
+            with self.subTest(started=started - t):
+                ended = dataclasses.replace(request, runs=(sample.run("intake", started, "finished"),))
+                if state is None:
+                    with self.assertRaises(machine.IllegalTransition):
+                        machine.apply(ended, event("intake_done", "role:ahk-product", t + 60), SETTINGS)
+                else:
+                    self.assertEqual(machine.apply(ended, event("intake_done", "role:ahk-product", t + 60), SETTINGS).state, state)
+
     def test_a_run_of_the_old_text_that_starts_after_the_change_still_does_not_count(self):
         """Launched for the old text, it waited for the person's start approval and was let go after the text changed."""
         request = sample.issue_request()

@@ -14,15 +14,17 @@ Every refusal is `Refused`, with the status, the short code and the message of a
     500 state_unreadable  the state file is there and cannot be read
 
 A factory that never ran is not an error: the list is empty, and the status has no last tick and is not alive.
-A folder that cannot be written raises `OSError`, which the server already answers.
+A folder that cannot be written, or a file in it that cannot be opened, raises `OSError`, which the server already answers.
 """
 from __future__ import annotations
 
 import dataclasses
 import json
+import math
 import secrets
 import threading
 import time
+import unicodedata
 from typing import Any
 
 import activity
@@ -64,6 +66,10 @@ BODIES: dict[str, tuple[frozenset[str], frozenset[str]]] = {
 }
 # A resident process that has not ticked for this long, or for three rounds of a slower poll, is taken for dead.
 SILENT_SECONDS = 180
+# Characters that turn the direction of the text after them: a title with one can read as another title.
+_TURNS_TEXT = frozenset("\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069")
+# Letters and signs that are drawn as nothing.
+_BLANKS = frozenset("\u115f\u1160\u2800\u3164\uffa0")
 # Looking for the same press and posting it are one step: a double click arrives as two requests at once.
 _POSTING = threading.Lock()
 
@@ -91,7 +97,8 @@ def list_requests(store: Store, cost_of: CostOf, now: float) -> RequestList:
 def detail(store: Store, request_id: str, cost_of: CostOf, now: float) -> RequestDetail:
     state = _load(store)
     request = _request(state, request_id)
-    outcomes = tuple(outcome for outcome in store.outcomes() if outcome.request_id == request.id)
+    # Without an outcome that cannot be read just now: the buttons are on this page, and it may be another request's.
+    outcomes = tuple(outcome for outcome in store.outcomes(skip_unreadable=True) if outcome.request_id == request.id)
     return RequestDetail(activity.iso(now), request, cost_of(request, now), _current(request, state.settings), outcomes)
 
 
@@ -101,12 +108,21 @@ def settings(store: Store) -> Settings:
 
 def status(store: Store, now: float | None = None) -> FactoryStatus:
     """What the resident process last wrote, with the two things it cannot say once it is gone: that it is, and how
-    many actions wait for it."""
+    many actions wait for it. A last tick far ahead of the clock is as silent as one far behind: the clock was set back,
+    and a process that runs writes the new time with its next tick.
+
+    An inbox that cannot be read is a warning here and no failure: this is the page a person looks for the reason on."""
     state = _load(store)
     last = state.status
     silent = max(SILENT_SECONDS, 3 * state.settings.poll_seconds)
-    alive = last.alive and last.last_tick is not None and (time.time() if now is None else now) - last.last_tick <= silent
-    return dataclasses.replace(last, alive=alive, inbox_pending=len(store.inbox()))
+    alive = last.alive and last.last_tick is not None and abs((time.time() if now is None else now) - last.last_tick) <= silent
+    pending, warnings = last.inbox_pending, last.warnings
+    try:
+        pending = len(store.inbox())
+    except OSError:
+        if "inbox_unreadable" not in warnings:  # the resident process may have met it too
+            warnings += ("inbox_unreadable",)
+    return dataclasses.replace(last, alive=alive, inbox_pending=pending, warnings=warnings)
 
 
 def actions(store: Store) -> ActionList:
@@ -121,23 +137,29 @@ def post_action(store: Store, kind: str, by: str, body: Any) -> ActionAccepted:
 
     A press that is already waiting word for word is answered with the action that waits, so a double click or a page
     that asks again does not ask for the work twice. Settings are not looked up like that: they are set and not added
-    to, and the last of A, B, A has to stay the last.
+    to, and the last of A, B, A has to stay the last. The inbox is read in the order of `at`, so each action is later
+    than every one that waits, also when the clock was set back in between. An approval is not earlier than the moment its
+    request came to wait for one either: the machine takes an older one for an approval of an earlier plan. Which plan
+    is approved is said by `plan_hash` alone.
     """
     if not isinstance(by, str) or not by:
         raise Refused(400, "bad_request", "an action names the signed-in person")
     try:
         request_id, data = _read_body(store, kind, body)
-        action = Action(f"act-{secrets.token_hex(6)}", kind, time.time(), by, request_id, data)
+        with _POSTING:
+            waiting = store.inbox()
+            for known in waiting if kind != "settings" else ():
+                if (known.kind, known.by, known.request_id, known.data) == (kind, by, request_id, data):
+                    return ActionAccepted(known)
+            if len(waiting) >= MAX_WAITING:
+                raise Refused(409, "inbox_full", "too many actions wait for the factory")
+            at = max([time.time()] + [math.nextafter(known.at, math.inf) for known in waiting])
+            if kind == "approve":
+                at = max(at, _request(_load(store), request_id).state_since)
+            action = Action(f"act-{secrets.token_hex(6)}", kind, at, by, request_id, data)
+            store.post(action)
     except Malformed as error:
         raise Refused(400, "bad_request", str(error)) from None
-    with _POSTING:
-        waiting = store.inbox()
-        for known in waiting if kind != "settings" else ():
-            if (known.kind, known.by, known.request_id, known.data) == (kind, by, request_id, data):
-                return ActionAccepted(known)
-        if len(waiting) >= MAX_WAITING:
-            raise Refused(409, "inbox_full", "too many actions wait for the factory")
-        store.post(action)
     return ActionAccepted(action)
 
 
@@ -158,6 +180,7 @@ def _read_body(store: Store, kind: str, body: Any) -> tuple[str | None, dict[str
     if not needed <= set(body) <= needed | allowed:
         raise Malformed(f"the body of {kind} has {', '.join(sorted(needed))}" + (f", and may have {', '.join(sorted(allowed))}" if allowed else ""))
     if kind == "create":
+        _check_title(body["title"])
         return None, body
     data = {key: value for key, value in body.items() if key != "id"}
     if kind == "approve":
@@ -165,6 +188,22 @@ def _read_body(store: Store, kind: str, body: Any) -> tuple[str | None, dict[str
         # compares it with the plan the request holds by then, and an approval of another plan does not count.
         _matches(data["plan_hash"], _SHA256, "approve.plan_hash")
     return _request(_load(store), body["id"]).id, data
+
+
+def _check_title(title: Any) -> None:
+    """One line a person can read. The body is a text of its own and may have what it likes."""
+    if not isinstance(title, str):
+        raise Malformed("create.title is text")
+    if any(unicodedata.category(letter) in ("Cc", "Zl", "Zp") or letter in _TURNS_TEXT for letter in title):
+        raise Malformed("create.title is one line, without control characters or marks that turn the direction of text")
+    if not any(_is_seen(letter) for letter in title):
+        raise Malformed("create.title has text a person can see")
+
+
+def _is_seen(letter: str) -> bool:
+    """Whether the character draws something of its own. Letters, digits, punctuation and signs do, and so does an emoji
+    this Python is too old to know."""
+    return (unicodedata.category(letter)[0] in "LNPS" and letter not in _BLANKS) or 0x1F000 <= ord(letter) < 0x20000
 
 
 def _check_settings(current: Settings, changes: dict[str, Any]) -> None:
