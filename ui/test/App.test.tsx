@@ -275,7 +275,7 @@ describe('the factory tab', () => {
     const { api, posts, gets } = fakeBackend({
       ...never,
       [`${FACTORY}/requests`]: () => ({ now: list.now, requests: [row] }),
-      [`${FACTORY}/requests/detail`]: () => ({ now: list.now, ...row, outcomes: [] }),
+      [`${FACTORY}/requests/detail`]: () => ({ now: list.now, ...row, folder_path: `/data/factory/${row.request.folder}`, outcomes: [] }),
       [`${FACTORY}/requests/text`]: () => textOf('plan', 'e'.repeat(64), 'req-0000000000aa'),
       [`${FACTORY}/requests/approve`]: () => ({ action: { id: 'act-9', kind: 'approve', at: 1, by: 'me', request_id: 'req-0000000000aa', data: { plan_hash: 'e'.repeat(64) } } }),
       [`${FACTORY}/actions`]: () => ({ pending: posts.length ? [{ id: 'act-9', kind: 'approve', at: 1, by: 'me', request_id: 'req-0000000000aa', data: { plan_hash: 'e'.repeat(64) } }] : [], settled: [] }),

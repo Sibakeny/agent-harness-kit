@@ -157,6 +157,22 @@ describe('FactoryStatus', () => {
     expect(said[4]).not.toContain('「check」')
   })
 
+  it('names both default branches when they do not agree, and neither while one is not known or a setting saved since agrees', async () => {
+    const mismatch = (theirs: string | null) => async () => ({ ...example<Status>('status.json'), github_default_branch: theirs, warnings: ['default_branch_mismatch', 'kiro_crew_busy'] })
+    await show({ status: mismatch('trunk') })
+    expect(text('factory-status-branches')).toBe('設定の名前: main · GitHub の名前: trunk')
+    expect(screen.getByTestId('factory-status-branches').closest('li')!.textContent).toContain('合うまで、工場は役を始めず、PR も作らず、マージもしません。')
+    cleanup()
+    await show({ status: mismatch('trunk\u200b') }, 'en')
+    expect(text('factory-status-branches')).toBe('In Settings: main · On GitHub: trunk[U+200B]')
+    for (const over of [{ status: mismatch(null) }, { status: mismatch('main') }, { status: mismatch('trunk'), settings: async () => Promise.reject(refusal(500, 'server_error', 'x')) }]) {
+      cleanup()
+      await show(over)
+      expect(text('factory-status-warnings')).toContain('「設定」の「既定ブランチ」を直してください。')
+      expect(screen.queryByTestId('factory-status-branches')).toBeNull()
+    }
+  })
+
   it('keeps the newer answer when an older one arrives after it', async () => {
     vi.useFakeTimers()
     const first = later<Status>()

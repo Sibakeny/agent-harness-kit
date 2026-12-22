@@ -9,6 +9,7 @@ import { useState } from 'react'
 import type { FactoryStatus as Status, Settings } from '../factoryTypes'
 import type { Words } from '../words'
 import type { FactoryClient } from './api'
+import { marked } from './marked'
 import { at, Outward, said, useEvery, useInOrder } from './parts'
 import { ANY_REPO, nameOf, README, README_STOP, startCommand, type FactoryWords } from './words'
 
@@ -56,6 +57,8 @@ export function FactoryStatus({ client, words, base, shown }: FactoryStatusProps
   const never = !!status && !status.alive && status.last_tick === null
   // The warnings of a factory that stopped are its last round's, but for the inbox: the backend looks at that itself.
   const past = !!status && !status.alive && !never && status.warnings.some((warning) => warning !== 'inbox_unreadable')
+  // Both names of a default branch that do not agree. A setting saved a moment ago may agree by now, before the next round says so.
+  const [ours, theirs] = marked([settings?.default_branch, status?.github_default_branch]).value
   const yesNo = (value: boolean | null, yes: string, no: string) => (value === null ? words.status.unknown : value ? yes : no)
 
   return (
@@ -162,6 +165,11 @@ export function FactoryStatus({ client, words, base, shown }: FactoryStatusProps
               {[...status.warnings].sort((a, b) => rank(a) - rank(b)).map((warning) => (
                 <li key={warning} className={CALM.includes(warning) ? undefined : 'ahk-warn'}>
                   {Object.hasOwn(words.warnings, warning) ? words.warnings[warning] : <span className="ahk-mono">{warning}</span>}
+                  {warning === 'default_branch_mismatch' && ours && theirs && ours !== theirs ? (
+                    <div data-testid="factory-status-branches">
+                      {words.status.branchOurs} <bdi className="ahk-mono">{ours}</bdi> · {words.status.branchTheirs} <bdi className="ahk-mono">{theirs}</bdi>
+                    </div>
+                  ) : null}
                 </li>
               ))}
             </ul>
