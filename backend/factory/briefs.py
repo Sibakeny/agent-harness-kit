@@ -130,9 +130,10 @@ BRIEFS: dict[str, Brief] = {
         f"{_WORKTREE}\n"
         "1. `git fetch origin`. When origin/{branch} exists, merge it in if it has commits that are not here, then merge "
         "origin/{default_branch}. When it does not exist yet, rebase on origin/{default_branch}. Never force a push.\n"
-        "When a merge has conflicts, resolve them so that both changes stay.\n"
+        "When the rebase or a merge has conflicts, resolve them so that both changes stay.\n"
         "2. Run the project's checks as its CI does. Build and commit what the project keeps built in the repository, if anything. "
-        "When a check fails, push all the same and say so in pr-body.md: the red check brings the unit back to the developer.\n"
+        "When a check fails, push all the same and say in pr-body.md which one fails and what it printed: the reviewer reads it, and the "
+        "unit goes back to the developer.\n"
         "3. `git push origin {branch}`, with the branch named like this. `git status` is clean afterwards.\n"
         f"pr-title.txt is one line of at most {PR_TITLE_LIMIT} characters. pr-body.md is short and for a person: what changes, what stays "
         "the same, what was checked. Do not write Fixes or Closes in either, and mention nobody.\n"
@@ -141,9 +142,12 @@ BRIEFS: dict[str, Brief] = {
         "worktree",
     ),
     "review": Brief(
-        ("{u}/unit.json", "{u}/diff.patch", "{u}/verification.md", "{u}/ci.txt", "{plan}/design.md", "{plan}/plan.md"),
+        ("{u}/unit.json", "{u}/diff.patch", "{u}/verification.md", "{u}/pr-body.md", "{u}/ci.txt", "{plan}/design.md", "{plan}/plan.md"),
         "Review the pull request of the unit in unit.json: the change is diff.patch, the results are verification.md and ci.txt. Your "
         "verdict merges it: no person looks at it after you.\n"
+        "pr-body.md was written after verification.md, by the role that took the default branch in and ran the checks again. When it says "
+        "that a check fails, the verdict is NOT-READY, also when ci.txt is green and verification.md says that all passed: the CI may not "
+        "run that check. Name the check in the findings.\n"
         f"{_WEAKER_CHECKS}"
         "The second line of the report is `Head: {head}`, the commit you were handed; the last line is still the verdict alone. No other line begins with Head.",
     ),

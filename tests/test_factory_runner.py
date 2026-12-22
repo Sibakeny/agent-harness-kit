@@ -15,7 +15,7 @@ from unittest import mock
 
 import backend_path  # noqa: F401
 
-from factory import redact, runner
+from factory import model, redact, runner
 from factory.model import STAGES
 from factory.redact import MASK, Redactor, without_paths
 from factory.runner import (
@@ -98,16 +98,37 @@ class StartTests(LauncherCase):
             self.launcher(spawn_run=(1, "", "a line\nError: 503\n")).start("ahk-product", "haiku", LABEL)
         self.assertEqual(raised.exception.note, "Error: 503")
 
+    def test_a_model_has_a_name_that_kiro_crew_takes(self):
+        account, profile = "1" * 12, "inference-profile/us.anthropic.claude-opus-5-5-v2:0"
+        for name in (
+            "opus", "claude-opus-5.5", "claude-opus-5.5[1m]", "gpt-6-astra[high]", "anthropic/claude-opus-5-5", "provider/org/model", "ollama/qwen3:8b", "a" * 256,
+            f"arn:aws:bedrock:us-east-1:{account}:{profile}", f"arn:aws-us-gov:bedrock:us-gov-west-1:{account}:application-inference-profile/x1[1m]",
+            "arn:aws:bedrock:us-east-1::foundation-model/anthropic.claude-opus-5-5-v2:1:200k", "qwen3:8b",  # the last: only as it always was here
+        ):
+            with self.subTest(name):
+                self.assertEqual(model.Settings(role_models={"ahk-developer": name}).role_models, {"ahk-developer": name})
+                model.StageRun("u1:implement:1", "implement", "ahk-developer", name, "u1", 1, "starting", None, 1.0, None, (), "")
+        for name in (
+            "", "-opus", "--model", "a/-b", "/opus", "../opus", "a/../b", "a//b", "a/", "a/b/", "~/x", "a b", "a\tb", "opus\n", "a/b\n", "opus\0", "\u001b[1m", "a\u3000b", "[1m]", "opus[]",
+            "opus[1m", "opus[1m]x", "opus[-m x]", "opus[1m][1m]", "a/b[1m]", "a:b/c", "opus;id", "$(id)", "`id`", "a|b", "ä", "a" * 257, "a/" + "b" * 255,
+            f"arn:aws:iam::{account}:role/x", f"arn:aws:bedrock:us-east-1:{account}:foundation-model/x", "arn:aws:bedrock:us-east-1:12:inference-profile/x",
+        ):
+            with self.subTest(name), self.assertRaises(model.Malformed):
+                model.Settings(role_models={"ahk-developer": name})
+
     def test_a_refusal_that_passes_is_told_from_every_other_one(self):
         for said in (  # as Kiro Crew 0.16.1 words its answers 429, 503, 503 and 400
             "capacity reached (4 subagents running); retry later", "subagents not available", "The durable work queue is unavailable.",
-            "spawn refused: gateway admission is closed", "429 Too Many Requests",
+            "spawn refused: gateway admission is closed", "429 Too Many Requests", "spawn refused: task store unavailable (database is busy)",
+            "never started: waiting for memory (macOS memory pressure did not ease in time); retry once it eases or a running agent finishes",
+            "never started: waiting for memory (not enough memory freed up in time); retry once memory frees up",
         ):
             with self.subTest(said), self.assertRaises(runner.Busy) as raised:
                 self.launcher(spawn_run=(1, "", f"a line before\nError: {said}\n")).start("ahk-product", "haiku", LABEL)
             self.assertEqual(str(raised.exception), f"Error: {said}")
         for said, kind in (
             ("spawn refused: agent 'x' may not be started here", NotStarted), ("unknown agent 'capacity reached (4)'", NotStarted), ("429th agent is unknown", NotStarted),
+            ("spawn refused: a sub-agent said: spawn refused: task store unavailable", NotStarted), ("spawn refused: batch belongs to another app or session", NotStarted),
             ("500 Internal Server Error", Unsure), ("503", Unsure), ("the spawn may have started", Unsure),  # these may have reached it
         ):
             with self.subTest(said), self.assertRaises(kind):
@@ -147,11 +168,29 @@ class BoardTests(LauncherCase):
             ("⏹️", "x", ENDED, STOPPED), ("❌", "x (failed: spawn rejected)", ENDED, NOT_APPROVED), ("❌", "x (failed: broke)", ENDED, FAILED),
             ("❌", "x (failed: spawn rejected: the gateway closed admission before the run began)", ENDED, NOT_TAKEN), ("❌", "x (failed: spawn refused: gateway admission is closed)", ENDED, NOT_TAKEN),
             ("❌", "x (failed: model_unavailable: model 'opus' is not served to this account on this backend)", ENDED, MODEL_UNAVAILABLE),
+            ("❌", "x (failed: spawn refused: task store unavailable (database is locked))", ENDED, NOT_TAKEN),
+            ("❌", "x (failed: never started: waiting for memory (not enough memory freed up in time); retry once me)", ENDED, NOT_TAKEN),  # cut at 80
+            ("❌", "x (failed: Reaped after 7200s while still awaiting an unanswered spawn approval (never started) [)", ENDED, NOT_APPROVED),
             ("❌", "x (failed: You've hit your session limit)", ENDED, MODEL_LIMIT), ("🦄", "x", UNKNOWN, None),
         ):
             with self.subTest(icon=icon, text=text):
                 look = self.launcher(spawn_list=(0, f"  {icon} {B}  {text}\n", "")).board().of(B)
                 self.assertEqual((look.state, look.ending), (state, ending))
+
+    def test_the_words_of_a_refusal_in_the_middle_of_a_reason_are_a_failure(self):
+        """A run that worked and then failed can quote any of them. Read from the list, and from the record once the list forgot it."""
+        for words in (
+            "spawn refused: gateway admission is closed", "spawn refused: task store unavailable (x)", "never started: waiting for memory (x)",
+            "spawn rejected: the gateway closed admission before this approved spawn could start", "spawn rejected",
+            "Reaped after 900s while still awaiting an unanswered spawn approval (never started)", "model_unavailable: model 'opus' is not served",
+        ):
+            for reason in (f"Agent error: {words}", f"the tool said\u300c{words}\u300d", f"x{words}", f" {words}"):
+                with self.subTest(reason):
+                    self.assertEqual(self.launcher(spawn_list=(0, f"  ❌ {B}  x (failed: {reason})\n", "")).board().of(B).ending, FAILED)
+                    with tempfile.TemporaryDirectory() as folder:
+                        self.records = Path(folder)
+                        self.record(B, state={"task": LABEL}, tombstone={"cause": "error", "outcome": "failed", "detail": reason})
+                        self.assertEqual(self.launcher(spawn_list=(0, "No subagents running\n", "")).board().of(B).ending, FAILED)
 
     def test_a_run_that_is_not_there_is_gone_only_when_the_list_was_understood(self):
         self.assertEqual(self.launcher(spawn_list=(0, "No subagents running\n", "")).board().of(C).state, GONE)
@@ -744,6 +783,7 @@ class RedactTests(unittest.TestCase):
             ("https://user:p@ssw0rd@example.com/x", "ssw0rd"), ("postgres://user:pa/ss9@db.example.com/x", "ss9"), ("https://u:a/b@c9@h.example.com/", "c9"),
             (f"x {jwt} y", "eyJ", "abc_DEF"), (f"ghs_123456_{jwt}", "eyJ", "abc_DEF"), (f"-{jwt}", "eyJ"), ("AKIAIOSFODNN7EXAMPLE", "AKIA"), ("sk-ant-api03-" + "abc1" * 6, "abc1"),
             ("pypi-" + "aB3_" * 9, "aB3"), ("xoxb-" + "123456-" * 2 + "aB3" * 4, "123456", "aB3"), ("https://hooks.slack.com/" + "services/T0/B0/" + "aB3" * 6, "T0", "aB3"), ("AIza" + "Sy1_" * 9, "Sy1"),
+            ("arn:aws:bedrock:us-east-1:" + "1234" * 3 + ":inference-profile/x", "1234"),
         ):
             for one in gone:
                 with self.subTest(text[:60], gone=one):
