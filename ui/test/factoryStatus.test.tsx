@@ -62,6 +62,15 @@ describe('FactoryStatus', () => {
     expect(warnings[2]).toContain('gh のログイン')
     expect(warnings[3]).toContain('必須チェック')
     expect([...screen.getByTestId('factory-status-warnings').querySelectorAll('li')].map((one) => one.className)).toEqual(['ahk-warn', 'ahk-warn', '', ''])
+    // They are of its last round, and are said as that; of one that runs, they are how things are.
+    expect(text('factory-status-warnings-then')).toBe('最後の見回りの時の警告です。いまは違うかもしれません。')
+    cleanup()
+    // The inbox is looked at by the backend itself, whether the factory runs or not.
+    for (const over of [{ alive: true }, { warnings: ['inbox_unreadable'] satisfies Status['warnings'] }]) {
+      await show({ status: async () => ({ ...status, ...over }) })
+      expect(screen.queryByTestId('factory-status-warnings-then')).toBeNull()
+      cleanup()
+    }
   })
 
   /** What the backend answers for a data folder nothing ever ran in. */
@@ -73,7 +82,7 @@ describe('FactoryStatus', () => {
     const before = screen.getByTestId('factory-status-before') as HTMLDetailsElement
     expect(before.open).toBe(true)
     expect(before.compareDocumentPosition(screen.getByTestId('factory-status-command')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    for (const said of ['別のプログラム', 'Kiro Crew 0.16.1 以上', 'キット全部', 'gh のログイン', 'PR で動くチェック', 'まだ試していません', 'あなたの権限で', 'だれも見ないまま', '費用がかかります', '許可を聞きます', '工場は止まりません']) expect(before.textContent, said).toContain(said)
+    for (const said of ['別のプログラム', 'Kiro Crew 0.16.1 以上', 'git 2.31 以上', 'Claude Code', '「役ごとのモデル」', 'キット全部', 'gh のログイン', 'PR で動くチェック', 'まだ試していません', 'あなたの権限で', 'だれも見ないまま', '費用がかかります', '許可を聞きます', '工場は止まりません']) expect(before.textContent, said).toContain(said)
     expect(before.querySelector('a')?.getAttribute('href')).toBe('https://github.com/Sibakeny/agent-harness-kit#run-the-factory')
     expect(text('factory-status-tick')).toBe('まだ一度も')
   })
@@ -92,6 +101,7 @@ describe('FactoryStatus', () => {
     cleanup()
     await show({ status: async () => ({ ...never, warnings: ['inbox_unreadable'] }) })
     expect(text('factory-status-warnings')).toContain('読めない操作のファイルがあります。')
+    expect(screen.queryByTestId('factory-status-warnings-then')).toBeNull() // no round of it was ever made
   })
 
   it('says that the app does not stop the factory and how to stop it, running or not, and the Kiro Crew it needs', async () => {

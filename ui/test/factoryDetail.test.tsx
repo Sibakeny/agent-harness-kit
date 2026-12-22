@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { FactoryDetail } from '../src/factory/FactoryDetail'
+import { WAITS } from '../src/factory/parts'
 import { FACTORY_STYLES } from '../src/factory/styles'
 import { FACTORY_TABLES } from '../src/factory/words'
 import { ATTENTION_REASONS, REQUEST_STATES, type ActionList, type FactoryStatus, type RequestDetail, type RequestList, type RequestText, type Settings } from '../src/factoryTypes'
@@ -236,6 +237,23 @@ describe('FactoryDetail', () => {
       unmount()
     }
     expect(befores.size).toBe(ATTENTION_REASONS.length)
+  })
+
+  it('says in words why a role cannot run alone, and leads to the part of the README on it, for that stop only', async () => {
+    const stopped = (reason: string, detail: string) => detailOf(STOPPED, (one) => void Object.assign(one.request.attention!, { reason, detail }))
+    const why = 'implement: ahk-developer uses a shell and the approval mode is ask'
+    const readme = 'https://github.com/Sibakeny/agent-harness-kit#before-you-start-it'
+    await show(stopped('unattended_not_possible', why))
+    expect(text('factory-detail-why')).toBe(`詳細: ${why} · 役が道具を使う前に、人に許可を聞く設定です`)
+    const link = screen.getByTestId('factory-detail-readme')
+    expect([link.getAttribute('href'), link.textContent]).toEqual([readme, 'くわしくは README の「Before you start it」（新しいウィンドウで開きます）'])
+    cleanup()
+    await show(stopped('unattended_not_possible', why), {}, 'en')
+    expect(text('factory-detail-why')).toContain('Kiro Crew is set to ask a person before a role uses a tool')
+    expect(screen.getByTestId('factory-detail-readme').getAttribute('href')).toBe(readme)
+    cleanup()
+    await show(stopped('cost_ceiling', '20.10 of 20.00 US dollars are spent'))
+    expect(screen.queryByTestId('factory-detail-readme')).toBeNull()
   })
 
   it('asks before cancelling, and sends the cancel only on yes', async () => {
@@ -664,8 +682,7 @@ describe('FactoryDetail', () => {
 
   it('says a run waits for the person’s permission to start, when the factory says so, and where to look when it does not', async () => {
     const starting = detailOf(BUILDING, (one) => {
-      one.request.runs[5].status = 'starting'
-      one.request.runs[5].ended_at = null
+      Object.assign(one.request.runs[5], { status: 'starting', ended_at: null, note: WAITS })
     })
     const status = example<FactoryStatus>('status.json')
     status.warnings = ['runs_waiting_for_start_approval']
@@ -675,8 +692,15 @@ describe('FactoryDetail', () => {
     expect(text('factory-run-u1:implement:1')).toContain('開始待ち')
     expect(text('factory-run-u1:implement:1')).not.toContain('動作中')
     cleanup()
-    await show(starting)
-    expect(text('factory-detail-start')).toContain('Approvals に、始める許可が来ていないか見てください。')
+    // Without the warning, or with one about another request while this run waits for a free place.
+    const queued = structuredClone(starting)
+    queued.request.runs[5].note = ''
+    for (const [one, over] of [[starting, {}], [queued, { status: async () => status }]] as const) {
+      await show(one, over)
+      expect(text('factory-detail-now')).toBe('いま: u1: 実装（ahk-developer が始まるのを待っています）')
+      expect(text('factory-detail-start')).toContain('Approvals に、始める許可が来ていないか見てください。')
+      cleanup()
+    }
     // No run of this request is waiting to start, one going included: the factory's warning is about another request.
     for (const run of ['finished', 'running'] as const) {
       cleanup()

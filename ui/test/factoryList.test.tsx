@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { FactoryList, order } from '../src/factory/FactoryList'
-import { STAGE_ROLE } from '../src/factory/parts'
+import { STAGE_ROLE, WAITS } from '../src/factory/parts'
 import { FACTORY_TABLES } from '../src/factory/words'
 import type { Event, RequestList, RequestState, Settings, StageRun, UnitState } from '../src/factoryTypes'
 import { TABLES } from '../src/words'
@@ -266,7 +266,7 @@ describe('FactoryList', () => {
 
   it('puts a request whose role waits for the person’s permission up with those that wait for approval, and says where to give it', async () => {
     const answer = list()
-    const run: StageRun = { id: '-:intake:1', stage: 'intake', role: 'ahk-product', model: 'sonnet', unit_id: null, attempt: 1, status: 'starting', ref: null, started_at: 1798007600, ended_at: null, outputs: [], note: '' }
+    const run: StageRun = { id: '-:intake:1', stage: 'intake', role: 'ahk-product', model: 'sonnet', unit_id: null, attempt: 1, status: 'starting', ref: null, started_at: 1798007600, ended_at: null, outputs: [], note: WAITS }
     const asking = rowOf(answer, 'received').request
     asking.runs = [run]
     asking.updated_at = 1 // the oldest of all
@@ -285,6 +285,28 @@ describe('FactoryList', () => {
     await show({ requests: async () => answer })
     expect(cell(asking.id, 'now')[0].textContent).toBe('取り込み（ahk-product が始まるのを待っています）')
     expect(screen.queryByTestId(`factory-ask-${asking.id}`)).toBeNull()
+    cleanup()
+    // A factory that stopped says what it saw last, which may be over by now.
+    await show({ requests: async () => answer, status: async () => ({ ...status, alive: false }) })
+    expect(cell(asking.id, 'now')[0].textContent).toBe('取り込み（ahk-product が始まるのを待っています）')
+    expect(screen.queryByTestId(`factory-ask-${asking.id}`)).toBeNull()
+  })
+
+  it('says it only of the run that waits for permission, not of one beside it or of another request that waits for a free place', async () => {
+    const answer = list()
+    const run = (id: string, note: string): StageRun => {
+      const [unit_id, stage] = id.split(':') as [string, StageRun['stage']]
+      return { id, stage, role: STAGE_ROLE[stage] as StageRun['role'], model: 'opus', unit_id: unit_id === '-' ? null : unit_id, attempt: 1, status: 'starting', ref: null, started_at: 1798007600, ended_at: null, outputs: [], note }
+    }
+    const queued = rowOf(answer, 'received').request
+    const building = rowOf(answer, 'building').request
+    queued.runs = [run('-:intake:1', '')]
+    building.runs = [run('u1:verify:1', WAITS), run('u1:security:1', '')]
+    await show({ requests: async () => answer, status: async () => ({ ...running(true), warnings: ['runs_waiting_for_start_approval'] }) })
+    expect(cell(building.id, 'now').at(-1)!.textContent).toBe('u1: 検査（ahk-quality、あなたの許可待ち） / u1: セキュリティ（ahk-devsecops が始まるのを待っています）Kiro Crew のダッシュボードの Approvals で許可してください。')
+    expect(cell(queued.id, 'now')[0].textContent).toBe('取り込み（ahk-product が始まるのを待っています）')
+    expect(screen.queryByTestId(`factory-ask-${queued.id}`)).toBeNull()
+    expect(screen.getByTestId(`factory-row-${queued.id}`).hasAttribute('data-approval')).toBe(false)
   })
 
   it('moves only the dots a role is at work on, and draws a unit in the queue as an empty one', async () => {

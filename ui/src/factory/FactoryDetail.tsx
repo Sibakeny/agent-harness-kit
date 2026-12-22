@@ -11,7 +11,7 @@ import type { FactoryClient } from './api'
 import { marked } from './marked'
 import { asksToStart, at, costNotes, costText, Detail, Each, filled, isLive, NotRunning, nowOf, Outward, RequestSteps, requestTone, said, saysMore, short, StateBadge, UnitSteps, unitTone, useEvery, useInOrder, useSettings, useStatus, Waiting } from './parts'
 import { useText, WholeText, type TextRead } from './FactoryText'
-import { nameOf, type FactoryWords } from './words'
+import { nameOf, README_BEFORE, type FactoryWords } from './words'
 
 export interface FactoryDetailProps {
   client: FactoryClient
@@ -300,6 +300,13 @@ export function FactoryDetail({ client, words, base, id, shown, onBack, onStatus
             <p data-testid="factory-detail-before">
               <strong>{words.detail.attentionBefore}:</strong> {(request.source.kind === 'page' && known.beforeFromPage) || known.before}
             </p>
+            {known.readme ? (
+              <p>
+                <Outward href={README_BEFORE} words={words} testId="factory-detail-readme">
+                  {known.readme}
+                </Outward>
+              </p>
+            ) : null}
             {findings.length ? (
               <div data-testid="factory-detail-files">
                 <strong>{words.detail.attentionFiles}:</strong>

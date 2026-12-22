@@ -19,6 +19,8 @@ export interface Attention {
   before: string
   /** The same for a request made on the page, when the advice names the issue. */
   beforeFromPage?: string
+  /** The link to "Before you start it" in the README, for a stop it has more on. */
+  readme?: string
 }
 
 /** Reasons the page has words for before `factoryTypes.ts` lists them: that list is held to the backend's own, name for name. */
@@ -331,6 +333,8 @@ export interface FactoryWords {
     warningsNone: string
     /** Of a factory that does not run any more: what its last round saw. */
     warningsLast: string
+    /** The same, over the warnings it had then. */
+    warningsThen: string
     /** Before the first start: nothing has looked yet. */
     warningsNever: string
     inbox: string
@@ -341,6 +345,7 @@ export interface FactoryWords {
 const APP = '~/.kiro/crew/apps/agent-harness-kit'
 /** The part of the README on the factory. */
 export const README = 'https://github.com/Sibakeny/agent-harness-kit#run-the-factory'
+export const README_BEFORE = 'https://github.com/Sibakeny/agent-harness-kit#before-you-start-it'
 export const README_STOP = 'https://github.com/Sibakeny/agent-harness-kit#stop-it'
 /** Stands in the start command until the factory's repository is known. */
 export const ANY_REPO = 'owner/name'
@@ -476,6 +481,7 @@ const JA: FactoryWords = {
     unattended_not_possible: {
       what: 'いまの Kiro Crew の設定では、人がいないと役が動けません。',
       before: '設定が今のままだと、「再開」を押しても、また同じ所で止まります。この依頼をやめるなら、取り消します。工場はこの設定を変えません。',
+      readme: 'くわしくは README の「Before you start it」',
     },
     cost_ceiling: {
       what: '費用が上限に達しました。',
@@ -515,6 +521,7 @@ const JA: FactoryWords = {
     'the security review asks for changes': 'セキュリティの役が、直しを求めました',
     'no check ran': 'PR で動くチェックが、1 つも始まりませんでした',
     'the checks did not end': 'PR のチェックが、時間内に終わりませんでした',
+    'the approval mode is': '役が道具を使う前に、人に許可を聞く設定です',
   },
   warnings: {
     token_is_owner_login: '専用の GitHub トークンが無いので、この機械の gh のログイン（持ち主の全権限）で動いています。このままでも動きます。権限をせばめるなら、README の「A token of its own」を見てください。',
@@ -793,12 +800,12 @@ const JA: FactoryWords = {
       heading: '始める前に',
       what: '工場は、issue か画面からの依頼を、キットの役に計画させ、作らせ、PR にして main に入れる、別のプログラムです。始めるのも、止めるのも、あなたです。',
       needsLabel: '要る物',
-      needs: ['動いている Kiro Crew 0.16.1 以上と、Python 3.12 以上', 'キット全部（「キット」のタブで入れます）', 'gh のログイン（リポジトリに書ける人）と、聞かれずに push できる git', 'PR で動くチェック（GitHub Actions など）。無いと、何も main に入りません'],
+      needs: ['動いている Kiro Crew 0.16.1 以上、Python 3.12 以上、git 2.31 以上', 'Kiro Crew のエージェントのハーネスは Claude Code。ほかのハーネスなら、工場の「設定」の「役ごとのモデル」で、どの役にも、使えるモデルの名前を書きます', 'キット全部（「キット」のタブで入れます）', 'gh のログイン（リポジトリに書ける人）と、聞かれずに push できる git', 'PR で動くチェック（GitHub Actions など）。無いと、何も main に入りません'],
       careLabel: '気を付ける事',
       care: [
         '本物のリポジトリでは、まだ試していません。まちがって入っても困らないリポジトリで始めてください。',
         '人が承認するのは、計画の 1 回だけです。そのあとは、だれも見ないまま main に入ります。',
-        '役は、あなたの権限でこの機械の上で動き、あなたの git で push します。シェルを持つ役は、ほかのファイルにも届きます。',
+        '役は、あなたの権限で、この機械の上で動きます。どの役も、ほかのファイルを読めます。レビュー役 2 つのほかは、書き換えもできます。シェルを持つ役は、あなたの git のログインで push もできます。',
         '費用がかかります。上限は「設定」で、依頼ごとの額を決めます。',
         '初めの設定では、役が始まるたびに、Kiro Crew があなたに許可を聞きます。',
         'アプリを無効にしても、消しても、工場は止まりません。止め方は下にあります。',
@@ -834,6 +841,7 @@ const JA: FactoryWords = {
     warnings: '警告',
     warningsNone: '警告はありません。',
     warningsLast: '最後の見回りでは、警告はありませんでした。いまの事は分かりません。',
+    warningsThen: '最後の見回りの時の警告です。いまは違うかもしれません。',
     warningsNever: 'まだ分かりません。工場を動かすと、ここに出ます。',
     inbox: '待っている操作',
     inboxCount: (count) => `${count} 件`,
@@ -955,6 +963,7 @@ const EN: FactoryWords = {
     unattended_not_possible: {
       what: 'With the current Kiro Crew setting, roles cannot run without a person.',
       before: 'While the setting stays as it is, pressing Resume stops at the same place again. To give this request up, cancel it. The factory never changes this setting.',
+      readme: 'More in "Before you start it" in the README',
     },
     cost_ceiling: {
       what: 'The cost reached the ceiling.',
@@ -994,6 +1003,7 @@ const EN: FactoryWords = {
     'the security review asks for changes': 'The security role found something to fix',
     'no check ran': 'No check started on the pull request',
     'the checks did not end': 'The checks of the pull request took too long',
+    'the approval mode is': 'Kiro Crew is set to ask a person before a role uses a tool',
   },
   warnings: {
     token_is_owner_login: "No dedicated GitHub token is set, so the factory runs on this machine's gh login, with the owner's full rights. It works like this. To give it fewer rights, see 'A token of its own' in the README.",
@@ -1272,12 +1282,12 @@ const EN: FactoryWords = {
       heading: 'Before you start it',
       what: "The factory is a separate program. It has the kit's roles plan and build a request from an issue or from this page, opens pull requests and merges them. You start it, and you stop it.",
       needsLabel: 'What it needs',
-      needs: ['Kiro Crew 0.16.1 or later, running, and Python 3.12 or later', 'The whole kit (install it from the Kit tab)', 'gh signed in as someone who can write to the repository, and a git that can push without asking', 'Checks that run on pull requests, such as GitHub Actions. Without any, nothing is merged'],
+      needs: ['Kiro Crew 0.16.1 or later, running, Python 3.12 or later and git 2.31 or later', 'Claude Code as the agent harness in Kiro Crew. On another one, give every role the full name of a model it can use, under "Model per role" in the factory\'s Settings', 'The whole kit (install it from the Kit tab)', 'gh signed in as someone who can write to the repository, and a git that can push without asking', 'Checks that run on pull requests, such as GitHub Actions. Without any, nothing is merged'],
       careLabel: 'What to look out for',
       care: [
         'It has not been tried on a real repository yet. Begin with one where a wrong merge does no harm.',
         'A person approves one thing, the plan. After that, pull requests are merged and nobody looks at them.',
-        'The roles run on this machine with your rights and push with your git login. Those with a shell can reach other files too.',
+        'The roles run on this machine as you. All of them can read other files on it, and all but the two reviewers can change them. Those with a shell can also push with your git login.',
         'It costs money. Settings has the ceiling for each request.',
         'Unless you changed it, Kiro Crew asks for your permission each time a role starts.',
         'Disabling or uninstalling the app does not stop the factory. How to stop it is below.',
@@ -1313,6 +1323,7 @@ const EN: FactoryWords = {
     warnings: 'Warnings',
     warningsNone: 'No warnings.',
     warningsLast: 'The last round had no warnings. How things are now is not known.',
+    warningsThen: 'These are the warnings of the last round. Things may be different now.',
     warningsNever: 'Not known yet. They appear here once the factory runs.',
     inbox: 'Actions waiting',
     inboxCount: (count) => `${count}`,
