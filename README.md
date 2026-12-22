@@ -111,7 +111,13 @@ is in Japanese and in English and follows the dashboard's language.
   install, previews every file it would write, and writes only when you press
   install; a file that already exists is overwritten only when you tick it.
   Overwriting puts back what the kit defines; MCP servers and skills you added
-  to that agent stay. No kit agent has a tool approved in advance. An install
+  to that agent stay. No kit agent has a tool approved in advance. Each
+  definition pins a model by its generic name: `opus` for the coordinator,
+  the developer, the architect, both security and architecture reviewers
+  and the deploy role, `sonnet` for product, design, delivery, quality and
+  the product-lead reviewer. `auto` had run every role on the provider's
+  top tier, the slowest. Change a pin on the Agents page, or pass `model`
+  on a single `spawn_run` to raise one run. An install
   is two steps, the dashboard makes an empty agent and then fills it in; if
   the second step fails, what is left is that empty agent, with no prompt and
   the dashboard's three reading tools (`fs_read`, `grep`, `glob`) approved

@@ -25,6 +25,22 @@ BUILDERS = {"ahk-developer", "ahk-quality", "ahk-pipeline-deploy"}
 WRITERS = {"ahk-product", "ahk-design", "ahk-delivery", "ahk-architect"}
 REVIEWERS_WITHOUT_SHELL = {"ahk-product-lead", "ahk-architecture-reviewer"}
 ROLES = [name for name in EXPECTED if name != COORDINATOR]
+# The model each definition pins. `auto` ran every role on the provider's top tier (every ahk-* subagent turn
+# in the usage log was claude-fable-5-1), which is the slowest; the judgement-heavy roles get `opus`, the
+# document-and-test roles `sonnet`. Both are the generic names `kirocrew models` lists, not dated ids.
+PINNED_MODEL = {
+    "ahk-crew": "opus",
+    "ahk-developer": "opus",
+    "ahk-architect": "opus",
+    "ahk-architecture-reviewer": "opus",
+    "ahk-devsecops": "opus",
+    "ahk-pipeline-deploy": "opus",
+    "ahk-product": "sonnet",
+    "ahk-design": "sonnet",
+    "ahk-delivery": "sonnet",
+    "ahk-quality": "sonnet",
+    "ahk-product-lead": "sonnet",
+}
 # Kiro Crew's own agents the coordinator may hand work to, and the ones it may not: Kiro Crew's internal
 # machinery, and the deprecated alias. Read from the descriptions in ~/.kiro/agents/ of Kiro Crew 0.15.0.
 CREW_AGENTS_TO_CALL = ("kirocrew-worker", "kirocrew-conductor", "kirocrew-team-lead", "kirocrew-pipeline-conductor", "kirocrew-security-conductor")
@@ -45,7 +61,7 @@ class KitSpecsTest(unittest.TestCase):
                 prompt = spec["raw"]["prompt"]
                 self.assertGreaterEqual(len(prompt), 200)
                 self.assertTrue(prompt.endswith("Answer in the language the person writes in."))
-                self.assertEqual(spec["raw"]["model"], "auto")
+                self.assertEqual(spec["raw"]["model"], PINNED_MODEL[spec["name"]])  # never "auto": that is the slowest tier
                 self.assertTrue(spec["raw"]["description"])
                 self.assertEqual(set(spec["raw"]), {"name", *kit.FIELDS})
                 self.assertEqual(spec["raw"]["allowedTools"], [])  # nothing is approved in advance
