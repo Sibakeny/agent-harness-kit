@@ -28,6 +28,7 @@ import json
 import os
 import re
 import subprocess
+import unicodedata
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -385,13 +386,8 @@ VERDICTS: dict[str, tuple[str, str]] = {
     "review": ("READY", "NOT-READY"),
     "security": ("APPROVE", "REQUEST_CHANGES"),
 }
-_LEADS_UP = frozenset("THE MY A THIS IT IS STILL FINAL OVERALL VERDICT DECISION RESULT STATUS CONCLUSION REVIEW RECOMMENDATION PLAN UNIT CHANGE PR".split())
-# The same in Japanese, where words stand without blanks: 判定, 最終判定, このレビューの結論は. Not 前回の判定, an earlier one.
-_LEADS_UP_JA = re.compile(r"(?!前|以前|先|過去|旧|初回).{0,40}(?:判定|結論|結果|評価|判断|総評|審査|レビュー)[はもが]?")
-_WIDE = {code: code - 0xFEE0 for code in range(0xFF01, 0xFF5F)}  # ：｜＝ and the letters, as a Japanese keyboard writes them
-# What a word right behind it answers, whatever stands in front: `x: `, `| x | `, `x = `, `x -> `. Then only marks and quotes.
-_ANSWERS = r"[:|=>\u2192\u21d2][^\w:|=>\u2192\u21d2]{0,20}_{0,2}"
-_DENIED_JA = r"[^\w]{0,5}(?:(?:で|と|に)は|じゃ|に?でき(?:な|ませ)|し(?:な|ませ))"  # "READY ではない", "APPROVE できません"
+# What says at the beginning of a line that a verdict comes next: "最終判定: ", "**Final verdict:** ", "2. Summary: ".
+_SAYS_IT = r"[\W\d_]*(?:(?:最終|総合)?(?:判定|結論|要約|総評)|(?:(?:the|my|final|overall)\s+)*(?:verdict|conclusion|summary|decision))[\s*`_]*:[\W_]*"
 _HEADINGS: dict[str, tuple[str, ...]] = {
     "requirements.md": ("## Summary", "## Requirements", "## Acceptance criteria", "## Open questions"),
     "{u}/design.md": ("## Screens", "## States", "## Accessibility"),
@@ -418,7 +414,7 @@ def report_line(run_label: str) -> str:
 
 def report_in(answer: str, run_label: str) -> str:
     """The report in a role's answer: what follows the first report line of this very run, else the whole answer. A second
-    report in it stays in it, and `verdict` refuses the two."""
+    report in it stays in it, and so does a remark after it: `verdict` reads the end too."""
     lines = answer.splitlines()
     wanted = report_line(run_label)
     for at, line in enumerate(lines):
@@ -456,37 +452,32 @@ def check_form(stage: str, folder: Path, unit_id: str | None) -> None:
 
 
 def verdict(stage: str, folder: Path, unit_id: str | None) -> str:
-    """The verdict of a review: one of the stage's two words, alone on the first line and said nowhere else.
+    """The verdict of a review: one of the stage's two words, alone on the first line and alone again on the last one.
 
-    Nobody reads the report before the factory acts on it, so one that can be read in two ways has no verdict: a draft
-    before the final report, a word alone on a line again, or a line that leads up to the other word or begins with it
-    ("Final verdict: NOT-READY", "NOT READY because ..."). In any language, the other word right behind a colon, a bar of
-    a table or an arrow is such a line: the report is written in the language of the request.
+    Nobody reads the report before the factory acts on it. One that was cut off, that changed its mind on the way or that
+    goes on after its end does not end in the word it began with, so it has no verdict. Between the two lines only a line
+    that gives the other verdict counts: the word alone, or right behind "Verdict:" and the like. Sentences and tables are
+    not read, for a review of this very code speaks of both words.
     """
     path = outputs_of(stage, unit_id)[0]
     good, bad = VERDICTS[stage]
-    lines = _unmarked(handed_text(folder / path)).strip().splitlines()
-    word = lines[0].strip(" *`#") if lines else ""
+    lines = [line for line in _unmarked(handed_text(folder / path)).splitlines() if line.strip()]
+    word = _bare(lines[0]) if lines else ""
     if word not in (good, bad):
         raise NotInForm(f"the first line of {path} is not {good} or {bad}")
-    yes, no = _words(good), _words(bad)
-    if word == good:
-        other = re.compile(_ANSWERS + r"[\W_]{0,3}".join(no) + r"(?![A-Z0-9])" + "|" + good + _DENIED_JA)
-    else:  # the good word alone: "Status: READY when that is fixed" goes with the first line
-        other = re.compile(_ANSWERS + good + r"(?:です|だ)?[^\w|]{0,20}_{0,2}(?:\||\Z)")
-    for line in lines[1:]:
-        line = line.translate(_WIDE).upper()
-        alone = said = _words(line)
-        while said and (said[0] in _LEADS_UP or said[0].isdigit() or _LEADS_UP_JA.fullmatch(said[0])):
-            said = said[1:]
-        if alone in (yes, no) or (said[: len(no)] == no if word == good else said in (yes, [*yes, "です"], [*yes, "だ"])) or other.search(line):
-            raise NotInForm(f"{path} has more than one line with a verdict")
+    lines = [line for line in lines if line.strip(" \t`~*_-")]  # the edge of a block of code or a ruled line says nothing
+    if len(lines) < 3 or _bare(lines[-1]) != word:
+        raise NotInForm(f"{path} does not end in a line with the verdict of its first line, after what was found")
+    other = r"[\W_]{0,3}".join(re.split("[-_]", bad if word == good else good))
+    against = re.compile(rf"[\W_]*{other}[\W_]*\Z|{_SAYS_IT}{other}(?!_{{0,2}}[A-Z0-9])", re.IGNORECASE)
+    if any(against.match(unicodedata.normalize("NFKC", line)) for line in lines[1:-1]):
+        raise NotInForm(f"{path} has a line with the other verdict")
     return word
 
 
-def _words(line: str) -> list[str]:
-    """The words of the line's beginning: of Latin letters and digits, or of others, for "判定はNOT-READYです" has no blank."""
-    return re.findall(r"[A-Z0-9]+|[^\W_A-Z0-9]+", line[:200].upper())
+def _bare(line: str) -> str:
+    """The line without the marks that make a word stand out."""
+    return line.strip(" \t*`#")
 
 
 def reviewed_head(folder: Path, unit_id: str) -> str | None:

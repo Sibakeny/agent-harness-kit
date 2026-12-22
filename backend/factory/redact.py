@@ -45,14 +45,15 @@ _SHAPES = re.compile(
 )
 # `user:password@` in an address. A password can hold an `@` or a `/` that nobody wrote as %40 or %2F; digits and a `/` are a port.
 _USERINFO = re.compile(r"(?<=://)(?!git@)(?:[^/\s\"'`<>]+|[^/:\s\"'`<>@]{0,100}:(?!\d{1,5}/)[^\s\"'`<>]{1,300})(?=@)")
-_EMAIL = re.compile(r"(?<![\w.%+-])(?!git@)[\w.%+-]+(?:@|%40)(?!v?\d+\.\d+\.\d|(?:\d\.)?\dx\.(?:png|jpe?g|webp|gif|svg|avif|bmp|ico)\b)(?:[A-Za-z0-9-]{1,63}\.){1,8}[A-Za-z]{2,24}(?![A-Za-z0-9])")
+_EMAIL = re.compile(r"(?<![\w.%+-])(?!git@)[\w.%+-]+(?:@|%40)(?!v?\d+\.\d+\.\d|(?:\d\.)?\dx\.(?:png|jpe?g|webp|gif|svg|avif|bmp|ico|pdf|json)\b)(?:[A-Za-z0-9-]{1,63}\.){1,8}[A-Za-z]{2,24}(?![A-Za-z0-9])")
 
 # A word that says a value is secret, wherever it stands in a name (`AWS_SECRET_ACCESS_KEY`, `clientSecret`, `db_pwd`), and
 # not as the start of another word (`tokenizer`, `secretary`).
 _WORD = (
     r"(?:(?i:token|password|passwd|passphrase|secret|credential|authorization"
     r"|(?:api[ _-]?|(?:access|private|secret|session|signing|encryption|master|account|storage|deploy|auth)[_-]?)key"
-    r"|(?<=[\"'_-])pwd|(?<=_)(?:auth|pass))[sS]?(?![a-z]|I[SZ])|パスワード|トークン|(?i:api) ?キー)"
+    r"|(?<=[\"'_-])pwd|(?<=_)(?:auth|pass))[sS]?(?![a-z]|I[SZ])"
+    r"|パスワード|(?<!デザイン)トークン|(?i:api) ?キー)"
 )
 _QUOTE = r"(?:\\{0,3}[\"'`])"
 _SCHEME = r"(?:(?i:bearer|basic|token|digest|apikey|negotiate)[ \t]+)?"
@@ -190,6 +191,8 @@ def _is_no_secret(found: re.Match, kind: str) -> bool:
         return True
     if bare and re.fullmatch(r"(?i)tokens|トークン", found["word"]) and re.fullmatch(r"\d[\d.,_]*[kKmM]?", first):
         return True  # `max_tokens: 4096`
+    if found["word"].lower() == "pass" and re.fullmatch(r"\d{1,4}(?:[./]\d{1,4})?", first):
+        return True  # `test_pass: 12/12`
     if _ABOUT.search(found["rest"]) and not (len(first) >= 12 and re.search(r"\d", first) and re.search(r"[A-Za-z]", first)):
         return True  # `token_source: environment`
     if _IDENTIFIER.fullmatch(first) and _SAME_THING.search(first) and not (bare and _as_in_a_shell(found)):

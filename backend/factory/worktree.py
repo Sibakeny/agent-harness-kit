@@ -29,6 +29,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from .model import _REPO, _REQUEST_ID, _SHA, _UNIT_ID
+from .redact import Redactor
 
 _BRANCH = re.compile(r"factory/req-[0-9a-f]{12}-u[1-9][0-9]?-[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?\Z")
 _DEFAULT_BRANCH = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,99}\Z")
@@ -166,8 +167,10 @@ class Worktrees:
         """Raises `WorktreeError` when a link stands where the factory's clone or its worktrees folder is, or anywhere git
         writes in the clone's `.git`."""
         git = self.clone / ".git"
-        if not all(in_place(path) for path in (self.clone, git, self.folder)) or _holds_a_link(git):
-            raise WorktreeError(f"a link stands in the place of {self._where}, of a part of it, or of the worktrees folder beside it")
+        if not all(in_place(path) for path in (self.clone, git, self.folder)):
+            raise WorktreeError(f"a link stands in the place of {self._where}, of its .git, or of the worktrees folder beside it")
+        if link := _link_in(git):
+            raise WorktreeError(f"a link stands in the place of a part of {self._where}: {link}")
 
     def fresh(self, request_id: str, unit_id: str, branch: str) -> Path:
         """A new worktree on a new branch from the newest default branch. Called before the unit's first role starts;
@@ -313,24 +316,32 @@ def drop(path: Path) -> None:
         shutil.rmtree(path)
 
 
-def _holds_a_link(git: Path) -> bool:
-    """Whether a symbolic link stands in a `.git`. Of `objects` only its own folders are looked at: what is in them has the
-    name of its content and is never written twice. A role's git may work there now, so a file can be gone when we come to it."""
+def _link_in(git: Path) -> str:
+    """The name of a symbolic link in a `.git`, from there on, or "". Of `objects` only its own folders are looked at: what is
+    in them has the name of its content and is never written twice. Nothing in a folder of hooks is: git writes none there
+    and the factory's runs none, and a person's template may put links there. A role's git may work there now, so a file can be
+    gone when we come to it."""
     left = [git]
     while left:
         folder = left.pop()
         try:
             with os.scandir(folder) as entries:
                 for entry in entries:
+                    if not entry.is_symlink() and not entry.is_dir(follow_symlinks=False):
+                        continue
+                    name = Path(entry.path).relative_to(git.parent)
                     if entry.is_symlink():
-                        return True
-                    if entry.is_dir(follow_symlinks=False) and folder != git / "objects":
+                        # A role can have named it: as one short word that is no secret, no address and no person's name to call.
+                        return re.sub(r"[^\w./-]", "?", Redactor({}).line(str(name), 100), flags=re.ASCII)
+                    submodule = name.parts[1] == "modules" or name.parts[1] == "worktrees" and name.parts[3:4] == ("modules",)
+                    hooks = entry.name == "hooks" and (folder == git or submodule)
+                    if folder != git / "objects" and not hooks:
                         left.append(Path(entry.path))
         except (FileNotFoundError, NotADirectoryError):
             pass
         except OSError as error:
             raise WorktreeError("a folder of the factory's clone could not be read", str(error)) from None
-    return False
+    return ""
 
 
 def _folders(folder: Path) -> list[Path]:
