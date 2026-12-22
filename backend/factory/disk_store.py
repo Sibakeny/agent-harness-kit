@@ -138,9 +138,18 @@ class DiskStore(Store):
             for _settled_at, action_id in before[KEEP_OUTCOMES - 1 :]:
                 (settled / f"{action_id}.json").unlink(missing_ok=True)
 
-    def outcomes(self) -> list[Outcome]:
-        folder = self._subfolder("settled")
-        found = (_read_one(folder, action_id, Outcome) for _settled_at, action_id in _by_age(folder))
+    def outcomes(self, skip_unreadable: bool = False) -> list[Outcome]:
+        skipped = OSError if skip_unreadable else FileNotFoundError
+        found = []
+        try:
+            folder = self._subfolder("settled")
+            for _settled_at, action_id in _by_age(folder, skipped):
+                try:
+                    found.append(_read_one(folder, action_id, Outcome))
+                except skipped:
+                    continue
+        except skipped:  # the folder itself
+            return []
         return [outcome for outcome in found if outcome is not None][:KEEP_OUTCOMES]
 
     # --- the folder
@@ -246,14 +255,14 @@ def _ids(folder: Path) -> list[str]:
     return [match[1] for name in names if (match := _ACTION_FILE.match(name))]
 
 
-def _by_age(folder: Path) -> list[tuple[int, str]]:
-    """The settled files as (time settled, action id), newest first."""
+def _by_age(folder: Path, skipped: type[OSError] = FileNotFoundError) -> list[tuple[int, str]]:
+    """The settled files as (time settled, action id), newest first, without those that fail with `skipped`."""
     found = []
     for action_id in _ids(folder):
         try:
             with _named(f"{folder.name}/{action_id}.json"):
                 found.append((os.lstat(folder / f"{action_id}.json").st_mtime_ns, action_id))
-        except FileNotFoundError:  # dropped as an old one just now
+        except skipped:  # always one that was dropped as an old one just now
             continue
     return sorted(found, reverse=True)
 

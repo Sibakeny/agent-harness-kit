@@ -97,7 +97,8 @@ def list_requests(store: Store, cost_of: CostOf, now: float) -> RequestList:
 def detail(store: Store, request_id: str, cost_of: CostOf, now: float) -> RequestDetail:
     state = _load(store)
     request = _request(state, request_id)
-    outcomes = tuple(outcome for outcome in store.outcomes() if outcome.request_id == request.id)
+    # Without an outcome that cannot be read just now: the buttons are on this page, and it may be another request's.
+    outcomes = tuple(outcome for outcome in store.outcomes(skip_unreadable=True) if outcome.request_id == request.id)
     return RequestDetail(activity.iso(now), request, cost_of(request, now), _current(request, state.settings), outcomes)
 
 
@@ -108,12 +109,20 @@ def settings(store: Store) -> Settings:
 def status(store: Store, now: float | None = None) -> FactoryStatus:
     """What the resident process last wrote, with the two things it cannot say once it is gone: that it is, and how
     many actions wait for it. A last tick far ahead of the clock is as silent as one far behind: the clock was set back,
-    and a process that runs writes the new time with its next tick."""
+    and a process that runs writes the new time with its next tick.
+
+    An inbox that cannot be read is a warning here and no failure: this is the page a person looks for the reason on."""
     state = _load(store)
     last = state.status
     silent = max(SILENT_SECONDS, 3 * state.settings.poll_seconds)
     alive = last.alive and last.last_tick is not None and abs((time.time() if now is None else now) - last.last_tick) <= silent
-    return dataclasses.replace(last, alive=alive, inbox_pending=len(store.inbox()))
+    pending, warnings = last.inbox_pending, last.warnings
+    try:
+        pending = len(store.inbox())
+    except OSError:
+        if "inbox_unreadable" not in warnings:  # the resident process may have met it too
+            warnings += ("inbox_unreadable",)
+    return dataclasses.replace(last, alive=alive, inbox_pending=pending, warnings=warnings)
 
 
 def actions(store: Store) -> ActionList:
@@ -129,7 +138,9 @@ def post_action(store: Store, kind: str, by: str, body: Any) -> ActionAccepted:
     A press that is already waiting word for word is answered with the action that waits, so a double click or a page
     that asks again does not ask for the work twice. Settings are not looked up like that: they are set and not added
     to, and the last of A, B, A has to stay the last. The inbox is read in the order of `at`, so each action is later
-    than every one that waits, also when the clock was set back in between.
+    than every one that waits, also when the clock was set back in between. An approval is not earlier than the moment its
+    request came to wait for one either: the machine takes an older one for an approval of an earlier plan. Which plan
+    is approved is said by `plan_hash` alone.
     """
     if not isinstance(by, str) or not by:
         raise Refused(400, "bad_request", "an action names the signed-in person")
@@ -143,6 +154,8 @@ def post_action(store: Store, kind: str, by: str, body: Any) -> ActionAccepted:
             if len(waiting) >= MAX_WAITING:
                 raise Refused(409, "inbox_full", "too many actions wait for the factory")
             at = max([time.time()] + [math.nextafter(known.at, math.inf) for known in waiting])
+            if kind == "approve":
+                at = max(at, _request(_load(store), request_id).state_since)
             action = Action(f"act-{secrets.token_hex(6)}", kind, at, by, request_id, data)
             store.post(action)
     except Malformed as error:

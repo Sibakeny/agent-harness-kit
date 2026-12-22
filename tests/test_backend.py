@@ -268,6 +268,10 @@ class CallerTest(BackendCase):
             with self.subTest(name):
                 self.assertIsNone(ask(**given))
         self.assertIsNone(gateway.principal("POST", target, b"", {}))
+        for kind in ("app-token", "agent-tool", "none"):  # signed as it should be, but only an owner's session names a person
+            with self.subTest(kind, owner="U-42"):
+                self.assertIsNone(ask(kind=kind, claim_changes={"ownerId": "U-42"}))
+                self.assertIsNone(gateway.caller("GET", target, b"", gateway_headers("GET", target, kind=kind, now=NOW, claim_changes={"ownerId": "U-42"})))
 
     def test_a_claim_changed_after_signing_names_nobody(self):
         proxy_auth = self.server_module.proxy_auth

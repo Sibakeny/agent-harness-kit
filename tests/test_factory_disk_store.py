@@ -290,6 +290,20 @@ class CannotOpenTest(Folder):
             with self.subTest(what, part=part), self.failing(what, part, errno.EMFILE), self.assertRaisesRegex(OSError, "the factory's .*(inbox|settled).* cannot be read: Too many open files"):
                 call()
 
+    def test_outcomes_without_the_unreadable_ones_are_the_others_in_their_order(self):
+        for number in (3, 4):
+            self.store.post(approve(number))
+            self.store.settle(taken(approve(number)))
+        everything = self.store.outcomes()
+        self.assertEqual(self.store.outcomes(skip_unreadable=True), everything)
+        for what in ("read_bytes", "lstat"):
+            with self.subTest(what), self.failing(what, "settled/act-000000000003.json", errno.EACCES):
+                self.assertEqual(self.store.outcomes(skip_unreadable=True), [everything[0], everything[2]])
+                with self.assertRaises(PermissionError):
+                    self.store.outcomes()
+        with self.failing("listdir", "/settled", errno.EACCES):
+            self.assertEqual(self.store.outcomes(skip_unreadable=True), [])
+
     @unittest.skipIf(not hasattr(os, "geteuid") or os.geteuid() == 0, "root reads everywhere")
     def test_one_action_nobody_may_read_does_not_vanish_from_the_count(self):
         path = self.folder / "inbox" / "act-000000000001.json"

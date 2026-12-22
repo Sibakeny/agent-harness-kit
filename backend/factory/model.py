@@ -161,6 +161,9 @@ WARNINGS = (
     "gateway_unreachable",  # `kirocrew spawn list` did not answer
     "timed_out_run_still_alive",  # a run recorded as timed out is still listed by the gateway; stop it on the dashboard
     "runs_waiting_for_start_approval",  # a spawned run waits for the person's start approval on the dashboard
+    "inbox_unreadable",  # an action in the inbox cannot be read, so none is taken or posted; `inbox_pending` is the last count known
+    "github_unreachable",  # GitHub did not answer, or refused; the next tick tries again
+    "request_step_failed",  # a step of one request failed in a way nobody foresaw; the next tick tries again
 )
 # The short names `Outcome.code` carries, `taken` when the action was done and the others when it was refused. The page
 # has words for each (the design document lists them).
