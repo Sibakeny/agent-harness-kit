@@ -1,0 +1,144 @@
+// A new request from the page, with no issue: a title, a body that starts with
+// the headings the intake role reads, and the target repository from the
+// settings. Sending writes an action; the box then waits for the factory to
+// take it and says the result.
+
+import { Btn } from '@kirocrew/app-sdk/ui'
+import { useEffect, useState, type FormEvent } from 'react'
+import type { Action, Outcome } from '../factoryTypes'
+import type { Words } from '../words'
+import type { FactoryClient } from './api'
+import { said, Waiting } from './parts'
+import type { FactoryWords } from './words'
+
+export interface FactoryCreateProps {
+  client: FactoryClient
+  words: FactoryWords
+  base: Words
+  /** Read while the page is the one on screen: the tab keeps this page, and what was typed, while another is shown. */
+  shown: boolean
+  /** Open the request the factory made, once it says which. */
+  onOpen: (id: string) => void
+  /** Open the factory status page. */
+  onStatus: () => void
+}
+
+/** Whether nothing was written under the headings the body starts with. */
+const onlyHeadings = (body: string, template: string) => body.replace(/\s+/g, '') === template.replace(/\s+/g, '')
+
+export function FactoryCreate({ client, words, base, shown, onOpen, onStatus }: FactoryCreateProps) {
+  const [title, setTitle] = useState('')
+  const [body, setBody] = useState(words.create.template)
+  const [repo, setRepo] = useState('')
+  // The settings' own repository: null until read, empty for a factory that never ran.
+  const [settingsRepo, setSettingsRepo] = useState<string | null>(null)
+  // What is wrong with the form, as the key of the sentence; what was thrown by the backend.
+  const [missing, setMissing] = useState<'needTitle' | 'needBody' | 'needWords' | 'needRepo' | null>(null)
+  const [thrown, setThrown] = useState<unknown>(null)
+  const [busy, setBusy] = useState(false)
+  const [action, setAction] = useState<Action | null>(null)
+  const [outcome, setOutcome] = useState<Outcome | null | undefined>(undefined)
+
+  // The target repository is the settings' default; the person may still type another. Read each time the page is
+  // shown: the factory may have been started, and so have its repository, since the last time.
+  useEffect(() => {
+    if (!shown) return
+    let stale = false
+    client
+      .settings()
+      .then((settings) => {
+        if (stale) return
+        setRepo((typed) => typed || settings.repo)
+        setSettingsRepo(settings.repo)
+      })
+      .catch(() => {
+        // Settings could not be read: the field stays for the person to fill in.
+      })
+    return () => {
+      stale = true
+    }
+  }, [client, shown])
+
+  const send = async (event: FormEvent) => {
+    event.preventDefault()
+    setThrown(null)
+    if (!title.trim()) return setMissing('needTitle')
+    if (!body.trim()) return setMissing('needBody')
+    if (onlyHeadings(body, words.create.template)) return setMissing('needWords')
+    if (!repo.trim()) return setMissing('needRepo')
+    setMissing(null)
+    setBusy(true)
+    try {
+      const accepted = await client.create({ title: title.trim(), body, repo: repo.trim() })
+      setAction(accepted.action)
+      setOutcome(undefined)
+    } catch (error) {
+      setThrown(error ?? new Error('unknown'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const another = () => {
+    setAction(null)
+    setOutcome(undefined)
+    setTitle('')
+    setBody(words.create.template)
+  }
+
+  return (
+    <div className="ahk-card" data-testid="factory-create">
+      <h2>{words.create.heading}</h2>
+      <p className="ahk-muted">{words.create.intro}</p>
+      {action ? (
+        <Waiting client={client} action={action} words={words} base={base} shown={shown} onStatus={onStatus} onSettled={setOutcome}>
+          {outcome !== undefined ? (
+            <div className="ahk-foot">
+              {outcome?.ok && outcome.request_id ? (
+                <Btn primary onClick={() => onOpen(outcome.request_id!)} data-testid="factory-create-open">
+                  {words.create.openNew}
+                </Btn>
+              ) : null}
+              <Btn onClick={another} data-testid="factory-create-another">
+                {words.create.another}
+              </Btn>
+            </div>
+          ) : null}
+        </Waiting>
+      ) : (
+        <form onSubmit={(event) => void send(event)} data-testid="factory-create-form">
+          <label className="ahk-field">
+            {words.create.title}
+            <input type="text" value={title} onChange={(event) => setTitle(event.target.value)} data-testid="factory-create-title" />
+            <span className="ahk-note">{words.create.titleHint}</span>
+          </label>
+          <label className="ahk-field">
+            {words.create.body}
+            <textarea value={body} onChange={(event) => setBody(event.target.value)} rows={14} data-testid="factory-create-body" />
+            <span className="ahk-note">{words.create.bodyHint}</span>
+          </label>
+          <label className="ahk-field">
+            {words.create.repo}
+            <input type="text" value={repo} onChange={(event) => setRepo(event.target.value)} data-testid="factory-create-repo" />
+            <span className="ahk-note">{settingsRepo === null ? '' : settingsRepo ? words.create.repoHint : words.settings.repoUnset}</span>
+          </label>
+          {missing ? (
+            <p className="ahk-notice" data-tone="error" role="alert" data-testid="factory-create-missing">
+              {words.create[missing]}
+            </p>
+          ) : null}
+          {thrown ? (
+            <p className="ahk-notice" data-tone="error" role="alert" data-testid="factory-create-error">
+              {said(thrown, words, base)}
+            </p>
+          ) : null}
+          <div className="ahk-foot">
+            <Btn primary type="submit" busy={busy} data-testid="factory-create-send">
+              {busy ? words.create.sending : words.create.send}
+            </Btn>
+          </div>
+        </form>
+      )}
+    </div>
+  )
+}
