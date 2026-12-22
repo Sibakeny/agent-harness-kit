@@ -395,6 +395,7 @@ const JA: FactoryWords = {
   warnings: {
     token_is_owner_login: '専用の GitHub トークンが無いので、この機械の gh のログイン（持ち主の全権限）で動いています。',
     default_branch_unprotected: '既定ブランチに必須チェック「check」か force push の禁止がありません。工場自身の門（同じ head で CI 緑 + READY）は別に掛かります。',
+    github_writes_waiting: '1 時間の GitHub への書き込みが上限に達したので、issue のコメントとラベルの更新を次の見回りに回しています。状態は先に進んでいます。',
   },
   outcomes: {
     taken: '工場が受け取りました。',
@@ -758,6 +759,7 @@ const EN: FactoryWords = {
   warnings: {
     token_is_owner_login: "No dedicated GitHub token is set, so the factory runs on this machine's gh login, with the owner's full rights.",
     default_branch_unprotected: "The default branch has no required check named 'check' or no force-push ban. The factory's own gate (CI green and READY on the same head) still applies.",
+    github_writes_waiting: 'GitHub writes reached the hourly limit, so issue comments and labels wait for the next round. The state itself moves on.',
   },
   outcomes: {
     taken: 'The factory took it.',

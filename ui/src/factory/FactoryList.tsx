@@ -6,7 +6,7 @@
 
 import { Btn } from '@kirocrew/app-sdk/ui'
 import { useState } from 'react'
-import { REQUEST_STATES, type RequestList } from '../factoryTypes'
+import { REQUEST_STATES, type RequestList, type RequestRow } from '../factoryTypes'
 import { clock, type Words } from '../words'
 import type { FactoryClient } from './api'
 import { costText, nowOf, Outward, RequestSteps, requestTone, said, StateBadge, UnitSteps, useEvery } from './parts'
@@ -22,11 +22,9 @@ export interface FactoryListProps {
   onCreate: () => void
 }
 
-type Row = RequestList['requests'][number]
-
 /** Needs attention first, then waiting for approval, then the newest first. */
-export function order(rows: Row[]): Row[] {
-  const rank = (row: Row) => (row.request.state === 'needs_attention' ? 0 : row.request.state === 'awaiting_approval' ? 1 : 2)
+export function order(rows: RequestRow[]): RequestRow[] {
+  const rank = (row: RequestRow) => (row.request.state === 'needs_attention' ? 0 : row.request.state === 'awaiting_approval' ? 1 : 2)
   return [...rows].sort((a, b) => rank(a) - rank(b) || b.request.updated_at - a.request.updated_at)
 }
 
