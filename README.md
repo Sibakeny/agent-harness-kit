@@ -224,6 +224,8 @@ bash scripts/check.sh
 It type-checks, tests and builds the page, runs the Python tests
 (`python3 -m unittest discover -s tests`), and, when `kirocrew` is on the
 `PATH`, validates the specs in `kit/agents/` and `dev-agents/`.
+On CI it also fails when the committed `ui/dist` differs from what the build
+produces, so a change to the page must come with a rebuilt `ui/dist`.
 
 `dev-agents/` holds the specs of the three review agents used while this app is
 worked on: code, the page as a person meets it, and a new version as the App

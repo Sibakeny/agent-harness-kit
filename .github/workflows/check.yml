@@ -10,7 +10,9 @@ permissions:
 
 concurrency:
   group: check-${{ github.ref }}
-  cancel-in-progress: true
+  # A newer push to a pull request replaces the older run. On main every commit keeps
+  # its own run, so a cancelled run never shows as a red check on a good commit.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   run:

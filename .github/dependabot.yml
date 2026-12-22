@@ -9,8 +9,11 @@ updates:
       actions:
         patterns: ["*"]
 
-  # The page's npm packages: one grouped pull request a week.
+  # The page's npm packages: one grouped pull request a week for minor and patch
+  # updates; a major update of anything else comes as its own pull request.
   # A bump that changes the built page also needs ui/dist rebuilt and committed on that branch.
+  # React stays on the major the dashboard provides at run time (see README, "Page"),
+  # so its major updates are not proposed.
   - package-ecosystem: npm
     directory: /ui
     schedule:
@@ -18,3 +21,13 @@ updates:
     groups:
       npm:
         patterns: ["*"]
+        update-types: ["minor", "patch"]
+    ignore:
+      - dependency-name: "react"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "react-dom"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@types/react"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@types/react-dom"
+        update-types: ["version-update:semver-major"]
