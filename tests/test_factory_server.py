@@ -304,8 +304,28 @@ class TextTest(FactoryCase):
         self.assert_not_shown("changed", "input")
         self.assertEqual(self.text("plan").status, "recorded")
 
+    def test_a_request_text_cut_at_another_place_is_not_shown(self):
+        """The hash is of the title, a line break and the body in a row: it does not say where the title ends."""
+        for title, body, moved_title, moved_body in (("A", "B\nC", "A\nB", "C"), ("A", "B\n\nC\n", "A\nB\n", "C\n")):
+            self.assertEqual(input_hash(title, body), input_hash(moved_title, moved_body))
+            request = waiting_request()
+            self.keep(dataclasses.replace(request, input=dataclasses.replace(request.input, title=title, hash=input_hash(title, body))))
+            with self.subTest(moved_title):
+                self.write_texts(title=moved_title, body=moved_body)
+                self.assert_not_shown("changed", "input")
+                self.write_texts(title=title, body=body)
+                self.assertEqual(self.text("input").parts, {"title": title, "body": body})
+
+    def test_the_hash_of_a_plan_is_the_one_it_has_always_been(self):
+        """Written out: approvals on disk hold hashes made this way, and the page, the server and the resident process
+        have to mean the same plan by one. The sum is `shasum -a 256` of the five `<name>\\n<bytes>\\n<content>` in a row."""
+        files = {"requirements.md": b"# Requirements\n", "design.md": "設計\n".encode(), "design.json": b"{}\n", "plan.md": b"", "units.json": b'{"units": []}\n'}
+        self.assertEqual(texts.plan_hash(files), "68144bb8436d3ca61b91a46d8a92ab163be535e22c0f94ed3ab7c44b4a2d6182")
+        self.assertEqual(texts.plan_hash(dict(reversed(files.items()))), texts.plan_hash(files))
+        self.assertEqual(input_hash("題名", "One\r\nTwo\n"), "b0fb7f845512934ae2b4959786d90a2b9a09739d32de72e6d8c572b11ab676f6")
+
     def test_a_request_without_a_plan_yet_has_none(self):
-        self.keep(dataclasses.replace(sample.issue_request()))  # received: nothing taken, nothing planned
+        self.keep(dataclasses.replace(sample.issue_request(), input=None))  # nothing taken, nothing planned
         self.assert_not_shown("none")
         self.assert_not_shown("none", "input")
 
@@ -344,6 +364,14 @@ class TextTest(FactoryCase):
             path.rmdir() if name == "folder" else path.unlink()
             path.write_bytes(PLAN_BYTES["plan.md"])
         self.assertEqual(self.text().status, "recorded")
+        path.unlink()
+        path.symlink_to("plan.md")
+        self.assert_not_shown("changed")  # a link that leads to itself: Python 3.12 has an error of its own for it
+        path.unlink()
+        path.write_bytes(PLAN_BYTES["plan.md"])
+        (self.folder / "frozen").symlink_to("frozen")
+        self.assertEqual(self.text().status, "recorded")  # no approved copy to read; the plan beside it is the right one
+        (self.folder / "frozen").unlink()
         self.folder.rename(self.data / "moved")
         self.folder.symlink_to(self.data / "moved")
         self.assert_not_shown("changed")

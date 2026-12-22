@@ -44,14 +44,15 @@ def request_text(store: Store, root: Path, request_id: str, of: str) -> RequestT
     if of not in TEXTS:
         raise Refused(400, "bad_request", f"of is {' or '.join(TEXTS)}")
     request = _request(_load(store), request_id)
-    recorded = request.plan_hash if of == "plan" else _input_hash(request)
+    taken = request.frozen or request.input
+    recorded = request.plan_hash if of == "plan" else taken and taken.hash
     if recorded is None:
         return RequestText(request.id, of, "none", None, {})
     status = "changed"
     # The copies of the approval first: a role that runs after it could write over the others.
     for folder in ("frozen", "" if of == "plan" else "input"):
         try:
-            found = _plan(root, request.id, folder) if of == "plan" else _input(root, request.id, folder)
+            found = _plan(root, request.id, folder) if of == "plan" else _input(root, request.id, folder, taken.title)
         except _Unreadable:
             status = "unreadable"
             continue
@@ -68,11 +69,6 @@ def plan_hash(files: Mapping[str, bytes]) -> str:
     return whole.hexdigest()
 
 
-def _input_hash(request: Request) -> str | None:
-    taken = request.frozen or request.input
-    return taken.hash if taken else None
-
-
 def _plan(root: Path, request_id: str, folder: str) -> tuple[str, dict[str, str]] | None:
     files, room = {}, MAX_BYTES
     for name in PLAN_FILES:
@@ -84,14 +80,19 @@ def _plan(root: Path, request_id: str, folder: str) -> tuple[str, dict[str, str]
     return plan_hash(files), {name: _text(content) for name, content in files.items()}
 
 
-def _input(root: Path, request_id: str, folder: str) -> tuple[str, dict[str, str]] | None:
-    """The title and the body out of `input.md`: a line that says the file is data, `Title: <title>`, and the body."""
+def _input(root: Path, request_id: str, folder: str, recorded_title: str) -> tuple[str, dict[str, str]] | None:
+    """The title and the body out of `input.md`: a line that says the file is data, `Title: <title>`, and the body.
+
+    None too when the title is not the recorded one. The hash is of both in a row and does not say where the title ends,
+    so a file cut at another line would have the right hash and show the first line of the body as part of the title."""
     content = _file(root, request_id, folder, "input.md", MAX_BYTES)
     if content is None:
         return None
     _mark, _, rest = _text(content).partition("\nTitle: ")
     title, _, body = rest.partition("\n\n")
     body = body.removesuffix("\n")
+    if " ".join(title.split()) != recorded_title:  # how the resident process records it
+        return None
     return input_hash(title, body), {"title": title, "body": body}
 
 
