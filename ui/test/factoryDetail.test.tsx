@@ -383,6 +383,64 @@ describe('FactoryDetail', () => {
     expect(screen.getByTestId('factory-detail-approve')).toBeTruthy()
   })
 
+  /** A plan that was approved here, and refused because its files are not the ones on record. */
+  async function refusedForItsFiles(lang: 'ja' | 'en' = 'ja') {
+    vi.useFakeTimers()
+    const now = { actions: NO_ACTIONS, plan_hash: PLAN, state: 'awaiting_approval' as RequestDetail['request']['state'] }
+    const fake = await show(
+      awaiting(),
+      {
+        detail: async () => awaiting((one) => Object.assign(one.request, { plan_hash: now.plan_hash, state: now.state })),
+        actions: async () => now.actions,
+        approve: async () => {
+          now.actions = settledAs(false, 'plan_files_changed', BUILDING)
+          return { action: example<ActionList>('actions.json').pending[0] }
+        },
+      },
+      lang,
+    )
+    await press('factory-detail-approve')
+    await pass(5000)
+    return { ...fake, now }
+  }
+
+  it('says that a plan whose files changed cannot be approved, and leaves only the way out', async () => {
+    const { calls } = await refusedForItsFiles()
+    expect(text('factory-settled')).toContain('計画のファイルが変わりました。この計画は承認できません。取り消して、もう一度依頼してください。')
+    expect(text('factory-settled')).not.toContain('もう一度承認')
+    expect(screen.queryByTestId('factory-detail-approve')).toBeNull() // it would be refused every time
+    expect(screen.queryByTestId('factory-detail-plan-changed')).toBeNull()
+    await pass(15000)
+    expect(screen.getByTestId('factory-settled')).toBeTruthy()
+    await press('factory-detail-cancel')
+    await press('factory-detail-cancel-yes')
+    expect(calls.filter((call) => call.name === 'cancel')).toHaveLength(1)
+  })
+
+  it('says the same in English', async () => {
+    await refusedForItsFiles('en')
+    expect(text('factory-settled')).toContain('The plan files have changed. This plan cannot be approved. Cancel the request and send it again.')
+  })
+
+  it('does not say it of another plan, which can be approved', async () => {
+    const { now, calls } = await refusedForItsFiles()
+    now.plan_hash = 'd'.repeat(64)
+    await pass(5000)
+    expect(screen.queryByTestId('factory-settled')).toBeNull()
+    expect(text('factory-detail-plan-changed')).toBe('見ている間に計画が変わりました。上の新しい計画を読んでから承認してください。')
+    await press('factory-detail-approve')
+    expect(calls.filter((call) => call.name === 'approve').map((call) => call.args[1])).toEqual([PLAN, now.plan_hash])
+  })
+
+  it('does not ask to cancel a request that no longer waits for approval', async () => {
+    const { now } = await refusedForItsFiles()
+    for (const state of ['intake', 'cancelled'] as const) {
+      now.state = state
+      await pass(5000)
+      expect(screen.queryByTestId('factory-settled'), state).toBeNull()
+    }
+  })
+
   it('holds the approval while the plan cannot be read again, and gives it back when it can', async () => {
     vi.useFakeTimers()
     let broken = false

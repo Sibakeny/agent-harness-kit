@@ -47,7 +47,7 @@ export const WARNINGS = ['token_is_owner_login', 'default_branch_unprotected', '
 export type Warning = (typeof WARNINGS)[number]
 
 /** The short names `Outcome.code` carries: `taken` when the action was done, the others when it was refused. */
-export const OUTCOME_CODES = ['taken', 'unknown_request', 'terminal', 'not_awaiting_approval', 'not_needs_attention', 'plan_changed', 'not_the_text_that_was_planned', 'duplicate', 'other_repo', 'not_valid'] as const
+export const OUTCOME_CODES = ['taken', 'unknown_request', 'terminal', 'not_awaiting_approval', 'not_needs_attention', 'plan_changed', 'plan_files_changed', 'not_the_text_that_was_planned', 'duplicate', 'other_repo', 'not_valid'] as const
 export type OutcomeCode = (typeof OUTCOME_CODES)[number]
 /** What a `RequestText` can be of. */
 export const TEXTS = ['plan', 'input'] as const

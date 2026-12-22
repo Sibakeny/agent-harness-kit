@@ -329,6 +329,7 @@ python3 -I <app>/backend/factory/resident.py --data <app>/data
 | `not_awaiting_approval` | `approve` | 依頼は `awaiting_approval` ではない |
 | `not_needs_attention` | `resume` | 依頼は止まっていない |
 | `plan_changed` | `approve` | 運んできた `plan_hash` が、依頼が今持っている計画のものと違う（§4） |
+| `plan_files_changed` | `approve` | `plan_hash` は今の計画のものだが、ディスクの計画か本文のファイルが記録と違う（書き換わった、消えた、リンクになった）。承認できないので、取り消して依頼し直す |
 | `not_the_text_that_was_planned` | `approve` | 本文が取り込み時と違う。依頼は取り込みへ戻る（§4） |
 | `duplicate` | `create` | この操作からはもう依頼を作ってある |
 | `other_repo` | `create` | 設定の `repo` と違うリポジトリ |

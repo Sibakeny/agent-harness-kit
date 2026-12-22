@@ -394,7 +394,10 @@ class Resident:
         approved = self._approve(request, action.by, "page", max(action.at, request.state_since), None, str(action.data.get("plan_hash") or ""), action=action.id)
         if approved is None:
             return refuse("not_the_text_that_was_planned")
-        return refuse("plan_changed") if approved is request else done(approved)
+        if approved is request:
+            # The page showed the plan on record, so it is the files that changed: approving it once more would be refused too.
+            return refuse("plan_files_changed" if action.data.get("plan_hash") == request.plan_hash else "plan_changed")
+        return done(approved)
 
     def _changed_settings(self, data: dict) -> Settings | None:
         """The settings with the fields of an action in them, or None. The repository is not one a page can change."""
@@ -606,6 +609,7 @@ class Resident:
         for run in self._request(request.id).runs:
             if run.status in LIVE:
                 self._follow(self._request(request.id), run)
+        request = self._request(request.id)
         watched = [run_id for one, run_id in self.state.cursor.get("watch", []) if one == request.id]
         for run in request.runs:
             if run.id in watched:
@@ -614,8 +618,8 @@ class Resident:
                     self._warnings.add("runs_waiting_for_start_approval")
                 elif look.state in runner.ALIVE:
                     self._warnings.add("timed_out_run_still_alive")
-                else:
-                    self._save(cursor={"watch": [one for one in self.state.cursor["watch"] if one != [request.id, run.id]]})
+                elif not self._may_come(run):
+                    self._leave(self._request(request.id), run)
 
     def _came_late(self, request: Request, run: StageRun) -> None:
         """The start of a run was not answered and was given up, and the run came through after all. From here it is watched like
@@ -623,14 +627,28 @@ class Resident:
         it: nobody can say whose work is there, so none of those answers is taken. That is no failure of theirs, and the
         stages are done again once all of them have ended."""
         late = self._with(request, run, ref=RunRef("subagent", self._board.find(self._label(request, run))))
-        given_up = [run]
+        given_up, why = [run], "its answer was not used: a run that was given up came through and worked beside it"
         place = request if run.unit_id is None else request.unit(run.unit_id)
         for one in request.runs[request.runs.index(run) + 1:]:
             here = STAGES[one.stage]["state"] in (place.state, place.resume_to) and one.started_at >= place.state_since
             if here and one.status in (*LIVE, "finished"):
-                late = self._with(late, one, status="failed", ended_at=one.ended_at or self.now, note="its answer was not used: a run that was given up came through and worked beside it")
+                note = f"{UNANSWERED}; {why}" if one.note.startswith(UNANSWERED) else why
+                late = self._with(late, one, status="failed", ended_at=one.ended_at or self.now, note=note)
                 given_up.append(one)
         self._save(late, cursor={"watch": self._watching(request, *given_up)})
+
+    def _leave(self, request: Request, run: StageRun) -> None:
+        """Watch a run no more. One that was given up, whose start was not answered and which nobody ever saw, counts as any
+        such start does: else late ones could give each other up for an hour."""
+        left = {"watch": [one for one in self.state.cursor["watch"] if one != [request.id, run.id]]}
+        if run.ref is None and run.note.startswith(UNANSWERED) and self._counts(request, run):
+            why = f"{run.stage}, attempt {run.attempt}: {UNANSWERED}, and no such run is there"
+            request = self._apply(request, "run_failed", "factory", run.unit_id, detail=why, run=run.id)
+        self._save(request, cursor=left)
+
+    def _may_come(self, run: StageRun) -> bool:
+        """Whether a run that is not on the board may only not be there yet: nobody saw it, and its start is a moment ago."""
+        return run.ref is None and self.now - run.started_at < START_GRACE
 
     def _watching(self, request: Request, *runs: StageRun) -> list[list[str]]:
         """The runs that are watched, with these."""
@@ -1086,13 +1104,14 @@ class Resident:
         return count
 
     def _blocked(self, request: Request, unit_id: str | None) -> bool:
-        """Whether a run that no longer counts still lives in this request. Nothing starts beside it: it could write where
-        the new one writes. When it stays, every stage timeout that passes counts as one more run without an answer."""
+        """Whether a run that no longer counts still lives in this request, or may be about to. Nothing starts beside it: it
+        could write where the new one writes. When it stays, every stage timeout that passes counts as one more run without
+        an answer."""
         watched = [run_id for one, run_id in self.state.cursor.get("watch", []) if one == request.id]
         others = [run for run in request.runs if run.id in watched or (run.status in LIVE and not self._counts(request, run))]
         looks = [self._look(request, run).state for run in others]
         if not any(state in runner.ALIVE for state in looks):
-            return False
+            return any(self._may_come(run) for run in others)
         if runner.WAITING in looks:
             return True  # a person has it in hand, for as long as they like; the status says so
         if self.now - request.updated_at >= self.settings.stage_timeout_seconds:

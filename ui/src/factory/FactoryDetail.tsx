@@ -161,6 +161,10 @@ export function FactoryDetail({ client, words, base, id, shown, onBack, onStatus
   const stoppedPr = request.units.find((unit) => unit.spec.id === attention?.unit_id)?.pr
   // Buttons are offered while no press waits for its answer.
   const free = !held || held.outcome !== undefined
+  // This answer is of one plan: no press can approve it, so its button goes. Beside another plan, or once nothing waits for
+  // approval, the answer would have a person cancel for nothing.
+  const refused = held?.outcome?.code === 'plan_files_changed'
+  const cannotApprove = refused && awaiting && held.action.data.plan_hash === request.plan_hash
   // The warning is the whole factory's: it is about this request only while a run of it has yet to start.
   const starting = request.runs.some((run) => run.status === 'starting')
   const specs = specsOf(request)
@@ -313,7 +317,7 @@ export function FactoryDetail({ client, words, base, id, shown, onBack, onStatus
               ) : null}
               {free ? (
                 <div className="ahk-foot">
-                  {planText.hash !== null && failures < UNREAD ? (
+                  {planText.hash !== null && failures < UNREAD && !cannotApprove ? (
                     // What is approved is the text on screen: its own hash is sent, which is the one the request holds or there is no text.
                     // Keyed by it: a press begun on one plan never lands on the button of the next.
                     <Btn key={planText.hash} primary busy={busy === 'approve'} onClick={() => void press('approve', () => client.approve(id, planText.hash!))} data-testid="factory-detail-approve">
@@ -357,7 +361,7 @@ export function FactoryDetail({ client, words, base, id, shown, onBack, onStatus
             {said(pressFailed, words, base)}
           </p>
         ) : null}
-        {held ? <Waiting key={held.action.id} client={client} action={held.action} words={words} base={base} shown={shown} onStatus={onStatus} onSettled={(outcome) => void settled(outcome)} /> : null}
+        {held && (!refused || cannotApprove) ? <Waiting key={held.action.id} client={client} action={held.action} words={words} base={base} shown={shown} onStatus={onStatus} onSettled={(outcome) => void settled(outcome)} /> : null}
         {thrown ? (
           <p className="ahk-notice" data-tone="error" role="alert" data-testid="factory-detail-error">
             {said(thrown, words, base)}

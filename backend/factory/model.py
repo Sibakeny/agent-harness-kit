@@ -174,6 +174,7 @@ OUTCOME_CODES = (
     "not_awaiting_approval",
     "not_needs_attention",  # `resume` of a request that is not stopped
     "plan_changed",  # `approve` carried the hash of another plan than the one the request holds now
+    "plan_files_changed",  # `approve` was of the plan the request holds, and its files or the text's are not the ones on record
     "not_the_text_that_was_planned",  # the text changed since intake: the request goes back there
     "duplicate",  # `create`: this action already made its request
     "other_repo",  # `create`: not the repository of the settings
