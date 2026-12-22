@@ -537,6 +537,27 @@ class ApprovalTests(unittest.TestCase):
         world.until_state("awaiting_approval")
         self.assertEqual(len(world.runs("intake")), 2)
 
+    def test_the_approved_copies_are_the_plan_byte_for_byte(self):
+        def with_windows_line_ends(run_id: str) -> None:
+            answer = world.play(run_id)
+            for path in (world.home / "plan.md", world.home / "units.json"):
+                runner.mark_as_data(path, lambda path, text: path.write_text(text, encoding="utf-8"))  # else it is written again, with plain ones
+                path.write_bytes(path.read_bytes().replace(b"\n", b"\r\n"))
+            world.host.complete(run_id, answer)
+
+        world = World(self)
+        world.ask(body="ONE\r\nTWO\r\n")
+        world.host.scripts["-/split"] = [with_windows_line_ends]
+        world.until_state("awaiting_approval")
+        kept = {name: (world.home / name).read_bytes() for name in (*resident.PLAN_FILES, "input/input.md")}
+        for name in ("plan.md", "units.json", "input/input.md"):
+            self.assertIn(b"\r\n", kept[name])
+        world.approve()
+        world.tick()
+        self.assertEqual(world.request.state, "building")
+        self.assertEqual({name: (world.home / "frozen" / Path(name).name).read_bytes() for name in kept}, kept)
+        world.until_state("done")
+
     def test_a_text_changed_while_the_request_is_stopped_is_planned_from_the_start(self):
         world = World(self)
         world.ask()
@@ -731,6 +752,41 @@ class StartApprovalTests(unittest.TestCase):
         world.host.asks_to_start = False
         world.until_state("awaiting_approval")
         self.assertEqual(world.host.labels(), WHOLE_WAY[:5])
+
+    def test_a_run_that_waited_while_the_text_changed_does_not_count_for_the_new_text(self):
+        """It waits for its start, the text changes, a person lets it start, it ends: no plan of the old text goes on."""
+        for stage in ("intake", "design_plan"):
+            for same_tick in (False, True):  # the start is seen in the tick that reads the new text, or in a later one
+                with self.subTest(stage, same_tick=same_tick):
+                    world = self.waiting()
+                    for _ in range(5):
+                        if world.runs(stage):
+                            break
+                        world.host.start_waiting()
+                        world.tick()
+                    world.tick()
+                    (launched,) = world.runs(stage)
+                    self.assertEqual((launched.status, launched.note), ("starting", resident.WAITS))
+                    world.host.asks_to_start = False
+                    world.hub.edit_issue(42, "TITLE", "ANOTHER BODY")
+                    changed = world.now
+                    if not same_tick:
+                        world.tick()
+                        self.assertEqual((world.request.state, world.runs(stage)[0].status), ("intake", "starting"))
+                    world.host.start_waiting()
+                    world.tick(work=False)
+                    late = world.runs(stage)[0]
+                    self.assertEqual((late.status, late.started_at), ("running", launched.started_at))
+                    world.host.work()
+                    world.tick()
+                    late = world.runs(stage)[0]
+                    self.assertEqual((late.status, late.started_at), ("finished", launched.started_at))
+                    self.assertIn("not used", late.note)
+                    self.assertEqual([event.kind for event in world.request.events if event.at >= changed], ["input_changed"])
+                    self.assertEqual(world.request.state, "intake")
+                    world.until_state("awaiting_approval")
+                    self.assertEqual({run.stage for run in world.request.runs if run.started_at >= changed}, {run.stage for run in world.request.runs})
+                    self.assertEqual([run.attempt for run in world.runs(stage)], [1, 2])
 
     def test_a_run_approved_after_the_request_was_cancelled_changes_nothing(self):
         world = self.waiting()

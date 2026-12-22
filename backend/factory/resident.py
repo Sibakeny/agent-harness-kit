@@ -238,8 +238,8 @@ class Resident:
     def _folder(self, request: Request) -> Path:
         return self.root / "requests" / request.id
 
-    def _write(self, path: Path, text: str) -> None:
-        app_store.write_atomic(path, text)
+    def _write(self, path: Path, content: str | bytes) -> None:
+        app_store.write_atomic(path, content)
 
     # --- the person's actions ---------------------------------------------------------------------------------------
 
@@ -418,9 +418,8 @@ class Resident:
             return True
         if request.input is not None and request.input.hash == read.hash:
             return False
-        # A stopped request stays stopped and starts over from intake when it is resumed. `state_since` starts over even
-        # from intake to intake: a run that read the old text does not count for the new one.
-        changed = dataclasses.replace(self._apply(request, "input_changed", "github", hash=read.hash, **data), title=" ".join(read.title.split()), state_since=self.now)
+        # A stopped request stays stopped and starts over from intake when it is resumed.
+        changed = dataclasses.replace(self._apply(request, "input_changed", "github", hash=read.hash, **data), title=" ".join(read.title.split()))
         shutil.rmtree(self._folder(request) / "findings", ignore_errors=True)  # they were about the plan of the old text
         self._save(dataclasses.replace(changed, input=self._snapshot(changed, read.title, read.body, read.hash, "input")))
         return True
@@ -439,8 +438,8 @@ class Resident:
             self._note(request, "plan_files_changed")
             return request
         for name in PLAN_FILES:
-            self._write(folder / "frozen" / name, (folder / name).read_text(encoding="utf-8"))
-        self._write(folder / "frozen/input.md", (folder / request.input.body_path).read_text(encoding="utf-8"))
+            self._write(folder / "frozen" / name, (folder / name).read_bytes())  # as bytes: the copies have the plan's hash
+        self._write(folder / "frozen/input.md", (folder / request.input.body_path).read_bytes())
         frozen = dataclasses.replace(request.input, body_path="frozen/input.md", taken_at=self.now)
         approval = {"by": by, "via": via, "at": at, "event_id": event_id, "input_hash": request.input.hash, "plan_hash": plan_hash}
         who = f"person:{by}" if via == "label" else "person:page"
@@ -534,8 +533,9 @@ class Resident:
                 return
             if look.state != runner.GONE:
                 self._alone = not waited
-            # The stage's clock starts now. A run launched for an earlier visit of the state keeps its time and never counts.
-            run = dataclasses.replace(run, status="running", note="", started_at=self.now if counts else run.started_at)
+            # The stage's clock starts now; a run launched for an older text or visit keeps its time and never counts.
+            request = machine.run_started(request, run.id, self.now)
+            run = dataclasses.replace(next(one for one in request.runs if one.id == run.id), note="")
             request = self._with(request, run)
             self._save(request)
         if look.state in runner.ALIVE:
