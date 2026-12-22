@@ -720,8 +720,8 @@ class Cost:
     credits: float
     turns: int
     unpriced: int
-    runs_counted: int  # stage runs whose rows were found
-    runs_pending: int  # stage runs still running: their rows are not written yet
+    runs_counted: int  # runs that are over, whose rows were found and whose days' usage files were all read whole
+    runs_pending: int  # runs that are not over: what they have written so far is in the amount
 
     def __post_init__(self):
         for name in ("cost", "estimated", "credits"):
