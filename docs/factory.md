@@ -229,6 +229,7 @@ Manual の流儀（キーは固定、値は設定で変えられる）を借り�
 | `state_prefix` | `factory:` | 工場 | 鏡: 依頼の状態を `factory:planning`、`factory:awaiting-approval`、`factory:building`、`factory:needs-attention`、`factory:done`、`factory:cancelled` のように 1 つだけ付ける。人が読むためのもので、正本ではない |
 
 - 「誰が付けたか」は issue のタイムラインの `labeled` イベントの actor で読む。`collaborators/{login}/permission` が `admin`/`maintain`/`write` で、actor の `type` が `User`（bot ではない）のときだけ有効。それ以外の人や bot（dependabot を含む）が付けたラベルは、記録して無視し、状態コメントに「権限のない付与は無視した」と 1 行書く。
+- **人が付ける 3 つの名前は、状態ラベルの形（前置き + 状態の名前。`x:awaiting-approval` など）にできない。** 前置きが今の `state_prefix` と違っても断る（`Labels` が `Malformed`）。前置きを変えても、issue には工場が前の前置きで付けたラベルが残る。それと同じ名前を `approve` にできると、工場が自分で付けたラベルが承認に見える。3 つは互いにも違う名前にする（大文字と小文字、空白の数だけの違いは同じと見る）。
 - 同じ issue に `trigger` を付け直しても 2 件目の依頼にはならない（issue 番号ごとに終端でない依頼は 1 件）。`done`/`cancelled` のあとに付け直すと新しい依頼。
 - ラベルが無い（リポジトリに未作成の）ときは、常駐プロセスが起動時に 1 度だけ作る（GitHub への書き込みとして数える）。
 - `approve` ラベルは issue に残る。承認なしで `awaiting_approval` を離れて戻らないとき（`input_changed`、`cancelled`）は常駐プロセスが `approve` を外す（`remove_label`、書き込み 1 回）。外せなくても（書き込み上限）、上の時刻の規則で古いラベルは効かない。`cost_ceiling_reached` で止まったときは外さない: 再開すると同じ計画に戻るので、その計画に付いたラベルは効く（§2.4）。

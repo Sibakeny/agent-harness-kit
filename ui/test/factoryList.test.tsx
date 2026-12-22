@@ -63,7 +63,7 @@ describe('FactoryList', () => {
     expect(cell('req-000000000d0e', 'now')[0].textContent).toBe('実装（ahk-developer が動作中）')
     expect(cell('req-ba9876543210', 'now')[0].textContent).toBe('取り込み（ahk-product の起動待ち）')
     expect(cell('req-00000000cafe', 'now')[0].textContent).toBe('止まっています')
-    const [awaiting, building] = cell('req-0123456789ab', 'now').map((one) => one.textContent)
+    const [awaiting, building] = ['req-0123456789ac', 'req-0123456789ab'].map((id) => cell(id, 'now')[0].textContent)
     expect(awaiting).toBe('あなたの承認を待っています')
     expect(building).toBe('u1: CI 待ち') // no run going: the unit in flight and its state
   })
@@ -101,7 +101,7 @@ describe('FactoryList', () => {
     await show({ requests: async () => answer })
     // Not finished: the amount is so far, also between two runs. One answer of the stopped request has no amount.
     expect(cell('req-00000000cafe', 'cost')[0].textContent).toBe('$9.50ここまでの額額の分からない応答 1 回')
-    const [awaiting, building] = cell('req-0123456789ab', 'cost').map((one) => one.textContent)
+    const [awaiting, building] = ['req-0123456789ac', 'req-0123456789ab'].map((id) => cell(id, 'cost')[0].textContent)
     expect(awaiting).toBe('約 $1.31ここまでの額')
     expect(building).toBe('$4.81ここまでの額')
     expect(cell('req-ba9876543210', 'cost')[0].textContent).toBe('–')

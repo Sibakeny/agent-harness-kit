@@ -18,6 +18,7 @@ never is an identifier; it travels as a file (`FrozenInput.body_path`).
 from __future__ import annotations
 
 import dataclasses
+import functools
 import math
 import re
 import types
@@ -241,10 +242,15 @@ class Labels:
         for name in ("trigger", "approve", "stop", "state_prefix"):
             _matches(getattr(self, name), _LABEL, f"labels.{name}")
         # GitHub takes `Factory` and `factory` for one label. A state label that is also one a maintainer sets would let
-        # the factory give itself that signal, so no two of all the names are the same.
-        names = [self.trigger, self.approve, self.stop, *map(self.of_state, REQUEST_STATES)]
-        if len({" ".join(name.lower().split()) for name in names}) != len(names):
-            raise Malformed("the labels differ from each other and from the label of every state, in more than upper and lower case")
+        # the factory give itself that signal, so none of the three has the form of a state label: a prefix and a state's
+        # name. With any prefix, not only this one: the issues keep the labels that were set under the prefix before.
+        names = {" ".join(name.lower().split()) for name in (self.trigger, self.approve, self.stop)}
+        if len(names) != 3:
+            raise Malformed("the labels differ from each other, in more than upper and lower case")
+        for state in REQUEST_STATES:
+            word = state.replace("_", "-")
+            if any(name.endswith(word) and name != word for name in names):
+                raise Malformed(f"the labels differ from the label of every state: the name of a state, such as {word}, may not end one")
 
     def of_state(self, state: str) -> str:
         """The mirror label of a request state, such as `factory:awaiting-approval`."""
@@ -871,19 +877,26 @@ def to_json(value: Any) -> Any:
     raise Malformed(f"{type(value).__name__} has no JSON")
 
 
+@functools.cache
+def _hints(kind: type) -> dict[str, Any]:
+    """The fields of a dataclass and their types. Worked out once: a state of 50 requests holds some 1,800 objects of
+    20 types, and working it out for each of them was most of the time a read took."""
+    hints = typing.get_type_hints(kind)
+    return {one.name: hints[one.name] for one in dataclasses.fields(kind)}
+
+
 def from_json(kind: Any, data: Any, where: str = "") -> Any:
     """`data` read as `kind`, strictly: every key once, no key more, every value of its type."""
     where = where or getattr(kind, "__name__", str(kind))
     if dataclasses.is_dataclass(kind):
         if not isinstance(data, dict):
             raise Malformed(f"{where} is an object")
-        hints = typing.get_type_hints(kind)
-        names = [one.name for one in dataclasses.fields(kind)]
-        extra = set(data) - set(names)
-        missing = [name for name in names if name not in data]
+        hints = _hints(kind)
+        extra = set(data) - set(hints)
+        missing = [name for name in hints if name not in data]
         if extra or missing:
             raise Malformed(f"{where}: keys {sorted(extra)} unknown, {missing} missing")
-        return kind(**{name: from_json(hints[name], data[name], f"{where}.{name}") for name in names})
+        return kind(**{name: from_json(hints[name], data[name], f"{where}.{name}") for name in hints})
     origin, args = typing.get_origin(kind), typing.get_args(kind)
     if origin in (types.UnionType, typing.Union):
         if data is None and type(None) in args:
