@@ -526,6 +526,16 @@ class IssueInputTest(Case):
 # --- checks ----------------------------------------------------------------------------------------------------------
 
 
+# GitHub's own answer for a private repository of a person on the free plan, as read from it, and the line `gh` makes of it. The
+# branch's own protection has the same words.
+NO_RULESETS = (
+    1,
+    b'[{"message":"Upgrade to GitHub Pro or make this repository public to enable this feature.",'
+    b'"documentation_url":"https://docs.github.com/rest/repos/rules#get-rules-for-a-branch","status":"403"}]',
+    b"gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)\n",
+)
+
+
 class ChecksTest(Case):
     def result(self):
         found = self.api.checks(HEAD_1)
@@ -622,16 +632,55 @@ class ChecksTest(Case):
         self.gh.add_run(HEAD_1, "check")
         for refusal in (
             Refusal(403, "Resource not accessible by personal access token"),
-            Refusal(403, "Upgrade to GitHub Pro or make this repository public to enable this feature."),
+            # Words like the free plan's, and not those: nobody has seen what GitHub says for an organization's plan.
+            Refusal(403, "Upgrade to GitHub Team or make this repository public to enable this feature."),
+            Refusal(403, "Upgrade to GitHub Pro to enable this feature."),
+            Refusal(403, "Upgrade to GitHub Pro or make this repository public to enable this feature"),
+            Refusal(403, "upgrade to GitHub Pro or make this repository public to enable this feature."),
+            Refusal(403, "Upgrade to GitHub Pro or make this repository public to enable this feature. API rate limit exceeded."),
+            Refusal(403, "Sorry. Upgrade to GitHub Pro or make this repository public to enable this feature."),
+            Refusal(404, "Upgrade to GitHub Pro or make this repository public to enable this feature."),
+            Refusal(403, "API rate limit exceeded for user ID 1."),
             Refusal(403, "Rate Limit Exceeded"),
             Refusal(403, "You have triggered an abuse detection mechanism."),
             Refusal(404, "Not Found"),
         ):
             for read in (lambda: self.api.checks(HEAD_1), self.api.default_branch_protection):
                 self.gh.broken = [("/rules/branches/", (1, b"{}", f"gh: {refusal.args[1]} (HTTP {refusal.args[0]})".encode()), False)]
-                with self.subTest(refusal.args[1]), self.assertRaises(ports.GitHubError):
+                with self.subTest(refusal.args), self.assertRaises(ports.GitHubError):
                     read()
         self.assertEqual(self.result()[0], "green")  # read again, and nothing is required
+
+    def test_a_plan_without_rulesets_requires_nothing_and_the_rest_still_holds(self):
+        for conclusions, statuses, expected in (
+            ((), (), ("pending", 0, ())),
+            ((), ("success",), ("pending" if self.gh.fine_grained else "green", 1, ())),  # as without a rule anywhere
+            (("success", "skipped"), ("success",), ("green", 3, ())),
+            (("success", None), (), ("pending", 2, ())),
+            (("skipped", "neutral"), (), ("pending", 2, ())),
+            (("success", "failure"), (), ("red", 2, ("check 1",))),
+            (("success",), ("pending",), ("pending", 2, ())),
+            (("success",), ("failure",), ("red", 2, ("status 0",))),
+        ):
+            with self.subTest(conclusions, statuses=statuses):
+                self.gh.runs.clear()
+                self.gh.suites.clear()
+                for index, conclusion in enumerate(conclusions):
+                    self.gh.add_run(HEAD_1, f"check {index}", conclusion)
+                self.gh.statuses[HEAD_1] = [{"context": f"status {index}", "state": state} for index, state in enumerate(statuses)]
+                self.gh.broken = [("/rules/branches/", NO_RULESETS, False), ("/protection", NO_RULESETS, False)]
+                self.assertEqual(self.result(), expected)
+                self.assertEqual(self.gh.broken == [], expected[0] == "green")  # only a green asks for the rules
+
+    def test_a_plan_without_rulesets_still_has_its_own_protection_read(self):
+        self.gh.add_run(HEAD_1, "check")
+        self.gh.protection = {"required_status_checks": {"contexts": ["deploy"]}, "allow_force_pushes": {"enabled": False}}
+        self.gh.broken = [("/rules/branches/", NO_RULESETS, False)]
+        self.assertEqual(self.result()[0], "pending")
+        for said in (b"gh: Bad Gateway (HTTP 502)", b"gh: API rate limit exceeded for user ID 1. (HTTP 403)"):
+            with self.subTest(said), self.assertRaises(ports.GitHubError):
+                self.gh.broken = [("/rules/branches/", NO_RULESETS, False), ("/protection", (1, b"", said), False)]
+                self.api.checks(HEAD_1)
 
     def test_rules_that_could_not_be_read_this_time_are_an_error(self):
         self.gh.add_run(HEAD_1, "check")
@@ -1186,6 +1235,12 @@ class ProtectionTest(Case):
                 with self.subTest(name, branch=branch):
                     self.gh.rules, self.gh.protection, self.gh.default_branch = rules, own, branch
                     self.assertEqual(self.api.default_branch_protection(), ports.BranchProtection(branch, checks, blocked, T0))
+
+    def test_a_plan_without_rulesets_reads_as_unprotected(self):
+        self.gh.broken = [("/rules/branches/", NO_RULESETS, False), ("/protection", NO_RULESETS, False)]
+        found = self.api.default_branch_protection()
+        self.assertEqual(found, ports.BranchProtection("main", (), False, T0))
+        self.assertFalse(found.protected)  # so the warning shows
 
     def test_a_required_check_is_read_from_either_list(self):
         for name, required, expected in (

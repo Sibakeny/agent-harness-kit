@@ -60,6 +60,9 @@ MERGE_QUEUE = (  # only GraphQL says it for rulesets and branch protection alike
     "{ repository(owner: $owner, name: $name) { pullRequest(number: $number) { isMergeQueueEnabled } } }"
 )
 NO_PERMISSION = "Resource not accessible by "  # GitHub's words when the token lacks a permission, with "personal access token" or "integration"
+# What `gh` prints for the rulesets, and for the protection, of a private repository of a person on the free plan. Read from GitHub in
+# December 2026. The answer for an organization's plan has not been seen.
+NO_RULESETS = "gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)"
 NOT_SIGNED_IN = 4  # `gh help exit-codes`: the command needs a login
 _TOKENS = re.compile(r"\b(?:gh[a-z]_|github_pat_)[A-Za-z0-9_]+")
 _HTTP_STATUS = re.compile(r"\(HTTP (\d{3})\)")
@@ -69,10 +72,11 @@ Runner = Callable[[list[str], bytes, dict[str, str]], Answer]
 
 
 class _Refused(GitHubError):
-    """`gh` ran and said no. `status` is the HTTP status when it named one, `code` its exit status."""
+    """`gh` ran and said no. `said` is all it said, `status` the HTTP status when it named one, `code` its exit status."""
 
-    def __init__(self, message: str, status: int | None, code: int):
-        super().__init__(message)
+    def __init__(self, what: str, said: str, status: int | None, code: int):
+        super().__init__(f"{what}: {said}")
+        self.said = said
         self.status = status
         self.code = code
 
@@ -246,8 +250,8 @@ class GitHub(GitHubApi):
           The suites are read because a job that waits for another (`needs:`) has no check run yet: only its suite shows it;
         - when GitHub Actions has a suite here, one of its own jobs is a success, so that another app's green does not stand
           in for a workflow that was skipped whole. A job of its own without a suite is an answer that is not whole yet;
-        - every check the default branch requires is there. Rulesets that cannot be read are an error, never "none required";
-          only the branch's own protection may be out of this token's sight.
+        - every check the default branch requires is there. Rulesets that cannot be read are an error, never "none required",
+          but for a plan that has none; only the branch's own protection may be out of this token's sight.
 
         A fine-grained token cannot call the Checks API at all, so for a token that may not read the check runs `_from_actions`
         gives GitHub Actions' part of them. The checks of other apps are out of sight there: one that fails does not make the
@@ -346,16 +350,21 @@ class GitHub(GitHubApi):
     def _branch_rules(self, branch: str) -> tuple[set[str], bool]:
         """(the names of the required checks, whether force pushes are blocked).
 
-        Any token that sees the repository may read the rulesets, so a refusal there is always an error: "could not read"
-        must not pass for "nothing is required".
+        Any token that sees the repository may read the rulesets, so a refusal there is an error: "could not read" must not
+        pass for "nothing is required". The one exception is `NO_RULESETS`, word for word: that repository cannot have a
+        ruleset, so "none" is what is true of it.
 
-        shortcut: that holds too for a private repository on a plan without rulesets, where GitHub is said to answer 403. Its
-        documents do not give the words of that answer, so nothing here tells it from the other refusals. When they do, that
-        one answer can count as "no rules".
+        shortcut: GitHub's documents do not give those words. Any others, an organization's plan among them, stay an error
+        until someone has read them from GitHub.
         """
         names: set[str] = set()
         force_push_blocked = False
-        rules = self._list(f"repos/{self.repo}/rules/branches/{_part(branch)}")
+        try:
+            rules = self._list(f"repos/{self.repo}/rules/branches/{_part(branch)}")
+        except _Refused as error:
+            if error.said != NO_RULESETS:
+                raise
+            rules = []
         try:
             own = self._api("GET", f"repos/{self.repo}/branches/{_part(branch)}/protection")
         except _Refused as error:
@@ -579,7 +588,7 @@ class GitHub(GitHubApi):
             said = said.replace(secret, "[token]")
         said = _TOKENS.sub("[token]", said)[:300] or f"exit status {code}"
         what = " ".join(args[:3]) if args[0] == "pr" else f"{args[2]} {args[-1]}"
-        raise _Refused(f"{what}: {said}", int(status[1]) if status else None, code)
+        raise _Refused(what, said, int(status[1]) if status else None, code)
 
 
 @contextlib.contextmanager
