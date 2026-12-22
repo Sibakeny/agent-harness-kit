@@ -49,6 +49,12 @@ export type Warning = (typeof WARNINGS)[number]
 /** The short names `Outcome.code` carries: `taken` when the action was done, the others when it was refused. */
 export const OUTCOME_CODES = ['taken', 'unknown_request', 'terminal', 'not_awaiting_approval', 'not_needs_attention', 'plan_changed', 'not_the_text_that_was_planned', 'duplicate', 'other_repo', 'not_valid'] as const
 export type OutcomeCode = (typeof OUTCOME_CODES)[number]
+/** What a `RequestText` can be of. */
+export const TEXTS = ['plan', 'input'] as const
+export type TextOf = (typeof TEXTS)[number]
+/** `recorded` is the only one that comes with a text: what is on disk was checked against the recorded hash. */
+export const TEXT_STATUSES = ['recorded', 'changed', 'unreadable', 'none'] as const
+export type TextStatus = (typeof TEXT_STATUSES)[number]
 
 /** Epoch seconds, as the state file keeps every time. `now` in an answer is ISO 8601 UTC like the other routes. */
 export type Epoch = number
@@ -274,6 +280,17 @@ export interface RequestDetail {
   current: Current
   /** The outcomes of the person's actions on this request, newest first. */
   outcomes: Outcome[]
+}
+
+/** GET /api/factory/requests/text?id=&of=: the whole plan a person approves, or the text the request was made with. */
+export interface RequestText {
+  id: string
+  of: TextOf
+  status: TextStatus
+  /** Of the text in `parts`, null without one. Of a plan, it is the `plan_hash` its approval carries. */
+  hash: string | null
+  /** A plan: its files by name, in reading order. An input: `title` and `body`. Empty unless `recorded`. */
+  parts: Record<string, string>
 }
 
 /** POST /api/factory/requests (create): the body. */

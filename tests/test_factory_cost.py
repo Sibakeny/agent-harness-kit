@@ -188,6 +188,26 @@ class DoubtfulDayTest(unittest.TestCase):
             cost = cost_of(request(run(1)), NOW)
         self.assertEqual((cost.cost, cost.runs_counted), (1.0, 1))
 
+    def test_a_last_line_without_its_end_is_broken_once_its_day_is_over(self):
+        """Nobody writes to yesterday's file any more: its last line is no row being written, but one that was cut off."""
+        runs = (run(1, ago=1, ended=NOW), run(2, ago=3), run(3))
+        whole = json.dumps(used(1, cost=30.0))
+        for tail in (whole[:60], whole):  # cut in the middle, and only the line end missing
+            with self.subTest(tail=len(tail)), fixture_home() as home:
+                shard(home, [used(1, cost=2.0), tail], 1, tail="")
+                shard(home, [used(2, cost=5.0)], 3)
+                shard(home, [used(1, cost=1.0), used(3, cost=4.0)])
+                cost, page = cost_of(request(*runs), NOW), spend.build(None, 7, NOW, never_alive)
+                self.assertEqual((cost.cost, cost.runs_counted, unknown_of(request(*runs), cost).runs), (12.0, 2, 1))
+                self.assertEqual((page["total"]["cost"], page["problems"]), (12.0, []))  # the cost page says what it said
+
+    def test_a_row_being_written_today_is_a_broken_one_tomorrow_though_the_file_did_not_change(self):
+        with fixture_home() as home:
+            shard(home, [used(1, cost=1.0), json.dumps(used(1, cost=5.0))[:60]], tail="")
+            with mock.patch.object(spend, "_read", wraps=spend._read) as read:
+                counted = [cost_of(request(run(1)), NOW + later * DAY).runs_counted for later in (0, 1, 30, 0)]
+        self.assertEqual((counted, read.call_count), ([1, 0, 0, 1], 1))
+
     def test_a_broken_line_of_a_day_the_run_did_not_run_on_changes_nothing(self):
         with fixture_home() as home:
             for ago in (0, 1, 3, 4, 40):
@@ -208,25 +228,24 @@ class DoubtfulDayTest(unittest.TestCase):
 class UnknownTest(unittest.TestCase):
     def test_what_is_known_whole_has_nothing_unknown(self):
         with fixture_home() as home:
-            shard(home, [used(1, cost=1.0), used(1, credits=2.0)])
+            shard(home, [used(1, cost=1.0), used(1, cost=2.0)])
             asked = request(run(1), run(2, "running"), run(3, "starting", ref=None))
-            self.assertEqual(unknown_of(asked, cost_of(asked, NOW)), Unknown(runs=0, turns=0, credits_only=False))
+            self.assertEqual(unknown_of(asked, cost_of(asked, NOW)), Unknown(runs=0, turns=0, credits_not_in_ceiling=False))
         self.assertEqual(unknown_of(request(), Cost(0.0, 0.0, 0.0, 0, 0, 0, 0)), Unknown(0, 0, False))
 
     def test_runs_over_without_a_row_and_turns_without_a_rate_are_counted(self):
         asked = request(run(1), run(2, "timed_out"), run(3, "failed", ref=None), run(4, "running"))
         with fixture_home() as home:
-            self.assertEqual(unknown_of(asked, cost_of(asked, NOW)), Unknown(runs=3, turns=0, credits_only=False))  # no usage folder
+            self.assertEqual(unknown_of(asked, cost_of(asked, NOW)), Unknown(runs=3, turns=0, credits_not_in_ceiling=False))  # no usage folder
             shard(home, [used(1, input=100), used(1, input=100), used(4, input=5)])
-            self.assertEqual(unknown_of(asked, cost_of(asked, NOW)), Unknown(runs=2, turns=3, credits_only=False))
+            self.assertEqual(unknown_of(asked, cost_of(asked, NOW)), Unknown(runs=2, turns=3, credits_not_in_ceiling=False))
 
-    def test_credits_and_not_one_dollar_is_said(self):
+    def test_credits_are_said_to_be_outside_the_ceiling_also_beside_dollars(self):
         asked = request(run(1))
         with fixture_home() as home:
-            shard(home, [used(1, credits=500.0, input=100)])
-            self.assertEqual(unknown_of(asked, cost_of(asked, NOW)), Unknown(runs=0, turns=0, credits_only=True))
-            shard(home, [*PRICED, used(1, credits=500.0), used(1, input=1)])  # an estimate is dollars too
-            self.assertFalse(unknown_of(asked, cost_of(asked, NOW)).credits_only)
+            for beside in ([], [used(1, cost=1.0)], [*PRICED, used(1, input=1)]):  # nothing else, a recorded dollar, an estimate
+                shard(home, [*beside, used(1, credits=500.0, input=100)])
+                self.assertEqual(unknown_of(asked, cost_of(asked, NOW)), Unknown(runs=0, turns=0, credits_not_in_ceiling=True))
 
 
 class AmountTest(unittest.TestCase):

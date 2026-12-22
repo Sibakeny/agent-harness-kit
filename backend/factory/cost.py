@@ -17,10 +17,10 @@ Every run of the request is in exactly one of three groups:
     the rest        over, and its cost is not known: `unknown_of` counts them
 The last group is a run that never started (no `ref`), one with no row (stopped
 before its first answer, or its file is gone), and one that ran on a day whose
-file cannot be read or has a broken line. Of the last kind, the rows that were
-found are in the amount, which may then be too low. One loss leaves no mark: a
-run over several days with one day's file deleted looks like one that wrote
-nothing that day.
+file cannot be read, has a broken line, or was cut off in its last one. Of the
+last kind, the rows that were found are in the amount, which may then be too
+low. One loss leaves no mark: a run over several days with one day's file
+deleted looks like one that wrote nothing that day.
 """
 from __future__ import annotations
 
@@ -37,11 +37,11 @@ DAY = 86400.0  # a file is named by the machine's own day, which a change of its
 
 @dataclass(frozen=True)
 class Unknown:
-    """What a request's `Cost` leaves out. All zero and False: the amount is whole."""
+    """What a request's `cost + estimated` leaves out. All zero and False: the amount is whole."""
 
     runs: int  # over, and their cost is not known, or not all of it
     turns: int  # answers with no recorded amount and no way to estimate one
-    credits_only: bool  # billed in credits and not one dollar, so a ceiling in dollars never acts
+    credits_not_in_ceiling: bool  # something was billed in credits; a ceiling in dollars does not see it, whatever dollars there are beside it
 
 
 def cost_of(request: Request, now: float) -> Cost:
@@ -74,12 +74,12 @@ def unknown_of(request: Request, cost: Cost) -> Unknown:
 
     The factory does not stop for it. It warns and goes on, and stops when the known amount (`cost + estimated`)
     reaches the ceiling: after the plan is approved nobody is called, and the limits on retries and time bound the rest.
-    With `credits_only` the warning says plainly that the ceiling in dollars does not work on this machine.
+    With `credits_not_in_ceiling` the warning says plainly that the ceiling is in dollars and does not hold the credits.
     """
     return Unknown(
         runs=len(request.runs) - cost.runs_counted - cost.runs_pending,
         turns=cost.unpriced,
-        credits_only=cost.credits > 0 and cost.cost + cost.estimated == 0,
+        credits_not_in_ceiling=cost.credits > 0,
     )
 
 
