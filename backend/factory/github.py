@@ -59,6 +59,7 @@ MERGE_QUEUE = (  # only GraphQL says it for rulesets and branch protection alike
     "query($owner: String!, $name: String!, $number: Int!) "
     "{ repository(owner: $owner, name: $name) { pullRequest(number: $number) { isMergeQueueEnabled } } }"
 )
+NO_PERMISSION = "Resource not accessible by "  # GitHub's words when the token lacks a permission, with "personal access token" or "integration"
 NOT_SIGNED_IN = 4  # `gh help exit-codes`: the command needs a login
 _TOKENS = re.compile(r"\b(?:gh[a-z]_|github_pat_)[A-Za-z0-9_]+")
 _HTTP_STATUS = re.compile(r"\(HTTP (\d{3})\)")
@@ -248,14 +249,24 @@ class GitHub(GitHubApi):
         - every check the default branch requires is there. Rulesets that cannot be read are an error, never "none required";
           only the branch's own protection may be out of this token's sight.
 
+        A fine-grained token cannot call the Checks API at all, so for a token that may not read the check runs `_from_actions`
+        gives GitHub Actions' part of them. The checks of other apps are out of sight there: one that fails does not make the
+        head red, and one that is required keeps it pending.
+
         shortcut: with no required checks and no suite of GitHub Actions yet, another app's green is all there is to see.
         A required check in the repository's ruleset closes that.
         """
         _matches(head, _SHA, "head")
         commit = f"repos/{self.repo}/commits/{head}"
-        runs = self._list(f"{commit}/check-runs?filter=latest", "check_runs")  # `latest`: a re-run replaces the run before it
+        found = None
+        try:
+            runs = self._list(f"{commit}/check-runs?filter=latest", "check_runs")  # `latest`: a re-run replaces the run before it
+        except _Refused as error:
+            if error.status != 403 or NO_PERMISSION not in str(error):  # the rate limit and the like: the next call tries again
+                raise
+            runs, found = self._from_actions(head)
         statuses = self._list(f"{commit}/status", "statuses")  # the newest of each context
-        suites = self._list(f"{commit}/check-suites", "check_suites")
+        suites = self._list(f"{commit}/check-suites", "check_suites") if found is None else found
         with _shape("checks"):
             seen = [(run["name"], run["conclusion"] if run["status"] == "completed" else "pending", _of_actions(run)) for run in runs]
             seen += [(status["context"], status["state"], False) for status in statuses]
@@ -270,6 +281,28 @@ class GitHub(GitHubApi):
         green = ended and whole and passed and self._branch_rules(self._default_branch())[0] <= names
         with _shape("checks"):
             return CheckResult(head, "red" if failed else "green" if green else "pending", len(seen), failed)
+
+    def _from_actions(self, head: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """(check runs, check suites) of this head as GitHub Actions tells them: each job is a check run of the same name, and
+        each workflow run a suite. So `checks` holds them to the same rules.
+
+        A job's name is compared whole with a required check's, a matrix job's and a called workflow's (`caller / called`) too.
+        A name that GitHub writes in another way here is not there, and the head stays pending.
+        """
+        actions = {"slug": "github-actions"}
+        jobs: list[dict[str, Any]] = []
+        suites: list[dict[str, Any]] = []
+        for run in self._list(f"repos/{self.repo}/actions/runs?head_sha={head}", "workflow_runs"):
+            with _shape("workflow runs"):
+                if run["head_sha"] != head:
+                    raise ValueError
+                number, ended = int(run["id"]), run["conclusion"] if run["status"] == "completed" else None
+            mine = self._list(f"repos/{self.repo}/actions/runs/{number}/jobs?filter=latest", "jobs")
+            if not mine and ended == "success":  # a success of no job: the answer is not whole
+                ended = None
+            jobs += [{**job, "app": actions} for job in mine]
+            suites.append({"conclusion": ended, "latest_check_runs_count": len(mine), "app": actions})
+        return jobs, suites or [{"conclusion": None, "latest_check_runs_count": 0, "app": actions}]  # no run yet: one that has not ended
 
     def find_pr(self, branch: str) -> PullRequestRef | None:
         owner = self.repo.partition("/")[0]

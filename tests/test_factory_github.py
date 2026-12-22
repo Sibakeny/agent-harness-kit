@@ -46,6 +46,7 @@ class Gh:
         self.pulls, self.runs, self.statuses, self.suites = {}, {}, {}, {}
         self.rules, self.protection = [], Refusal(404, "Branch not protected")
         self.merge_queue = False
+        self.fine_grained = False  # a fine-grained token: GitHub does not let it call the Checks API
         self.refuse_merge = None  # what `gh pr merge` prints instead of merging
         self.broken = []  # [(text in the arguments, answer or exception, whether GitHub did the work first)]
         self.next_id = 1
@@ -185,6 +186,9 @@ class Gh:
             ("GET", r"collaborators/([^/]+)/permission", self.permission),
             ("GET", r"labels", lambda: self.repo_labels),
             ("POST", r"labels", lambda: self.repo_labels.append(sent)),
+            ("GET", r"actions/runs", lambda: {"workflow_runs": self.workflow_runs(**query)}),
+            ("GET", r"actions/runs/(\d+)/jobs", lambda n: {"jobs": self.jobs(int(n), query["filter"])}),
+            ("GET", r"commits/(\w+)/check-(?:runs|suites)", self.no_checks_api if self.fine_grained else None),
             ("GET", r"commits/(\w+)/check-runs", lambda sha: {"check_runs": self.latest(sha) if query["filter"] == "latest" else self.runs.get(sha, [])}),
             ("GET", r"commits/(\w+)/status", lambda sha: {"state": "pending", "statuses": self.statuses.get(sha, [])}),
             ("GET", r"commits/(\w+)/check-suites", lambda sha: {"check_suites": list(self.suites.get(sha, {}).values())}),
@@ -196,9 +200,22 @@ class Gh:
             ("GET", r"branches/([^/]+)/protection", self.own_protection),
         ):
             match = re.fullmatch(pattern, path)
-            if verb == method and match:
+            if verb == method and match and serve:
                 return serve(*match.groups())
         raise AssertionError(f"no such call: {method} {path}")
+
+    def no_checks_api(self, _):
+        raise Refusal(403, "Resource not accessible by personal access token")
+
+    def workflow_runs(self, head_sha, per_page="100"):
+        """The suites of GitHub Actions as its workflow runs: the run of suite 1 is 5001."""
+        return [{"id": 5000 + number, "head_sha": head_sha, "status": suite["status"], "conclusion": suite["conclusion"]}
+                for number, suite in self.suites.get(head_sha, {}).items() if suite["app"]["slug"] == "github-actions"]
+
+    def jobs(self, run, which):
+        assert which == "latest"
+        return [{name: value for name, value in one.items() if name not in ("app", "check_suite")}
+                for head in self.runs for one in self.latest(head) if one["check_suite"]["id"] == run - 5000]
 
     def known(self, where, number):
         if int(number) not in where:
@@ -677,11 +694,130 @@ class ChecksTest(Case):
         with self.assertRaises(ports.GitHubError):
             self.api.checks(HEAD_1)
 
+    def test_only_a_token_without_the_permission_takes_the_other_way(self):
+        self.gh.add_run(HEAD_1, "check")
+        asked = lambda: any("/actions/runs" in args[-1] for args, _, _ in self.gh.calls)  # noqa: E731
+        for said in (
+            "API rate limit exceeded for user ID 1. (HTTP 403)", "You have exceeded a secondary rate limit. (HTTP 403)", "Forbidden (HTTP 403)",
+            "Resource protected by organization SAML enforcement. (HTTP 403)", "Bad credentials (HTTP 401)", "Not Found (HTTP 404)",
+            "Too Many Requests (HTTP 429)", "Bad Gateway (HTTP 502)", "Resource not accessible by personal access token (HTTP 500)", "no route to host",
+        ):
+            with self.subTest(said):
+                self.gh.calls.clear()
+                self.gh.broken = [("/check-runs?", (1, b"", f"gh: {said}".encode()), False)]
+                with self.assertRaises(ports.GitHubError):
+                    self.api.checks(HEAD_1)
+                self.assertFalse(asked())
+        self.assertEqual(self.result(), ("green", 1, ()))
+        self.assertEqual(asked(), self.gh.fine_grained)
+
     def test_only_the_head_asked_for_is_read(self):
         self.gh.add_run(HEAD_2, "check")
         self.assertEqual(self.result(), ("pending", 0, ()))
         with self.assertRaises(Malformed):
             self.api.checks("main")
+
+
+class ChecksByAFineGrainedTokenTest(ChecksTest):
+    """Every rule of `ChecksTest` again, for a token that may only read the workflow runs and their jobs. The tests written
+    anew here are the ones about other apps, which such a token does not see."""
+
+    def setUp(self):
+        super().setUp()
+        self.gh.fine_grained = True
+
+    def test_another_apps_green_does_not_stand_in_for_a_workflow_that_was_skipped(self):
+        self.gh.add_run(HEAD_1, "build", "skipped", suite=1)
+        self.gh.add_run(HEAD_1, "preview", "success", suite=2, app="some-app")
+        self.assertEqual(self.result(), ("pending", 1, ()))
+        self.gh.add_run(HEAD_1, "lint", "success", suite=3)
+        self.assertEqual(self.result(), ("green", 2, ()))
+
+    def test_a_workflow_that_ended_without_one_job_is_still_one_that_did_not_pass(self):
+        self.gh.add_run(HEAD_1, "check")
+        for ended in ("success", "failure", "startup_failure", "action_required", None):
+            with self.subTest(ended):
+                self.gh.add_suite(HEAD_1, 2, ended)
+                self.assertEqual(self.result(), ("pending", 1, ()))
+        self.gh.suites[HEAD_1] = {2: self.gh.suites[HEAD_1][2]}
+        for ended in ("skipped", "neutral"):  # alone, and nothing passed
+            self.gh.add_suite(HEAD_1, 2, ended)
+            self.assertEqual(self.result(), ("pending", 0, ()))
+
+    def test_a_repository_without_github_actions_goes_by_its_own_checks(self):
+        """It cannot here: without one workflow run there is nothing to see but the statuses, and they are not all there is."""
+        self.gh.statuses[HEAD_1] = [{"context": "deploy", "state": "success"}]
+        self.assertEqual(self.result(), ("pending", 1, ()))
+        self.gh.add_run(HEAD_1, "check", "success", app="some-app")
+        self.assertEqual(self.result(), ("pending", 1, ()))
+
+    def test_the_suite_of_another_app_that_did_run_holds_it_back(self):
+        """It is not seen, so only a rule that names its check holds the head back."""
+        self.gh.add_run(HEAD_1, "check")
+        self.gh.add_run(HEAD_1, "scan", "failure", suite=2, app="some-app")
+        self.assertEqual(self.result(), ("green", 1, ()))
+        self.gh.rules = [{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "scan"}]}}]
+        self.assertEqual(self.result(), ("pending", 1, ()))
+
+    def test_a_job_without_its_suite_is_an_answer_that_is_not_whole(self):
+        self.gh.add_run(HEAD_1, "check")
+        self.gh.suites[HEAD_1] = {}  # no workflow run in the answer: its jobs are not asked for either
+        self.assertEqual(self.result(), ("pending", 0, ()))
+
+    def test_a_run_that_was_started_again_has_not_ended(self):
+        self.gh.add_run(HEAD_1, "check")
+        self.gh.suites[HEAD_1][1]["status"] = "in_progress"  # whatever its conclusion still says
+        self.assertEqual(self.result(), ("pending", 1, ()))
+
+    def test_the_name_of_a_job_is_compared_whole(self):
+        for required, job, expected in (
+            ("check (python 3.12)", "check (python 3.12)", "green"),  # a matrix
+            ("check", "check (python 3.12)", "pending"),
+            ("check (python 3.12)", "check", "pending"),  # a matrix job that was skipped has no values in its name
+            ("ci / test", "ci / test", "green"),  # a job of a called workflow
+            ("ci / test", "test", "pending"),
+            ("test", "ci / test", "pending"),
+            ("ci / test", "CI / test", "pending"),
+        ):
+            with self.subTest(required, job=job):
+                self.gh.runs.clear()
+                self.gh.suites.clear()
+                self.gh.add_run(HEAD_1, job)
+                self.gh.rules = [{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": required}]}}]
+                self.assertEqual(self.result()[0], expected)
+
+    def test_a_read_that_did_not_give_all_of_it_is_an_error(self):
+        self.gh.add_run(HEAD_1, "check")
+        self.gh.add_run(HEAD_1, "lint", suite=2)
+        run, job = self.gh.workflow_runs(HEAD_1)[0], self.gh.jobs(5001, "latest")[0]
+        refused = [(1, b"", f"gh: {said}".encode()) for said in (
+            "Resource not accessible by personal access token (HTTP 403)", "API rate limit exceeded (HTTP 403)", "Not Found (HTTP 404)",
+            "Too Many Requests (HTTP 429)", "Bad Gateway (HTTP 502)", "no route to host")]
+        odd = [(0, json.dumps(page).encode(), b"") for page in (None, [None], [{}], [{"total_count": 1}])] + [(0, b"", b""), (0, b"<html>", b"")]
+        short = {"/actions/runs?": {"total_count": 2, "workflow_runs": [run]}, "/jobs?": {"total_count": 2, "jobs": [job]}, "/status?": None}
+        for path, page in short.items():
+            for answer in [*refused, *odd, *([(0, json.dumps([page]).encode(), b"")] if page else [])]:
+                with self.subTest(path, answer=answer), self.assertRaises(ports.GitHubError):
+                    self.gh.broken = [(path, answer, False)]
+                    self.api.checks(HEAD_1)
+                self.assertEqual(self.gh.broken, [])
+        self.assertEqual(self.result(), ("green", 2, ()))
+
+    def test_a_run_of_another_head_or_of_another_shape_is_an_error(self):
+        run = {"id": 5001, "head_sha": HEAD_1, "status": "completed", "conclusion": "success"}
+        self.gh.add_run(HEAD_1, "check")
+        for odd in ({"head_sha": HEAD_2}, {"head_sha": None}, {"id": None}, {"id": "x"}):
+            with self.subTest(odd), self.assertRaises(ports.GitHubError):
+                self.gh.broken = [("/actions/runs?", (0, json.dumps([{"total_count": 1, "workflow_runs": [run | odd]}]).encode(), b""), False)]
+                self.api.checks(HEAD_1)
+
+    def test_a_github_app_without_the_permission_takes_the_same_way(self):
+        self.gh.fine_grained = False
+        self.gh.add_run(HEAD_1, "check")
+        self.gh.broken = [("/check-runs?", (1, b"", b"gh: Resource not accessible by integration (HTTP 403)"), False)]
+        self.assertEqual(self.result(), ("green", 1, ()))
+        self.assertTrue(any(f"/actions/runs?head_sha={HEAD_1}" in args[-1] for args, _, _ in self.gh.calls))
+        self.assertFalse(any("/check-suites" in args[-1] for args, _, _ in self.gh.calls))
 
 
 # --- pull requests ---------------------------------------------------------------------------------------------------
