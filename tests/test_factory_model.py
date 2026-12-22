@@ -127,6 +127,7 @@ class ExamplesTest(unittest.TestCase):
     SHAPES = {
         "requests.json": model.RequestList,
         "request-detail.json": model.RequestDetail,
+        "request-text.json": model.RequestText,
         "settings.json": model.Settings,
         "settings.body.json": None,  # a partial Settings: checked in test_settings_and_their_body
         "status.json": model.FactoryStatus,
@@ -179,6 +180,18 @@ class ExamplesTest(unittest.TestCase):
         self.assertGreater(answer.request.state_since, answer.request.created_at)
         self.check_current(answer.request, answer.current)
         self.assertTrue(answer.outcomes)
+
+    def test_a_text_is_given_with_the_hash_its_approval_carries_and_only_when_it_is_the_recorded_one(self):
+        data = self.read("request-text.json")
+        approve = self.read("approve.body.json")
+        self.assertEqual((data["id"], data["of"], data["hash"]), (approve["id"], "plan", approve["plan_hash"]))
+        for status in ("changed", "unreadable", "none"):
+            model.from_json(model.RequestText, {**data, "status": status, "hash": None, "parts": {}})
+            with self.subTest(status=status), self.assertRaises(model.Malformed):
+                model.from_json(model.RequestText, {**data, "status": status})
+        for change in ({"hash": None}, {"parts": {}}, {"hash": None, "parts": {}}, {"hash": "c" * 63}, {"of": "frozen"}, {"status": "ok"}, {"id": "../secret"}, {"parts": {"plan.md": 1}}):
+            with self.subTest(change=change), self.assertRaises(model.Malformed):
+                model.from_json(model.RequestText, {**data, **change})
 
     def test_settings_and_their_body(self):
         settings = model.from_json(model.Settings, self.read("settings.json"))
@@ -245,13 +258,15 @@ class TypeScriptTest(unittest.TestCase):
         self.assertEqual(consts["MERGE_METHODS"], list(model.MERGE_METHODS))
         self.assertEqual(consts["WARNINGS"], list(model.WARNINGS))
         self.assertEqual(consts["OUTCOME_CODES"], list(model.OUTCOME_CODES))
+        self.assertEqual(consts["TEXTS"], list(model.TEXTS))
+        self.assertEqual(consts["TEXT_STATUSES"], list(model.TEXT_STATUSES))
 
     def test_every_field_of_every_type_is_in_the_typescript_file(self):
         text = TYPESCRIPT.read_text(encoding="utf-8")
         for kind in (
             model.Settings, model.Labels, model.Source, model.FrozenInput, model.Approval, model.RunRef, model.StageRun, model.UnitSpec, model.PullRequest, model.Unit,
             model.Attention, model.Event, model.Request, model.Action, model.Outcome, model.FactoryStatus, model.Cost,
-            model.Current, model.RequestRow, model.RequestList, model.RequestDetail, model.ActionAccepted, model.ActionList, model.FactoryError,
+            model.Current, model.RequestRow, model.RequestList, model.RequestDetail, model.RequestText, model.ActionAccepted, model.ActionList, model.FactoryError,
         ):
             block = re.search(rf"export interface {kind.__name__} \{{(.*?)\n\}}", text, re.S)
             self.assertIsNotNone(block, kind.__name__)

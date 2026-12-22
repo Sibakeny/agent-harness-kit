@@ -1,0 +1,13 @@
+{
+  "id": "req-0123456789ab",
+  "of": "plan",
+  "status": "recorded",
+  "hash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+  "parts": {
+    "requirements.md": "# Requirements\n\n1. The list shows what each request has cost so far.\n",
+    "design.md": "# Design\n\nThe cost is read from the usage files when the list is asked for.\n",
+    "design.json": "{\"components\": [\"request-store\", \"request-list\"]}\n",
+    "plan.md": "# Plan\n\n1. u1: Backend: the request store\n2. u2: Page: the request list\n",
+    "units.json": "{\"units\": []}\n"
+  }
+}

@@ -148,7 +148,7 @@ class Amount:
 
 
 Key = tuple[str, str, str, str, bool]  # slot, agent, model, surface, whether the rows have no amount but have tokens
-_cache: dict[str, tuple[tuple[int, int], dict[Key, Sum], int]] = {}
+_cache: dict[str, tuple[tuple[int, int], dict[Key, Sum], int, bool]] = {}  # by path: which version, and what `_read` said
 _rated: dict[date, tuple[list[dict[Key, Sum]], dict[tuple[str, str], Rate]]] = {}  # by the last day; see `_rates_to`
 _lock = threading.Lock()
 
@@ -195,15 +195,17 @@ def slots(wanted: Collection[str], since: float, until: float, now: float) -> tu
     """What the rows of exactly these slots add up to, by slot, over the days from `since` to `until`; and the doubtful days.
 
     For a caller that knows its runs (`factory/cost.py`). A slot with no row is left out, so the caller can tell
-    "nothing found" from "cost nothing". A doubtful day is one whose file could not be read or has a broken line: any
-    slot may have a row there that is not in the sum. The days are the caller's, however long ago. The rate for a row with no
+    "nothing found" from "cost nothing". A doubtful day is one whose file could not be read or has a broken line, or is
+    over and ends in the middle of one: any slot may have a row there that is not in the sum. The days are the caller's, however long ago. The rate for a row with no
     amount comes from the `max(DAYS)` days that end on the last of those days, or today: for runs of today the same
     rate `build` uses, and for runs long over one that no longer moves.
     """
     first, last = datetime.fromtimestamp(since).date(), datetime.fromtimestamp(until).date()
-    rated_to = min(last, datetime.fromtimestamp(now).date())
+    today = datetime.fromtimestamp(now).date()
+    rated_to = min(last, today)
     rated_from = rated_to - timedelta(days=max(DAYS) - 1)
-    shards, _recorded, problems = _shards(paths.usage_dir(), min(first, rated_from), last)
+    unclosed: set[date] = set()
+    shards, _recorded, problems = _shards(paths.usage_dir(), min(first, rated_from), last, unclosed)
     rates = _rates_to(rated_to, [rows for day, rows in shards.items() if rated_from <= day <= rated_to])
     found: dict[str, Amount] = {}
     for day, rows in shards.items():
@@ -213,7 +215,8 @@ def slots(wanted: Collection[str], since: float, until: float, now: float) -> tu
             if slot in wanted:
                 found.setdefault(slot, Amount()).add(row, rates.get((model, surface)))
     doubtful = {day for one in problems if (day := _day(Path(one["name"]))) is not None and day >= first}
-    return found, doubtful
+    # Today's last line may be a row being written. Asked here and not where the file is read: today's answer is kept in memory.
+    return found, doubtful | {day for day in unclosed if first <= day < today}
 
 
 def _rates_to(day: date, shards: list[dict[Key, Sum]]) -> dict[tuple[str, str], Rate]:
@@ -306,8 +309,11 @@ def _place_run(parent: str, cwd: str, keys: set[str], placed: set[str], project:
     return None
 
 
-def _shards(directory: Path, first: date, last: date) -> tuple[dict[date, dict[Key, Sum]], bool, list[dict]]:
-    """The files of those days, added up; whether there is any usage file; and what could not be read."""
+def _shards(directory: Path, first: date, last: date, unclosed: set[date] | None = None) -> tuple[dict[date, dict[Key, Sum]], bool, list[dict]]:
+    """The files of those days, added up; whether there is any usage file; and what could not be read.
+
+    `unclosed`, when given, gets the days whose last line has no end; that is no problem of a file still written to.
+    """
     problems: list[dict] = []
     try:
         entries = sorted(directory.iterdir())
@@ -338,6 +344,8 @@ def _shards(directory: Path, first: date, last: date) -> tuple[dict[date, dict[K
             found[day] = kept[1]
             if kept[2]:
                 problems.append({"name": entry.name, "reason": f"{kept[2]} lines could not be read"})
+            if kept[3] and unclosed is not None:
+                unclosed.add(day)
         listed = {str(entry) for entry in entries}
         for gone in [key for key in _cache if key not in listed]:
             del _cache[gone]
@@ -359,14 +367,14 @@ def _day(entry: Path) -> date | None:
     return day if day.isoformat() == entry.stem else None
 
 
-def _read(path: Path) -> tuple[dict[Key, Sum], int]:
-    """One file's rows added up, and how many lines were not a row."""
+def _read(path: Path) -> tuple[dict[Key, Sum], int, bool]:
+    """One file's rows added up, how many lines were not a row, and whether the last line has no end."""
     with path.open("rb") as handle:
         raw = handle.read(MAX_SHARD_BYTES + 1)
     if len(raw) > MAX_SHARD_BYTES:
         raise ValueError("the file is larger than 64 MB")
     lines = raw.split(b"\n")
-    lines.pop()  # what follows the last line end: nothing, or a row Kiro Crew is writing at this moment
+    unclosed = bool(lines.pop().strip())  # what follows the last line end: nothing, or a row Kiro Crew is writing at this moment
     sums: dict[Key, Sum] = {}
     broken = 0
     for line in lines:
@@ -383,7 +391,7 @@ def _read(path: Path) -> tuple[dict[Key, Sum], int]:
         if row.get("_type") == "tokens":
             key, one = _row(row)
             sums.setdefault(key, Sum()).add(one)
-    return sums, broken
+    return sums, broken, unclosed
 
 
 def _row(row: dict) -> tuple[Key, Sum]:

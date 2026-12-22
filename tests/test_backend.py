@@ -67,6 +67,12 @@ class BasicsTest(BackendCase):
     def test_listens_on_loopback_only(self):
         self.assertEqual(self.httpd.server_address[0], "127.0.0.1")
 
+    def test_connections_that_come_at_once_all_wait_for_their_turn(self):
+        """A page asks for several things at once. This server never accepts, so what connects is what the system lets wait."""
+        with self.server_module.Server(("127.0.0.1", 0), secret=SECRET) as busy, contextlib.ExitStack() as opened:
+            for _ in range(50):
+                opened.enter_context(socket.create_connection(busy.server_address, timeout=2))
+
     def test_health_answers_without_a_signature(self):
         status, body = self.call("GET", MANIFEST["backend"]["healthCheck"], sign=False)
         self.assertEqual(status, 200)
@@ -216,6 +222,7 @@ class CallerTest(BackendCase):
     def test_these_checks_cover_every_route_that_reads(self):
         routes = self.server_module.ROUTES
         reads = {path for path, methods in routes.items() if "GET" in (methods if isinstance(methods, tuple) else (methods,))}
+        reads = {path for path in reads if not path.startswith("/api/factory/")}  # tests/test_factory_server.py asks those
         self.assertEqual(reads, {target.split("?")[0] for target in READS} | self.server_module.OPEN_ROUTES)
 
     def test_callers_that_are_not_the_person_cannot_use_up_the_persons_ids(self):

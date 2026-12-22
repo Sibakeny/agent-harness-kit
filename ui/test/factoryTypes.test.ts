@@ -11,6 +11,8 @@ import {
   ROLES,
   RUN_STATUSES,
   STAGES,
+  TEXTS,
+  TEXT_STATUSES,
   TOKEN_SOURCES,
   UNIT_KINDS,
   UNIT_STATES,
@@ -22,6 +24,7 @@ import {
   type RequestBody,
   type RequestDetail,
   type RequestList,
+  type RequestText,
   type Settings,
 } from '../src/factoryTypes'
 
@@ -63,10 +66,10 @@ function checkRequest(request: Request): void {
 }
 
 describe('the factory examples', () => {
-  it('are the twelve files the types describe', () => {
+  it('are the thirteen files the types describe', () => {
     expect(names).toEqual([
       'action-accepted.json', 'actions.json', 'approve.body.json', 'cancel.body.json', 'create.body.json', 'error.json',
-      'request-detail.json', 'requests.json', 'resume.body.json', 'settings.body.json', 'settings.json', 'status.json',
+      'request-detail.json', 'request-text.json', 'requests.json', 'resume.body.json', 'settings.body.json', 'settings.json', 'status.json',
     ])
   })
 
@@ -98,6 +101,15 @@ describe('the factory examples', () => {
     expect(detail.request.units[0].pr?.number).toBe(101)
     expect(detail.current).toEqual({ stages: [], unit_id: 'u1', label: 'factory:building' })
     for (const outcome of detail.outcomes) expect(outcome.action_id).toMatch(/^act-[0-9a-f]{12}$/)
+  })
+
+  it('give the whole plan with the hash its approval sends', () => {
+    const text = read<RequestText>('request-text.json')
+    oneOf(TEXTS, text.of, text.id)
+    oneOf(TEXT_STATUSES, text.status, text.id)
+    const approve = read<ApproveBody>('approve.body.json')
+    expect([text.id, text.hash]).toEqual([approve.id, approve.plan_hash])
+    expect(Object.keys(text.parts)).toEqual(['requirements.md', 'design.md', 'design.json', 'plan.md', 'units.json'])
   })
 
   it('hold settings, status, actions and the bodies of the buttons', () => {
