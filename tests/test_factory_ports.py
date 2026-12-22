@@ -1,4 +1,5 @@
 """The GitHub port and its fake: the permission rule, the `since` of an approval, the write budget, merging one head only."""
+import json
 import unittest
 
 import backend_path  # noqa: F401
@@ -42,14 +43,28 @@ class FakeGitHubTest(unittest.TestCase):
         self.gh.add_issue(42, "Show each request's cost on the list", "What & why ...")
 
     def test_only_a_user_with_write_or_more_may_trigger_approve_or_stop(self):
+        for issue in (43, 44, 45):
+            self.gh.add_issue(issue, "Another", "issue")
         self.gh.label(42, "factory", "maintainer", "User", "write", sample.T0 + 1)
-        self.gh.label(42, "factory", "passer-by", "User", "read", sample.T0 + 2)
-        self.gh.label(42, "factory", "dependabot[bot]", "Bot", "write", sample.T0 + 3)
-        self.gh.label(42, "factory", "owner", "User", "admin", sample.T0 + 4)
+        self.gh.label(43, "factory", "passer-by", "User", "read", sample.T0 + 2)
+        self.gh.label(44, "factory", "dependabot[bot]", "Bot", "write", sample.T0 + 3)
+        self.gh.label(45, "factory", "owner", "User", "admin", sample.T0 + 4)
         events = self.gh.trigger_events(sample.T0)
         self.assertEqual([event.actor for event in events], ["maintainer", "passer-by", "dependabot[bot]", "owner"])  # every event is read
         self.assertEqual([event.authorized for event in events], [True, False, False, True])  # the rule says which count
         self.assertEqual(self.gh.trigger_events(sample.T0 + 3), [events[3]])  # `since` is exclusive
+
+    def test_a_trigger_is_of_who_set_the_label_as_it_is_now(self):
+        self.gh.label(42, "factory", "maintainer", at=sample.T0 + 1)
+        self.gh.unlabel(42, "factory")
+        self.assertEqual(self.gh.trigger_events(sample.T0), [])  # taken back: nothing starts
+        again = self.gh.label(42, "factory", "helper", permission="triage", at=sample.T0 + 3)
+        self.assertEqual(self.gh.trigger_events(sample.T0), [again])  # not the maintainer's any more
+        self.assertFalse(again.authorized)
+        self.gh.unlabel(42, "factory")
+        back = self.gh.label(42, "factory", "maintainer", at=sample.T0 + 5)
+        self.assertEqual(self.gh.trigger_events(sample.T0 + 1), [back])
+        self.assertEqual(self.gh.trigger_events(sample.T0 + 5), [])
 
     def test_an_approval_counts_only_after_the_plan_came_up_for_approval(self):
         self.gh.label(42, "factory:approved", "maintainer", at=sample.T0 + 100)  # on the earlier plan
@@ -121,6 +136,19 @@ class FakeGitHubTest(unittest.TestCase):
         self.assertEqual(self.gh.find_status_comment(42), comment_id)
         self.assertIsNone(self.gh.find_status_comment(43))
 
+    def test_only_the_factorys_status_comment_on_that_issue_is_ever_replaced(self):
+        self.gh.add_issue(43, "Another", "issue")
+        self.gh.budget.per_hour = 20
+        theirs = self.gh.add_comment(42, "passer-by", f"{ports.STATUS_COMMENT_MARK}\na person's words")
+        plain = self.gh.add_comment(42, self.gh.login, "the final report")
+        elsewhere = self.gh.upsert_status_comment(43, "status.md", None)
+        made = self.gh.upsert_status_comment(42, "status.md", theirs)  # there is none yet: it makes one
+        self.assertNotIn(made, (theirs, plain, elsewhere))
+        for wrong in (theirs, plain, elsewhere, 999):
+            self.assertEqual(self.gh.upsert_status_comment(42, "status.md", wrong), made)  # it finds its own
+        self.assertEqual(self.gh.comment_heads[plain], "the final report")
+        self.assertEqual(sorted(self.gh.comments[42]), [theirs, plain, made])
+
     def test_the_state_label_replaces_the_other_state_labels_and_leaves_the_rest(self):
         self.gh.label(42, "factory", "maintainer")
         self.gh.set_state_label(42, "factory:planning")
@@ -133,6 +161,33 @@ class FakeGitHubTest(unittest.TestCase):
         budget = ports.WriteBudget(2)
         self.assertEqual([budget.take(sample.T0), budget.take(sample.T0 + 1), budget.take(sample.T0 + 2)], [True, True, False])
         self.assertTrue(budget.take(sample.T0 + 3601))  # the first one fell out of the hour
+
+    def test_the_count_survives_a_restart(self):
+        before = ports.WriteBudget(3)
+        for at in (0, 1000.5, 3599):
+            before.take(sample.T0 + at)
+        now = sample.T0 + 3601
+        kept = json.loads(json.dumps(before.times(now)))  # it goes through a JSON file
+        self.assertEqual(kept, [sample.T0 + 1000.5, sample.T0 + 3599])
+        kept_as_given = list(kept)
+        after = ports.WriteBudget(3)
+        after.restore(kept, now)
+        self.assertEqual([after.used(now), after.take(now), after.take(now)], [2, True, False])
+        self.assertEqual(kept, kept_as_given)  # the caller's list is not the budget's
+        after.times(now).clear()
+        self.assertEqual(after.used(now), 3)
+
+    def test_what_is_restored_is_checked(self):
+        budget = ports.WriteBudget(2)
+        budget.take(sample.T0)
+        for bad in (["1"], [None], [True], [-1], [float("nan")], [float("inf")], [[]], None, 7, "", {}):
+            with self.subTest(bad), self.assertRaises(Malformed):
+                budget.restore(bad, sample.T0)
+        self.assertEqual(budget.used(sample.T0), 1)  # a refused list changes nothing
+        budget.restore([sample.T0 - 9000, sample.T0 + 90000], sample.T0)  # out of the hour, and after the clock was set back
+        self.assertEqual((budget.used(sample.T0), budget.used(sample.T0 + 3601)), (1, 0))
+        budget.restore([], sample.T0)
+        self.assertEqual(budget.used(sample.T0), 0)
 
     def test_the_labels_the_fake_reads_are_the_settings(self):
         gh = ports.FakeGitHub(sample.REPO, Labels(trigger="bot:go", approve="bot:ok", stop="bot:stop", state_prefix="bot:"))
