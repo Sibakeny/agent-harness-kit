@@ -191,18 +191,19 @@ def build(project: str | None, days: int, now: float, alive: Callable[[int], boo
     }
 
 
-def slots(wanted: Collection[str], since: float, until: float, now: float) -> dict[str, Amount]:
-    """What the rows of exactly these slots add up to, by slot, over the days from `since` to `until`.
+def slots(wanted: Collection[str], since: float, until: float, now: float) -> tuple[dict[str, Amount], set[date]]:
+    """What the rows of exactly these slots add up to, by slot, over the days from `since` to `until`; and the doubtful days.
 
     For a caller that knows its runs (`factory/cost.py`). A slot with no row is left out, so the caller can tell
-    "nothing found" from "cost nothing". The days are the caller's, however long ago. The rate for a row with no
+    "nothing found" from "cost nothing". A doubtful day is one whose file could not be read or has a broken line: any
+    slot may have a row there that is not in the sum. The days are the caller's, however long ago. The rate for a row with no
     amount comes from the `max(DAYS)` days that end on the last of those days, or today: for runs of today the same
     rate `build` uses, and for runs long over one that no longer moves.
     """
     first, last = datetime.fromtimestamp(since).date(), datetime.fromtimestamp(until).date()
     rated_to = min(last, datetime.fromtimestamp(now).date())
     rated_from = rated_to - timedelta(days=max(DAYS) - 1)
-    shards, _recorded, _problems = _shards(paths.usage_dir(), min(first, rated_from), last)
+    shards, _recorded, problems = _shards(paths.usage_dir(), min(first, rated_from), last)
     rates = _rates_to(rated_to, [rows for day, rows in shards.items() if rated_from <= day <= rated_to])
     found: dict[str, Amount] = {}
     for day, rows in shards.items():
@@ -211,7 +212,8 @@ def slots(wanted: Collection[str], since: float, until: float, now: float) -> di
         for (slot, _agent, model, surface, _bare), row in rows.items():
             if slot in wanted:
                 found.setdefault(slot, Amount()).add(row, rates.get((model, surface)))
-    return found
+    doubtful = {day for one in problems if (day := _day(Path(one["name"]))) is not None and day >= first}
+    return found, doubtful
 
 
 def _rates_to(day: date, shards: list[dict[Key, Sum]]) -> dict[tuple[str, str], Rate]:
