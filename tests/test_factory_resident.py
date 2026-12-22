@@ -1511,6 +1511,24 @@ class TimeTests(unittest.TestCase):
                     self.assertEqual(world.status.last_tick, world.now - 60)  # the page compares it with the clock as it is
                     self.assertTrue(api.status(world.store, world.now).alive)
 
+    def test_a_clock_that_went_back_is_said_once(self):
+        world = World(self)
+        world.ask()
+        world.tick()
+        world.now -= 70 + 60  # less than a start is waited for
+        world.tick()
+        self.assertEqual(world.logged, [])
+        world.now -= 3600
+        for _ in range(3):
+            world.tick()
+        (line,) = world.logged
+        self.assertIn("the machine's clock went back", line)
+        world.now += 7200
+        world.tick()
+        world.now -= 3600
+        world.tick()
+        self.assertEqual(len(world.logged), 2)
+
     def test_every_step_of_a_tick_says_that_the_process_lives(self):
         world, ages = World(self), []
         for number in range(1, 9):

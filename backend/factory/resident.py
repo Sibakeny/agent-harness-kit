@@ -141,6 +141,7 @@ class Resident:
         self._known: dict[tuple[str, str], float] = {}  # when a run was last seen on a board, for as long as we live
         self._alone: bool | None = None  # whether the run that started last did so without a person
         self._began = self._said_alive = self.now
+        self._behind = False  # whether the machine's clock is behind the times on record
         self._protection: tuple[float, bool | None] | None = None
         self._heard: set[str] = set()  # the requests whose stop label was read in this tick
         self._unread: dict[tuple[str, str], float] = {}  # since when GitHub does not say how the checks of a unit's head stand
@@ -153,6 +154,10 @@ class Resident:
         # count for the state its request entered before. `last_tick` is the clock as it is, which the page compares with its own.
         self.now = max(self._time(), self.state.status.last_tick or 0.0, *(max(one.updated_at, one.state_since) for one in self.state.requests), 0.0)
         self._said_alive = self.clock()
+        behind = self.now - self._said_alive
+        if behind >= START_GRACE and not self._behind:
+            self._say(f"the machine's clock went back: for {behind:.0f} seconds no time-out passes, and a label set in them may not count")
+        self._behind = behind >= START_GRACE
         self._warnings = set()
         self._notes = {}
         self._heard = set()

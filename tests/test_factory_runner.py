@@ -609,8 +609,8 @@ class RedactTests(unittest.TestCase):
         self.assertEqual(Redactor({"USER": "kentaro"}, keep="Kentaro/app")(url), url)  # the owner of the repository is called like the account
 
     def test_the_name_of_an_author_in_the_environment_is_no_secret(self):
-        redact = Redactor({"GIT_AUTHOR_NAME": "Sibakeny-x", "GIT_COMMITTER_NAME": "Sibakeny-y", "PROXY_AUTHORIZATION": "abcdefgh1", "BASIC_AUTH": "abcdefgh2", "NPM_AUTH_TOKEN": "abcdefgh3"})
-        url = "https://github.com/Sibakeny-x/app/pull/21 and Sibakeny-y"
+        redact = Redactor({"GIT_AUTHOR_NAME": "example-name", "GIT_COMMITTER_NAME": "example-other", "PROXY_AUTHORIZATION": "abcdefgh1", "BASIC_AUTH": "abcdefgh2", "NPM_AUTH_TOKEN": "abcdefgh3"})
+        url = "https://github.com/example-name/app/pull/21 and example-other"
         self.assertEqual(redact(url), url)
         self.assertEqual(redact("abcdefgh1 abcdefgh2 abcdefgh3"), " ".join([MASK] * 3))
 
