@@ -22,7 +22,7 @@ import kit
 from factory import resident, runner
 from factory.disk_store import DiskStore
 from factory.model import STAGES, Action, Cost, Settings, empty_state
-from factory.ports import MIRROR_WRITES, STATE_MOVING_WRITES, FakeGitHub, GitHubError, zero_cost
+from factory.ports import MIRROR_WRITES, STATE_MOVING_WRITES, BranchProtection, FakeGitHub, GitHubError, zero_cost
 from factory.redact import Redactor
 from factory.store import MemoryStore
 from factory.worktree import Worktrees, WorktreeError
@@ -657,6 +657,17 @@ class TriggerTests(unittest.TestCase):
         self.assertEqual([(request.source.issue_number, request.state) for request in world.store.load().requests], [(42, "cancelled"), (41, "intake")])
 
 
+    def test_a_stop_label_by_someone_without_write_permission_is_said_and_ignored(self):
+        world = World(self)
+        world.ask()
+        world.tick()
+        world.hub.label(42, "factory:stop", "passer-by", permission="read", at=world.now)
+        world.tick()
+        self.assertEqual(world.request.state, "planning")
+        (path,) = world.hub.comments[42].values()
+        self.assertIn("The label `factory:stop` was set by someone without write permission", Path(path).read_text(encoding="utf-8"))
+
+
 class StartApprovalTests(unittest.TestCase):
     """Runs that wait for a person before they start."""
 
@@ -1125,6 +1136,15 @@ class WriteBudgetTests(unittest.TestCase):
         world.tick()
         self.assertIn("factory:awaiting-approval", world.hub.issue_labels[42])
         self.assertEqual(len(world.hub.comments[42]), 1)
+
+    def test_a_default_branch_without_a_guard_is_said_on_the_page_and_the_issue(self):
+        world = World(self)
+        world.hub.protection = BranchProtection("main", (), False, 0.0)
+        world.ask()
+        world.until_state("awaiting_approval")
+        self.assertEqual((world.status.default_branch_protected, world.status.warnings), (False, ("default_branch_unprotected",)))
+        (path,) = world.hub.comments[42].values()
+        self.assertIn("has no required check", Path(path).read_text(encoding="utf-8"))
 
     def test_an_unchanged_state_writes_nothing(self):
         world = World(self)

@@ -66,7 +66,7 @@ from .model import (
     from_json,
     to_json,
 )
-from .ports import CostOf, GitHubApi, GitHubError, IssueInput, WriteDeferred, input_hash
+from .ports import CostOf, GitHubApi, GitHubError, IssueInput, LabelEvent, WriteDeferred, input_hash
 from .redact import Redactor
 from .runner import Launcher, NotInForm, NotStarted, Unsure
 from .store import StaleState, Store
@@ -375,36 +375,39 @@ class Resident:
         if request.source.kind != "issue" or request.state in TERMINAL_REQUEST_STATES:
             return
         issue = request.source.issue_number
-        stop = self._first_authorized(self.github.stop_event, issue, math.floor(request.created_at) - 1)
+        stop, ignored = self._first_authorized(self.github.stop_event, issue, math.floor(request.created_at) - 1)
         if stop is not None:
             self._save(self._apply(request, "cancelled", f"person:{stop.actor}", event_id=stop.event_id))
             return
+        if ignored:
+            self._note(request, "stop_without_permission")
         read = self.github.issue_input(issue)
         if self._follow_the_text(request, read) or request.state != "awaiting_approval":
             return
-        event = self._first_authorized(self.github.approval_event, issue, request.state_since)
+        event, ignored = self._first_authorized(self.github.approval_event, issue, request.state_since)
         if event is None:
-            self._why_no_approval(request, issue)
+            # The approve label may be there and not count: the status comment says why, so nobody waits for nothing.
+            removed_at = self._ledger(request).get("approve_removed_at") or 0.0
+            if ignored:
+                self._note(request, "approval_without_permission")
+            elif self.github.approval_event(issue, removed_at) is not None:
+                self._note(request, "approval_too_early")
             return
         approved = self._approve(request, event.actor, "label", event.at, event.event_id, request.plan_hash, read)
         if approved is not None and approved is not request:
             self._save(approved)
 
     @staticmethod
-    def _first_authorized(events: Callable, issue: int, since: float):
-        event = events(issue, since)
+    def _first_authorized(events: Callable, issue: int, since: float) -> tuple[LabelEvent | None, bool]:
+        """The first event by someone who may set the label, and whether one by someone who may not came before it."""
+        event, ignored = events(issue, since), False
         while event is not None and not event.authorized:
-            event = events(issue, math.floor(event.at) + 1)
-        return event
+            event, ignored = events(issue, math.floor(event.at) + 1), True
+        return event, ignored
 
-    def _why_no_approval(self, request: Request, issue: int) -> None:
-        """The approve label is there and does not count: the status comment says why, so nobody waits for nothing."""
-        if self.github.approval_event(issue, request.state_since) is not None:
-            self._notes.setdefault(request.id, set()).add("approval_without_permission")
-            return
-        removed_at = self._ledger(request).get("approve_removed_at") or 0.0
-        if self.github.approval_event(issue, removed_at) is not None:
-            self._notes.setdefault(request.id, set()).add("approval_too_early")
+    def _note(self, request: Request, what: str) -> None:
+        """Something for this tick's status comment."""
+        self._notes.setdefault(request.id, set()).add(what)
 
     def _follow_the_text(self, request: Request, read: IssueInput, **data) -> bool:
         """Compare the issue's text with the one the request works from. True when the request changed."""
@@ -433,7 +436,7 @@ class Resident:
         if plan_hash != request.plan_hash:
             return request
         if _plan_hash(folder) != request.plan_hash:
-            self._notes.setdefault(request.id, set()).add("plan_files_changed")
+            self._note(request, "plan_files_changed")
             return request
         for name in PLAN_FILES:
             self._write(folder / "frozen" / name, (folder / name).read_text(encoding="utf-8"))
@@ -970,10 +973,14 @@ class Resident:
             lines.append(f"The label `{labels.approve}` was set before this plan was ready, so it does not count. Take it off and set it again.")
         if "approval_without_permission" in notes:
             lines.append(f"The label `{labels.approve}` was set by someone without write permission here, so it does not count.")
+        if "stop_without_permission" in notes:
+            lines.append(f"The label `{labels.stop}` was set by someone without write permission here, so it does not count.")
         if "plan_files_changed" in notes:
             lines.append("The plan's files are not the ones that were checked any more, so nothing was approved. Cancel the request and start it again.")
         if request.edited_after_approval:
             lines.append("The issue's text changed after the approval. The factory goes on with the text that was approved.")
+        if self.state.status.default_branch_protected is False and request.state not in TERMINAL_REQUEST_STATES:
+            lines.append(f"The branch `{self.settings.default_branch}` has no required check or allows force pushes. Only the factory's own checks guard it.")
         if request.units:
             lines += ["", "| Unit | What | State | Pull request |", "|---|---|---|---|"]
             lines += [f"| {unit.spec.id} | {self._cell(unit.spec.title)} | {unit.state} | {unit.pr.url if unit.pr else ''} |" for unit in request.units]
