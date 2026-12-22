@@ -3,15 +3,20 @@
 Each example is taken apart into a state, outcomes and costs, and the functions have to put it together again.
 """
 import dataclasses
+import errno
 import json
+import os
 import tempfile
 import threading
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import backend_path
 import factory_sample as sample
+import proxy_auth
+from signing import SECRET, gateway_headers
 
 from factory import api, disk_store, machine, model
 from factory import store as factory_store
@@ -25,6 +30,18 @@ PLAN_B = "d" * 64
 
 def example(name: str):
     return json.loads((EXAMPLES / name).read_text(encoding="utf-8"))
+
+
+def unreadable(part: str):
+    """Every file with `part` in its path fails to open, as one of another owner does."""
+    read = Path.read_bytes
+
+    def fail(path):
+        if part in str(path):
+            raise PermissionError(errno.EACCES, "Permission denied", str(path))
+        return read(path)
+
+    return mock.patch.object(Path, "read_bytes", fail)
 
 
 def store_with(*requests: model.Request, settings: model.Settings = sample.SETTINGS) -> factory_store.MemoryStore:
@@ -98,6 +115,12 @@ class ReadingTest(Refusals):
         slow = dataclasses.replace(sample.sample_state(), settings=dataclasses.replace(sample.SETTINGS, poll_seconds=600))
         self.assertTrue(api.status(factory_store.MemoryStore(slow), sample.T0 + 1300 + 1700).alive)
 
+    def test_a_clock_that_was_set_back_does_not_bring_a_dead_process_to_life(self):
+        ticked = sample.T0 + 1300
+        for now, alive in ((ticked - 3600, False), (ticked - api.SILENT_SECONDS - 1, False), (ticked - api.SILENT_SECONDS, True), (ticked - 1, True), (ticked, True), (0, False)):
+            with self.subTest(ago=ticked - now):
+                self.assertEqual(api.status(factory_store.MemoryStore(sample.sample_state()), now).alive, alive)
+
     def test_an_action_settled_between_the_two_reads_is_shown_once_as_settled(self):
         store = store_with(sample.issue_request())
         action = api.post_action(store, "cancel", "owner-1", {"id": "req-0123456789ab"}).action
@@ -128,6 +151,60 @@ class NoFactoryTest(Refusals):
         api.post_action(self.store, "create", "owner-1", example("create.body.json"))  # it waits for the first start
         self.assertEqual(api.status(self.store).inbox_pending, 1)
 
+    def test_an_action_that_cannot_be_opened_just_now_is_not_asked_for_twice(self):
+        body = example("create.body.json")
+        api.post_action(self.store, "create", "owner-1", body)
+        for call in (lambda: api.post_action(self.store, "create", "owner-1", body), lambda: api.actions(self.store)):
+            with mock.patch.object(Path, "read_bytes", side_effect=OSError(errno.EMFILE, "Too many open files")), self.assertRaisesRegex(OSError, "inbox/act-[0-9a-f]{12}.json cannot be read"):
+                call()
+        api.post_action(self.store, "create", "owner-1", body)
+        self.assertEqual(len(os.listdir(self.folder / "inbox")), 1)
+
+    def test_the_status_answers_with_a_warning_when_the_inbox_cannot_be_read(self):
+        api.post_action(self.store, "create", "owner-1", example("create.body.json"))
+        with unreadable("/inbox/"):  # before the first start, too
+            status = api.status(self.store)
+        self.assertEqual((status.inbox_pending, status.warnings), (0, ("inbox_unreadable",)))
+        ran = dataclasses.replace(sample.sample_state(), revision=1)
+        listed = os.listdir
+        no_list = mock.patch.object(os, "listdir", lambda path: (_ for _ in ()).throw(OSError(errno.EMFILE, "Too many open files")) if str(path).endswith("/inbox") else listed(path))
+        for revision, (known, expected) in enumerate((((), ("inbox_unreadable",)), (("gateway_unreachable",), ("gateway_unreachable", "inbox_unreadable")), (("inbox_unreadable", "gateway_unreachable"),) * 2), 1):
+            last = dataclasses.replace(ran.status, warnings=known, inbox_pending=5)
+            self.store.save(dataclasses.replace(ran, revision=revision, status=last))
+            for broken in (unreadable("/inbox/"), no_list):
+                with self.subTest(known=known), broken:
+                    status = api.status(self.store, sample.T0 + 1330)
+                    self.assertEqual(status, dataclasses.replace(last, alive=True, inbox_pending=5, warnings=expected))
+                    self.assertEqual(from_json(model.FactoryStatus, to_json(status)), status)
+                    self.assertLessEqual(set(status.warnings), set(model.WARNINGS))
+                    for refused in (lambda: api.actions(self.store), lambda: api.post_action(self.store, "create", "owner-1", example("create.body.json"))):
+                        self.assertRaises(OSError, refused)
+            self.assertEqual((api.status(self.store).inbox_pending, api.status(self.store).warnings), (1, known))  # read again: counted again
+
+    def test_a_requests_page_shows_the_outcomes_that_can_be_read(self):
+        request = sample.to_approval(sample.issue_request())
+        self.store.save(dataclasses.replace(model.empty_state(sample.SETTINGS), revision=1, requests=(request,)))
+        ids = []
+        for kind, body in (("cancel", {"id": request.id}), ("settings", {"cost_ceiling_usd": 30}), ("resume", {"id": request.id})):
+            action = api.post_action(self.store, kind, "owner-1", body).action
+            self.store.settle(model.Outcome(action.id, NOW, False, action.request_id, "not_needs_attention"))
+            ids.append(action.id)
+
+        def shown() -> list[str]:
+            return [outcome.action_id for outcome in api.detail(self.store, request.id, zero_cost, NOW).outcomes]
+
+        self.assertEqual(shown(), [ids[2], ids[0]])
+        for part, expected in ((ids[1], [ids[2], ids[0]]), (ids[0], [ids[2]]), ("/settled/", [])):  # another's, one of its own, all
+            with self.subTest(part), unreadable(part):
+                self.assertEqual(shown(), expected)
+                with self.assertRaisesRegex(OSError, "settled/act-[0-9a-f]{12}.json cannot be read"):
+                    api.actions(self.store)
+                action = api.post_action(self.store, "approve", "owner-1", {"id": request.id, "plan_hash": sample.PLAN_HASH}).action  # and its buttons work
+                self.assertIn(action, self.store.inbox())
+        self.store.outcomes = mock.Mock(side_effect=AssertionError("a state nobody can read is no page"))
+        (self.folder / "state.json").write_text("{")
+        self.refused(500, "state_unreadable", api.detail, self.store, request.id, zero_cost, NOW)
+
     def test_a_state_that_cannot_be_read_says_so_and_a_new_request_still_gets_in(self):
         self.folder.mkdir()
         (self.folder / "state.json").write_text('{"version": 1, "rev')
@@ -148,7 +225,6 @@ class PostingTest(Refusals):
         return answer.action
 
     def test_each_button_puts_its_action_in_the_inbox_with_who_pressed_it_and_when(self):
-        before = time.time()
         approve = {**example("approve.body.json"), "plan_hash": sample.PLAN_HASH}
         for kind, body, request_id, data in (
             ("create", example("create.body.json"), None, example("create.body.json")),
@@ -158,9 +234,10 @@ class PostingTest(Refusals):
             ("settings", example("settings.body.json"), None, example("settings.body.json")),
         ):
             with self.subTest(kind):
-                action = self.post(kind, body, "owner-7")
+                with mock.patch.object(api.time, "time", return_value=NOW):
+                    action = self.post(kind, body, "owner-7")
                 self.assertEqual((action.kind, action.by, action.request_id, action.data), (kind, "owner-7", request_id, data))
-                self.assertTrue(before <= action.at <= time.time())
+                self.assertAlmostEqual(action.at, NOW, places=3)
                 self.assertIn(action, self.store.inbox())
         self.assertEqual(set(to_json(api.ActionAccepted(action))["action"]), set(example("action-accepted.json")["action"]))
 
@@ -182,6 +259,33 @@ class PostingTest(Refusals):
             outcome_of(sample.PLAN_HASH)
         self.assertEqual(outcome_of(PLAN_B), "building")
 
+    def test_an_approval_counts_after_the_clock_was_set_back_and_still_only_for_its_plan(self):
+        shown = self.request
+        t = shown.updated_at
+        changed = shown  # the same request with another plan by now
+        for step in (sample.event("input_changed", "github", t + 1), sample.event("intake_done", "role:ahk-product", t + 2), sample.event("plan_done", "role:ahk-delivery", t + 3, units=sample.UNITS[:1], plan_hash=PLAN_B), sample.event("plan_check_ready", "factory", t + 4)):
+            changed = machine.apply(changed, step, sample.SETTINGS)
+
+        def approve(holds: model.Request, plan_hash: str, now: float) -> tuple[model.Action, model.Request]:
+            self.store = store_with(holds)
+            with mock.patch.object(api.time, "time", return_value=now):
+                self.post("create", example("create.body.json"))  # one that waits already
+                action = self.post("approve", {"id": holds.id, "plan_hash": plan_hash})
+            self.assertEqual([one.kind for one in self.store.inbox()], ["create", "approve"])
+            data = sample.approval_data(action.at, by=action.by, via="page", event_id=None)
+            data["approval"]["plan_hash"] = action.data["plan_hash"]
+            return action, machine.apply(holds, sample.event("approved", "person:page", now, **data), sample.SETTINGS)
+
+        for back in (2, 600, 365 * 86400):
+            with self.subTest(back=back):
+                action, after = approve(shown, sample.PLAN_HASH, shown.state_since - back)
+                self.assertEqual((action.at, after.state, after.approval.at), (shown.state_since, "building", shown.state_since))
+                self.assertEqual(approve(changed, PLAN_B, changed.state_since - back)[1].state, "building")
+                for holds, plan_hash in ((changed, sample.PLAN_HASH), (shown, PLAN_B)):  # the plan before, and one that never was
+                    with self.assertRaisesRegex(machine.IllegalTransition, "another plan than this request holds"):
+                        approve(holds, plan_hash, holds.state_since - back)
+        self.assertAlmostEqual(approve(shown, sample.PLAN_HASH, shown.state_since + 30)[0].at, shown.state_since + 30, places=3)  # a clock that is right is kept
+
     def test_an_approval_that_names_no_plan_is_refused_and_not_filled_in(self):
         for body in ({}, {"plan_hash": None}, {"plan_hash": ""}, {"plan_hash": "C" * 64}, {"plan_hash": "c" * 63}, {"plan_hash": "c" * 64 + "\n"}, {"plan_hash": 5}, {"plan_hash": [sample.PLAN_HASH]}):
             with self.subTest(body):
@@ -195,7 +299,7 @@ class PostingTest(Refusals):
             ("create", {**create, "repo": "../x"}), ("create", {**create, "by": "someone"}), ("create", {"title": "t"}), ("create", {**create, "body": "half \ud800"}), ("create", None), ("create", []),
             ("resume", {"id": self.request.id, "plan_hash": sample.PLAN_HASH}), ("cancel", {}), ("cancel", self.request.id),
             ("settings", {"repo": "someone/else"}), ("settings", {"unknown": 1}), ("settings", {"stage_retries": 99}), ("settings", {"cost_ceiling_usd": float("nan")}), ("settings", {"cost_ceiling_usd": "20"}),
-            ("settings", {"labels": {"trigger": "x"}}), ("settings", {"labels": {**to_json(model.Labels()), "state_prefix": "p" * 49}}), ("settings", {"role_models": {"nobody": "opus"}}),
+            ("settings", {"labels": {"trigger": "x"}}), ("settings", {"labels": {**to_json(model.Labels()), "approve": "factory:awaiting-approval"}}), ("settings", {"labels": {**to_json(model.Labels()), "stop": "Factory"}}), ("settings", {"labels": {**to_json(model.Labels()), "state_prefix": "p" * 49}}), ("settings", {"role_models": {"nobody": "opus"}}),
             ("merge", {"id": self.request.id}), ("", {}), (None, {}),
         ):
             with self.subTest(kind=kind, body=str(body)[:60]):
@@ -224,25 +328,89 @@ class PostingTest(Refusals):
         self.assertNotEqual(self.post("approve", body), first)  # once answered, asking again is a new press
 
     def test_a_double_click_that_arrives_as_two_requests_at_once_waits_once(self):
-        read = self.store.inbox
+        made = tempfile.TemporaryDirectory(prefix="ahk-test-")
+        self.addCleanup(made.cleanup)
+        for store in (self.store, disk_store.DiskStore(Path(made.name) / "factory")):
+            with self.subTest(type(store).__name__):
+                self.store, read, write = store, store.inbox, store.post
 
-        def slow_inbox():
-            found = read()
-            time.sleep(0.02)  # long enough for the other request to look as well, were it let in
-            return found
+                def slow_inbox(read=read):
+                    found = read()
+                    time.sleep(0.02)  # long enough for the other request to look as well, were it let in
+                    return found
 
-        self.store.inbox = slow_inbox
-        presses = [threading.Thread(target=self.post, args=("create", example("create.body.json"))) for _ in range(4)]
-        for press in presses:
-            press.start()
-        for press in presses:
-            press.join()
-        self.assertEqual([action.kind for action in read()], ["create"])
+                def slow_post(action, write=write):
+                    time.sleep(0.02)  # and here, were it let in before this one is written
+                    write(action)
+
+                store.inbox, store.post = slow_inbox, slow_post
+                presses = [threading.Thread(target=self.post, args=("create", example("create.body.json"))) for _ in range(4)]
+                for press in presses:
+                    press.start()
+                for press in presses:
+                    press.join()
+                self.assertEqual([action.kind for action in read()], ["create"])
 
     def test_of_settings_set_back_and_forth_the_last_stays_the_last(self):
         for value in (30, 20, 30):
             self.post("settings", {"cost_ceiling_usd": value})
         self.assertEqual([action.data["cost_ceiling_usd"] for action in sorted(self.store.inbox(), key=lambda action: action.at)], [30, 20, 30])
+
+    def test_the_last_press_is_the_last_whatever_the_clock_does(self):
+        made = tempfile.TemporaryDirectory(prefix="ahk-test-")
+        self.addCleanup(made.cleanup)
+        for store in (self.store, disk_store.DiskStore(Path(made.name) / "factory")):
+            self.store = store
+            waiting = len(store.inbox())
+            clock = [NOW, NOW - 10, NOW - 10, NOW - 86400, NOW + 5, NOW + 5]  # set back, standing still, set back far, on again
+            for value, now in enumerate(clock, 1):
+                with mock.patch.object(api.time, "time", return_value=now):
+                    self.post("settings", {"cost_ceiling_usd": value})
+            found = store.inbox()[waiting:]
+            self.assertEqual([action.data["cost_ceiling_usd"] for action in found], [1, 2, 3, 4, 5, 6])
+            self.assertEqual(len({action.at for action in found}), 6)
+            self.assertTrue(all(action.at - NOW < 5.001 for action in found))  # later by the smallest step, not by a second
+
+    def test_of_presses_at_once_none_shares_its_time(self):
+        with mock.patch.object(api.time, "time", return_value=NOW):
+            presses = [threading.Thread(target=self.post, args=("settings", {"cost_ceiling_usd": value})) for value in range(1, 21)]
+            for press in presses:
+                press.start()
+            for press in presses:
+                press.join()
+        self.assertEqual(len({action.at for action in self.store.inbox()}), 20)
+
+    def test_a_title_is_one_line_a_person_can_see(self):
+        create = example("create.body.json")
+        no = {
+            "line break": "one\ntwo", "return": "one\rtwo", "at the end": "one\n", "tab": "one\ttwo", "NUL": "a\x00b", "ESC": "\x1b[31mred", "DEL": "a\x7f", "NEL": "a\x85b", "line separator": "a\u2028b", "paragraph": "a\u2029b",
+            "turned": "safe \u202egnp.exe", "embedded": "a\u202ab\u202c", "isolate": "a\u2067b\u2069", "mark": "a\u200fb", "arabic mark": "a\u061cb",
+            "zero width": "\u200b\u200d\u2060\ufeff", "soft hyphen": "\u00ad", "selectors": "\ufe0f\ufe0e", "filler": "\u3164\uffa0", "braille blank": "\u2800 \u2800", "wide space": "\u3000\u00a0", "accent alone": "\u0301", "tags": "\U000e0041\U000e0042", "private": "\ue000",
+        }
+        for name, title in no.items():
+            with self.subTest(name):
+                self.refused(400, "bad_request", api.post_action, self.store, "create", "owner-1", {**create, "title": title})
+        self.assertEqual(self.store.inbox(), [])
+        yes = (
+            "承認の画面を直す", "全角　スペースと「かぎ」", "が\u3099", "🏭", "👩\u200d💻 の名前", "❤\ufe0f", "👍🏽", "🏴\U000e0067\U000e0062\U000e0065\U000e006e\U000e0067\U000e007f", "1\ufe0f\u20e3", "🇯🇵",
+            "\U0001fae9", "\U0001faea",  # emoji of 2024 and 2025: one or both are unknown to Python 3.12
+            "Zażółć", "مرحبا", "שלום", "हिन्दी", "e\u0301", "$", "...", "a\u200bb", " padded ",
+        )
+        for title in yes:
+            with self.subTest(title):
+                self.assertEqual(self.post("create", {**create, "title": title}).data["title"], title)
+        body = "## One\n\tand two\r\n"  # the body is a text and not a line
+        self.assertEqual(self.post("create", {**create, "body": body}).data["body"], body)
+
+    def test_an_action_is_by_the_person_the_gateway_signed_for(self):
+        """From the headers of a forwarded request to the inbox, as the server is to do it."""
+        gateway = proxy_auth.Gateway(SECRET, clock=lambda: NOW)
+        target, body = "/api/factory/requests/cancel", json.dumps({"id": self.request.id}).encode()
+        headers = gateway_headers("POST", target, body, now=NOW, owner_id="U-42")
+        self.assertTrue(gateway.forwarded("POST", target, body, headers))
+        who = gateway.principal("POST", target, body, headers)
+        self.assertEqual(who.kind, proxy_auth.OWNER_SESSION)
+        self.assertEqual(self.post("cancel", json.loads(body), who.owner_id).by, "U-42")
 
     def test_the_inbox_of_a_factory_that_does_not_run_does_not_grow_for_ever(self):
         for number in range(api.MAX_WAITING):

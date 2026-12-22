@@ -249,6 +249,50 @@ class WriteTest(unittest.TestCase):
             self.assertEqual(target.read_text(encoding="utf-8"), '{"name": "long"}\n')
             self.assertEqual([p.name for p in target.parent.iterdir() if p.name.endswith(".tmp")], [])
 
+    def test_only_a_write_that_asks_for_it_waits_for_the_disk(self):
+        with fixture_home() as home, mock.patch.object(store, "_flush") as flush:
+            store.save_settings(12)
+            store.set_tags("my-helper", ["one"])
+            store.backup(home / "agents" / "my-helper.json")
+            store.write_atomic(home / "agents" / "my-helper.json", b"{}")
+            flush.assert_not_called()
+            for content in ("text \u3042", b"bytes"):
+                flush.reset_mock()
+                store.write_atomic(home / "agents" / "my-helper.json", content, to_disk=True)
+                self.assertEqual(flush.call_count, 2)  # the file, then the folder its name is in
+
+    def test_a_write_to_the_disk_is_the_same_file_and_a_folder_that_cannot_be_flushed_is_no_failure(self):
+        with fixture_home() as home:
+            target = home / "agents" / "my-helper.json"
+            store.write_atomic(target, "one", to_disk=True)  # the real thing, on this disk
+            self.assertEqual(target.read_text(encoding="utf-8"), "one")
+            real = store._flush
+
+            def not_a_folder(opened):
+                if stat.S_ISDIR(os.fstat(opened).st_mode):
+                    raise OSError(errno.EINVAL, "Invalid argument")
+                real(opened)
+
+            with mock.patch.object(store, "_flush", not_a_folder):
+                store.write_atomic(target, "two", to_disk=True)
+            self.assertEqual(target.read_text(encoding="utf-8"), "two")
+
+    def test_the_disk_itself_is_asked_where_the_system_tells_the_two_apart(self):
+        """macOS: `fsync` alone returns before the disk has it. A disk that does not know the stronger call gets `fsync`."""
+        asked = []
+        with fixture_home() as home, open(home / "agents" / "my-helper.json", "rb") as opened, mock.patch.object(os, "fsync", lambda _file: asked.append("fsync")):
+            for answer, expected in ((None, ["full"]), (OSError(errno.ENOTSUP, "not supported"), ["full", "fsync"])):
+                asked.clear()
+                fake = mock.Mock(F_FULLFSYNC=51)
+                fake.fcntl.side_effect = lambda _file, _what, answer=answer: (asked.append("full"), answer and (_ for _ in ()).throw(answer))
+                with mock.patch.object(store, "fcntl", fake):
+                    store._flush(opened.fileno())
+                self.assertEqual(asked, expected)
+            asked.clear()
+            with mock.patch.object(store, "fcntl", None):
+                store._flush(opened.fileno())
+            self.assertEqual(asked, ["fsync"])
+
 
 if __name__ == "__main__":
     unittest.main()

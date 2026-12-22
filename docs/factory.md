@@ -402,6 +402,9 @@ python3 -I <app>/backend/factory/resident.py --data <app>/data
 | `gateway_unreachable` | `kirocrew spawn list` が答えない | gateway を確かめる |
 | `timed_out_run_still_alive` | 時間切れと記録した実行が gateway にまだ生きている（§7 手順 4） | ダッシュボードでその run を止める |
 | `runs_waiting_for_start_approval` | 起動した実行が始める承認を待っている（§7 手順 4）。時間切れにはならない | ダッシュボードの Approvals で、許すか断る |
+| `inbox_unreadable` | 読めない操作のファイルがあり、操作を受け取れない。`inbox_pending` は最後に分かっていた数 | 工場のフォルダの権限を確かめる |
+| `github_unreachable` | GitHub に届かない、または断られた。次の回でやり直す | ネットと `gh` のログインを確かめる |
+| `request_step_failed` | ある依頼の手順が思わぬ形で失敗した。次の回でやり直す | 続く時は常駐プロセスのログを見る |
 
 ## 13. Kiro Factory Manual から取ったもの、変えたもの
 

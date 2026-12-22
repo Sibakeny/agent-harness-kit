@@ -67,6 +67,24 @@ class JsonTest(unittest.TestCase):
         with self.assertRaises(model.Malformed):
             model.from_json(model.StageRun, {**run, "ref": {"kind": "session", "id": "chat-1"}})
 
+    def test_no_label_the_factory_sets_is_one_a_maintainer_sets(self):
+        for name in ("trigger", "approve", "stop"):
+            for state in model.REQUEST_STATES:
+                for prefix in ("factory:", "bot ", "F"):
+                    label = f"{prefix}{state.replace('_', '-')}"
+                    for value in (label, label.upper(), label + " "):
+                        with self.subTest(name, value=value), self.assertRaisesRegex(model.Malformed, "the labels differ"):
+                            model.Labels(**{name: value, "state_prefix": prefix})
+        for same in ({"approve": "Factory"}, {"stop": "FACTORY"}, {"approve": "a b", "stop": "A  B"}, {"trigger": "go", "stop": "go "}, {"trigger": "Factory:Stop"}, {"state_prefix": "FACTORY:", "trigger": "factory:done"}):
+            with self.subTest(same), self.assertRaisesRegex(model.Malformed, "the labels differ"):
+                model.Labels(**same)
+        for fine in ({}, {"trigger": "factory:go"}, {"trigger": "done"}, {"trigger": "factory:done", "state_prefix": "robot:"}, {"approve": "factory:awaiting_approval"}, {"trigger": "factory:done2"}):
+            with self.subTest(fine):
+                labels = model.Labels(**fine)
+                mirrored = {labels.of_state(state) for state in model.REQUEST_STATES}
+                self.assertEqual(len(mirrored), len(model.REQUEST_STATES))
+                self.assertFalse(mirrored & {labels.trigger, labels.approve, labels.stop})
+
     def test_settings_are_bounded(self):
         defaults = model.to_json(model.Settings())
         for key, bad in (("cost_ceiling_usd", 0), ("stage_retries", 11), ("poll_seconds", 1), ("merge_method", "rebase"), ("repo", "just-a-name"), ("max_parallel_runs", 0)):
