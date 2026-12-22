@@ -10,7 +10,8 @@ Under the factory's folder (`<app data>/factory/`, `docs/factory.md` section 8):
 Every file is written beside its place and renamed into it (`store.write_atomic`), so a reader sees
 the version before or the version after, never a part, and reads take no lock. A write holds the
 lock: two writers with the same revision, or two posts of one id, cannot both succeed. The system
-drops the lock when a program dies.
+drops the lock when a program dies. What is written is on the disk before it takes its place, so this
+holds for a machine that loses power as well.
 
 `settle` writes the outcome first and removes the action after. A crash in between leaves both, and
 an action with an outcome is not in the inbox: it is neither given out again nor is its outcome lost.
@@ -18,10 +19,8 @@ an action with an outcome is not in the inbox: it is neither given out again nor
 A state file that is there and cannot be read is `UnreadableState`, for `save` too: it is never taken
 for a factory that has not started, and never written over. A file in `inbox/` or `settled/` that is
 not one of ours, or is damaged, or was written by a newer version of the app, is passed over and left
-where it is, so an action an older resident process does not know waits for the newer one.
-
-shortcut: nothing is flushed to the disk itself (`fsync`), so this holds when a program dies, not when
-the machine loses power; add it to `store.write_atomic` if a lost minute ever matters.
+where it is, so an action an older resident process does not know waits for the newer one. A file that
+is there and cannot be opened just now is none of these: that is an `OSError` with the file's name.
 """
 from __future__ import annotations
 
@@ -30,6 +29,7 @@ import json
 import os
 import re
 import stat
+import sys
 import threading
 import time
 from collections.abc import Iterator
@@ -63,15 +63,18 @@ class DiskStore(Store):
     def __init__(self, folder: Path | str):
         self.folder = Path(folder)
         self._read_state: tuple[tuple[int, int, int], FactoryState] | None = None  # the state file last read, and which one it was
+        self._said_open = False  # that the folder cannot be closed to others is said once, not with every write
 
     # --- state
 
     def load(self) -> FactoryState:
+        return self._load(self._read_state)
+
+    def _load(self, known: tuple[tuple[int, int, int], FactoryState] | None) -> FactoryState:
         path = self.folder / "state.json"
         try:
             found = _plain_file(path)
             which = (found.st_mtime_ns, found.st_size, found.st_ino)
-            known = self._read_state
             if known is not None and known[0] == which:
                 return known[1]
             data = _parse(path.read_bytes())
@@ -90,10 +93,12 @@ class DiskStore(Store):
     def save(self, state: FactoryState) -> None:
         content = _written(state)
         with self._locked():
-            stored = self.load().revision
+            # Read again whatever is remembered: an older file with the same time, size and number would let this one
+            # be written over a newer state.
+            stored = self._load(None).revision
             if state.revision != stored + 1:
                 raise StaleState(f"stored revision is {stored}; got {state.revision}")
-            app_files.write_atomic(self.folder / "state.json", content)
+            app_files.write_atomic(self.folder / "state.json", content, to_disk=True)
 
     # --- actions
 
@@ -103,9 +108,9 @@ class DiskStore(Store):
             raise Malformed(f"an action is at most {MAX_ACTION_BYTES} bytes")
         with self._locked():
             waiting = self._subfolder("inbox") / f"{action.id}.json"
-            if os.path.lexists(waiting) or os.path.lexists(self._subfolder("settled") / waiting.name):
+            if _is_there(waiting) or _is_there(self._subfolder("settled") / waiting.name):
                 raise DuplicateAction(action.id)
-            app_files.write_atomic(waiting, content)
+            app_files.write_atomic(waiting, content, to_disk=True)
 
     def inbox(self) -> list[Action]:
         folder = self._subfolder("inbox")
@@ -119,10 +124,10 @@ class DiskStore(Store):
         with self._locked():
             inbox, settled = self._subfolder("inbox"), self._subfolder("settled")
             target = settled / f"{outcome.action_id}.json"
-            if os.path.lexists(target) or _read_action(inbox, outcome.action_id) is None:
+            if _is_there(target) or _read_action(inbox, outcome.action_id) is None:
                 raise UnknownAction(outcome.action_id)
             before = _by_age(settled)
-            app_files.write_atomic(target, content)
+            app_files.write_atomic(target, content, to_disk=True)
             # The file's time is the order of settling: later than every other, whatever the clock did meanwhile.
             settled_at = max(time.time_ns(), before[0][0] + 1 if before else 0)
             os.utime(target, ns=(settled_at, settled_at))
@@ -151,6 +156,7 @@ class DiskStore(Store):
     def _locked(self) -> Iterator[None]:
         """One writer at a time, over every program that uses this folder. Makes the folder when it is not there."""
         self.folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self._close_to_others()
         with _THREADS:
             held = os.open(self.folder / ".lock", os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
             try:
@@ -159,6 +165,21 @@ class DiskStore(Store):
                 yield
             finally:
                 os.close(held)  # and with it the lock
+
+    def _close_to_others(self) -> None:
+        """Take the folder from everyone but its owner, whoever made it first: the roles' files under `requests/` are
+        as readable as each role left them. Where the system does not allow that, the write goes on and a line says so."""
+        found = os.lstat(self.folder)
+        if stat.S_ISLNK(found.st_mode):
+            raise OSError(errno.ELOOP, "the factory's folder is a link, which this app does not follow")
+        if not stat.S_IMODE(found.st_mode) & 0o077 or fcntl is None:  # Windows: these permission bits are not its own
+            return
+        try:
+            self.folder.chmod(stat.S_IMODE(found.st_mode) & 0o700)
+        except OSError as error:
+            if not self._said_open:
+                print(f"agent-harness-kit: the factory's folder could not be made its owner's alone ({error.strerror}).", file=sys.stderr, flush=True)
+            self._said_open = True
 
 
 def _written(value: Any) -> bytes:
@@ -194,10 +215,32 @@ def _plain_file(path: Path) -> os.stat_result:
     return found
 
 
+@contextmanager
+def _named(name: str) -> Iterator[None]:
+    """A failed read names what could not be read, without the folder it is in. A file that is not there stays that."""
+    try:
+        yield
+    except FileNotFoundError:
+        raise
+    except OSError as error:
+        raise OSError(error.errno, f"the factory's {name} cannot be read: {error.strerror}") from error
+
+
+def _is_there(path: Path) -> bool:
+    """Whether the name is taken, by a file or by a link to nowhere. `os.path.lexists` says no when it cannot tell."""
+    try:
+        with _named(f"{path.parent.name}/{path.name}"):
+            os.lstat(path)
+    except FileNotFoundError:
+        return False
+    return True
+
+
 def _ids(folder: Path) -> list[str]:
     """The action ids the folder has a file for. Anything else in it, a write's temporary file included, is not ours."""
     try:
-        names = os.listdir(folder)
+        with _named(f"{folder.name} folder"):
+            names = os.listdir(folder)
     except FileNotFoundError:
         return []
     return [match[1] for name in names if (match := _ACTION_FILE.match(name))]
@@ -208,20 +251,27 @@ def _by_age(folder: Path) -> list[tuple[int, str]]:
     found = []
     for action_id in _ids(folder):
         try:
-            found.append((os.lstat(folder / f"{action_id}.json").st_mtime_ns, action_id))
+            with _named(f"{folder.name}/{action_id}.json"):
+                found.append((os.lstat(folder / f"{action_id}.json").st_mtime_ns, action_id))
         except FileNotFoundError:  # dropped as an old one just now
             continue
     return sorted(found, reverse=True)
 
 
 def _read_one(folder: Path, action_id: str, kind: type) -> Any:
-    """One action or outcome, or None for a file that is gone, damaged, too large or not that action's."""
+    """One action or outcome, or None for a file that is gone, damaged, too large or not that action's.
+
+    A file that cannot be opened just now (too many open files, no permission) is an `OSError` and not None: taken for
+    nothing, an action would look as if nobody had asked, and be asked for twice.
+    """
     path = folder / f"{action_id}.json"
     try:
-        if _plain_file(path).st_size > MAX_ACTION_BYTES:
-            return None
-        found = from_json(kind, _parse(path.read_bytes()))
-    except (OSError, Malformed):
+        with _named(f"{folder.name}/{path.name}"):
+            if _plain_file(path).st_size > MAX_ACTION_BYTES:
+                return None
+            content = path.read_bytes()
+        found = from_json(kind, _parse(content))
+    except (FileNotFoundError, Malformed):
         return None
     return found if (found.id if kind is Action else found.action_id) == action_id else None
 

@@ -1,4 +1,5 @@
 """Backend checks: start the real server on a free loopback port and call it (NFR1, FR5.1)."""
+import base64
 import contextlib
 import http.client
 import importlib.util
@@ -17,7 +18,7 @@ from urllib.parse import quote
 
 import backend_path  # noqa: F401
 from kiro_home import NOW, PROJECT_A, fixture_home, never_alive
-from signing import SECRET, gateway_headers
+from signing import SECRET, encode_claim, gateway_headers
 
 ROOT = backend_path.ROOT
 MANIFEST = json.loads((ROOT / "app.json").read_text(encoding="utf-8"))
@@ -245,6 +246,51 @@ class CallerTest(BackendCase):
         # Sent again with the claim cut off: the id is used up whoever sends it, and the sender is nobody.
         self.assertFalse(gateway.forwarded("GET", target, b"", without_claim))
         self.assertIsNone(gateway.caller("GET", target, b"", without_claim))
+
+    def test_the_kind_and_the_persons_id_come_from_one_signed_claim(self):
+        gateway = self.server_module.proxy_auth.Gateway(SECRET, clock=lambda: NOW)
+        target = "/api/agents"
+
+        def ask(body=b"", sent_body=None, sent_target=target, **signed):
+            headers = gateway_headers("POST", target, body, **{"now": NOW, **signed})
+            return gateway.principal("POST", sent_target, body if sent_body is None else sent_body, headers)
+
+        self.assertEqual(ask(owner_id="U-42"), ("owner-session", "U-42"))
+        for kind in ("app-token", "agent-tool", "none"):  # someone else has no person's id
+            self.assertEqual(ask(kind=kind), (kind, ""))
+        window = self.server_module.proxy_auth.WINDOW_SECONDS
+        self.assertEqual(ask(now=NOW - window, owner_id="U-1"), ("owner-session", "U-1"))
+        refused = {
+            "too old": {"now": NOW - window - 1}, "from later": {"now": NOW + window + 1}, "no claim": {"kind": None}, "another secret": {"secret": "someone-elses"}, "a kind nobody knows": {"kind": "owner"},
+            "no id": {"owner_id": ""}, "an id that is none": {"owner_id": None}, "an id that is a number": {"owner_id": 7}, "another body": {"body": b"{}", "sent_body": b"{ }"}, "another target": {"sent_target": "/api/kit"},
+        }
+        for name, given in refused.items():
+            with self.subTest(name):
+                self.assertIsNone(ask(**given))
+        self.assertIsNone(gateway.principal("POST", target, b"", {}))
+
+    def test_a_claim_changed_after_signing_names_nobody(self):
+        proxy_auth = self.server_module.proxy_auth
+        gateway = proxy_auth.Gateway(SECRET, clock=lambda: NOW)
+        for changes in ({"ownerId": "U-other"}, {"kind": "app-token"}, {"kind": "app-token", "ownerId": ""}, {"ownerId": ""}):
+            headers = gateway_headers("GET", "/api/agents", now=NOW)
+            encoded, _, mac = headers["X-KiroCrew-Principal"].rpartition(".")
+            claim = json.loads(base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)))
+            with self.subTest(changes):
+                self.assertIsNone(gateway.principal("GET", "/api/agents", b"", {**headers, "X-KiroCrew-Principal": f"{encode_claim({**claim, **changes})}.{mac}"}))
+                self.assertEqual(gateway.principal("GET", "/api/agents", b"", headers), ("owner-session", "owner-1"))  # a forgery uses up nothing
+        missing = {key: value for key, value in claim.items() if key != "ownerId"}
+        self.assertIsNone(proxy_auth._claim(encode_claim(missing)))
+
+    def test_a_claim_answers_once_whichever_way_it_is_asked(self):
+        gateway = self.server_module.proxy_auth.Gateway(SECRET, clock=lambda: NOW)
+        for first in ("caller", "principal"):
+            for second in ("caller", "principal"):
+                for kind in ("owner-session", "app-token"):
+                    with self.subTest(first=first, second=second, kind=kind):
+                        headers = gateway_headers("GET", "/api/agents", kind=kind, now=NOW)
+                        self.assertIsNotNone(getattr(gateway, first)("GET", "/api/agents", b"", headers))
+                        self.assertIsNone(getattr(gateway, second)("GET", "/api/agents", b"", headers))
 
     def test_an_id_is_used_up_for_every_kind_of_caller(self):
         gateway = self.server_module.proxy_auth.Gateway(SECRET, clock=lambda: NOW)

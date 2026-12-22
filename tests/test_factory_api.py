@@ -3,15 +3,20 @@
 Each example is taken apart into a state, outcomes and costs, and the functions have to put it together again.
 """
 import dataclasses
+import errno
 import json
+import os
 import tempfile
 import threading
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import backend_path
 import factory_sample as sample
+import proxy_auth
+from signing import SECRET, gateway_headers
 
 from factory import api, disk_store, machine, model
 from factory import store as factory_store
@@ -98,6 +103,12 @@ class ReadingTest(Refusals):
         slow = dataclasses.replace(sample.sample_state(), settings=dataclasses.replace(sample.SETTINGS, poll_seconds=600))
         self.assertTrue(api.status(factory_store.MemoryStore(slow), sample.T0 + 1300 + 1700).alive)
 
+    def test_a_clock_that_was_set_back_does_not_bring_a_dead_process_to_life(self):
+        ticked = sample.T0 + 1300
+        for now, alive in ((ticked - 3600, False), (ticked - api.SILENT_SECONDS - 1, False), (ticked - api.SILENT_SECONDS, True), (ticked - 1, True), (ticked, True), (0, False)):
+            with self.subTest(ago=ticked - now):
+                self.assertEqual(api.status(factory_store.MemoryStore(sample.sample_state()), now).alive, alive)
+
     def test_an_action_settled_between_the_two_reads_is_shown_once_as_settled(self):
         store = store_with(sample.issue_request())
         action = api.post_action(store, "cancel", "owner-1", {"id": "req-0123456789ab"}).action
@@ -127,6 +138,15 @@ class NoFactoryTest(Refusals):
         self.assertFalse(self.folder.exists())
         api.post_action(self.store, "create", "owner-1", example("create.body.json"))  # it waits for the first start
         self.assertEqual(api.status(self.store).inbox_pending, 1)
+
+    def test_an_action_that_cannot_be_opened_just_now_is_not_asked_for_twice(self):
+        body = example("create.body.json")
+        api.post_action(self.store, "create", "owner-1", body)
+        for call in (lambda: api.post_action(self.store, "create", "owner-1", body), lambda: api.status(self.store), lambda: api.actions(self.store)):
+            with mock.patch.object(Path, "read_bytes", side_effect=OSError(errno.EMFILE, "Too many open files")), self.assertRaisesRegex(OSError, "inbox/act-[0-9a-f]{12}.json cannot be read"):
+                call()
+        api.post_action(self.store, "create", "owner-1", body)
+        self.assertEqual(len(os.listdir(self.folder / "inbox")), 1)
 
     def test_a_state_that_cannot_be_read_says_so_and_a_new_request_still_gets_in(self):
         self.folder.mkdir()
@@ -243,6 +263,62 @@ class PostingTest(Refusals):
         for value in (30, 20, 30):
             self.post("settings", {"cost_ceiling_usd": value})
         self.assertEqual([action.data["cost_ceiling_usd"] for action in sorted(self.store.inbox(), key=lambda action: action.at)], [30, 20, 30])
+
+    def test_the_last_press_is_the_last_whatever_the_clock_does(self):
+        made = tempfile.TemporaryDirectory(prefix="ahk-test-")
+        self.addCleanup(made.cleanup)
+        for store in (self.store, disk_store.DiskStore(Path(made.name) / "factory")):
+            self.store = store
+            waiting = len(store.inbox())
+            clock = [NOW, NOW - 10, NOW - 10, NOW - 86400, NOW + 5, NOW + 5]  # set back, standing still, set back far, on again
+            for value, now in enumerate(clock, 1):
+                with mock.patch.object(api.time, "time", return_value=now):
+                    self.post("settings", {"cost_ceiling_usd": value})
+            found = store.inbox()[waiting:]
+            self.assertEqual([action.data["cost_ceiling_usd"] for action in found], [1, 2, 3, 4, 5, 6])
+            self.assertEqual(len({action.at for action in found}), 6)
+            self.assertTrue(all(action.at - NOW < 5.001 for action in found))  # later by the smallest step, not by a second
+
+    def test_of_presses_at_once_none_shares_its_time(self):
+        with mock.patch.object(api.time, "time", return_value=NOW):
+            presses = [threading.Thread(target=self.post, args=("settings", {"cost_ceiling_usd": value})) for value in range(1, 21)]
+            for press in presses:
+                press.start()
+            for press in presses:
+                press.join()
+        self.assertEqual(len({action.at for action in self.store.inbox()}), 20)
+
+    def test_a_title_is_one_line_a_person_can_see(self):
+        create = example("create.body.json")
+        no = {
+            "line break": "one\ntwo", "return": "one\rtwo", "at the end": "one\n", "tab": "one\ttwo", "NUL": "a\x00b", "ESC": "\x1b[31mred", "DEL": "a\x7f", "NEL": "a\x85b", "line separator": "a\u2028b", "paragraph": "a\u2029b",
+            "turned": "safe \u202egnp.exe", "embedded": "a\u202ab\u202c", "isolate": "a\u2067b\u2069", "mark": "a\u200fb", "arabic mark": "a\u061cb",
+            "zero width": "\u200b\u200d\u2060\ufeff", "soft hyphen": "\u00ad", "selectors": "\ufe0f\ufe0e", "filler": "\u3164\uffa0", "braille blank": "\u2800 \u2800", "wide space": "\u3000\u00a0", "accent alone": "\u0301", "tags": "\U000e0041\U000e0042", "private": "\ue000",
+        }
+        for name, title in no.items():
+            with self.subTest(name):
+                self.refused(400, "bad_request", api.post_action, self.store, "create", "owner-1", {**create, "title": title})
+        self.assertEqual(self.store.inbox(), [])
+        yes = (
+            "承認の画面を直す", "全角　スペースと「かぎ」", "が\u3099", "🏭", "👩\u200d💻 の名前", "❤\ufe0f", "👍🏽", "🏴\U000e0067\U000e0062\U000e0065\U000e006e\U000e0067\U000e007f", "1\ufe0f\u20e3", "🇯🇵",
+            "\U0001fae9", "\U0001faea",  # emoji of 2024 and 2025: one or both are unknown to Python 3.12
+            "Zażółć", "مرحبا", "שלום", "हिन्दी", "e\u0301", "$", "...", "a\u200bb", " padded ",
+        )
+        for title in yes:
+            with self.subTest(title):
+                self.assertEqual(self.post("create", {**create, "title": title}).data["title"], title)
+        body = "## One\n\tand two\r\n"  # the body is a text and not a line
+        self.assertEqual(self.post("create", {**create, "body": body}).data["body"], body)
+
+    def test_an_action_is_by_the_person_the_gateway_signed_for(self):
+        """From the headers of a forwarded request to the inbox, as the server is to do it."""
+        gateway = proxy_auth.Gateway(SECRET, clock=lambda: NOW)
+        target, body = "/api/factory/requests/cancel", json.dumps({"id": self.request.id}).encode()
+        headers = gateway_headers("POST", target, body, now=NOW, owner_id="U-42")
+        self.assertTrue(gateway.forwarded("POST", target, body, headers))
+        who = gateway.principal("POST", target, body, headers)
+        self.assertEqual(who.kind, proxy_auth.OWNER_SESSION)
+        self.assertEqual(self.post("cancel", json.loads(body), who.owner_id).by, "U-42")
 
     def test_the_inbox_of_a_factory_that_does_not_run_does_not_grow_for_ever(self):
         for number in range(api.MAX_WAITING):

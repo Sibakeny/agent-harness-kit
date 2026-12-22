@@ -29,6 +29,11 @@ from pathlib import Path
 
 import paths
 
+try:
+    import fcntl
+except ImportError:  # Windows
+    fcntl = None
+
 DEFAULT_SETTINGS = {"dormant_days": 30}
 MIN_DORMANT_DAYS, MAX_DORMANT_DAYS = 1, 3650
 MAX_TAG_LENGTH = 32
@@ -183,8 +188,12 @@ def write_json(path: Path, data) -> None:
     write_atomic(path, text.encode("utf-8", "backslashreplace").decode("utf-8"))
 
 
-def write_atomic(path: Path, content: str | bytes) -> None:
-    """Write text (as UTF-8) or bytes to a temporary file beside `path`, then put it in its place."""
+def write_atomic(path: Path, content: str | bytes, to_disk: bool = False) -> None:
+    """Write text (as UTF-8) or bytes to a temporary file beside `path`, then put it in its place.
+
+    With `to_disk` the content is on the disk before it takes the place, so a machine that loses power
+    keeps the version before or the version after. That costs some milliseconds, so it is asked for.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
     try:
         mode = stat.S_IMODE(path.stat().st_mode)  # a file that is replaced stays as readable as it was
@@ -195,15 +204,46 @@ def write_atomic(path: Path, content: str | bytes) -> None:
     try:
         with (os.fdopen(handle, "wb") if isinstance(content, bytes) else os.fdopen(handle, "w", encoding="utf-8")) as out:
             out.write(content)
+            if to_disk:
+                out.flush()
+                _flush(out.fileno())
         if mode is not None:
             os.chmod(temporary, mode)
         os.replace(temporary, path)
+        if to_disk:
+            _flush_folder(path.parent)
     except BaseException:
         try:
             os.unlink(temporary)
         except OSError:
             pass
         raise
+
+
+def _flush(opened: int) -> None:
+    """Have the disk itself hold what was written. On macOS `fsync` only hands it to the disk, which may keep it in memory."""
+    if hasattr(fcntl, "F_FULLFSYNC"):
+        try:
+            fcntl.fcntl(opened, fcntl.F_FULLFSYNC)
+            return
+        except OSError:  # a disk that does not know it, such as a network one
+            pass
+    os.fsync(opened)
+
+
+def _flush_folder(folder: Path) -> None:
+    """Have the disk hold the new name too. The file is in place already: where a folder cannot be flushed (Windows,
+    some network disks) a power cut can bring the version before back, whole, and that is no reason to report a failure."""
+    try:
+        opened = os.open(folder, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        _flush(opened)
+    except OSError:
+        pass
+    finally:
+        os.close(opened)
 
 
 def _read_json(path: Path):
