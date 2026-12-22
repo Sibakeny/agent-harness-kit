@@ -73,7 +73,7 @@ export function FactoryTab({ client, useWords, shown = true }: FactoryTabProps) 
             <FactoryCreate client={client} words={words} base={base} shown={shown && page === 'create'} onOpen={open} onStatus={status} />
           </div>
         ) : null}
-        {page === 'settings' ? <FactorySettings client={client} words={words} base={base} onStatus={status} /> : null}
+        {page === 'settings' ? <FactorySettings client={client} words={words} base={base} shown={shown} onStatus={status} /> : null}
         {page === 'status' ? <FactoryStatus client={client} words={words} base={base} shown={shown} /> : null}
       </div>
     </div>

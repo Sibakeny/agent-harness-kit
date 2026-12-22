@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import { factoryClient } from '../src/factory/api'
 import type { ApproveBody } from '../src/factoryTypes'
-import { example } from './factorySample'
+import { example, refusal } from './factorySample'
 
 const BASE = '/apps/agent-harness-kit/api/factory'
 
@@ -23,16 +23,18 @@ function recorder() {
 }
 
 describe('factoryClient', () => {
-  it('reads the list, a detail by id, the settings, the status and the actions', async () => {
+  it('reads the list, a detail by id, both texts, the settings, the status and the actions', async () => {
     const { api, gets } = recorder()
     const client = factoryClient(api)
     await client.requests()
     await client.detail('req-0123456789ab')
     await client.detail('a b&c') // an id is put in the query as a query value
+    await client.text('req-0123456789ab', 'plan')
+    await client.text('a b&c', 'input')
     await client.settings()
     await client.status()
     await client.actions()
-    expect(gets).toEqual([`${BASE}/requests`, `${BASE}/requests/detail?id=req-0123456789ab`, `${BASE}/requests/detail?id=a+b%26c`, `${BASE}/settings`, `${BASE}/status`, `${BASE}/actions`])
+    expect(gets).toEqual([`${BASE}/requests`, `${BASE}/requests/detail?id=req-0123456789ab`, `${BASE}/requests/detail?id=a+b%26c`, `${BASE}/requests/text?id=req-0123456789ab&of=plan`, `${BASE}/requests/text?id=a+b%26c&of=input`, `${BASE}/settings`, `${BASE}/status`, `${BASE}/actions`])
   })
 
   it('posts the bodies of the examples to the routes of the buttons', async () => {
@@ -54,5 +56,17 @@ describe('factoryClient', () => {
       { path: `${BASE}/requests/cancel`, body: example('cancel.body.json') },
       { path: `${BASE}/settings`, body: settings },
     ])
+  })
+
+  it('names a missing route of an older backend, and leaves "not found" to the routes that name a request, and every other refusal as it is', async () => {
+    const code = async (answer: Promise<unknown>) => JSON.parse((await answer.then(() => ({ body: '{}' }), (error: { body: string }) => error)).body).error
+    const failing = (status: number, error: string) => {
+      const no = () => Promise.reject(refusal(status, error, 'x'))
+      return factoryClient({ get: no, post: no } as never)
+    }
+    const old = failing(404, 'not_found')
+    for (const answer of [old.requests(), old.text('a', 'plan'), old.create({ title: 'a', body: 'b', repo: 'a/b' }), old.settings(), old.saveSettings({}), old.status(), old.actions()]) expect(await code(answer)).toBe('backend_too_old')
+    for (const answer of [old.detail('a'), old.approve('a', 'b'), old.resume('a'), old.cancel('a')]) expect(await code(answer)).toBe('not_found')
+    expect(await code(failing(500, 'state_unreadable').requests())).toBe('state_unreadable')
   })
 })

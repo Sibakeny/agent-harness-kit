@@ -2,7 +2,7 @@
 import { act, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { FactoryStatus } from '../src/factory/FactoryStatus'
-import { FACTORY_TABLES, START_COMMAND } from '../src/factory/words'
+import { FACTORY_TABLES, startCommand } from '../src/factory/words'
 import type { FactoryStatus as Status } from '../src/factoryTypes'
 import { TABLES } from '../src/words'
 import { example, fakeFactory, later, refusal } from './factorySample'
@@ -24,7 +24,9 @@ describe('FactoryStatus', () => {
     expect(text('factory-status-alive')).toBe('動いています')
     expect(screen.getByTestId('factory-status-alive').getAttribute('data-tone')).toBe('ok')
     expect(screen.queryByTestId('factory-status-dead')).toBeNull()
-    expect(text('factory-status-command')).toBe(START_COMMAND)
+    expect(text('factory-status-command')).toBe(startCommand('example-org/example-app'))
+    expect(screen.queryByTestId('factory-status-command-repo')).toBeNull()
+    expect(text('factory-status-command-python')).toContain('Python 3.12 以上が要ります。')
     expect(text('factory-status-facts')).toContain('48213')
     expect(text('factory-status-facts')).toContain('0.3.0')
     expect(text('factory-status-tick')).not.toBe('まだ一度も')
@@ -46,7 +48,7 @@ describe('FactoryStatus', () => {
     expect(screen.getByTestId('factory-status-alive').getAttribute('data-tone')).toBe('warn')
     expect(text('factory-status-dead')).toBe('常駐プロセスが動いていないので、依頼は進みません。下のコマンドで起動してください。')
     expect(screen.getByTestId('factory-status-dead').getAttribute('role')).toBe('alert')
-    expect(text('factory-status-command')).toContain('backend/factory/resident.py --data')
+    expect(text('factory-status-command')).toMatch(/^cd \S+\/backend && python3 -m factory\.resident --data \S+\/data --repo example-org\/example-app$/)
     expect(text('factory-status-tick')).toBe('まだ一度も')
     expect(text('factory-status-gateway')).toBe('不明')
     expect(text('factory-status-unattended')).toBe('できません（シェルを持つ役は承認待ちで止まります）')
@@ -65,6 +67,8 @@ describe('FactoryStatus', () => {
     status.token_source = 'vault' as never
     await show({ status: async () => status, settings: async () => Promise.reject(refusal(500, 'server_error', 'x')) })
     expect(text('factory-status-writes')).toBe('7')
+    expect(text('factory-status-command')).toMatch(/--repo owner\/name$/)
+    expect(text('factory-status-command-repo')).toContain('owner/name')
     expect(text('factory-status-token')).toBe('vault')
   })
 
