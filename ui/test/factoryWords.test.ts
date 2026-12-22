@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
 // The factory's pages speak Japanese and English from one file, as the page does.
 import { describe, expect, it } from 'vitest'
-import { FACTORY_TABLES, factoryWordsFor, nameOf, START_COMMAND } from '../src/factory/words'
+import { FACTORY_TABLES, factoryWordsFor, nameOf, startCommand } from '../src/factory/words'
 import { ATTENTION_REASONS, EVENT_KINDS, MERGE_METHODS, OUTCOME_CODES, REQUEST_STATES, RUN_STATUSES, STAGES, TOKEN_SOURCES, UNIT_KINDS, UNIT_STATES, WARNINGS } from '../src/factoryTypes'
 import { TABLES } from '../src/words'
 
@@ -48,8 +48,7 @@ describe('the two factory word tables', () => {
       expect(Object.keys(table.unitKind).sort()).toEqual([...UNIT_KINDS].sort())
       expect(Object.keys(table.tokenSource).sort()).toEqual([...TOKEN_SOURCES].sort())
       expect(Object.keys(table.mergeMethod).sort()).toEqual([...MERGE_METHODS].sort())
-      // The last three are ahead of the list in the types: the factory's process sends them before the types name them.
-      for (const name of [...WARNINGS, 'inbox_unreadable', 'github_unreachable', 'request_step_failed']) expect(table.warnings[name], name).toBeTruthy()
+      for (const name of WARNINGS) expect(table.warnings[name], name).toBeTruthy()
       for (const code of OUTCOME_CODES) expect(table.outcomes[code], code).toBeTruthy()
       // Every reason has what happened and what to do before resuming, and the two differ.
       expect(Object.keys(table.attention).sort()).toEqual([...ATTENTION_REASONS].sort())
@@ -63,6 +62,9 @@ describe('the two factory word tables', () => {
 
   it('say ten roles, and that what the person approves is the plan', () => {
     expect(FACTORY_TABLES.ja.intro).toContain('10 の役')
+    expect(FACTORY_TABLES.ja.intro).toContain('計画は、PR 1 本ぶんの仕事（unit）に分かれます。')
+    expect(FACTORY_TABLES.en.intro).toContain('The plan is split into units, each the work of one pull request.')
+    expect([1, 2].map(FACTORY_TABLES.en.hidden.count)).toEqual(['hidden characters in 1 place', 'hidden characters in 2 places'])
     expect(FACTORY_TABLES.ja.intro).toContain('あなたが承認するのは計画の 1 回だけで、PR のマージに人の承認はありません。')
     expect(FACTORY_TABLES.en.intro).toMatch(/^Ten roles /)
     expect(FACTORY_TABLES.en.intro).toContain('You approve the plan once')
@@ -94,8 +96,15 @@ describe('the two factory word tables', () => {
   it('keep the body template and the start command the same in both languages', () => {
     expect(FACTORY_TABLES.ja.create.template).toBe(FACTORY_TABLES.en.create.template)
     for (const heading of ['## What and why', '## Acceptance criteria', '## Pointers', '## Out of scope']) expect(FACTORY_TABLES.en.create.template).toContain(heading)
-    expect(START_COMMAND).toMatch(/^python3 -I .*backend\/factory\/resident\.py --data /)
-    expect(START_COMMAND).not.toMatch(/\/Users\//)
+  })
+
+  it('give the start command in the form the resident process takes, and only a repository in it', () => {
+    const app = '~/.kiro/crew/apps/agent-harness-kit'
+    expect(startCommand('Some-Org/some.app_1')).toBe(`cd ${app}/backend && python3 -m factory.resident --data ${app}/data --repo Some-Org/some.app_1`)
+    // The form the backend takes: an owner of a company's own GitHub can have these.
+    for (const repo of ['a_company/b', 'a.b/c_d', 'a/b.c-d']) expect(startCommand(repo)).toMatch(new RegExp(` --repo ${repo.replaceAll('.', '\\.')}$`))
+    // It is pasted into a shell: nothing that is not a repository's name gets into it.
+    for (const odd of [undefined, '', 'owner', 'a/b/c', 'a/b; echo x', 'a/$(x)', '-x/y', 'a/-b', 'a/b\nc', 'a/b\n', `a/${'b'.repeat(101)}`]) expect(startCommand(odd), odd).toMatch(/--repo owner\/name$/)
   })
 
   it('follow the language of the page’s own table', () => {
@@ -114,7 +123,7 @@ describe('no sentence outside factory/words.ts', () => {
   it('finds no Japanese character in any other factory source file, comments aside', () => {
     const sources = import.meta.glob<string>('../src/factory/*.{ts,tsx}', { query: '?raw', import: 'default', eager: true })
     const files = Object.keys(sources).filter((path) => !path.endsWith('/words.ts'))
-    for (const name of ['FactoryTab.tsx', 'FactoryList.tsx', 'FactoryCreate.tsx', 'FactoryDetail.tsx', 'FactorySettings.tsx', 'FactoryStatus.tsx', 'api.ts']) expect(files).toContain(`../src/factory/${name}`)
+    for (const name of ['FactoryTab.tsx', 'FactoryList.tsx', 'FactoryCreate.tsx', 'FactoryDetail.tsx', 'FactorySettings.tsx', 'FactoryStatus.tsx', 'FactoryText.tsx', 'api.ts']) expect(files).toContain(`../src/factory/${name}`)
     for (const path of files) {
       const code = sources[path].replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
       expect(code.length, path).toBeGreaterThan(50)

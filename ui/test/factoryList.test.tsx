@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { FactoryList, order } from '../src/factory/FactoryList'
 import { STAGE_ROLE } from '../src/factory/parts'
 import { FACTORY_TABLES } from '../src/factory/words'
-import type { Event, RequestList, RequestState, StageRun, UnitState } from '../src/factoryTypes'
+import type { Event, RequestList, RequestState, Settings, StageRun, UnitState } from '../src/factoryTypes'
 import { TABLES } from '../src/words'
 import { example, fakeFactory, later, refusal, running } from './factorySample'
 
@@ -129,7 +129,7 @@ describe('FactoryList', () => {
 
   it('says so when there is no request at all, and what to do', async () => {
     await show({ requests: async () => ({ now: '2026-12-23T00:00:00Z', requests: [] }) })
-    expect(screen.getByTestId('factory-list-empty').textContent).toBe('依頼はまだありません。issue に trigger ラベルを付けるか、「依頼を作る」で出せます。')
+    expect(screen.getByTestId('factory-list-empty').textContent).toBe('依頼はまだありません。「factory」ラベルを issue に付けるか、「依頼を作る」で出せます。')
     expect(screen.queryByTestId('factory-table')).toBeNull()
   })
 
@@ -420,5 +420,43 @@ describe('FactoryList', () => {
     await show({ requests: async () => answer })
     expect(cell('req-00000000cafe', 'state')[0].textContent).toBe('要注意')
     expect(cell('req-00000000cafe', 'cost')[0].textContent).toBe('–')
+  })
+
+  it('names the label that starts a request, from the settings, on an empty list, and points to the settings while it is not known', async () => {
+    const requests = async () => ({ ...list(), requests: [] })
+    const settings = { ...example<Settings>('settings.json'), labels: { ...example<Settings>('settings.json').labels, trigger: 'build-it' } }
+    const said = () => screen.getByTestId('factory-list-empty').textContent
+    await show({ requests, settings: async () => settings })
+    expect(said()).toBe('依頼はまだありません。「build-it」ラベルを issue に付けるか、「依頼を作る」で出せます。')
+    cleanup()
+    await show({ requests, settings: async () => settings }, { words: FACTORY_TABLES.en })
+    expect(said()).toContain('Put the label "build-it" on an issue')
+    cleanup()
+    await show({ requests, settings: async () => Promise.reject(refusal(500, 'server_error', 'x')) })
+    expect(said()).toContain('設定にある、始めるラベルを issue に付けるか')
+    cleanup()
+    // Nobody needs the name where there are requests.
+    const { calls } = await show()
+    expect(calls.some((call) => call.name === 'settings')).toBe(false)
+  })
+
+  it('shows a hidden character in a title or a stop as a mark, also in the name for a screen reader', async () => {
+    const answer = list()
+    const row = rowOf(answer, 'needs_attention')
+    const turn = String.fromCodePoint(0x202e)
+    row.request.title = `Show${turn} it`
+    row.request.attention!.detail = `check${turn}`
+    await show({ requests: async () => answer })
+    const open = screen.getByTestId('factory-open-req-00000000cafe')
+    expect(open.textContent).toBe('Show[U+202E] it')
+    expect(open.getAttribute('title')).toBe('Show[U+202E] it')
+    expect(open.getAttribute('aria-label')).toBe('「Show[U+202E] it」の詳細を開く')
+    expect(cell('req-00000000cafe', 'attention')[0].textContent).toContain('check[U+202E]')
+    expect(document.body.innerHTML).not.toContain(turn)
+  })
+
+  it('shows a hidden character in the words of an error as a mark', async () => {
+    await show({ requests: async () => Promise.reject(refusal(500, 'odd_code', `no${String.fromCodePoint(0x202e)} way`)) })
+    expect(screen.getByTestId('factory-list-error').textContent).toContain('no[U+202E] way')
   })
 })
