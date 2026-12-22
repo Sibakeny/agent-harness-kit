@@ -1459,6 +1459,7 @@ var se = "~/.kiro/crew/apps/agent-harness-kit", ce = "owner/name", le = "## What
 			not_awaiting_approval: "この依頼は承認待ちではありません。",
 			not_the_text_that_was_planned: "計画したときの本文と違うので、承認を受け付けませんでした。取り込みからやり直します。",
 			plan_changed: "計画が変わりました。新しい計画を読んでから、もう一度承認してください。",
+			plan_files_changed: "計画のファイルが変わりました。この計画は承認できません。取り消して、もう一度依頼してください。",
 			not_needs_attention: "この依頼は止まっていません。",
 			not_found: "依頼が見つかりません。",
 			unknown_request: "依頼が見つかりません。",
@@ -1918,6 +1919,7 @@ var se = "~/.kiro/crew/apps/agent-harness-kit", ce = "owner/name", le = "## What
 			not_awaiting_approval: "The request is not awaiting approval.",
 			not_the_text_that_was_planned: "The text is not the one that was planned, so the approval was not accepted. Intake starts over.",
 			plan_changed: "The plan has changed. Read the new plan, then approve again.",
+			plan_files_changed: "The plan files have changed. This plan cannot be approved. Cancel the request and send it again.",
 			not_needs_attention: "The request is not stopped.",
 			not_found: "The request was not found.",
 			unknown_request: "The request was not found.",
@@ -2217,7 +2219,7 @@ function q(e, t) {
 	return Object.hasOwn(e, t) ? e[t] : t;
 }
 // src/factory/parts.tsx
-var de = 5e3, J = [
+var de = 5e3, et = [
 	"received",
 	"intake",
 	"planning",
@@ -2225,7 +2227,7 @@ var de = 5e3, J = [
 	"awaiting_approval",
 	"building",
 	"done"
-], et = [
+], tt = [
 	"queued",
 	"designing",
 	"implementing",
@@ -2235,7 +2237,7 @@ var de = 5e3, J = [
 	"reviewing",
 	"merging",
 	"merged"
-], tt = {
+], J = {
 	intake_started: "intake",
 	intake_done: "planning",
 	plan_done: "plan_check",
@@ -2307,13 +2309,13 @@ function ot({ path: e, names: t, at: n, failed: r, off: i, size: a = "small", la
 }
 function st(e) {
 	let t = "received";
-	for (let { kind: n } of e.events) n === "input_changed" ? t = t === "received" || t === "building" ? t : "intake" : Object.hasOwn(tt, n) && (t = tt[n]);
+	for (let { kind: n } of e.events) n === "input_changed" ? t = t === "received" || t === "building" ? t : "intake" : Object.hasOwn(J, n) && (t = J[n]);
 	return t;
 }
 function ct({ request: e, words: t, size: n, showNames: r, testId: i }) {
-	let { state: a, attention: o } = e, s = a === "needs_attention", c = a === "cancelled", l = c ? st(e) : s ? o?.reason === "plan_not_ready_twice" ? "plan_check" : o?.resume_to ?? e.resume_to ?? "building" : a, u = J.indexOf(l);
+	let { state: a, attention: o } = e, s = a === "needs_attention", c = a === "cancelled", l = c ? st(e) : s ? o?.reason === "plan_not_ready_twice" ? "plan_check" : o?.resume_to ?? e.resume_to ?? "building" : a, u = et.indexOf(l);
 	return /* @__PURE__ */ p(ot, {
-		path: J,
+		path: et,
 		names: t.requestState,
 		at: u,
 		failed: s,
@@ -2335,7 +2337,7 @@ function lt(e, t) {
 	return e.resume_to ?? (e.pr ? "awaiting_ci" : "implementing");
 }
 function ut({ unit: e, request: t, words: n, size: r, showNames: i, testId: a }) {
-	let o = e.state === "failed", s = o ? lt(e, t) : e.state, c = e.spec.kind === "ui" || s === "designing" ? et : et.filter((e) => e !== "designing"), l = c.indexOf(s === "fixing" ? "implementing" : s);
+	let o = e.state === "failed", s = o ? lt(e, t) : e.state, c = e.spec.kind === "ui" || s === "designing" ? tt : tt.filter((e) => e !== "designing"), l = c.indexOf(s === "fixing" ? "implementing" : s);
 	return /* @__PURE__ */ p(ot, {
 		path: c,
 		names: n.unitState,
@@ -2888,17 +2890,17 @@ function ei({ client: e, words: t, base: r, id: i, shown: a, onBack: o, onStatus
 			children: t.detail.loading
 		})
 	});
-	let { request: W, cost: G, current: ie, outcomes: ae } = l, K = W.attention, se = K && Object.hasOwn(t.attention, K.reason) ? t.attention[K.reason] : t.attentionUnknown, ce = W.units.find((e) => e.spec.id === K?.unit_id)?.pr, le = !b || b.outcome !== void 0, ue = W.runs.some((e) => e.status === "starting"), de = ur(W), J = W.frozen ?? W.input, et = [
+	let { request: W, cost: G, current: ie, outcomes: ae } = l, K = W.attention, se = K && Object.hasOwn(t.attention, K.reason) ? t.attention[K.reason] : t.attentionUnknown, ce = W.units.find((e) => e.spec.id === K?.unit_id)?.pr, le = !b || b.outcome !== void 0, ue = b?.outcome?.code === "plan_files_changed", de = ue && F && b.action.data.plan_hash === W.plan_hash, et = W.runs.some((e) => e.status === "starting"), tt = ur(W), J = W.frozen ?? W.input, nt = [
 		[t.hidden.table, l.hidden],
 		[t.text.plan.heading, B.hidden],
 		[t.text.input.heading, V.hidden]
-	].filter(([, e]) => e > 0), tt = et.reduce((e, [, t]) => e + t, 0), nt = (e) => [
+	].filter(([, e]) => e > 0), rt = nt.reduce((e, [, t]) => e + t, 0), ot = (e) => [
 		[t.detail.counts.ci_red, e.ci_red_count],
 		[t.detail.counts.not_ready, e.not_ready_count],
 		[t.detail.counts.verify_failed, e.verify_failed_count],
 		[t.detail.counts.merge_failed, e.merge_failed_count],
 		[t.detail.counts.stage_failures, e.stage_failures]
-	].filter(([, e]) => e > 0), rt = Date.parse(l.now) / 1e3, ot = (e, t) => (t ?? rt) - e, st = W.state === "needs_attention" ? W.attention?.since ?? W.state_since : W.state_since, lt = (e) => e.state === "failed" ? e.finished_at ?? e.state_since : e.state_since, tr = (e) => typeof e == "number" && Number.isFinite(rt) ? t.detail.inState(t.time.duration(Math.max(0, rt - e))) : "";
+	].filter(([, e]) => e > 0), st = Date.parse(l.now) / 1e3, lt = (e, t) => (t ?? st) - e, tr = W.state === "needs_attention" ? W.attention?.since ?? W.state_since : W.state_since, nr = (e) => e.state === "failed" ? e.finished_at ?? e.state_since : e.state_since, rr = (e) => typeof e == "number" && Number.isFinite(st) ? t.detail.inState(t.time.duration(Math.max(0, st - e))) : "";
 	return /* @__PURE__ */ m("div", {
 		className: "ahk-f-stack",
 		"data-testid": "factory-detail",
@@ -2974,15 +2976,15 @@ function ei({ client: e, words: t, base: r, id: i, shown: a, onBack: o, onStatus
 							t.list.now,
 							": ",
 							sn(W, ie.stages, ie.unit_id, t),
-							tr(st) ? ` · ${tr(st)}` : ""
+							rr(tr) ? ` · ${rr(tr)}` : ""
 						]
 					}),
-					ue && L?.warnings?.includes("runs_waiting_for_start_approval") ? /* @__PURE__ */ p("p", {
+					et && L?.warnings?.includes("runs_waiting_for_start_approval") ? /* @__PURE__ */ p("p", {
 						className: "ahk-f-wait",
 						role: "status",
 						"data-testid": "factory-detail-start",
 						children: t.warnings.runs_waiting_for_start_approval
-					}) : ue ? /* @__PURE__ */ p("p", {
+					}) : et ? /* @__PURE__ */ p("p", {
 						className: "ahk-note",
 						"data-testid": "factory-detail-start",
 						children: t.now.startHint
@@ -3045,7 +3047,7 @@ function ei({ client: e, words: t, base: r, id: i, shown: a, onBack: o, onStatus
 									onClick: () => void U("resume", () => e.resume(i)),
 									"data-testid": "factory-detail-resume",
 									children: w === "resume" ? t.detail.working : t.detail.resume
-								}) : null, K.actions.includes("cancel") ? ir() : null]
+								}) : null, K.actions.includes("cancel") ? ei() : null]
 							}) : null
 						]
 					}) : null,
@@ -3062,7 +3064,7 @@ function ei({ client: e, words: t, base: r, id: i, shown: a, onBack: o, onStatus
 								children: t.detail.toApproval
 							})]
 						}),
-						rr(),
+						ar(),
 						/* @__PURE__ */ p("h3", { children: t.text.plan.heading }),
 						/* @__PURE__ */ p(sr, {
 							of: "plan",
@@ -3070,7 +3072,7 @@ function ei({ client: e, words: t, base: r, id: i, shown: a, onBack: o, onStatus
 							words: t,
 							base: r
 						}),
-						J ? nr("input", V) : null,
+						J ? ir("input", V) : null,
 						/* @__PURE__ */ m("div", {
 							ref: ee,
 							tabIndex: -1,
@@ -3086,12 +3088,12 @@ function ei({ client: e, words: t, base: r, id: i, shown: a, onBack: o, onStatus
 									"data-testid": "factory-detail-plan-changed",
 									children: t.detail.planChanged
 								}) : null,
-								/* @__PURE__ */ p("p", { children: t.detail.approveNote(de.length) }),
-								tt > 0 ? /* @__PURE__ */ p("p", {
+								/* @__PURE__ */ p("p", { children: t.detail.approveNote(tt.length) }),
+								rt > 0 ? /* @__PURE__ */ p("p", {
 									className: "ahk-warn",
 									role: "alert",
 									"data-testid": "factory-detail-hidden",
-									children: t.hidden.found(tt, et.map(([e, t]) => `${e} ${t}`).join(t.hidden.and))
+									children: t.hidden.found(rt, nt.map(([e, t]) => `${e} ${t}`).join(t.hidden.and))
 								}) : null,
 								J && V.state !== "recorded" && V.state !== "reading" ? /* @__PURE__ */ p("p", {
 									className: "ahk-warn",
@@ -3110,13 +3112,13 @@ function ei({ client: e, words: t, base: r, id: i, shown: a, onBack: o, onStatus
 								}) : null,
 								le ? /* @__PURE__ */ m("div", {
 									className: "ahk-foot",
-									children: [B.hash !== null && v < cr ? /* @__PURE__ */ p(n, {
+									children: [B.hash !== null && v < cr && !de ? /* @__PURE__ */ p(n, {
 										primary: !0,
 										busy: w === "approve",
 										onClick: () => void U("approve", () => e.approve(i, B.hash)),
 										"data-testid": "factory-detail-approve",
 										children: w === "approve" ? t.detail.approving : t.detail.approvePlan
-									}, B.hash) : null, ir()]
+									}, B.hash) : null, ei()]
 								}) : null
 							]
 						})
@@ -3130,7 +3132,7 @@ function ei({ client: e, words: t, base: r, id: i, shown: a, onBack: o, onStatus
 					}) : null,
 					!K && !F && W.state !== "done" && W.state !== "cancelled" && le ? /* @__PURE__ */ p("div", {
 						className: "ahk-foot",
-						children: ir()
+						children: ei()
 					}) : null,
 					S ? /* @__PURE__ */ m("div", {
 						ref: te,
@@ -3162,7 +3164,7 @@ function ei({ client: e, words: t, base: r, id: i, shown: a, onBack: o, onStatus
 						"data-testid": "factory-detail-press-error",
 						children: X(E, t, r)
 					}) : null,
-					b ? /* @__PURE__ */ p(er, {
+					b && (!ue || de) ? /* @__PURE__ */ p(er, {
 						client: e,
 						action: b.action,
 						words: t,
@@ -3249,7 +3251,7 @@ function ei({ client: e, words: t, base: r, id: i, shown: a, onBack: o, onStatus
 							"data-testid": "factory-detail-input",
 							children: t.detail.inputNone
 						}),
-						J && !F ? nr("input", V) : null
+						J && !F ? ir("input", V) : null
 					]
 				})]
 			}),
@@ -3257,8 +3259,8 @@ function ei({ client: e, words: t, base: r, id: i, shown: a, onBack: o, onStatus
 				className: "ahk-card",
 				children: [
 					/* @__PURE__ */ p("h2", { children: t.detail.plan }),
-					rr(),
-					W.plan_hash ? nr("plan", B) : null
+					ar(),
+					W.plan_hash ? ir("plan", B) : null
 				]
 			}),
 			/* @__PURE__ */ m("div", {
@@ -3315,16 +3317,16 @@ function ei({ client: e, words: t, base: r, id: i, shown: a, onBack: o, onStatus
 										})
 									]
 								}),
-								nt(e).length ? /* @__PURE__ */ p("p", {
+								ot(e).length ? /* @__PURE__ */ p("p", {
 									className: "ahk-warn",
 									"data-testid": `factory-unit-counts-${e.spec.id}`,
-									children: nt(e).map(([e, t]) => `${e} ${t}`).join(" · ")
+									children: ot(e).map(([e, t]) => `${e} ${t}`).join(" · ")
 								}) : null
 							] }),
 							/* @__PURE__ */ m("span", {
 								className: "ahk-f-sub ahk-nowrap ahk-f-since",
 								"data-testid": `factory-unit-since-${e.spec.id}`,
-								children: [e.started_at ? Y(e.started_at, r) : t.time.notYet, tr(lt(e)) ? /* @__PURE__ */ m(f, { children: [/* @__PURE__ */ p("br", {}), tr(lt(e))] }) : null]
+								children: [e.started_at ? Y(e.started_at, r) : t.time.notYet, rr(nr(e)) ? /* @__PURE__ */ m(f, { children: [/* @__PURE__ */ p("br", {}), rr(nr(e))] }) : null]
 							})
 						]
 					}, e.spec.id);
@@ -3441,7 +3443,7 @@ function ei({ client: e, words: t, base: r, id: i, shown: a, onBack: o, onStatus
 									}),
 									/* @__PURE__ */ p("td", {
 										className: "ahk-num",
-										children: e.ended_at === null && an(e) ? e.status === "starting" ? t.time.notYet : t.time.running : t.time.duration(Math.max(0, ot(e.started_at, e.ended_at)))
+										children: e.ended_at === null && an(e) ? e.status === "starting" ? t.time.notYet : t.time.running : t.time.duration(Math.max(0, lt(e.started_at, e.ended_at)))
 									}),
 									/* @__PURE__ */ p("td", {
 										className: "ahk-mono ahk-f-cell-files",
@@ -3527,7 +3529,7 @@ function ei({ client: e, words: t, base: r, id: i, shown: a, onBack: o, onStatus
 			})
 		]
 	});
-	function nr(e, n) {
+	function ir(e, n) {
 		return /* @__PURE__ */ m("details", {
 			className: "ahk-f-whole",
 			open: n.hidden > 0 || void 0,
@@ -3547,8 +3549,8 @@ function ei({ client: e, words: t, base: r, id: i, shown: a, onBack: o, onStatus
 			})]
 		});
 	}
-	function rr() {
-		return de.length ? /* @__PURE__ */ m(f, { children: [/* @__PURE__ */ m("p", {
+	function ar() {
+		return tt.length ? /* @__PURE__ */ m(f, { children: [/* @__PURE__ */ m("p", {
 			className: "ahk-note",
 			children: [
 				t.detail.folder,
@@ -3591,7 +3593,7 @@ function ei({ client: e, words: t, base: r, id: i, shown: a, onBack: o, onStatus
 						scope: "col",
 						children: t.detail.planDoneWhen
 					})
-				] }) }), /* @__PURE__ */ p("tbody", { children: de.map((e) => /* @__PURE__ */ m("tr", {
+				] }) }), /* @__PURE__ */ p("tbody", { children: tt.map((e) => /* @__PURE__ */ m("tr", {
 					"data-testid": `factory-plan-${e.id}`,
 					children: [
 						/* @__PURE__ */ p("td", {
@@ -3642,7 +3644,7 @@ function ei({ client: e, words: t, base: r, id: i, shown: a, onBack: o, onStatus
 			children: t.detail.planNone
 		});
 	}
-	function ir() {
+	function ei() {
 		return /* @__PURE__ */ p(n, {
 			onClick: (e) => {
 				ne.current = e.currentTarget, C(!0);
