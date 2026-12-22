@@ -16,8 +16,10 @@ import {
   UNIT_STATES,
   type ActionAccepted,
   type ActionList,
+  type ApproveBody,
   type FactoryStatus,
   type Request,
+  type RequestBody,
   type RequestDetail,
   type RequestList,
   type Settings,
@@ -109,7 +111,10 @@ describe('the factory examples', () => {
     for (const action of actions.pending) oneOf(ACTION_KINDS, action.kind, action.id)
     const accepted = read<ActionAccepted>('action-accepted.json')
     expect(accepted.action.kind).toBe('approve')
-    for (const name of ['approve', 'resume', 'cancel']) expect(read<{ id: string }>(`${name}.body.json`).id).toMatch(/^req-/)
+    const approve = read<ApproveBody>('approve.body.json')
+    expect(approve.id).toMatch(/^req-/)
+    expect(accepted.action.data).toEqual({ plan_hash: approve.plan_hash })
+    for (const name of ['resume', 'cancel']) expect(Object.keys(read<RequestBody>(`${name}.body.json`))).toEqual(['id'])
     expect(Object.keys(read<object>('create.body.json'))).toEqual(['title', 'body', 'repo'])
     expect(read<{ error: string }>('error.json').error).toBe('not_awaiting_approval')
   })
