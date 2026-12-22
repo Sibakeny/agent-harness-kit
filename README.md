@@ -403,12 +403,13 @@ nothing below happens.
 - **It merges without asking you.** You approve one thing, the plan. After
   that, pull requests are merged into your default branch when the checks are
   green and the reviewer role says READY. No person looks at them in between.
-- **It works with your rights.** The roles run on your machine as you. Those
-  with a shell can reach files outside their own folder, and they push with
-  your git login. Their instructions tell them not to stray; nothing on the
-  machine stops them. A ruleset on GitHub can: on the default branch, require
-  your CI checks, require branches to be up to date before merging, and block
-  force pushes. The factory warns when it sees no required check or no block on
+- **It works with your rights.** The roles run on your machine as you. All of
+  them can read files outside their own folder, and all but the two reviewers
+  can change them, with a shell or with the file-writing tool. Those with a
+  shell can also push with your git login. Their instructions tell them not to
+  stray; nothing on the machine stops them. A ruleset on GitHub can: on the
+  default branch, require your CI checks, require branches to be up to date
+  before merging, and block force pushes. The factory warns when it sees no required check or no block on
   force pushes. GitHub gives a private repository on its free plan no rules at
   all. The factory works there too, but then only its own checks guard the
   default branch, and it says so on its status page and in its comment on the
@@ -477,7 +478,9 @@ that is done, press "Resume" on the request's page.
   before it does anything, and the request stops as "Needs attention". On one of
   those, write a full name for each role under "Model per role" in the factory's
   settings, such as `claude-opus-5.5`, before the first request.
-  `kirocrew models` lists the names. Nobody has tried that way yet.
+  `kirocrew models` lists the names. An old `kiro-cli` also reads the model in
+  each agent's own file: update it with `kiro-cli update`, or change those
+  models on the Agents page as well. Nobody has tried that way yet.
 - `python3` 3.12 or newer, `git` 2.31 or newer, `gh` 2.48 or newer, and
   `kirocrew`, all on the `PATH` of your terminal. `command -v kirocrew` says
   whether it is there; if not, add `~/.kiro/crew/kirocrew-bin` to the `PATH`.
