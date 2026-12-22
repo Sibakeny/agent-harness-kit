@@ -18,7 +18,7 @@ from test_spend import TODAY, row, shard
 
 import spend
 from factory import model, ports
-from factory.cost import cost_of
+from factory.cost import Unknown, cost_of, unknown_of
 from factory.model import STAGES, Cost, RunRef, StageRun
 
 INTAKE, DESIGN = "46a00056b347de3d", "da72838389eb7e9f"  # the two runs of `sample.with_runs`
@@ -44,6 +44,10 @@ def request(*runs: StageRun) -> model.Request:
     return dataclasses.replace(sample.issue_request(NOW - DAY), runs=runs)
 
 
+def refuse():
+    raise PermissionError(1, "Operation not permitted")
+
+
 def used(number: int | str, **over) -> dict:
     slot = number if isinstance(number, str) else f"subagent:{number:016x}"
     return row("ahk-developer", **{"slot": slot, "surface": "subagent", "model": "opus", **over})
@@ -64,7 +68,8 @@ class SampleTest(unittest.TestCase):
         with fixture_home() as home:
             place_samples(home)
             cost = cost_of(request(run(1, ref="fedcba9876543210"), run(2, ref="00000000deadbeef")), NOW)
-        self.assertEqual(cost, Cost(cost=0.0, estimated=0.007505, credits=3.5, turns=2, unpriced=0, runs_counted=2, runs_pending=0))
+        # Not counted: today's sample file has a broken line, which may be a row of either.
+        self.assertEqual(cost, Cost(cost=0.0, estimated=0.007505, credits=3.5, turns=2, unpriced=0, runs_counted=0, runs_pending=0))
 
     def test_a_request_older_than_the_cost_page_goes_back_keeps_its_amount(self):
         old = request(run(1, ref="feedfacefeedface", ago=120, ended=NOW - 119 * DAY))
@@ -117,6 +122,14 @@ class EveryRunTest(unittest.TestCase):
             self.assertEqual(cost_of(request(run(1, ago=10)), NOW).cost, 3.0)
 
 
+    def test_a_run_whose_clock_went_back_is_still_found(self):
+        runs = (run(1, ended=NOW - 10 * DAY), run(2, "running", ago=-10))  # over before it began; begins in ten days
+        with fixture_home() as home:
+            shard(home, [used(1, cost=1.0), used(2, cost=2.0)])
+            alone = [cost_of(request(one), NOW) for one in runs]
+        self.assertEqual([(one.cost, one.runs_counted, one.runs_pending) for one in alone], [(1.0, 1, 0), (2.0, 0, 1)])
+
+
 class LiveAndMissingTest(unittest.TestCase):
     def test_a_live_run_is_pending_and_what_it_wrote_so_far_is_in_the_amount(self):
         with fixture_home() as home:
@@ -145,6 +158,75 @@ class LiveAndMissingTest(unittest.TestCase):
             with mock.patch.object(spend, "_read", side_effect=PermissionError(1, "Operation not permitted")):
                 self.assertEqual(cost_of(request(run(1)), NOW).runs_counted, 0)
             self.assertEqual(cost_of(request(run(1)), NOW).cost, 1.0)
+
+
+class DoubtfulDayTest(unittest.TestCase):
+    """A usage file that cannot be read, or has a broken line, may hold rows of every run of that day."""
+
+    def test_a_run_over_two_days_is_not_counted_while_one_of_them_cannot_be_read(self):
+        both, today = run(1, ago=1, ended=NOW), run(2)
+        with fixture_home() as home:
+            hidden = shard(home, [used(1, cost=30.0)], 1)
+            shard(home, [used(1, cost=1.0), used(2, cost=2.0)])
+            with mock.patch.object(spend, "_read", side_effect=lambda path, read=spend._read: refuse() if path == hidden else read(path)):
+                cost = cost_of(request(both, today), NOW)
+            back = cost_of(request(both, today), NOW)
+        self.assertEqual((cost.cost, cost.runs_counted, unknown_of(request(both, today), cost).runs), (3.0, 1, 1))
+        self.assertEqual((back.cost, back.runs_counted, unknown_of(request(both, today), back).runs), (33.0, 2, 0))
+
+    def test_a_broken_line_leaves_every_finished_run_of_that_day_uncounted_and_adds_the_rest(self):
+        runs = (run(1), run(2, ago=5), run(3, "running"))
+        with fixture_home() as home:
+            shard(home, [json.dumps(used(1, cost=30.0))[:-9], used(1, cost=3.0), used(3, cost=1.0)])
+            shard(home, [used(2, cost=5.0)], 5)
+            cost = cost_of(request(*runs), NOW)
+        self.assertEqual((cost.cost, cost.runs_counted, cost.runs_pending), (9.0, 1, 1))
+
+    def test_the_row_being_written_now_is_no_broken_line(self):
+        with fixture_home() as home:
+            shard(home, [used(1, cost=1.0), json.dumps(used(1, cost=5.0))[:60]], tail="")
+            cost = cost_of(request(run(1)), NOW)
+        self.assertEqual((cost.cost, cost.runs_counted), (1.0, 1))
+
+    def test_a_broken_line_of_a_day_the_run_did_not_run_on_changes_nothing(self):
+        with fixture_home() as home:
+            for ago in (0, 1, 3, 4, 40):
+                shard(home, ["{oops"], ago)
+            shard(home, [used(1, cost=1.0)], 2)
+            self.assertEqual(cost_of(request(run(1, ago=2)), NOW).runs_counted, 1)
+
+    def test_the_cost_page_says_the_same_as_before(self):
+        with fixture_home() as home:
+            path = shard(home, ["{oops", *PRICED, used(1, input=10)])
+            before = json.dumps(spend.build(None, 90, NOW, never_alive))
+            cost_of(request(run(1)), NOW)
+            after = spend.build(None, 90, NOW, never_alive)
+        self.assertEqual(json.dumps(after), before)
+        self.assertEqual(after["problems"], [{"name": path.name, "reason": "1 lines could not be read"}])
+
+
+class UnknownTest(unittest.TestCase):
+    def test_what_is_known_whole_has_nothing_unknown(self):
+        with fixture_home() as home:
+            shard(home, [used(1, cost=1.0), used(1, credits=2.0)])
+            asked = request(run(1), run(2, "running"), run(3, "starting", ref=None))
+            self.assertEqual(unknown_of(asked, cost_of(asked, NOW)), Unknown(runs=0, turns=0, credits_only=False))
+        self.assertEqual(unknown_of(request(), Cost(0.0, 0.0, 0.0, 0, 0, 0, 0)), Unknown(0, 0, False))
+
+    def test_runs_over_without_a_row_and_turns_without_a_rate_are_counted(self):
+        asked = request(run(1), run(2, "timed_out"), run(3, "failed", ref=None), run(4, "running"))
+        with fixture_home() as home:
+            self.assertEqual(unknown_of(asked, cost_of(asked, NOW)), Unknown(runs=3, turns=0, credits_only=False))  # no usage folder
+            shard(home, [used(1, input=100), used(1, input=100), used(4, input=5)])
+            self.assertEqual(unknown_of(asked, cost_of(asked, NOW)), Unknown(runs=2, turns=3, credits_only=False))
+
+    def test_credits_and_not_one_dollar_is_said(self):
+        asked = request(run(1))
+        with fixture_home() as home:
+            shard(home, [used(1, credits=500.0, input=100)])
+            self.assertEqual(unknown_of(asked, cost_of(asked, NOW)), Unknown(runs=0, turns=0, credits_only=True))
+            shard(home, [*PRICED, used(1, credits=500.0), used(1, input=1)])  # an estimate is dollars too
+            self.assertFalse(unknown_of(asked, cost_of(asked, NOW)).credits_only)
 
 
 class AmountTest(unittest.TestCase):
@@ -198,14 +280,14 @@ class SlotTest(unittest.TestCase):
         mine = f"subagent:{1:016x}"
         with fixture_home() as home:
             shard(home, [used(slot, cost=5.0) for slot in (mine + "0", mine[:-1], mine.upper(), mine.removeprefix("subagent:"), "chat:" + mine, " " + mine, "")])
-            self.assertEqual(spend.slots({mine}, NOW, NOW, NOW), {})
+            self.assertEqual(spend.slots({mine}, NOW, NOW, NOW), ({}, set()))
             self.assertEqual(cost_of(request(run(1)), NOW).runs_counted, 0)
 
     def test_only_the_days_asked_for_are_added(self):
         with fixture_home() as home:
             for ago in range(4):
                 shard(home, [used(1, cost=float(10 ** ago))], ago)
-            found = spend.slots({f"subagent:{1:016x}"}, NOW - 2 * DAY, NOW - DAY, NOW)
+            found, _doubtful = spend.slots({f"subagent:{1:016x}"}, NOW - 2 * DAY, NOW - DAY, NOW)
         self.assertEqual([one.cost for one in found.values()], [110.0])
 
 
