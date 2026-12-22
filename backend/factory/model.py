@@ -237,8 +237,11 @@ class Labels:
     def __post_init__(self):
         for name in ("trigger", "approve", "stop", "state_prefix"):
             _matches(getattr(self, name), _LABEL, f"labels.{name}")
-        if len({self.trigger, self.approve, self.stop}) != 3:
-            raise Malformed("the three labels differ")
+        # GitHub takes `Factory` and `factory` for one label. A state label that is also one a maintainer sets would let
+        # the factory give itself that signal, so no two of all the names are the same.
+        names = [self.trigger, self.approve, self.stop, *map(self.of_state, REQUEST_STATES)]
+        if len({" ".join(name.lower().split()) for name in names}) != len(names):
+            raise Malformed("the labels differ from each other and from the label of every state, in more than upper and lower case")
 
     def of_state(self, state: str) -> str:
         """The mirror label of a request state, such as `factory:awaiting-approval`."""
