@@ -12,7 +12,7 @@ describe('marked', () => {
     expect(marked(`docs/${c(0x202e)}dm.etov`)).toEqual({ value: 'docs/[U+202E]dm.etov', hidden: 1 })
     expect(marked(`Do it.${tags('no')}`)).toEqual({ value: 'Do it.[U+E006E][U+E006F]', hidden: 2 })
     const direction = [0x061c, 0x200e, 0x200f, 0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069]
-    const nothing = [0x00ad, 0x034f, 0x115f, 0x1160, 0x180e, 0x200b, 0x200c, 0x200d, 0x2028, 0x2029, 0x2060, 0x2061, 0x2064, 0x206f, 0x2800, 0x3164, 0xfe00, 0xfe0e, 0xfe0f, 0xfeff, 0xffa0, 0xfff9, 0xfffb, 0xfffc, 0x13430, 0x1d173, 0xe0001, 0xe0020, 0xe007f, 0xe0100, 0xe01ef, 0xe0fff]
+    const nothing = [0x00ad, 0x034f, 0x115f, 0x1160, 0x180e, 0x200b, 0x200c, 0x200d, 0x2028, 0x2029, 0x2060, 0x2061, 0x2064, 0x206f, 0x2800, 0x3164, 0xfe00, 0xfe0e, 0xfe0f, 0xfeff, 0xffa0, 0xfff9, 0xfffb, 0xfffc, 0x1878, 0x13430, 0x1d173, 0xe0001, 0xe0020, 0xe007f, 0xe0100, 0xe01ef, 0xe0fff]
     const blank = [0x1680, 0x2000, 0x2003, 0x2009, 0x200a, 0x202f, 0x205f]
     // Numbers that are no character, among them two that never will be.
     const nobody = [0x0378, 0x0e00, 0xa48d, 0xfb0f, 0xffff, 0x1ffff]
@@ -78,6 +78,33 @@ describe('marked', () => {
     expect(marked(c(0x1f3f4) + tags('gbeng')).hidden).toBe(5)
   })
 
+  it('puts one mark with the number for three or more blanks where a line ends, of any kind and mixed', () => {
+    const wide = c(0x3000)
+    const hard = c(0xa0)
+    for (const three of ['   ', '\t\t\t', hard.repeat(3), wide.repeat(3), ` \t${wide}`, `${hard} \t`]) {
+      for (const end of ['', '\n', '\nmore', '\r\n', '\r\nmore']) expect(marked(`a${three}${end}`), JSON.stringify(three + end)).toEqual({ value: `a[blank x3]${end}`, hidden: 1 })
+    }
+    expect(marked(`a${' \t'.repeat(224)}\nb    \n`)).toEqual({ value: 'a[blank x448]\nb[blank x4]\n', hidden: 2 })
+    // A line, or a whole text, of blanks alone.
+    expect(marked('a\n   \nb')).toEqual({ value: 'a\n[blank x3]\nb', hidden: 1 })
+    expect(marked('     ')).toEqual({ value: '[blank x5]', hidden: 1 })
+    // Behind the blanks another hidden character: its own mark shows them.
+    for (const [code, name] of [[0x200b, '200B'], [0x1878, '1878']] as const) expect(marked(`a   ${c(code)}\n`)).toEqual({ value: `a   [U+${name}]\n`, hidden: 1 })
+    // The two blanks of Markdown, the start of a line, and blanks between words.
+    for (const text of ['a  \nb', 'a \t', `a${wide}${wide}\r\nb`, '  \n', '    code()\n\t\t\tdeep\n', 'a      | b\n', '\n\n\n\n', '\r\n\r\n\r\n']) expect(marked(text), JSON.stringify(text)).toEqual({ value: text, hidden: 0 })
+  })
+
+  it('puts the same mark for 200 or more blanks anywhere in a line, and none for fewer', () => {
+    for (const blank of [' ', '\t', c(0xa0), c(0x3000)]) {
+      expect(marked(`a${blank.repeat(199)}b`)).toEqual({ value: `a${blank.repeat(199)}b`, hidden: 0 })
+      expect(marked(`a${blank.repeat(200)}b`)).toEqual({ value: 'a[blank x200]b', hidden: 1 })
+    }
+    expect(marked(`${' \t'.repeat(500)}b`)).toEqual({ value: '[blank x1000]b', hidden: 1 })
+    // One mark for a run, whichever of the two rules it meets, and one for each run of a line.
+    expect(marked(`a${' '.repeat(200)}\nb`)).toEqual({ value: 'a[blank x200]\nb', hidden: 1 })
+    expect(marked(`a${'\t'.repeat(300)}b${' '.repeat(199)}c   \r\n${' '.repeat(201)}d`)).toEqual({ value: `a[blank x300]b${' '.repeat(199)}c[blank x3]\r\n[blank x201]d`, hidden: 3 })
+  })
+
   it('goes through every text of an answer, and leaves the answer itself as it came', () => {
     const answer = { title: `a${c(0x200b)}`, units: [{ files: [`b${c(0x202e)}`, 'c'], count: 3, pr: null }], ok: true }
     const before = structuredClone(answer)
@@ -88,12 +115,15 @@ describe('marked', () => {
   it('is done with a text of 1 MiB at once, whatever is in it', () => {
     const size = 1024 * 1024
     const bytes = (text: string) => new TextEncoder().encode(text).length
-    for (const piece of ['a', 'あ', 'a\r\n', c(0x202e), tags('x'), c(0x1f600, 0xfe0f), c(0x845b, 0xe0100), c(0x2003), c(0x0e00), c(0x1f468, 0x200d), `${c(0x1f3f4)}${tags('gben')}`]) {
-      const text = piece.repeat(Math.floor(size / bytes(piece)))
-      const began = performance.now()
-      marked(text)
-      // About a tenth of a second here at the worst; a way that grows with the square of the length would take minutes.
-      expect(performance.now() - began, JSON.stringify(piece)).toBeLessThan(2000)
+    for (const piece of [' ', ' \t', '   \n', '  \r\n', `${' '.repeat(999)}a`, 'a', 'あ', 'a\r\n', c(0x202e), tags('x'), c(0x1f600, 0xfe0f), c(0x845b, 0xe0100), c(0x2003), c(0x0e00), c(0x1f468, 0x200d), `${c(0x1f3f4)}${tags('gben')}`]) {
+      // Also with a letter behind it, so that a run of blanks turns out not to end the line only when all of it is read.
+      for (const end of ['', 'x']) {
+        const text = piece.repeat(Math.floor(size / bytes(piece))) + end
+        const began = performance.now()
+        marked(text)
+        // About a tenth of a second here at the worst; a way that grows with the square of the length would take minutes.
+        expect(performance.now() - began, JSON.stringify(piece.slice(-9) + end)).toBeLessThan(2000)
+      }
     }
   })
 })

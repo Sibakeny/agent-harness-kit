@@ -64,6 +64,7 @@ describe('the two factory word tables', () => {
     expect(FACTORY_TABLES.ja.intro).toContain('10 の役')
     expect(FACTORY_TABLES.ja.intro).toContain('計画は、PR 1 本ぶんの仕事（unit）に分かれます。')
     expect(FACTORY_TABLES.en.intro).toContain('The plan is split into units, each the work of one pull request.')
+    expect([1, 2].map(FACTORY_TABLES.en.hidden.count)).toEqual(['hidden characters in 1 place', 'hidden characters in 2 places'])
     expect(FACTORY_TABLES.ja.intro).toContain('あなたが承認するのは計画の 1 回だけで、PR のマージに人の承認はありません。')
     expect(FACTORY_TABLES.en.intro).toMatch(/^Ten roles /)
     expect(FACTORY_TABLES.en.intro).toContain('You approve the plan once')
