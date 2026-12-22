@@ -2,8 +2,10 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { FactoryDetail } from '../src/factory/FactoryDetail'
+import { FACTORY_STYLES } from '../src/factory/styles'
 import { FACTORY_TABLES } from '../src/factory/words'
 import { ATTENTION_REASONS, REQUEST_STATES, type ActionList, type FactoryStatus, type RequestDetail, type RequestList, type RequestText, type Settings } from '../src/factoryTypes'
+import { STYLES } from '../src/styles'
 import { TABLES } from '../src/words'
 import { example, fakeFactory, later, NO_ACTIONS, refusal, settledAs, running, textOf } from './factorySample'
 
@@ -836,7 +838,7 @@ describe('hidden characters in what comes from outside', () => {
     expect(text('factory-plan-u1')).toContain('docs/[U+202E]dm.etov, a.py')
     expect(text('factory-plan-u1')).toContain('It works[U+E006D][U+E0065]')
     expect(text('factory-text-plan-plan.md')).toContain('# Plan[U+E006D]')
-    expect(text('factory-text-plan-plan.md')).toContain('見えない文字 13 個')
+    expect(text('factory-text-plan-plan.md')).toContain('見えない文字 13 か所')
     expect(text('factory-text-plan-units.json')).not.toContain('見えない文字')
     // What has a mark is open, so that it can be looked at.
     const open = (id: string) => (screen.getByTestId(id) as HTMLDetailsElement).open
@@ -845,7 +847,7 @@ describe('hidden characters in what comes from outside', () => {
     expect(open('factory-detail-whole-input')).toBe(true)
     expect(text('factory-text-input')).toContain('see[U+202E] it[U+200B]')
     const said = screen.getByTestId('factory-detail-hidden')
-    expect(said.textContent).toBe('見えない文字が 31 個あります。印の所を確かめてください。印は [U+202E] のような形です（計画の表 15、計画の全文 14、依頼の全文（題名と本文） 2）。')
+    expect(said.textContent).toBe(ja.hidden.found(31, '計画の表 15、計画の全文 14、依頼の全文（題名と本文） 2'))
     expect(said.getAttribute('role')).toBe('alert')
     expect(screen.getByTestId('factory-detail-approve-box').contains(said)).toBe(true)
     // The hash is of the text as it came.
@@ -861,14 +863,33 @@ describe('hidden characters in what comes from outside', () => {
       [awaiting(), read(plan, { ...clean, body: ZERO }), 'The whole request (title and body)'],
     ] as const) {
       await show(detail, { text: answer }, 'en')
-      expect(text('factory-detail-hidden'), place).toBe(`There is 1 hidden character. Check the marked places. A mark looks like [U+202E] (${place} 1).`)
+      expect(text('factory-detail-hidden'), place).toBe(`There are hidden characters in 1 place (${place} 1). Check the marks. A mark looks like [U+202E]; [blank x9] stands for 9 blanks in a row.`)
       expect(screen.getByTestId('factory-detail-approve')).toBeTruthy()
+      if (place === 'The whole plan') expect(text('factory-text-plan-plan.md')).toContain('Plan plan.md hidden characters in 1 place')
       cleanup()
     }
     await show(awaiting(), { text: read(files({ 'plan.md': `A family ${String.fromCodePoint(0x1f468, 0x200d, 0x1f469)}` }), clean) })
     expect(screen.queryByTestId('factory-detail-hidden')).toBeNull()
     expect(document.body.textContent).not.toContain('U+')
     expect((screen.getByTestId('factory-detail-whole-input') as HTMLDetailsElement).open).toBe(false)
+  })
+
+  it('counts a run of blanks at the end of a line as one place, and still sends the hash of the text as it came', async () => {
+    const plan = files({ 'plan.md': `1. Add a column.${' \t'.repeat(224)}\n2. Test it.  \n   indented\n` })
+    const { calls } = await show(awaiting(), { text: read(plan, clean) })
+    expect(text('factory-detail-hidden')).toBe('見えない文字が 1 か所にあります（計画の全文 1）。印の所を確かめてください。印は [U+202E] のような形です。[blank x9] は、空白が 9 個続く所の印です。')
+    expect(screen.getByTestId('factory-text-plan-plan.md').querySelector('pre')!.textContent).toBe('1. Add a column.[blank x448]\n2. Test it.  \n   indented\n')
+    await press('factory-detail-approve')
+    expect(calls.find((call) => call.name === 'approve')?.args).toEqual([BUILDING, PLAN])
+  })
+
+  it('draws every blank of the plan and of the request, so that a long run between two words does not look like a line end', async () => {
+    await show(awaiting())
+    render(<div className="ahk-f-tab"><style>{STYLES + FACTORY_STYLES}</style></div>)
+    const sheet = [...document.querySelectorAll('style')].flatMap((one) => [...one.sheet!.cssRules]) as CSSStyleRule[]
+    const said = sheet.filter((rule) => rule.selectorText?.endsWith('.ahk-f-text')).map((rule) => rule.style.getPropertyValue('white-space'))
+    expect(said).toEqual(['break-spaces'])
+    for (const of of ['plan', 'input']) for (const pre of screen.getByTestId(`factory-text-${of}`).querySelectorAll('pre')) expect(pre.classList.contains('ahk-f-text')).toBe(true)
   })
 
   it('says that it cannot know when the request’s own text cannot be read, and lets the plan be approved', async () => {

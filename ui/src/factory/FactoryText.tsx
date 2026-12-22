@@ -16,7 +16,7 @@ export interface TextRead {
   /** Of the text in `parts`, and never of another one: null unless `recorded`. */
   hash: string | null
   parts: { name: string; text: string; lines: number; hidden: number }[]
-  /** How many characters of all parts are marked, being hidden otherwise (`marked.ts`). */
+  /** How many marks all parts have together (`marked.ts`). */
   hidden: number
   thrown: unknown
 }
