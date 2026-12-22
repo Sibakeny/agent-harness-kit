@@ -1221,7 +1221,7 @@ async function V(e) {
 		}) : e;
 	}
 }
-function ee(e) {
+function H(e) {
 	return {
 		requests: () => V(e.get(`${R}/requests`)),
 		detail: (t) => e.get(`${R}/requests/detail?${new URLSearchParams({ id: t })}`),
@@ -1243,7 +1243,7 @@ function ee(e) {
 	};
 }
 // src/factoryTypes.ts
-var te = [
+var ee = [
 	"received",
 	"intake",
 	"planning",
@@ -1253,7 +1253,7 @@ var te = [
 	"done",
 	"needs_attention",
 	"cancelled"
-], ne = [
+], te = [
 	"queued",
 	"designing",
 	"implementing",
@@ -1265,7 +1265,7 @@ var te = [
 	"merging",
 	"merged",
 	"failed"
-], H = [
+], U = [
 	"ahk-product",
 	"ahk-design",
 	"ahk-delivery",
@@ -1277,27 +1277,27 @@ var te = [
 	"ahk-product-lead",
 	"ahk-architecture-reviewer",
 	"ahk-crew"
-], re = ["merge", "squash"], U = [
+], ne = ["merge", "squash"], W = [
 	"recorded",
 	"changed",
 	"unreadable",
 	"none"
-], ie = String.raw`[\p{Default_Ignorable_Code_Point}\p{Cf}\p{Cn}\0-\x08\x0B-\x1F\x7F-\x9F\u1680\u1878\u2000-\u200A\u2028\u2029\u202F\u205F\u2800\uFFFC]`, W = [
+], re = String.raw`[\p{Default_Ignorable_Code_Point}\p{Cf}\p{Cn}\0-\x08\x0B-\x1F\x7F-\x9F\u1680\u1878\u2000-\u200A\u2028\u2029\u202F\u205F\u2800\uFFFC]`, G = [
 	String.raw`\r(?=\n)`,
 	String.raw`(?<=\p{Extended_Pictographic})\uFE0F`,
 	String.raw`(?<=[0-9#*])\uFE0F(?=\u20E3)`,
 	String.raw`(?<=[\p{Extended_Pictographic}\p{Emoji_Modifier}]\uFE0F?)\u200D(?=\p{Extended_Pictographic})`,
 	String.raw`(?<=\u{1F3F4})\u{E0067}\u{E0062}(?:\u{E0065}\u{E006E}\u{E0067}|\u{E0073}\u{E0063}\u{E0074}|\u{E0077}\u{E006C}\u{E0073})\u{E007F}`
-].join("|"), G = String.raw`[ \t\u00A0\u3000]`, ae = String.raw`(?<!${G})(${G}{3,}(?=\r?\n|$)|${G}{200,})`, oe = RegExp(`${ae}|(?=${ie})(?:${W}|(${ie}))`, "gu");
-function se(e) {
-	let t = 0, n = (e) => typeof e == "string" ? e.replace(oe, (e, n, r) => n === void 0 && r === void 0 ? e : (t += 1, n === void 0 ? `[U+${r.codePointAt(0).toString(16).toUpperCase().padStart(4, "0")}]` : `[blank x${n.length}]`)) : Array.isArray(e) ? e.map(n) : e && typeof e == "object" ? Object.fromEntries(Object.entries(e).map(([e, t]) => [e, n(t)])) : e;
+].join("|"), K = String.raw`[ \t\u00A0\u3000]`, ie = String.raw`(?<!${K})(${K}{3,}(?=\r?\n|$)|${K}{200,})`, ae = RegExp(`${ie}|(?=${re})(?:${G}|(${re}))`, "gu");
+function oe(e) {
+	let t = 0, n = (e) => typeof e == "string" ? e.replace(ae, (e, n, r) => n === void 0 && r === void 0 ? e : (t += 1, n === void 0 ? `[U+${r.codePointAt(0).toString(16).toUpperCase().padStart(4, "0")}]` : `[blank x${n.length}]`)) : Array.isArray(e) ? e.map(n) : e && typeof e == "object" ? Object.fromEntries(Object.entries(e).map(([e, t]) => [e, n(t)])) : e;
 	return {
 		value: n(e),
 		hidden: t
 	};
 }
 // src/factory/words.ts
-var K = "~/.kiro/crew/apps/agent-harness-kit", ce = "https://github.com/Sibakeny/agent-harness-kit#run-the-factory", le = "https://github.com/Sibakeny/agent-harness-kit#stop-it", ue = "owner/name", de = (e) => /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}\/[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(e), et = "## What and why\n\n\n## Acceptance criteria\n- \n\n## Pointers\n- \n\n## Out of scope\n- \n", tt = {
+var q = "~/.kiro/crew/apps/agent-harness-kit", se = "https://github.com/Sibakeny/agent-harness-kit#run-the-factory", ce = "https://github.com/Sibakeny/agent-harness-kit#before-you-start-it", le = "https://github.com/Sibakeny/agent-harness-kit#stop-it", ue = "owner/name", de = (e) => /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}\/[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(e), et = "## What and why\n\n\n## Acceptance criteria\n- \n\n## Pointers\n- \n\n## Out of scope\n- \n", tt = {
 	ja: {
 		intro: "issue か、この画面から出した依頼を、10 の役が計画から作成、確認まで進めます。計画は、PR 1 本ぶんの仕事（unit）に分かれます。あなたが承認するのは計画の 1 回だけで、PR のマージに人の承認はありません。PR は、テストとレビューが通ると main に入ります。",
 		pages: {
@@ -1372,6 +1372,7 @@ var K = "~/.kiro/crew/apps/agent-harness-kit", ce = "https://github.com/Sibakeny
 			run_timed_out: "実行が時間切れになった",
 			run_blocked_on_approval: "実行がツールの承認待ちで止まった",
 			unattended_not_possible: "無人運転ができない設定だった",
+			model_unavailable: "モデルの名前が断られた",
 			unit_started: "unit を始めた",
 			design_done: "画面の仕様ができた",
 			implement_done: "実装ができた",
@@ -1384,7 +1385,9 @@ var K = "~/.kiro/crew/apps/agent-harness-kit", ce = "https://github.com/Sibakeny
 			review_ready: "レビューが READY",
 			review_not_ready: "レビューが NOT-READY",
 			merged: "マージされた",
-			merge_failed: "マージに失敗した"
+			merge_failed: "マージに失敗した",
+			branch_behind: "既定ブランチが先に進んでいた",
+			pr_closed_by_person: "人が PR を閉じた"
 		},
 		unitKind: {
 			code: "コード",
@@ -1432,7 +1435,8 @@ var K = "~/.kiro/crew/apps/agent-harness-kit", ce = "https://github.com/Sibakeny
 			},
 			unattended_not_possible: {
 				what: "いまの Kiro Crew の設定では、人がいないと役が動けません。",
-				before: "設定が今のままだと、「再開」を押しても、また同じ所で止まります。この依頼をやめるなら、取り消します。工場はこの設定を変えません。"
+				before: "設定が今のままだと、「再開」を押しても、また同じ所で止まります。この依頼をやめるなら、取り消します。工場はこの設定を変えません。",
+				readme: "くわしくは README の「Before you start it」"
 			},
 			cost_ceiling: {
 				what: "費用が上限に達しました。",
@@ -1444,7 +1448,7 @@ var K = "~/.kiro/crew/apps/agent-harness-kit", ce = "https://github.com/Sibakeny
 			},
 			model_unavailable: {
 				what: "役のモデルの名前を、この機械の Kiro Crew が断りました。",
-				before: "「設定」の「役ごとのモデル」で、その役を、使えるモデルの名前に変えます。それから再開します。"
+				before: "Kiro Crew を Claude Code のハーネスで動かすか、「設定」の「役ごとのモデル」で、その役に、使えるモデルの正式な名前を書きます。それから再開します。"
 			},
 			pr_closed_by_person: {
 				what: "人が PR を閉じたので、止まりました。",
@@ -1471,7 +1475,12 @@ var K = "~/.kiro/crew/apps/agent-harness-kit", ce = "https://github.com/Sibakeny
 			"the checks did not pass": "検査に通りませんでした",
 			"the security review asks for changes": "セキュリティの役が、直しを求めました",
 			"no check ran": "PR で動くチェックが、1 つも始まりませんでした",
-			"the checks did not end": "PR のチェックが、時間内に終わりませんでした"
+			"the checks did not end": "PR のチェックが、時間内に終わりませんでした",
+			"the approval mode is": "役が道具を使う前に、人に許可を聞く設定です",
+			"Kiro Crew does not take the model": "この名前のモデルは、いまの Kiro Crew では使えません",
+			"was closed without a merge": "マージされないまま、閉じられました",
+			"the default branch has commits that the pull request does not hold": "既定ブランチに、この PR がまだ取り込んでいない変更があります",
+			"GitHub has no branch": "その名前のブランチが、GitHub にありません。「設定」の「既定ブランチ」を直します"
 		},
 		warnings: {
 			token_is_owner_login: "専用の GitHub トークンが無いので、この機械の gh のログイン（持ち主の全権限）で動いています。このままでも動きます。権限をせばめるなら、README の「A token of its own」を見てください。",
@@ -1483,7 +1492,7 @@ var K = "~/.kiro/crew/apps/agent-harness-kit", ce = "https://github.com/Sibakeny
 			inbox_unreadable: "読めない操作のファイルがあります。直すまで、画面からの操作は進みません。アプリのデータの factory/inbox フォルダで、ファイルの権限と中身を確かめてください。",
 			github_unreachable: "GitHub に届かないか、断られました。次の見回りでやり直します。続く時は、ネットと、この機械の gh のログインを確かめてください。",
 			request_step_failed: "ある依頼の手順が、思わぬ形で失敗しました。次の見回りでやり直します。続く時は、常駐プロセスのログ（起動した端末か、launchd や systemd のログ）を見てください。",
-			default_branch_mismatch: "工場の設定の既定ブランチが、GitHub の既定ブランチと違います。合うまで、役を始めません。「設定」の「既定ブランチ」を直してください。",
+			default_branch_mismatch: "工場の設定の既定ブランチが、GitHub の既定ブランチと違います。合うまで、工場は役を始めず、PR も作らず、マージもしません。「設定」の「既定ブランチ」を直してください。",
 			kiro_crew_busy: "Kiro Crew が混んでいるので、役の開始を待っています。空くと、自分で始めます。待つだけでかまいません。"
 		},
 		outcomes: {
@@ -1772,7 +1781,8 @@ var K = "~/.kiro/crew/apps/agent-harness-kit", ce = "https://github.com/Sibakeny
 				what: "工場は、issue か画面からの依頼を、キットの役に計画させ、作らせ、PR にして main に入れる、別のプログラムです。始めるのも、止めるのも、あなたです。",
 				needsLabel: "要る物",
 				needs: [
-					"動いている Kiro Crew 0.16.1 以上と、Python 3.12 以上",
+					"動いている Kiro Crew 0.16.1 以上、Python 3.12 以上、git 2.31 以上",
+					"Kiro Crew のエージェントのハーネスは Claude Code。ほかのハーネスなら、工場の「設定」の「役ごとのモデル」で、どの役にも、使えるモデルの名前を書きます",
 					"キット全部（「キット」のタブで入れます）",
 					"gh のログイン（リポジトリに書ける人）と、聞かれずに push できる git",
 					"PR で動くチェック（GitHub Actions など）。無いと、何も main に入りません"
@@ -1781,7 +1791,7 @@ var K = "~/.kiro/crew/apps/agent-harness-kit", ce = "https://github.com/Sibakeny
 				care: [
 					"本物のリポジトリでは、まだ試していません。まちがって入っても困らないリポジトリで始めてください。",
 					"人が承認するのは、計画の 1 回だけです。そのあとは、だれも見ないまま main に入ります。",
-					"役は、あなたの権限でこの機械の上で動き、あなたの git で push します。シェルを持つ役は、ほかのファイルにも届きます。",
+					"役は、あなたの権限で、この機械の上で動きます。どの役も、ほかのファイルを読めます。レビュー役 2 つのほかは、書き換えもできます。シェルを持つ役は、あなたの git のログインで push もできます。",
 					"費用がかかります。上限は「設定」で、依頼ごとの額を決めます。",
 					"初めの設定では、役が始まるたびに、Kiro Crew があなたに許可を聞きます。",
 					"アプリを無効にしても、消しても、工場は止まりません。止め方は下にあります。"
@@ -1816,7 +1826,10 @@ var K = "~/.kiro/crew/apps/agent-harness-kit", ce = "https://github.com/Sibakeny
 			protectedNo: "ありません",
 			warnings: "警告",
 			warningsNone: "警告はありません。",
+			branchOurs: "設定の名前:",
+			branchTheirs: "GitHub の名前:",
 			warningsLast: "最後の見回りでは、警告はありませんでした。いまの事は分かりません。",
+			warningsThen: "最後の見回りの時の警告です。いまは違うかもしれません。",
 			warningsNever: "まだ分かりません。工場を動かすと、ここに出ます。",
 			inbox: "待っている操作",
 			inboxCount: (e) => `${e} 件`
@@ -1896,6 +1909,7 @@ var K = "~/.kiro/crew/apps/agent-harness-kit", ce = "https://github.com/Sibakeny
 			run_timed_out: "Run timed out",
 			run_blocked_on_approval: "Run stopped on a tool approval",
 			unattended_not_possible: "Unattended operation not allowed",
+			model_unavailable: "Model name refused",
 			unit_started: "Unit started",
 			design_done: "Screen design written",
 			implement_done: "Implementation done",
@@ -1908,7 +1922,9 @@ var K = "~/.kiro/crew/apps/agent-harness-kit", ce = "https://github.com/Sibakeny
 			review_ready: "Review READY",
 			review_not_ready: "Review NOT-READY",
 			merged: "Merged",
-			merge_failed: "Merge failed"
+			merge_failed: "Merge failed",
+			branch_behind: "The default branch had moved on",
+			pr_closed_by_person: "A person closed the pull request"
 		},
 		unitKind: {
 			code: "code",
@@ -1956,7 +1972,8 @@ var K = "~/.kiro/crew/apps/agent-harness-kit", ce = "https://github.com/Sibakeny
 			},
 			unattended_not_possible: {
 				what: "With the current Kiro Crew setting, roles cannot run without a person.",
-				before: "While the setting stays as it is, pressing Resume stops at the same place again. To give this request up, cancel it. The factory never changes this setting."
+				before: "While the setting stays as it is, pressing Resume stops at the same place again. To give this request up, cancel it. The factory never changes this setting.",
+				readme: "More in \"Before you start it\" in the README"
 			},
 			cost_ceiling: {
 				what: "The cost reached the ceiling.",
@@ -1968,7 +1985,7 @@ var K = "~/.kiro/crew/apps/agent-harness-kit", ce = "https://github.com/Sibakeny
 			},
 			model_unavailable: {
 				what: "Kiro Crew on this machine refused the name of a role's model.",
-				before: "Under \"Model per role\" in Settings, give that role the name of a model you can use. Then resume."
+				before: "Run Kiro Crew with Claude Code as its agent harness, or give that role the full name of a model it can use, under \"Model per role\" in Settings. Then resume."
 			},
 			pr_closed_by_person: {
 				what: "A person closed the pull request, so the factory stopped.",
@@ -1995,7 +2012,12 @@ var K = "~/.kiro/crew/apps/agent-harness-kit", ce = "https://github.com/Sibakeny
 			"the checks did not pass": "The quality role found something that does not work",
 			"the security review asks for changes": "The security role found something to fix",
 			"no check ran": "No check started on the pull request",
-			"the checks did not end": "The checks of the pull request took too long"
+			"the checks did not end": "The checks of the pull request took too long",
+			"the approval mode is": "Kiro Crew is set to ask a person before a role uses a tool",
+			"Kiro Crew does not take the model": "No model of this name can be used here",
+			"was closed without a merge": "Somebody closed it before it was merged",
+			"the default branch has commits that the pull request does not hold": "Other changes went in first",
+			"GitHub has no branch": "Correct \"Default branch\" in Settings"
 		},
 		warnings: {
 			token_is_owner_login: "No dedicated GitHub token is set, so the factory runs on this machine's gh login, with the owner's full rights. It works like this. To give it fewer rights, see 'A token of its own' in the README.",
@@ -2007,7 +2029,7 @@ var K = "~/.kiro/crew/apps/agent-harness-kit", ce = "https://github.com/Sibakeny
 			inbox_unreadable: "An action file cannot be read, so no button pressed on this page takes effect until it is fixed. Check the permissions and contents of the files in the factory/inbox folder of the app's data.",
 			github_unreachable: "GitHub could not be reached, or refused. The factory tries again on its next round. If this stays, check the network and this machine's gh login.",
 			request_step_failed: "A step of a request failed in an unexpected way. The factory tries again on its next round. If this stays, read the log of the factory process (the terminal it was started in, or the launchd or systemd log).",
-			default_branch_mismatch: "The default branch in the factory settings is not the one on GitHub. No role starts until they are the same. Correct \"Default branch\" in Settings.",
+			default_branch_mismatch: "The default branch in the factory settings is not the one on GitHub. Until they are the same, no role starts, no pull request is opened and nothing is merged. Correct \"Default branch\" in Settings.",
 			kiro_crew_busy: "Kiro Crew is busy, so a role waits to start. It starts by itself when there is room. Nothing to do but wait."
 		},
 		outcomes: {
@@ -2296,7 +2318,8 @@ var K = "~/.kiro/crew/apps/agent-harness-kit", ce = "https://github.com/Sibakeny
 				what: "The factory is a separate program. It has the kit's roles plan and build a request from an issue or from this page, opens pull requests and merges them. You start it, and you stop it.",
 				needsLabel: "What it needs",
 				needs: [
-					"Kiro Crew 0.16.1 or later, running, and Python 3.12 or later",
+					"Kiro Crew 0.16.1 or later, running, Python 3.12 or later and git 2.31 or later",
+					"Claude Code as the agent harness in Kiro Crew. On another one, give every role the full name of a model it can use, under \"Model per role\" in the factory's Settings",
 					"The whole kit (install it from the Kit tab)",
 					"gh signed in as someone who can write to the repository, and a git that can push without asking",
 					"Checks that run on pull requests, such as GitHub Actions. Without any, nothing is merged"
@@ -2305,7 +2328,7 @@ var K = "~/.kiro/crew/apps/agent-harness-kit", ce = "https://github.com/Sibakeny
 				care: [
 					"It has not been tried on a real repository yet. Begin with one where a wrong merge does no harm.",
 					"A person approves one thing, the plan. After that, pull requests are merged and nobody looks at them.",
-					"The roles run on this machine with your rights and push with your git login. Those with a shell can reach other files too.",
+					"The roles run on this machine as you. All of them can read other files on it, and all but the two reviewers can change them. Those with a shell can also push with your git login.",
 					"It costs money. Settings has the ceiling for each request.",
 					"Unless you changed it, Kiro Crew asks for your permission each time a role starts.",
 					"Disabling or uninstalling the app does not stop the factory. How to stop it is below."
@@ -2340,14 +2363,17 @@ var K = "~/.kiro/crew/apps/agent-harness-kit", ce = "https://github.com/Sibakeny
 			protectedNo: "Not set",
 			warnings: "Warnings",
 			warningsNone: "No warnings.",
+			branchOurs: "In Settings:",
+			branchTheirs: "On GitHub:",
 			warningsLast: "The last round had no warnings. How things are now is not known.",
+			warningsThen: "These are the warnings of the last round. Things may be different now.",
 			warningsNever: "Not known yet. They appear here once the factory runs.",
 			inbox: "Actions waiting",
 			inboxCount: (e) => `${e}`
 		}
 	}
 };
-function q(e, t) {
+function J(e, t) {
 	return Object.hasOwn(e, t) ? e[t] : t;
 }
 // src/factory/parts.tsx
@@ -2359,7 +2385,7 @@ var nt = 5e3, rt = 3e4, it = [
 	"awaiting_approval",
 	"building",
 	"done"
-], at = [
+], Y = [
 	"queued",
 	"designing",
 	"implementing",
@@ -2369,7 +2395,7 @@ var nt = 5e3, rt = 3e4, it = [
 	"reviewing",
 	"merging",
 	"merged"
-], J = {
+], at = {
 	intake_started: "intake",
 	intake_done: "planning",
 	plan_done: "plan_check",
@@ -2400,7 +2426,7 @@ var nt = 5e3, rt = 3e4, it = [
 	review: "ahk-architecture-reviewer"
 };
 function ct(e) {
-	return te.includes(e) ? e === "needs_attention" ? "warn" : e === "awaiting_approval" ? "aim" : e === "done" ? "ok" : e === "cancelled" || e === "received" ? "muted" : "plain" : "unknown";
+	return ee.includes(e) ? e === "needs_attention" ? "warn" : e === "awaiting_approval" ? "aim" : e === "done" ? "ok" : e === "cancelled" || e === "received" ? "muted" : "plain" : "unknown";
 }
 function lt({ name: e, table: t, tone: n, testId: r }) {
 	return /* @__PURE__ */ p("span", {
@@ -2408,11 +2434,11 @@ function lt({ name: e, table: t, tone: n, testId: r }) {
 		"data-tone": n,
 		"data-state": e,
 		"data-testid": r,
-		children: q(t, e)
+		children: J(t, e)
 	});
 }
 function ut({ path: e, names: t, at: n, failed: r, off: i, moving: a, idle: o, size: s = "small", label: c, words: l, atName: u, showNames: d, testId: f }) {
-	let h = (r) => r === n && u || q(t, e[r]), g = n < 0 ? c : `${c}: ${r ? l.steps.stoppedAt(h(n)) : i ? l.steps.cancelledAt(h(n)) : l.steps.stepOf(n + 1, e.length, h(n))}`;
+	let h = (r) => r === n && u || J(t, e[r]), g = n < 0 ? c : `${c}: ${r ? l.steps.stoppedAt(h(n)) : i ? l.steps.cancelledAt(h(n)) : l.steps.stepOf(n + 1, e.length, h(n))}`;
 	return /* @__PURE__ */ p("ol", {
 		className: "ahk-f-steps",
 		"data-size": s,
@@ -2443,7 +2469,7 @@ function ut({ path: e, names: t, at: n, failed: r, off: i, moving: a, idle: o, s
 }
 function dt(e) {
 	let t = "received";
-	for (let { kind: n } of e.events) n === "input_changed" ? t = t === "received" || t === "building" ? t : "intake" : Object.hasOwn(J, n) && (t = J[n]);
+	for (let { kind: n } of e.events) n === "input_changed" ? t = t === "received" || t === "building" ? t : "intake" : Object.hasOwn(at, n) && (t = at[n]);
 	return t;
 }
 function en({ request: e, words: t, size: n, showNames: r, testId: i }) {
@@ -2472,7 +2498,7 @@ function tn(e, t) {
 	return e.resume_to ?? (e.pr ? "awaiting_ci" : "implementing");
 }
 function nn({ unit: e, request: t, words: n, size: r, showNames: i, testId: a }) {
-	let o = e.state === "failed", s = o ? tn(e, t) : e.state, c = e.spec.kind === "ui" || s === "designing" ? at : at.filter((e) => e !== "designing"), l = c.indexOf(s === "fixing" ? "implementing" : s);
+	let o = e.state === "failed", s = o ? tn(e, t) : e.state, c = e.spec.kind === "ui" || s === "designing" ? Y : Y.filter((e) => e !== "designing"), l = c.indexOf(s === "fixing" ? "implementing" : s);
 	return /* @__PURE__ */ p(ut, {
 		path: c,
 		names: n.unitState,
@@ -2503,11 +2529,11 @@ function an(e, t, n) {
 		t.credits > 0 ? n.cost.creditsNotInCeiling : ""
 	].filter(Boolean);
 }
-function Y(e, t) {
+function X(e, t) {
 	return e == null ? t.list.never : A((/* @__PURE__ */ new Date(e * 1e3)).toISOString(), t);
 }
 var on = (e) => e.slice(0, 7);
-function X({ href: e, children: t, words: n, testId: r }) {
+function Z({ href: e, children: t, words: n, testId: r }) {
 	return /^https:\/\//i.test(e) ? /* @__PURE__ */ m("a", {
 		className: "ahk-f-link",
 		href: e,
@@ -2529,9 +2555,9 @@ function sn({ texts: e, by: t }) {
 		children: e
 	})] }, n));
 }
-var cn = (e) => e.status === "running" || e.status === "starting", ln = (e) => e.status === "running", un = (e) => e.state === "done" || e.state === "cancelled", dn = (e, t) => !un(e) && !!t?.warnings?.includes("runs_waiting_for_start_approval") && e.runs.some((e) => e.status === "starting"), er = (e, t) => e.state === "needs_attention" || e.state === "awaiting_approval" || dn(e, t);
-function tr(e) {
-	let t = se(e).value, { request: n, cost: r, current: i } = t;
+var cn = (e) => e.status === "running" || e.status === "starting", ln = (e) => e.status === "running", un = (e) => e.state === "done" || e.state === "cancelled", dn = (e, t) => !!t?.alive && !!t.warnings?.includes("runs_waiting_for_start_approval") && e.status === "starting" && e.note === "waits for a person to approve its start", er = (e, t) => !un(e) && e.runs.some((e) => dn(e, t)), tr = (e, t) => e.state === "needs_attention" || e.state === "awaiting_approval" || er(e, t);
+function nr(e) {
+	let t = oe(e).value, { request: n, cost: r, current: i } = t;
 	return {
 		...t,
 		request: {
@@ -2557,23 +2583,20 @@ function tr(e) {
 		}
 	};
 }
-function nr(e, { stages: t, unit_id: n }, r, i, a) {
+function rr(e, { stages: t, unit_id: n }, r, i, a) {
 	let o = e.runs.filter(cn);
-	if (o.length) {
-		let t = dn(e, a);
-		return o.map((e) => {
-			let n = q(r.stage, e.stage), a = Date.parse(i) / 1e3 - e.started_at, o = e.status === "running" ? r.now.running(n, e.role, Number.isFinite(a) ? r.time.duration(Math.max(0, a)) : "") : t ? r.now.asking(n, e.role) : r.now.starting(n, e.role);
-			return e.unit_id ? r.now.unit(e.unit_id, o) : o;
-		}).join(" / ");
-	}
+	if (o.length) return o.map((e) => {
+		let t = J(r.stage, e.stage), n = Date.parse(i) / 1e3 - e.started_at, o = e.status === "running" ? r.now.running(t, e.role, Number.isFinite(n) ? r.time.duration(Math.max(0, n)) : "") : dn(e, a) ? r.now.asking(t, e.role) : r.now.starting(t, e.role);
+		return e.unit_id ? r.now.unit(e.unit_id, o) : o;
+	}).join(" / ");
 	if (e.state === "needs_attention") return r.now.stopped;
-	if (t.length) return t.map((e) => r.now.due(q(r.stage, e), Object.hasOwn(st, e) ? st[e] : "")).join(" / ");
+	if (t.length) return t.map((e) => r.now.due(J(r.stage, e), Object.hasOwn(st, e) ? st[e] : "")).join(" / ");
 	if (e.state === "awaiting_approval") return r.now.awaitingApproval;
 	if (e.state === "received") return r.now.received;
 	let s = e.units.find((e) => e.spec.id === n) ?? e.units.find((e) => e.state !== "queued" && e.state !== "merged" && e.state !== "failed");
-	return s ? r.now.unit(s.spec.id, q(r.unitState, s.state)) : r.now.nothing;
+	return s ? r.now.unit(s.spec.id, J(r.unitState, s.state)) : r.now.nothing;
 }
-function rr({ text: e, words: t }) {
+function ir({ text: e, words: t }) {
 	let n = function(e, t) {
 		return Object.keys(t.phrases).filter((t) => e.includes(t)).map((e) => t.phrases[e]).join(t.hidden.and);
 	}(e, t);
@@ -2582,12 +2605,12 @@ function rr({ text: e, words: t }) {
 		children: e
 	}), n ? /* @__PURE__ */ m(f, { children: [" · ", n] }) : null] });
 }
-var ir = ({ reason: e, detail: t }) => !!t && (e !== "ci_red_repeatedly" || t !== "a check is red");
-function Z(e, t, n) {
+var ar = ({ reason: e, detail: t }) => !!t && (e !== "ci_red_repeatedly" || t !== "a check is red");
+function Q(e, t, n) {
 	let r = x(e, n);
-	return Object.hasOwn(t.errors, r.code) ? t.errors[r.code] : se(r.message).value;
+	return Object.hasOwn(t.errors, r.code) ? t.errors[r.code] : oe(r.message).value;
 }
-function Q(e, t, n, r = nt) {
+function or(e, t, n, r = nt) {
 	s(() => {
 		if (!e) return;
 		t();
@@ -2595,36 +2618,36 @@ function Q(e, t, n, r = nt) {
 		return () => window.clearInterval(n);
 	}, [e, ...n]);
 }
-function ar() {
+function sr() {
 	let e = u(0), t = u(0);
 	return o(() => {
 		let n = ++e.current;
 		return () => n < t.current ? !1 : (t.current = n, !0);
 	}, []);
 }
-function or(e, t) {
-	let [n, r] = d(null), i = ar();
-	return Q(t, async () => {
+function cr(e, t) {
+	let [n, r] = d(null), i = sr();
+	return or(t, async () => {
 		let t = i(), n = await e.status().catch(() => null);
 		t() && r(n);
 	}, [e]), n;
 }
-function sr(e, t) {
-	let [n, r] = d(0), i = ar();
-	return Q(!0, async () => {
+function lr(e, t) {
+	let [n, r] = d(0), i = sr();
+	return or(!0, async () => {
 		if (document.visibilityState === "hidden") return;
 		let t = i(), n = (await e.requests().catch(() => null))?.requests ?? [], a = n.length ? await e.status().catch(() => null) : null;
-		t() && r(n.filter(({ request: e }) => er({
+		t() && r(n.filter(({ request: e }) => tr({
 			...e,
 			runs: e.runs ?? []
 		}, a)).length);
 	}, [e, t], rt), n;
 }
-function cr(e, t) {
+function ur(e, t) {
 	let [n, r] = d(void 0);
-	return Q(t, async () => r(await e.settings().catch(() => null)), [e]), n;
+	return or(t, async () => r(await e.settings().catch(() => null)), [e]), n;
 }
-function lr({ status: e, words: t, onStatus: r }) {
+function dr({ status: e, words: t, onStatus: r }) {
 	return !e || e.alive ? null : /* @__PURE__ */ m("div", {
 		className: "ahk-notice ahk-f-stopped",
 		"data-tone": "error",
@@ -2640,9 +2663,9 @@ function lr({ status: e, words: t, onStatus: r }) {
 		})]
 	});
 }
-function ur({ client: e, action: t, words: r, base: i, shown: a = !0, onStatus: o, onSettled: c, children: l }) {
-	let [f, h] = d(void 0), [g, _] = d(null), v = f !== void 0, y = or(e, a && !v), b = y !== null && !y.alive, x = u(!1);
-	if (Q(a && !v, async () => {
+function ei({ client: e, action: t, words: r, base: i, shown: a = !0, onStatus: o, onSettled: c, children: l }) {
+	let [f, h] = d(void 0), [g, _] = d(null), v = f !== void 0, y = cr(e, a && !v), b = y !== null && !y.alive, x = u(!1);
+	if (or(a && !v, async () => {
 		try {
 			let n = await e.actions(), r = n.settled.find((e) => e.action_id === t.id);
 			r ? h(r) : n.pending.some((e) => e.id === t.id) || h(null), _(null);
@@ -2688,7 +2711,7 @@ function ur({ client: e, action: t, words: r, base: i, shown: a = !0, onStatus: 
 			}),
 			g ? /* @__PURE__ */ p("p", {
 				className: "ahk-warn",
-				children: Z(g, r, i)
+				children: Q(g, r, i)
 			}) : null,
 			l
 		]
@@ -2700,13 +2723,13 @@ function ur({ client: e, action: t, words: r, base: i, shown: a = !0, onStatus: 
 		role: S ? "status" : "alert",
 		"data-testid": "factory-settled",
 		"data-ok": S ? "true" : "false",
-		children: [/* @__PURE__ */ m("p", { children: [/* @__PURE__ */ p("strong", { children: f ? S ? r.waiting.ok : r.waiting.refused : r.waiting.noLonger }), f ? ` ${q(r.outcomes, f.code)}` : ""] }), l]
+		children: [/* @__PURE__ */ m("p", { children: [/* @__PURE__ */ p("strong", { children: f ? S ? r.waiting.ok : r.waiting.refused : r.waiting.noLonger }), f ? ` ${J(r.outcomes, f.code)}` : ""] }), l]
 	});
 }
 // src/factory/FactoryCreate.tsx
-var dr = (e, t) => e.replace(/\s+/g, "") === t.replace(/\s+/g, "");
-function ei({ client: e, words: t, base: r, shown: i, onOpen: a, onStatus: o }) {
-	let [c, l] = d(""), [u, f] = d(t.create.template), [h, g] = d(""), [_, v] = d(null), [y, b] = d(null), [x, S] = d(null), [C, w] = d(null), [T, E] = d(!1), [D, O] = d(null), [k, A] = d(void 0), j = or(e, i);
+var ti = (e, t) => e.replace(/\s+/g, "") === t.replace(/\s+/g, "");
+function ni({ client: e, words: t, base: r, shown: i, onOpen: a, onStatus: o }) {
+	let [c, l] = d(""), [u, f] = d(t.create.template), [h, g] = d(""), [_, v] = d(null), [y, b] = d(null), [x, S] = d(null), [C, w] = d(null), [T, E] = d(!1), [D, O] = d(null), [k, A] = d(void 0), j = cr(e, i);
 	s(() => {
 		if (!i) return;
 		let t = !1;
@@ -2725,7 +2748,7 @@ function ei({ client: e, words: t, base: r, shown: i, onOpen: a, onStatus: o }) 
 	}, N = (e) => Math.ceil(e / 1024), P = B(M), F = P - z, I = async (n) => {
 		if (n.preventDefault(), S(null), !c.trim()) return b("needTitle");
 		if (!u.trim()) return b("needBody");
-		if (dr(u, t.create.template)) return b("needWords");
+		if (ti(u, t.create.template)) return b("needWords");
 		if (!M.repo) return b("needRepo");
 		if (!de(M.repo)) return b("needRepoForm");
 		if (b(null), !(F > 0)) {
@@ -2749,7 +2772,7 @@ function ei({ client: e, words: t, base: r, shown: i, onOpen: a, onStatus: o }) 
 				className: "ahk-muted",
 				children: t.create.intro
 			}),
-			D ? null : /* @__PURE__ */ p(lr, {
+			D ? null : /* @__PURE__ */ p(dr, {
 				status: j,
 				words: t,
 				onStatus: o
@@ -2759,9 +2782,9 @@ function ei({ client: e, words: t, base: r, shown: i, onOpen: a, onStatus: o }) 
 				"data-tone": "error",
 				role: "alert",
 				"data-testid": "factory-create-unread",
-				children: Z(C, t, r)
+				children: Q(C, t, r)
 			}) : null,
-			D ? /* @__PURE__ */ p(ur, {
+			D ? /* @__PURE__ */ p(ei, {
 				client: e,
 				action: D,
 				words: t,
@@ -2876,7 +2899,7 @@ function ei({ client: e, words: t, base: r, shown: i, onOpen: a, onStatus: o }) 
 						"data-tone": "error",
 						role: "alert",
 						"data-testid": "factory-create-error",
-						children: Z(x, t, r)
+						children: Q(x, t, r)
 					}) : null,
 					/* @__PURE__ */ p("div", {
 						className: "ahk-foot",
@@ -2894,7 +2917,7 @@ function ei({ client: e, words: t, base: r, shown: i, onOpen: a, onStatus: o }) 
 	});
 }
 // src/factory/FactoryText.tsx
-var ti = {
+var ri = {
 	plan: [
 		"requirements.md",
 		"design.md",
@@ -2903,10 +2926,10 @@ var ti = {
 		"units.json"
 	],
 	input: ["title", "body"]
-}, ni = (e, t) => !!t && ti[e].every((e) => Object.hasOwn(t, e)) && Object.values(t).every((e) => typeof e == "string"), ri = (e) => (e.match(/\n/g)?.length ?? 0) + +!e.endsWith("\n");
-function ii(e, t, n, r, i) {
-	let [a, o] = d(null), [s, c] = d(null), u = ar(), f = a?.text, p = r !== null && f?.status === "recorded" && f.hash === r, m = p && ni(n, f.parts);
-	Q(i && r !== null && !m, async () => {
+}, ii = (e, t) => !!t && ri[e].every((e) => Object.hasOwn(t, e)) && Object.values(t).every((e) => typeof e == "string"), ai = (e) => (e.match(/\n/g)?.length ?? 0) + +!e.endsWith("\n");
+function oi(e, t, n, r, i) {
+	let [a, o] = d(null), [s, c] = d(null), u = sr(), f = a?.text, p = r !== null && f?.status === "recorded" && f.hash === r, m = p && ii(n, f.parts);
+	or(i && r !== null && !m, async () => {
 		let i = u();
 		try {
 			let a = await e.text(t, n);
@@ -2925,11 +2948,11 @@ function ii(e, t, n, r, i) {
 		r
 	]);
 	let h = l(() => m ? Object.entries(f.parts).map(([e, t]) => {
-		let { value: n, hidden: r } = se(t);
+		let { value: n, hidden: r } = oe(t);
 		return {
 			name: e,
 			text: n,
-			lines: ri(n),
+			lines: ai(n),
 			hidden: r
 		};
 	}) : [], [m, f]), g = (e) => ({
@@ -2945,9 +2968,9 @@ function ii(e, t, n, r, i) {
 		parts: h,
 		hidden: h.reduce((e, t) => e + t.hidden, 0),
 		thrown: null
-	} : s ? g("failed") : p ? g("unreadable") : !f || a.wanted !== r || f.status === "recorded" ? g("reading") : g(U.includes(f.status) ? f.status : "unreadable");
+	} : s ? g("failed") : p ? g("unreadable") : !f || a.wanted !== r || f.status === "recorded" ? g("reading") : g(W.includes(f.status) ? f.status : "unreadable");
 }
-function ai({ of: e, read: t, words: n, base: r }) {
+function si({ of: e, read: t, words: n, base: r }) {
 	let { state: i, parts: a, thrown: o } = t, s = `factory-text-${e}`;
 	return i === "reading" ? /* @__PURE__ */ p("p", {
 		className: "ahk-muted",
@@ -2958,7 +2981,7 @@ function ai({ of: e, read: t, words: n, base: r }) {
 		"data-state": i,
 		"data-testid": s,
 		children: a.map(({ name: e, text: t, lines: r, hidden: i }) => {
-			let a = q(n.text.parts, e);
+			let a = J(n.text.parts, e);
 			return /* @__PURE__ */ m("details", {
 				className: "ahk-planfile",
 				open: !e.endsWith(".json") || i > 0,
@@ -2992,36 +3015,36 @@ function ai({ of: e, read: t, words: n, base: r }) {
 		role: "status",
 		"data-state": i,
 		"data-testid": s,
-		children: i === "failed" ? `${Z(o, n, r)} ${n.text.again}` : n.text[e][i]
+		children: i === "failed" ? `${Q(o, n, r)} ${n.text.again}` : n.text[e][i]
 	});
 }
 // src/factory/FactoryDetail.tsx
-var oi = "ended with its outputs in form", si = 2;
-function ci(e) {
-	if (/not_ready|failed|timed_out|blocked|cancelled|cost_ceiling|not_possible|ci_red|input_changed/.test(e)) return "warn";
+var ci = "ended with its outputs in form", li = 2;
+function ui(e) {
+	if (/not_ready|failed|timed_out|blocked|cancelled|cost_ceiling|not_possible|unavailable|pr_closed|ci_red|input_changed/.test(e)) return "warn";
 	if (/ready|passed|merged|approved|done|green|resumed/.test(e)) return "ok";
 }
-var li = ({ units: e, plan_units: t }) => e?.length ? e.map((e) => e.spec) : t ?? [], ui = {
+var di = ({ units: e, plan_units: t }) => e?.length ? e.map((e) => e.spec) : t ?? [], ea = {
 	review_not_ready_twice: ["review"],
 	plan_not_ready_twice: ["plan_check_product", "plan_check_architecture"],
 	verify_failed_repeatedly: ["verify", "security"]
 };
-function di({ attention: e, runs: t }) {
-	return (e && Object.hasOwn(ui, e.reason) ? ui[e.reason] : []).flatMap((n) => t.filter((t) => t.stage === n && t.unit_id === e.unit_id && t.outputs?.length).at(-1)?.outputs ?? []);
+function ta({ attention: e, runs: t }) {
+	return (e && Object.hasOwn(ea, e.reason) ? ea[e.reason] : []).flatMap((n) => t.filter((t) => t.stage === n && t.unit_id === e.unit_id && t.outputs?.length).at(-1)?.outputs ?? []);
 }
-var ea = (e) => /^[\w@%+=:,./-]+$/.test(e) ? e : `'${e.replaceAll("'", "'\\''")}'`;
-function ta(e, t) {
+var na = (e) => /^[\w@%+=:,./-]+$/.test(e) ? e : `'${e.replaceAll("'", "'\\''")}'`;
+function ra(e, t) {
 	return e === "person:page" ? t.detail.who.page : e.startsWith("person:") ? t.detail.who.person(e.slice(7)) : e.startsWith("role:") ? t.detail.who.role(e.slice(5)) : e === "factory" || e === "github" || e === "clock" ? t.detail.who[e] : e;
 }
-function na({ client: e, words: t, base: r, id: i, shown: o, onBack: c, onStatus: l }) {
-	let [h, g] = d(null), [_, v] = d(null), [y, b] = d(0), [x, S] = d(null), [C, w] = d(!1), [T, E] = d(null), [D, O] = d(null), k = u(null), A = u(null), [j, N] = d(!1), P = ar(), F = async () => {
+function ia({ client: e, words: t, base: r, id: i, shown: o, onBack: c, onStatus: l }) {
+	let [h, g] = d(null), [_, v] = d(null), [y, b] = d(0), [x, S] = d(null), [C, w] = d(!1), [T, E] = d(null), [D, O] = d(null), k = u(null), A = u(null), [j, N] = d(!1), P = sr(), F = async () => {
 		let t = P();
 		try {
 			let [n, r] = await Promise.all([e.detail(i), e.actions().catch(() => null)]);
 			if (!t() || n.request.id !== i) return;
 			let a = {
-				...tr(n),
-				hidden: se(li(n.request)).hidden
+				...nr(n),
+				hidden: oe(di(n.request)).hidden
 			};
 			a.outcomes ??= [];
 			let { state: o, plan_hash: s } = a.request;
@@ -3033,15 +3056,15 @@ function na({ client: e, words: t, base: r, id: i, shown: o, onBack: c, onStatus
 			v(e ?? /* @__PURE__ */ Error("unknown")), b((e) => e + 1);
 		}
 	};
-	Q(o, F, [e, i]);
-	let I = h?.request.state === "awaiting_approval", L = cr(e, o && (I || !!h?.request.edited_after_approval)), R = or(e, o), [z, B] = d({
+	or(o, F, [e, i]);
+	let I = h?.request.state === "awaiting_approval", L = ur(e, o && (I || !!h?.request.edited_after_approval)), R = cr(e, o), [z, B] = d({
 		plan: !1,
 		input: !1
-	}), V = ii(e, i, "plan", h?.request.plan_hash ?? null, o && (I || z.plan)), ee = ii(e, i, "input", (h?.request.frozen ?? h?.request.input)?.hash ?? null, o && (I || z.input)), te = u(null), H = u(null), re = u(null);
+	}), V = oi(e, i, "plan", h?.request.plan_hash ?? null, o && (I || z.plan)), H = oi(e, i, "input", (h?.request.frozen ?? h?.request.input)?.hash ?? null, o && (I || z.input)), ee = u(null), U = u(null), ne = u(null);
 	s(() => {
-		C ? H.current?.focus() : re.current?.focus();
+		C ? U.current?.focus() : ne.current?.focus();
 	}, [C]);
-	let U = async (e, t) => {
+	let W = async (e, t) => {
 		E(e), k.current = e, O(null), w(!1), N(!1);
 		try {
 			S({ action: (await t()).action });
@@ -3050,7 +3073,7 @@ function na({ client: e, words: t, base: r, id: i, shown: o, onBack: c, onStatus
 		} finally {
 			E(null);
 		}
-	}, ie = async (e) => {
+	}, re = async (e) => {
 		await F(), S((t) => t && {
 			...t,
 			outcome: e
@@ -3071,7 +3094,7 @@ function na({ client: e, words: t, base: r, id: i, shown: o, onBack: c, onStatus
 			"data-tone": "error",
 			role: "alert",
 			"data-testid": "factory-detail-error",
-			children: Z(_, t, r)
+			children: Q(_, t, r)
 		})]
 	});
 	if (!h) return /* @__PURE__ */ p("div", {
@@ -3082,17 +3105,17 @@ function na({ client: e, words: t, base: r, id: i, shown: o, onBack: c, onStatus
 			children: t.detail.loading
 		})
 	});
-	let { request: W, cost: G, current: ae, outcomes: oe } = h, K = W.attention, ce = K && Object.hasOwn(t.attention, K.reason) ? t.attention[K.reason] : t.attentionUnknown, le = W.units.find((e) => e.spec.id === K?.unit_id)?.pr, ue = !x || x.outcome !== void 0, de = x?.outcome?.code === "plan_files_changed", et = de && I && x.action.data.plan_hash === W.plan_hash, tt = W.runs.some((e) => e.status === "starting"), nt = typeof h.folder_path == "string" ? h.folder_path : "", rt = nt || W.folder, it = nt ? di(W) : [], at = li(W), J = W.frozen ?? W.input, ot = [
+	let { request: G, cost: K, current: ie, outcomes: ae } = h, q = G.attention, se = q && Object.hasOwn(t.attention, q.reason) ? t.attention[q.reason] : t.attentionUnknown, le = G.units.find((e) => e.spec.id === q?.unit_id)?.pr, ue = !x || x.outcome !== void 0, de = x?.outcome?.code === "plan_files_changed", et = de && I && x.action.data.plan_hash === G.plan_hash, tt = G.runs.some((e) => e.status === "starting"), nt = h.folder_path || G.folder, rt = h.folder_path ? ta(G) : [], it = di(G), Y = G.frozen ?? G.input, at = [
 		[t.hidden.table, h.hidden],
 		[t.text.plan.heading, V.hidden],
-		[t.text.input.heading, ee.hidden]
-	].filter(([, e]) => e > 0), st = ot.reduce((e, [, t]) => e + t, 0), ut = (e) => [
+		[t.text.input.heading, H.hidden]
+	].filter(([, e]) => e > 0), ot = at.reduce((e, [, t]) => e + t, 0), st = (e) => [
 		[t.detail.counts.ci_red, e.ci_red_count],
 		[t.detail.counts.not_ready, e.not_ready_count],
 		[t.detail.counts.verify_failed, e.verify_failed_count],
 		[t.detail.counts.merge_failed, e.merge_failed_count],
 		[t.detail.counts.stage_failures, e.stage_failures]
-	].filter(([, e]) => e > 0), dt = Date.parse(h.now) / 1e3, tn = (e, t) => (t ?? dt) - e, ln = W.state === "needs_attention" ? W.attention?.since ?? W.state_since : W.state_since, un = (e) => e.state === "failed" ? e.finished_at ?? e.state_since : e.state_since, er = (e, n) => typeof n == "number" && Number.isFinite(dt) ? t.detail.inState(e, t.time.duration(Math.max(0, dt - n))) : "", sr = W.units.filter((e) => e.state === "merged");
+	].filter(([, e]) => e > 0), ut = Date.parse(h.now) / 1e3, dt = (e, t) => (t ?? ut) - e, tn = G.state === "needs_attention" ? G.attention?.since ?? G.state_since : G.state_since, ln = (e) => e.state === "failed" ? e.finished_at ?? e.state_since : e.state_since, un = (e, n) => typeof n == "number" && Number.isFinite(ut) ? t.detail.inState(e, t.time.duration(Math.max(0, ut - n))) : "", dn = G.units.filter((e) => e.state === "merged");
 	return /* @__PURE__ */ m("div", {
 		className: "ahk-f-stack",
 		"data-testid": "factory-detail",
@@ -3100,7 +3123,7 @@ function na({ client: e, words: t, base: r, id: i, shown: o, onBack: c, onStatus
 			/* @__PURE__ */ m("div", {
 				className: "ahk-card",
 				children: [
-					ue ? /* @__PURE__ */ p(lr, {
+					ue ? /* @__PURE__ */ p(dr, {
 						status: R,
 						words: t,
 						onStatus: l
@@ -3117,77 +3140,77 @@ function na({ client: e, words: t, base: r, id: i, shown: o, onBack: c, onStatus
 								className: "ahk-grow",
 								children: [/* @__PURE__ */ p("h2", {
 									className: "ahk-f-title",
-									title: W.title,
+									title: G.title,
 									"data-testid": "factory-detail-title",
-									children: W.title
+									children: G.title
 								}), /* @__PURE__ */ m("p", {
 									className: "ahk-f-sub",
 									"data-testid": "factory-detail-source",
 									children: [
-										W.source.kind === "issue" && W.source.issue_number !== null ? /* @__PURE__ */ m(X, {
-											href: W.source.url,
+										G.source.kind === "issue" && G.source.issue_number !== null ? /* @__PURE__ */ m(Z, {
+											href: G.source.url,
 											words: t,
 											children: [
-												W.source.repo,
+												G.source.repo,
 												" ",
-												t.list.issue(W.source.issue_number)
+												t.list.issue(G.source.issue_number)
 											]
 										}) : /* @__PURE__ */ m(f, { children: [
 											t.list.page,
 											" · ",
-											W.source.repo
+											G.source.repo
 										] }),
 										" ",
 										"· ",
 										/* @__PURE__ */ p("span", {
 											className: "ahk-mono",
-											children: W.id
+											children: G.id
 										})
 									]
 								})]
 							}),
 							/* @__PURE__ */ p(lt, {
-								name: W.state,
+								name: G.state,
 								table: t.requestState,
-								tone: ct(W.state),
+								tone: ct(G.state),
 								testId: "factory-detail-state"
 							})
 						]
 					}),
 					/* @__PURE__ */ p(en, {
-						request: W,
+						request: G,
 						words: t,
 						size: "large",
 						showNames: !0,
 						testId: "factory-detail-steps"
 					}),
-					W.state === "done" ? /* @__PURE__ */ m("p", {
+					G.state === "done" ? /* @__PURE__ */ m("p", {
 						"data-testid": "factory-detail-summary",
 						children: [
-							sr.length ? t.detail.donePulls(sr.length) : "",
-							rn(G, r) === r.spend.noAmount ? "" : ` ${t.detail.doneCost(rn(G, r))}`,
-							typeof W.state_since == "number" ? ` ${t.detail.doneTook(t.time.duration(Math.max(0, W.state_since - W.created_at)))}` : "",
-							sr.map(({ spec: e, pr: n }) => n ? /* @__PURE__ */ m(a, { children: [" · ", /* @__PURE__ */ p(X, {
+							dn.length ? t.detail.donePulls(dn.length) : "",
+							rn(K, r) === r.spend.noAmount ? "" : ` ${t.detail.doneCost(rn(K, r))}`,
+							typeof G.state_since == "number" ? ` ${t.detail.doneTook(t.time.duration(Math.max(0, G.state_since - G.created_at)))}` : "",
+							dn.map(({ spec: e, pr: n }) => n ? /* @__PURE__ */ m(a, { children: [" · ", /* @__PURE__ */ p(Z, {
 								href: n.url,
 								words: t,
 								testId: `factory-summary-pr-${e.id}`,
 								children: t.list.pr(n.number)
 							})] }, e.id) : null)
 						]
-					}) : /* @__PURE__ */ m(f, { children: [W.state === "cancelled" ? null : /* @__PURE__ */ m("p", {
+					}) : /* @__PURE__ */ m(f, { children: [G.state === "cancelled" ? null : /* @__PURE__ */ m("p", {
 						className: "ahk-muted",
 						"data-testid": "factory-detail-now",
 						children: [
 							t.list.now,
 							": ",
-							nr(W, ae, t, h.now, R)
+							rr(G, ie, t, h.now, R)
 						]
-					}), er("", ln) ? /* @__PURE__ */ p("p", {
+					}), un("", tn) ? /* @__PURE__ */ p("p", {
 						className: "ahk-muted",
 						"data-testid": "factory-detail-since",
-						children: er(q(t.requestState, W.state), ln)
+						children: un(J(t.requestState, G.state), tn)
 					}) : null] }),
-					dn(W, R) ? /* @__PURE__ */ p("p", {
+					er(G, R) ? /* @__PURE__ */ p("p", {
 						className: "ahk-f-wait",
 						role: "status",
 						"data-testid": "factory-detail-start",
@@ -3197,37 +3220,37 @@ function na({ client: e, words: t, base: r, id: i, shown: o, onBack: c, onStatus
 						"data-testid": "factory-detail-start",
 						children: t.now.startHint
 					}) : null,
-					K ? /* @__PURE__ */ m("div", {
+					q ? /* @__PURE__ */ m("div", {
 						className: "ahk-f-attention",
 						role: "alert",
 						"data-testid": "factory-detail-attention",
-						"data-reason": K.reason,
+						"data-reason": q.reason,
 						children: [
 							/* @__PURE__ */ m("h3", { children: [
 								t.detail.attentionHeading,
 								": ",
-								ce.what
+								se.what
 							] }),
-							ce === t.attentionUnknown ? /* @__PURE__ */ p("p", {
+							se === t.attentionUnknown ? /* @__PURE__ */ p("p", {
 								className: "ahk-mono",
-								children: K.reason
+								children: q.reason
 							}) : null,
 							/* @__PURE__ */ m("p", {
 								className: "ahk-f-sub",
 								children: [
-									t.detail.attentionSince(Y(K.since, r)),
-									K.unit_id ? ` · ${t.detail.attentionUnit(K.unit_id)}` : "",
+									t.detail.attentionSince(X(q.since, r)),
+									q.unit_id ? ` · ${t.detail.attentionUnit(q.unit_id)}` : "",
 									" · ",
-									t.detail.attentionResumeTo(q(t.requestState, K.resume_to))
+									t.detail.attentionResumeTo(J(t.requestState, q.resume_to))
 								]
 							}),
-							ir(K) ? /* @__PURE__ */ m("p", {
+							ar(q) ? /* @__PURE__ */ m("p", {
 								"data-testid": "factory-detail-why",
 								children: [
 									/* @__PURE__ */ m("strong", { children: [t.detail.attentionDetail, ":"] }),
 									" ",
-									/* @__PURE__ */ p(rr, {
-										text: K.detail,
+									/* @__PURE__ */ p(ir, {
+										text: q.detail,
 										words: t
 									})
 								]
@@ -3237,20 +3260,26 @@ function na({ client: e, words: t, base: r, id: i, shown: o, onBack: c, onStatus
 								children: [
 									/* @__PURE__ */ m("strong", { children: [t.detail.attentionBefore, ":"] }),
 									" ",
-									W.source.kind === "page" && ce.beforeFromPage || ce.before
+									G.source.kind === "page" && se.beforeFromPage || se.before
 								]
 							}),
-							it.length ? /* @__PURE__ */ m("div", {
+							se.readme ? /* @__PURE__ */ p("p", { children: /* @__PURE__ */ p(Z, {
+								href: ce,
+								words: t,
+								testId: "factory-detail-readme",
+								children: se.readme
+							}) }) : null,
+							rt.length ? /* @__PURE__ */ m("div", {
 								"data-testid": "factory-detail-files",
-								children: [/* @__PURE__ */ m("strong", { children: [t.detail.attentionFiles, ":"] }), it.map((e) => /* @__PURE__ */ p("div", {
+								children: [/* @__PURE__ */ m("strong", { children: [t.detail.attentionFiles, ":"] }), rt.map((e) => /* @__PURE__ */ p("div", {
 									className: "ahk-mono",
-									children: ea(`${rt}/${e}`)
+									children: na(`${nt}/${e}`)
 								}, e))]
 							}) : null,
 							le ? /* @__PURE__ */ m("p", { children: [
 								/* @__PURE__ */ m("strong", { children: [t.detail.attentionPr, ":"] }),
 								" ",
-								/* @__PURE__ */ p(X, {
+								/* @__PURE__ */ p(Z, {
 									href: le.url,
 									words: t,
 									testId: "factory-detail-attention-pr",
@@ -3259,13 +3288,13 @@ function na({ client: e, words: t, base: r, id: i, shown: o, onBack: c, onStatus
 							] }) : null,
 							ue ? /* @__PURE__ */ m("div", {
 								className: "ahk-foot",
-								children: [K.actions.includes("resume") ? /* @__PURE__ */ p(n, {
+								children: [q.actions.includes("resume") ? /* @__PURE__ */ p(n, {
 									primary: !0,
 									busy: T === "resume",
-									onClick: () => void U("resume", () => e.resume(i)),
+									onClick: () => void W("resume", () => e.resume(i)),
 									"data-testid": "factory-detail-resume",
 									children: T === "resume" ? t.detail.working : t.detail.resume
-								}) : null, K.actions.includes("cancel") ? ti() : null]
+								}) : null, q.actions.includes("cancel") ? ti() : null]
 							}) : null
 						]
 					}) : null,
@@ -3277,22 +3306,22 @@ function na({ client: e, words: t, base: r, id: i, shown: o, onBack: c, onStatus
 								"data-testid": "factory-detail-plan-heading",
 								children: t.detail.plan
 							}), /* @__PURE__ */ p(n, {
-								onClick: () => te.current?.focus(),
+								onClick: () => ee.current?.focus(),
 								"data-testid": "factory-detail-to-approval",
 								children: t.detail.toApproval
 							})]
 						}),
-						ei(),
+						lr(),
 						/* @__PURE__ */ p("h3", { children: t.text.plan.heading }),
-						/* @__PURE__ */ p(ai, {
+						/* @__PURE__ */ p(si, {
 							of: "plan",
 							read: V,
 							words: t,
 							base: r
 						}),
-						J ? dr("input", ee) : null,
+						Y ? tr("input", H) : null,
 						/* @__PURE__ */ m("div", {
-							ref: te,
+							ref: ee,
 							tabIndex: -1,
 							className: "ahk-f-approve",
 							role: "region",
@@ -3306,20 +3335,20 @@ function na({ client: e, words: t, base: r, id: i, shown: o, onBack: c, onStatus
 									"data-testid": "factory-detail-plan-changed",
 									children: t.detail.planChanged
 								}) : null,
-								/* @__PURE__ */ p("p", { children: t.detail.approveNote(at.length) }),
-								st > 0 ? /* @__PURE__ */ p("p", {
+								/* @__PURE__ */ p("p", { children: t.detail.approveNote(it.length) }),
+								ot > 0 ? /* @__PURE__ */ p("p", {
 									className: "ahk-warn",
 									role: "alert",
 									"data-testid": "factory-detail-hidden",
-									children: t.hidden.found(st, ot.map(([e, t]) => `${e} ${t}`).join(t.hidden.and))
+									children: t.hidden.found(ot, at.map(([e, t]) => `${e} ${t}`).join(t.hidden.and))
 								}) : null,
-								J && ee.state !== "recorded" && ee.state !== "reading" ? /* @__PURE__ */ p("p", {
+								Y && H.state !== "recorded" && H.state !== "reading" ? /* @__PURE__ */ p("p", {
 									className: "ahk-warn",
 									"data-testid": "factory-detail-input-unread",
 									children: t.hidden.inputUnread
 								}) : null,
 								L === void 0 ? null : /* @__PURE__ */ p("p", { children: L === null ? t.detail.approveCeilingUnread : t.detail.approveCeiling(M(L.cost_ceiling_usd, r)) }),
-								y >= si ? /* @__PURE__ */ p("p", {
+								y >= li ? /* @__PURE__ */ p("p", {
 									className: "ahk-warn",
 									"data-testid": "factory-detail-plan-unread",
 									children: t.detail.planUnread
@@ -3330,10 +3359,10 @@ function na({ client: e, words: t, base: r, id: i, shown: o, onBack: c, onStatus
 								}) : null,
 								ue ? /* @__PURE__ */ m("div", {
 									className: "ahk-foot",
-									children: [V.hash !== null && y < si && !et ? /* @__PURE__ */ p(n, {
+									children: [V.hash !== null && y < li && !et ? /* @__PURE__ */ p(n, {
 										primary: !0,
 										busy: T === "approve",
-										onClick: () => void U("approve", () => e.approve(i, V.hash)),
+										onClick: () => void W("approve", () => e.approve(i, V.hash)),
 										"data-testid": "factory-detail-approve",
 										children: T === "approve" ? t.detail.approving : t.detail.approvePlan
 									}, V.hash) : null, ti()]
@@ -3341,19 +3370,19 @@ function na({ client: e, words: t, base: r, id: i, shown: o, onBack: c, onStatus
 							]
 						})
 					] }) : null,
-					W.edited_after_approval ? /* @__PURE__ */ p("p", {
+					G.edited_after_approval ? /* @__PURE__ */ p("p", {
 						className: "ahk-notice",
 						"data-tone": "error",
 						role: "status",
 						"data-testid": "factory-detail-edited",
 						children: t.detail.editedAfterApproval(L?.labels?.trigger || null)
 					}) : null,
-					!K && !I && W.state !== "done" && W.state !== "cancelled" && ue ? /* @__PURE__ */ p("div", {
+					!q && !I && G.state !== "done" && G.state !== "cancelled" && ue ? /* @__PURE__ */ p("div", {
 						className: "ahk-foot",
 						children: ti()
 					}) : null,
 					C ? /* @__PURE__ */ m("div", {
-						ref: H,
+						ref: U,
 						tabIndex: -1,
 						className: "ahk-notice",
 						"data-tone": "error",
@@ -3365,7 +3394,7 @@ function na({ client: e, words: t, base: r, id: i, shown: o, onBack: c, onStatus
 							children: [/* @__PURE__ */ p(n, {
 								danger: !0,
 								busy: T === "cancel",
-								onClick: () => void U("cancel", () => e.cancel(i)),
+								onClick: () => void W("cancel", () => e.cancel(i)),
 								"data-testid": "factory-detail-cancel-yes",
 								children: t.detail.cancelYes
 							}), /* @__PURE__ */ p(n, {
@@ -3380,23 +3409,23 @@ function na({ client: e, words: t, base: r, id: i, shown: o, onBack: c, onStatus
 						"data-tone": "error",
 						role: "alert",
 						"data-testid": "factory-detail-press-error",
-						children: Z(D, t, r)
+						children: Q(D, t, r)
 					}) : null,
-					x && (!de || et) ? /* @__PURE__ */ p(ur, {
+					x && (!de || et) ? /* @__PURE__ */ p(ei, {
 						client: e,
 						action: x.action,
 						words: t,
 						base: r,
 						shown: o,
 						onStatus: l,
-						onSettled: (e) => void ie(e)
+						onSettled: (e) => void re(e)
 					}, x.action.id) : null,
 					_ ? /* @__PURE__ */ p("p", {
 						className: "ahk-notice",
 						"data-tone": "error",
 						role: "alert",
 						"data-testid": "factory-detail-error",
-						children: Z(_, t, r)
+						children: Q(_, t, r)
 					}) : null
 				]
 			}),
@@ -3409,20 +3438,20 @@ function na({ client: e, words: t, base: r, id: i, shown: o, onBack: c, onStatus
 						/* @__PURE__ */ p("p", {
 							className: "ahk-f-big",
 							"data-testid": "factory-detail-cost",
-							children: rn(G, r)
+							children: rn(K, r)
 						}),
 						/* @__PURE__ */ p("p", {
 							className: "ahk-note",
-							children: [t.cost.turns(G.turns), t.cost.runs(G.runs_counted)].join(" · ")
+							children: [t.cost.turns(K.turns), t.cost.runs(K.runs_counted)].join(" · ")
 						}),
-						an(W, G, t).map((e) => /* @__PURE__ */ p("p", {
+						an(G, K, t).map((e) => /* @__PURE__ */ p("p", {
 							className: "ahk-note",
 							"data-testid": "factory-detail-cost-note",
 							children: e
 						}, e)),
-						G.estimated > 0 ? /* @__PURE__ */ p("p", {
+						K.estimated > 0 ? /* @__PURE__ */ p("p", {
 							className: "ahk-note",
-							children: r.spend.estimatedNote(M(G.estimated, r))
+							children: r.spend.estimatedNote(M(K.estimated, r))
 						}) : null,
 						/* @__PURE__ */ p("p", {
 							className: "ahk-note",
@@ -3433,16 +3462,16 @@ function na({ client: e, words: t, base: r, id: i, shown: o, onBack: c, onStatus
 					className: "ahk-card",
 					children: [
 						/* @__PURE__ */ p("h2", { children: t.detail.approval }),
-						W.approval ? /* @__PURE__ */ p("p", {
+						G.approval ? /* @__PURE__ */ p("p", {
 							"data-testid": "factory-detail-approval",
-							children: t.detail.approvedBy(W.approval.by, q(t.via, W.approval.via), Y(W.approval.at, r))
+							children: t.detail.approvedBy(G.approval.by, J(t.via, G.approval.via), X(G.approval.at, r))
 						}) : /* @__PURE__ */ p("p", {
 							className: "ahk-muted",
 							"data-testid": "factory-detail-approval",
 							children: t.detail.approvalNone
 						}),
-						/* @__PURE__ */ p("h3", { children: W.frozen ? t.detail.frozen : t.detail.input }),
-						J ? /* @__PURE__ */ m("dl", {
+						/* @__PURE__ */ p("h3", { children: G.frozen ? t.detail.frozen : t.detail.input }),
+						Y ? /* @__PURE__ */ m("dl", {
 							className: "ahk-f-facts",
 							"data-testid": "factory-detail-input",
 							children: [
@@ -3450,26 +3479,26 @@ function na({ client: e, words: t, base: r, id: i, shown: o, onBack: c, onStatus
 								/* @__PURE__ */ m("dd", {
 									className: "ahk-mono",
 									children: [
-										rt,
+										nt,
 										"/",
-										J.body_path
+										Y.body_path
 									]
 								}),
 								/* @__PURE__ */ p("dt", { children: t.detail.hash }),
 								/* @__PURE__ */ p("dd", {
 									className: "ahk-mono",
-									title: J.hash,
-									children: on(J.hash)
+									title: Y.hash,
+									children: on(Y.hash)
 								}),
 								/* @__PURE__ */ p("dt", { children: t.detail.input }),
-								/* @__PURE__ */ p("dd", { children: t.detail.inputTaken(Y(J.taken_at, r)) })
+								/* @__PURE__ */ p("dd", { children: t.detail.inputTaken(X(Y.taken_at, r)) })
 							]
 						}) : /* @__PURE__ */ p("p", {
 							className: "ahk-muted",
 							"data-testid": "factory-detail-input",
 							children: t.detail.inputNone
 						}),
-						J && !I ? dr("input", ee) : null
+						Y && !I ? tr("input", H) : null
 					]
 				})]
 			}),
@@ -3477,13 +3506,13 @@ function na({ client: e, words: t, base: r, id: i, shown: o, onBack: c, onStatus
 				className: "ahk-card",
 				children: [
 					/* @__PURE__ */ p("h2", { children: t.detail.plan }),
-					ei(),
-					W.plan_hash ? dr("plan", V) : null
+					lr(),
+					G.plan_hash ? tr("plan", V) : null
 				]
 			}),
 			/* @__PURE__ */ m("div", {
 				className: "ahk-card",
-				children: [/* @__PURE__ */ p("h2", { children: t.detail.units }), W.units.length ? W.units.map((e) => {
+				children: [/* @__PURE__ */ p("h2", { children: t.detail.units }), G.units.length ? G.units.map((e) => {
 					var n;
 					return /* @__PURE__ */ m("div", {
 						className: "ahk-kitrow ahk-f-unitrow",
@@ -3500,13 +3529,13 @@ function na({ client: e, words: t, base: r, id: i, shown: o, onBack: c, onStatus
 									children: [/* @__PURE__ */ p("strong", { children: e.spec.title }), /* @__PURE__ */ p(lt, {
 										name: e.state,
 										table: t.unitState,
-										tone: (n = e.state, ne.includes(n) ? n === "failed" ? "warn" : n === "merged" ? "ok" : n === "queued" ? "muted" : "plain" : "unknown"),
+										tone: (n = e.state, te.includes(n) ? n === "failed" ? "warn" : n === "merged" ? "ok" : n === "queued" ? "muted" : "plain" : "unknown"),
 										testId: `factory-unit-state-${e.spec.id}`
 									})]
 								}),
 								/* @__PURE__ */ p(nn, {
 									unit: e,
-									request: W,
+									request: G,
 									words: t,
 									size: "large",
 									showNames: !0,
@@ -3517,7 +3546,7 @@ function na({ client: e, words: t, base: r, id: i, shown: o, onBack: c, onStatus
 									"data-testid": `factory-unit-pr-${e.spec.id}`,
 									children: [
 										e.pr ? /* @__PURE__ */ m(f, { children: [
-											/* @__PURE__ */ p(X, {
+											/* @__PURE__ */ p(Z, {
 												href: e.pr.url,
 												words: t,
 												testId: `factory-unit-pr-link-${e.spec.id}`,
@@ -3535,16 +3564,16 @@ function na({ client: e, words: t, base: r, id: i, shown: o, onBack: c, onStatus
 										})
 									]
 								}),
-								ut(e).length ? /* @__PURE__ */ p("p", {
+								st(e).length ? /* @__PURE__ */ p("p", {
 									className: "ahk-warn",
 									"data-testid": `factory-unit-counts-${e.spec.id}`,
-									children: ut(e).map(([e, t]) => `${e} ${t}`).join(" · ")
+									children: st(e).map(([e, t]) => `${e} ${t}`).join(" · ")
 								}) : null
 							] }),
 							/* @__PURE__ */ m("span", {
 								className: "ahk-f-sub ahk-nowrap ahk-f-since",
 								"data-testid": `factory-unit-since-${e.spec.id}`,
-								children: [e.started_at ? Y(e.started_at, r) : t.time.notYet, er("", un(e)) ? /* @__PURE__ */ m(f, { children: [/* @__PURE__ */ p("br", {}), er(q(t.unitState, e.state), un(e))] }) : null]
+								children: [e.started_at ? X(e.started_at, r) : t.time.notYet, un("", ln(e)) ? /* @__PURE__ */ m(f, { children: [/* @__PURE__ */ p("br", {}), un(J(t.unitState, e.state), ln(e))] }) : null]
 							})
 						]
 					}, e.spec.id);
@@ -3566,11 +3595,11 @@ function na({ client: e, words: t, base: r, id: i, shown: o, onBack: c, onStatus
 							": ",
 							/* @__PURE__ */ p("span", {
 								className: "ahk-mono",
-								children: rt
+								children: nt
 							})
 						]
 					}),
-					W.runs.length ? /* @__PURE__ */ p("div", {
+					G.runs.length ? /* @__PURE__ */ p("div", {
 						className: "ahk-scroll",
 						role: "region",
 						"aria-label": t.detail.runs,
@@ -3616,7 +3645,7 @@ function na({ client: e, words: t, base: r, id: i, shown: o, onBack: c, onStatus
 									scope: "col",
 									children: t.detail.runNote
 								})
-							] }) }), /* @__PURE__ */ p("tbody", { children: W.runs.map((e) => /* @__PURE__ */ m("tr", {
+							] }) }), /* @__PURE__ */ p("tbody", { children: G.runs.map((e) => /* @__PURE__ */ m("tr", {
 								"data-testid": `factory-run-${e.id}`,
 								children: [
 									/* @__PURE__ */ p("td", {
@@ -3625,7 +3654,7 @@ function na({ client: e, words: t, base: r, id: i, shown: o, onBack: c, onStatus
 									}),
 									/* @__PURE__ */ m("td", {
 										className: "ahk-nowrap",
-										children: [q(t.stage, e.stage), e.attempt > 1 ? /* @__PURE__ */ m("span", {
+										children: [J(t.stage, e.stage), e.attempt > 1 ? /* @__PURE__ */ m("span", {
 											className: "ahk-note",
 											children: [
 												" (",
@@ -3657,11 +3686,11 @@ function na({ client: e, words: t, base: r, id: i, shown: o, onBack: c, onStatus
 									}),
 									/* @__PURE__ */ p("td", {
 										className: "ahk-nowrap",
-										children: Y(e.started_at, r)
+										children: X(e.started_at, r)
 									}),
 									/* @__PURE__ */ p("td", {
 										className: "ahk-num",
-										children: e.ended_at === null && cn(e) ? e.status === "starting" ? t.time.notYet : t.time.soFar(t.time.duration(Math.max(0, tn(e.started_at, null)))) : t.time.duration(Math.max(0, tn(e.started_at, e.ended_at)))
+										children: e.ended_at === null && cn(e) ? e.status === "starting" ? t.time.notYet : t.time.soFar(t.time.duration(Math.max(0, dt(e.started_at, null)))) : t.time.duration(Math.max(0, dt(e.started_at, e.ended_at)))
 									}),
 									/* @__PURE__ */ p("td", {
 										className: "ahk-mono ahk-f-cell-files",
@@ -3672,7 +3701,7 @@ function na({ client: e, words: t, base: r, id: i, shown: o, onBack: c, onStatus
 									}),
 									/* @__PURE__ */ p("td", {
 										className: "ahk-f-cell-text",
-										children: e.note && e.note !== oi ? /* @__PURE__ */ p(rr, {
+										children: e.note && e.note !== ci ? /* @__PURE__ */ p(ir, {
 											text: e.note,
 											words: t
 										}) : null
@@ -3691,20 +3720,20 @@ function na({ client: e, words: t, base: r, id: i, shown: o, onBack: c, onStatus
 				className: "ahk-f-two",
 				children: [/* @__PURE__ */ m("div", {
 					className: "ahk-card",
-					children: [/* @__PURE__ */ p("h2", { children: t.detail.events }), W.events.length ? /* @__PURE__ */ p("ol", {
+					children: [/* @__PURE__ */ p("h2", { children: t.detail.events }), G.events.length ? /* @__PURE__ */ p("ol", {
 						className: "ahk-f-timeline",
 						"data-testid": "factory-detail-events",
-						children: [...W.events].reverse().map((e, n) => /* @__PURE__ */ m("li", {
-							"data-tone": ci(e.kind),
+						children: [...G.events].reverse().map((e, n) => /* @__PURE__ */ m("li", {
+							"data-tone": ui(e.kind),
 							children: [
 								/* @__PURE__ */ p("span", {
 									className: "ahk-f-sub",
-									children: Y(e.at, r)
+									children: X(e.at, r)
 								}),
 								" · ",
-								/* @__PURE__ */ p("strong", { children: q(t.eventKind, e.kind) }),
+								/* @__PURE__ */ p("strong", { children: J(t.eventKind, e.kind) }),
 								" · ",
-								ta(e.who, t),
+								ra(e.who, t),
 								e.unit_id ? /* @__PURE__ */ m(f, { children: [
 									" ",
 									"· ",
@@ -3722,18 +3751,18 @@ function na({ client: e, words: t, base: r, id: i, shown: o, onBack: c, onStatus
 					})]
 				}), /* @__PURE__ */ m("div", {
 					className: "ahk-card",
-					children: [/* @__PURE__ */ p("h2", { children: t.detail.outcomes }), oe.length ? /* @__PURE__ */ p("ul", {
+					children: [/* @__PURE__ */ p("h2", { children: t.detail.outcomes }), ae.length ? /* @__PURE__ */ p("ul", {
 						className: "ahk-f-timeline",
 						"data-testid": "factory-detail-outcomes",
-						children: oe.map((e) => /* @__PURE__ */ m("li", {
+						children: ae.map((e) => /* @__PURE__ */ m("li", {
 							"data-tone": e.ok ? "ok" : "warn",
 							children: [
 								/* @__PURE__ */ p("span", {
 									className: "ahk-f-sub",
-									children: Y(e.at, r)
+									children: X(e.at, r)
 								}),
 								" · ",
-								q(t.outcomes, e.code),
+								J(t.outcomes, e.code),
 								" ",
 								/* @__PURE__ */ p("span", {
 									className: "ahk-mono",
@@ -3750,7 +3779,7 @@ function na({ client: e, words: t, base: r, id: i, shown: o, onBack: c, onStatus
 			})
 		]
 	});
-	function dr(e, n) {
+	function tr(e, n) {
 		return /* @__PURE__ */ m("details", {
 			className: "ahk-f-whole",
 			open: n.hidden > 0 || void 0,
@@ -3762,7 +3791,7 @@ function na({ client: e, words: t, base: r, id: i, shown: o, onBack: c, onStatus
 			children: [/* @__PURE__ */ m("summary", { children: [t.text[e].heading, n.hidden ? /* @__PURE__ */ m("span", {
 				className: "ahk-warn",
 				children: [" ", t.hidden.count(n.hidden)]
-			}) : null] }), /* @__PURE__ */ p(ai, {
+			}) : null] }), /* @__PURE__ */ p(si, {
 				of: e,
 				read: n,
 				words: t,
@@ -3770,15 +3799,15 @@ function na({ client: e, words: t, base: r, id: i, shown: o, onBack: c, onStatus
 			})]
 		});
 	}
-	function ei() {
-		return at.length ? /* @__PURE__ */ m(f, { children: [/* @__PURE__ */ m("p", {
+	function lr() {
+		return it.length ? /* @__PURE__ */ m(f, { children: [/* @__PURE__ */ m("p", {
 			className: "ahk-note",
 			children: [
 				t.detail.folder,
 				": ",
 				/* @__PURE__ */ p("span", {
 					className: "ahk-mono",
-					children: rt
+					children: nt
 				})
 			]
 		}), /* @__PURE__ */ p("div", {
@@ -3814,7 +3843,7 @@ function na({ client: e, words: t, base: r, id: i, shown: o, onBack: c, onStatus
 						scope: "col",
 						children: t.detail.planDoneWhen
 					})
-				] }) }), /* @__PURE__ */ p("tbody", { children: at.map((e) => /* @__PURE__ */ m("tr", {
+				] }) }), /* @__PURE__ */ p("tbody", { children: it.map((e) => /* @__PURE__ */ m("tr", {
 					"data-testid": `factory-plan-${e.id}`,
 					children: [
 						/* @__PURE__ */ p("td", {
@@ -3830,7 +3859,7 @@ function na({ client: e, words: t, base: r, id: i, shown: o, onBack: c, onStatus
 						/* @__PURE__ */ p("td", {
 							className: "ahk-nowrap",
 							"data-label": t.detail.planKind,
-							children: q(t.unitKind, e.kind)
+							children: J(t.unitKind, e.kind)
 						}),
 						/* @__PURE__ */ p("td", {
 							className: "ahk-mono",
@@ -3868,7 +3897,7 @@ function na({ client: e, words: t, base: r, id: i, shown: o, onBack: c, onStatus
 	function ti() {
 		return /* @__PURE__ */ p(n, {
 			onClick: (e) => {
-				re.current = e.currentTarget, w(!0);
+				ne.current = e.currentTarget, w(!0);
 			},
 			disabled: C,
 			"data-testid": "factory-detail-cancel",
@@ -3877,12 +3906,12 @@ function na({ client: e, words: t, base: r, id: i, shown: o, onBack: c, onStatus
 	}
 }
 // src/factory/FactoryList.tsx
-function ra(e, t = null) {
-	let n = ({ request: e }) => e.state === "needs_attention" ? 0 : er(e, t) ? 1 : 2;
+function aa(e, t = null) {
+	let n = ({ request: e }) => e.state === "needs_attention" ? 0 : tr(e, t) ? 1 : 2;
 	return [...e].sort((e, t) => n(e) - n(t) || t.request.updated_at - e.request.updated_at);
 }
-function ia({ client: e, words: t, base: r, shown: i, onOpen: a, onCreate: o, onStatus: s }) {
-	let [c, l] = d(null), [u, h] = d(null), [g, _] = d(""), [v, y] = d(!1), b = ar(), x = async () => {
+function oa({ client: e, words: t, base: r, shown: i, onOpen: a, onCreate: o, onStatus: s }) {
+	let [c, l] = d(null), [u, h] = d(null), [g, _] = d(""), [v, y] = d(!1), b = sr(), x = async () => {
 		let t = b();
 		y(!0);
 		try {
@@ -3890,7 +3919,7 @@ function ia({ client: e, words: t, base: r, shown: i, onOpen: a, onCreate: o, on
 			if (!t()) return;
 			l({
 				...n,
-				requests: (n.requests ?? []).map(tr)
+				requests: (n.requests ?? []).map(nr)
 			}), h(null);
 		} catch (e) {
 			t() && h(e ?? /* @__PURE__ */ Error("unknown"));
@@ -3898,8 +3927,8 @@ function ia({ client: e, words: t, base: r, shown: i, onOpen: a, onCreate: o, on
 			y(!1);
 		}
 	};
-	Q(i, x, [e]);
-	let S = or(e, i), C = cr(e, i && c?.requests.length === 0), w = c ? ra(c.requests, S) : [], T = Array.from(/* @__PURE__ */ new Set([...te, ...w.map((e) => e.request.state)])), E = g ? w.filter((e) => e.request.state === g) : w;
+	or(i, x, [e]);
+	let S = cr(e, i), C = ur(e, i && c?.requests.length === 0), w = c ? aa(c.requests, S) : [], T = Array.from(/* @__PURE__ */ new Set([...ee, ...w.map((e) => e.request.state)])), E = g ? w.filter((e) => e.request.state === g) : w;
 	return /* @__PURE__ */ m("div", {
 		className: "ahk-card",
 		"data-testid": "factory-list",
@@ -3929,7 +3958,7 @@ function ia({ client: e, words: t, base: r, shown: i, onOpen: a, onCreate: o, on
 									children: t.list.all
 								}), T.map((e) => /* @__PURE__ */ p("option", {
 									value: e,
-									children: q(t.requestState, e)
+									children: J(t.requestState, e)
 								}, e))]
 							})
 						]
@@ -3948,7 +3977,7 @@ function ia({ client: e, words: t, base: r, shown: i, onOpen: a, onCreate: o, on
 					})
 				]
 			}),
-			/* @__PURE__ */ p(lr, {
+			/* @__PURE__ */ p(dr, {
 				status: S,
 				words: t,
 				onStatus: s
@@ -3958,7 +3987,7 @@ function ia({ client: e, words: t, base: r, shown: i, onOpen: a, onCreate: o, on
 				"data-tone": "error",
 				role: "alert",
 				"data-testid": "factory-list-error",
-				children: Z(u, t, r)
+				children: Q(u, t, r)
 			}) : null,
 			!c && !u ? /* @__PURE__ */ p("p", {
 				className: "ahk-muted",
@@ -4013,7 +4042,7 @@ function ia({ client: e, words: t, base: r, shown: i, onOpen: a, onCreate: o, on
 							children: t.list.attention
 						})
 					] }) }), /* @__PURE__ */ p("tbody", { children: E.map(({ request: e, cost: n, current: i }, o) => {
-						let s = e.attention, l = s && Object.hasOwn(t.attention, s.reason) ? t.attention[s.reason] : null, u = dn(e, S);
+						let s = e.attention, l = s && Object.hasOwn(t.attention, s.reason) ? t.attention[s.reason] : null, u = er(e, S);
 						return /* @__PURE__ */ m("tr", {
 							className: "ahk-f-row",
 							"data-attention": s ? "true" : void 0,
@@ -4023,7 +4052,7 @@ function ia({ client: e, words: t, base: r, shown: i, onOpen: a, onCreate: o, on
 								/* @__PURE__ */ p("td", {
 									className: "ahk-nowrap",
 									"data-testid": `factory-source-${e.id}`,
-									children: e.source.kind === "issue" && e.source.issue_number !== null ? /* @__PURE__ */ p(X, {
+									children: e.source.kind === "issue" && e.source.issue_number !== null ? /* @__PURE__ */ p(Z, {
 										href: e.source.url,
 										words: t,
 										children: t.list.issue(e.source.issue_number)
@@ -4063,7 +4092,7 @@ function ia({ client: e, words: t, base: r, shown: i, onOpen: a, onCreate: o, on
 								/* @__PURE__ */ m("td", {
 									className: "ahk-f-cell-now",
 									"data-testid": `factory-now-${e.id}`,
-									children: [nr(e, i, t, c?.now ?? "", S), u ? /* @__PURE__ */ p("div", {
+									children: [rr(e, i, t, c?.now ?? "", S), u ? /* @__PURE__ */ p("div", {
 										className: "ahk-f-ask",
 										"data-testid": `factory-ask-${e.id}`,
 										children: t.now.askingHint
@@ -4076,7 +4105,7 @@ function ia({ client: e, words: t, base: r, shown: i, onOpen: a, onCreate: o, on
 										children: e.plan_units.length ? t.list.planned(e.plan_units.length) : t.list.noUnits
 									}) : null, e.units.map((n) => /* @__PURE__ */ m("div", {
 										className: "ahk-f-unit",
-										title: `${n.spec.id}: ${q(t.unitState, n.state)}`,
+										title: `${n.spec.id}: ${J(t.unitState, n.state)}`,
 										children: [
 											/* @__PURE__ */ p("span", {
 												className: "ahk-mono",
@@ -4087,7 +4116,7 @@ function ia({ client: e, words: t, base: r, shown: i, onOpen: a, onCreate: o, on
 												request: e,
 												words: t
 											}),
-											n.pr ? /* @__PURE__ */ p(X, {
+											n.pr ? /* @__PURE__ */ p(Z, {
 												href: n.pr.url,
 												words: t,
 												testId: `factory-pr-${e.id}-${n.spec.id}`,
@@ -4095,7 +4124,7 @@ function ia({ client: e, words: t, base: r, shown: i, onOpen: a, onCreate: o, on
 											}) : null,
 											/* @__PURE__ */ p("span", {
 												className: "ahk-f-sub",
-												children: q(t.unitState, n.state)
+												children: J(t.unitState, n.state)
 											})
 										]
 									}, n.spec.id))]
@@ -4120,9 +4149,9 @@ function ia({ client: e, words: t, base: r, shown: i, onOpen: a, onCreate: o, on
 											className: "ahk-mono",
 											children: s.reason
 										}),
-										ir(s) ? /* @__PURE__ */ p("div", {
+										ar(s) ? /* @__PURE__ */ p("div", {
 											className: "ahk-note",
-											children: /* @__PURE__ */ p(rr, {
+											children: /* @__PURE__ */ p(ir, {
 												text: s.detail,
 												words: t
 											})
@@ -4150,7 +4179,7 @@ function ia({ client: e, words: t, base: r, shown: i, onOpen: a, onCreate: o, on
 	});
 }
 // src/factory/FactorySettings.tsx
-var aa = {
+var sa = {
 	cost_ceiling_usd: [0, 1e5],
 	stage_timeout_seconds: [60, 86400],
 	stage_retries: [0, 10],
@@ -4161,7 +4190,7 @@ var aa = {
 	max_merge_failed: [1, 20],
 	poll_seconds: [5, 3600],
 	max_parallel_runs: [1, 8]
-}, oa = Object.keys(aa), sa = H.filter((e) => Object.values(st).includes(e)), ca = [
+}, ca = Object.keys(sa), la = U.filter((e) => Object.values(st).includes(e)), ua = [
 	{
 		key: "trigger",
 		word: "labelTrigger"
@@ -4179,7 +4208,7 @@ var aa = {
 		word: "labelStatePrefix"
 	}
 ];
-function la(e) {
+function da(e) {
 	return {
 		default_branch: e.default_branch,
 		merge_method: e.merge_method,
@@ -4189,25 +4218,25 @@ function la(e) {
 			stop: e.labels.stop,
 			state_prefix: e.labels.state_prefix
 		},
-		numbers: Object.fromEntries(oa.map((t) => [t, String(e[t])])),
-		role_models: Object.fromEntries(sa.map((t) => [t, e.role_models[t] ?? ""]))
+		numbers: Object.fromEntries(ca.map((t) => [t, String(e[t])])),
+		role_models: Object.fromEntries(la.map((t) => [t, e.role_models[t] ?? ""]))
 	};
 }
-function ua(e, t) {
+function eo(e, t) {
 	let n = {};
-	t.default_branch.trim() && t.default_branch.trim() !== e.default_branch && (n.default_branch = t.default_branch.trim()), t.merge_method !== e.merge_method && re.includes(t.merge_method) && (n.merge_method = t.merge_method);
+	t.default_branch.trim() && t.default_branch.trim() !== e.default_branch && (n.default_branch = t.default_branch.trim()), t.merge_method !== e.merge_method && ne.includes(t.merge_method) && (n.merge_method = t.merge_method);
 	let r = {
 		trigger: t.labels.trigger.trim(),
 		approve: t.labels.approve.trim(),
 		stop: t.labels.stop.trim(),
 		state_prefix: t.labels.state_prefix.trim()
 	};
-	ca.some(({ key: t }) => r[t] && r[t] !== e.labels[t]) && (n.labels = {
+	ua.some(({ key: t }) => r[t] && r[t] !== e.labels[t]) && (n.labels = {
 		...e.labels,
 		...Object.fromEntries(Object.entries(r).filter(([, e]) => e))
 	});
-	for (let r of oa) {
-		let i = t.numbers[r].trim(), a = Number(i), [o, s] = aa[r];
+	for (let r of ca) {
+		let i = t.numbers[r].trim(), a = Number(i), [o, s] = sa[r];
 		if (!i || !(r === "cost_ceiling_usd" ? a > o && a <= s : Number.isInteger(a) && a >= o && a <= s)) return {
 			body: n,
 			bad: r
@@ -4223,11 +4252,11 @@ function ua(e, t) {
 		bad: null
 	};
 }
-function da({ client: e, words: t, base: r, shown: i = !0, onStatus: a }) {
+function to({ client: e, words: t, base: r, shown: i = !0, onStatus: a }) {
 	let [o, c] = d(null), [l, u] = d(null), [f, h] = d(null), [g, _] = d(null), [v, y] = d(!1), [b, x] = d(null), [S, C] = d(void 0), w = async () => {
 		try {
 			let [t, n] = await Promise.all([e.settings(), e.actions().catch(() => null)]), r = n?.pending.filter((e) => e.kind === "settings" && !n.settled.some((t) => t.action_id === e.id)).at(-1);
-			r && (x(r), C(void 0)), c(t), u(la(t)), h(null);
+			r && (x(r), C(void 0)), c(t), u(da(t)), h(null);
 		} catch (e) {
 			h(e ?? /* @__PURE__ */ Error("unknown"));
 		}
@@ -4238,7 +4267,7 @@ function da({ client: e, words: t, base: r, shown: i = !0, onStatus: a }) {
 	let T = async (t) => {
 		if (t.preventDefault(), !o || !l) return;
 		_(null), h(null);
-		let { body: n, bad: r } = ua(o, l);
+		let { body: n, bad: r } = eo(o, l);
 		if (r) return _({ badNumber: r });
 		if (!Object.keys(n).length) return _("nothingChanged");
 		y(!0);
@@ -4253,7 +4282,7 @@ function da({ client: e, words: t, base: r, shown: i = !0, onStatus: a }) {
 	}, E = (e) => {
 		C(e), e?.ok && w();
 	}, D = (e) => {
-		let [n, r] = aa[e];
+		let [n, r] = sa[e];
 		return e === "cost_ceiling_usd" ? t.settings.badAmount(t.settings[e], r) : t.settings.badNumber(t.settings[e], n, r);
 	}, O = (e) => u((t) => t && e(t));
 	return /* @__PURE__ */ m("div", {
@@ -4270,13 +4299,13 @@ function da({ client: e, words: t, base: r, shown: i = !0, onStatus: a }) {
 				"data-tone": "error",
 				role: "alert",
 				"data-testid": "factory-settings-error",
-				children: Z(f, t, r)
+				children: Q(f, t, r)
 			}) : null,
 			!o && !f ? /* @__PURE__ */ p("p", {
 				className: "ahk-muted",
 				children: r.loading
 			}) : null,
-			b ? /* @__PURE__ */ p(ur, {
+			b ? /* @__PURE__ */ p(ei, {
 				client: e,
 				action: b,
 				words: t,
@@ -4340,7 +4369,7 @@ function da({ client: e, words: t, base: r, shown: i = !0, onStatus: a }) {
 										merge_method: e.target.value
 									})),
 									"data-testid": "factory-settings-merge_method",
-									children: re.map((e) => /* @__PURE__ */ p("option", {
+									children: ne.map((e) => /* @__PURE__ */ p("option", {
 										value: e,
 										children: t.mergeMethod[e]
 									}, e))
@@ -4351,7 +4380,7 @@ function da({ client: e, words: t, base: r, shown: i = !0, onStatus: a }) {
 					/* @__PURE__ */ p("h3", { children: t.settings.labels }),
 					/* @__PURE__ */ p("div", {
 						className: "ahk-f-form",
-						children: ca.map(({ key: e, word: n }) => /* @__PURE__ */ m("label", {
+						children: ua.map(({ key: e, word: n }) => /* @__PURE__ */ m("label", {
 							className: "ahk-field",
 							children: [t.settings[n], /* @__PURE__ */ p("input", {
 								type: "text",
@@ -4370,14 +4399,14 @@ function da({ client: e, words: t, base: r, shown: i = !0, onStatus: a }) {
 					/* @__PURE__ */ p("h3", { children: t.settings.limits }),
 					/* @__PURE__ */ p("div", {
 						className: "ahk-f-form",
-						children: oa.map((e) => /* @__PURE__ */ m("label", {
+						children: ca.map((e) => /* @__PURE__ */ m("label", {
 							className: "ahk-field",
 							children: [
 								t.settings[e],
 								/* @__PURE__ */ p("input", {
 									type: "number",
-									min: aa[e][0],
-									max: aa[e][1],
+									min: sa[e][0],
+									max: sa[e][1],
 									step: e === "cost_ceiling_usd" ? .5 : 1,
 									value: l.numbers[e],
 									onChange: (t) => O((n) => ({
@@ -4403,7 +4432,7 @@ function da({ client: e, words: t, base: r, shown: i = !0, onStatus: a }) {
 					}),
 					/* @__PURE__ */ p("div", {
 						className: "ahk-f-form",
-						children: sa.map((e) => /* @__PURE__ */ m("label", {
+						children: la.map((e) => /* @__PURE__ */ m("label", {
 							className: "ahk-field",
 							children: [/* @__PURE__ */ p("span", {
 								className: "ahk-mono",
@@ -4446,7 +4475,7 @@ function da({ client: e, words: t, base: r, shown: i = !0, onStatus: a }) {
 	});
 }
 // src/factory/FactoryStatus.tsx
-var eo = [
+var no = [
 	"runs_waiting_for_start_approval",
 	"gateway_unreachable",
 	"default_branch_mismatch",
@@ -4454,15 +4483,15 @@ var eo = [
 	"timed_out_run_still_alive",
 	"github_unreachable",
 	"request_step_failed"
-], to = [
+], ro = [
 	"kiro_crew_busy",
 	"github_writes_waiting",
 	"token_is_owner_login",
 	"default_branch_unprotected"
-], no = (e) => to.includes(e) ? eo.length + 1 + to.indexOf(e) : eo.includes(e) ? eo.indexOf(e) : eo.length;
-function ro({ client: e, words: t, base: r, shown: i }) {
+], io = (e) => ro.includes(e) ? no.length + 1 + ro.indexOf(e) : no.includes(e) ? no.indexOf(e) : no.length;
+function ao({ client: e, words: t, base: r, shown: i }) {
 	var a;
-	let [o, s] = d(null), [c, l] = d(null), [u, h] = d(null), [g, _] = d(!1), v = ar(), y = async () => {
+	let [o, s] = d(null), [c, l] = d(null), [u, h] = d(null), [g, _] = d(!1), v = sr(), y = async () => {
 		let t = v();
 		_(!0);
 		try {
@@ -4480,8 +4509,8 @@ function ro({ client: e, words: t, base: r, shown: i }) {
 		let n = await e.settings().catch(() => null);
 		t() && l(n);
 	};
-	Q(i, y, [e]);
-	let b = (a = c?.repo, `cd ${K}/backend && python3 -m factory.resident --data ${K}/data --repo ${a && de(a) ? a : ue}`), x = !!o && !o.alive && o.last_tick === null, S = (e, n, r) => e === null ? t.status.unknown : e ? n : r;
+	or(i, y, [e]);
+	let b = (a = c?.repo, `cd ${q}/backend && python3 -m factory.resident --data ${q}/data --repo ${a && de(a) ? a : ue}`), x = !!o && !o.alive && o.last_tick === null, S = !!o && !o.alive && !x && o.warnings.some((e) => e !== "inbox_unreadable"), [C, w] = oe([c?.default_branch, o?.github_default_branch]).value, T = (e, n, r) => e === null ? t.status.unknown : e ? n : r;
 	return /* @__PURE__ */ m("div", {
 		className: "ahk-card",
 		"data-testid": "factory-status",
@@ -4506,7 +4535,7 @@ function ro({ client: e, words: t, base: r, shown: i }) {
 				"data-tone": "error",
 				role: "alert",
 				"data-testid": "factory-status-error",
-				children: Z(u, t, r)
+				children: Q(u, t, r)
 			}) : null,
 			!o && !u ? /* @__PURE__ */ p("p", {
 				className: "ahk-muted",
@@ -4543,8 +4572,8 @@ function ro({ client: e, words: t, base: r, shown: i }) {
 							className: "ahk-f-points",
 							children: t.status.before.care.map((e) => /* @__PURE__ */ p("li", { children: e }, e))
 						}),
-						/* @__PURE__ */ p("p", { children: /* @__PURE__ */ p(X, {
-							href: ce,
+						/* @__PURE__ */ p("p", { children: /* @__PURE__ */ p(Z, {
+							href: se,
 							words: t,
 							children: t.status.before.readme
 						}) })
@@ -4576,7 +4605,7 @@ function ro({ client: e, words: t, base: r, shown: i }) {
 					children: [
 						t.status.stopNote,
 						" ",
-						/* @__PURE__ */ p(X, {
+						/* @__PURE__ */ p(Z, {
 							href: le,
 							words: t,
 							children: t.status.stopReadme
@@ -4600,12 +4629,12 @@ function ro({ client: e, words: t, base: r, shown: i }) {
 						/* @__PURE__ */ p("dt", { children: t.status.lastTick }),
 						/* @__PURE__ */ p("dd", {
 							"data-testid": "factory-status-tick",
-							children: Y(o.last_tick, r)
+							children: X(o.last_tick, r)
 						}),
 						/* @__PURE__ */ p("dt", { children: t.status.gateway }),
 						/* @__PURE__ */ p("dd", {
 							"data-testid": "factory-status-gateway",
-							children: S(o.gateway_reachable, t.status.gatewayYes, t.status.gatewayNo)
+							children: T(o.gateway_reachable, t.status.gatewayYes, t.status.gatewayNo)
 						}),
 						/* @__PURE__ */ p("dt", { children: t.status.approvalMode }),
 						/* @__PURE__ */ p("dd", {
@@ -4615,12 +4644,12 @@ function ro({ client: e, words: t, base: r, shown: i }) {
 						/* @__PURE__ */ p("dt", { children: t.status.unattended }),
 						/* @__PURE__ */ p("dd", {
 							"data-testid": "factory-status-unattended",
-							children: S(o.unattended_possible, t.status.unattendedYes, t.status.unattendedNo)
+							children: T(o.unattended_possible, t.status.unattendedYes, t.status.unattendedNo)
 						}),
 						/* @__PURE__ */ p("dt", { children: t.status.tokenSource }),
 						/* @__PURE__ */ p("dd", {
 							"data-testid": "factory-status-token",
-							children: x ? t.status.tokenNever : q(t.tokenSource, o.token_source)
+							children: x ? t.status.tokenNever : J(t.tokenSource, o.token_source)
 						}),
 						/* @__PURE__ */ p("dt", { children: t.status.writes }),
 						/* @__PURE__ */ p("dd", {
@@ -4630,7 +4659,7 @@ function ro({ client: e, words: t, base: r, shown: i }) {
 						/* @__PURE__ */ p("dt", { children: t.status.protectedBranch }),
 						/* @__PURE__ */ p("dd", {
 							"data-testid": "factory-status-protected",
-							children: S(o.default_branch_protected, t.status.protectedYes, t.status.protectedNo)
+							children: T(o.default_branch_protected, t.status.protectedYes, t.status.protectedNo)
 						}),
 						/* @__PURE__ */ p("dt", { children: t.status.inbox }),
 						/* @__PURE__ */ p("dd", {
@@ -4640,15 +4669,37 @@ function ro({ client: e, words: t, base: r, shown: i }) {
 					]
 				}),
 				/* @__PURE__ */ p("h3", { children: t.status.warnings }),
+				S ? /* @__PURE__ */ p("p", {
+					className: "ahk-muted",
+					"data-testid": "factory-status-warnings-then",
+					children: t.status.warningsThen
+				}) : null,
 				o.warnings.length ? /* @__PURE__ */ p("ul", {
 					className: "ahk-f-points",
 					"data-testid": "factory-status-warnings",
-					children: [...o.warnings].sort((e, t) => no(e) - no(t)).map((e) => /* @__PURE__ */ p("li", {
-						className: to.includes(e) ? void 0 : "ahk-warn",
-						children: Object.hasOwn(t.warnings, e) ? t.warnings[e] : /* @__PURE__ */ p("span", {
+					children: [...o.warnings].sort((e, t) => io(e) - io(t)).map((e) => /* @__PURE__ */ m("li", {
+						className: ro.includes(e) ? void 0 : "ahk-warn",
+						children: [Object.hasOwn(t.warnings, e) ? t.warnings[e] : /* @__PURE__ */ p("span", {
 							className: "ahk-mono",
 							children: e
-						})
+						}), e === "default_branch_mismatch" && C && w && C !== w ? /* @__PURE__ */ m("div", {
+							"data-testid": "factory-status-branches",
+							children: [
+								t.status.branchOurs,
+								" ",
+								/* @__PURE__ */ p("bdi", {
+									className: "ahk-mono",
+									children: C
+								}),
+								" · ",
+								t.status.branchTheirs,
+								" ",
+								/* @__PURE__ */ p("bdi", {
+									className: "ahk-mono",
+									children: w
+								})
+							]
+						}) : null]
 					}, e))
 				}) : /* @__PURE__ */ p("p", {
 					className: "ahk-muted",
@@ -4660,13 +4711,13 @@ function ro({ client: e, words: t, base: r, shown: i }) {
 	});
 }
 // src/factory/styles.ts
-var io = "\n.ahk-f-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 0 0 12px; }\n.ahk-f-head h2 { margin: 0; font-size: 15px; color: var(--text-strong, var(--text)); }\n.ahk-f-head > .ahk-grow { flex-basis: 240px; }\n.ahk-f-stack { display: grid; gap: 16px; }\n.ahk-f-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); gap: 16px; align-items: start; }\n.ahk-f-title { font-weight: 600; color: var(--text-strong, var(--text)); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }\n.ahk-f-sub { font-size: 12px; color: var(--muted); }\n.ahk-f-link { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere; }\n.ahk-f-link:hover { color: var(--text-strong, var(--text)); }\n.ahk-f-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }\n.ahk-f-state { display: inline-block; padding: 2px 10px; border-radius: 999px; border: 1px solid var(--border); font-size: 12px; white-space: nowrap; background: var(--bg-elevated); color: var(--text); }\n.ahk-f-state[data-tone=\"ok\"] { border-color: var(--ok, var(--border-strong, var(--border))); color: color-mix(in srgb, var(--ok, var(--text)) 60%, var(--text-strong, var(--text))); }\n.ahk-f-state[data-tone=\"warn\"] { border-color: var(--danger); color: color-mix(in srgb, var(--danger) 70%, var(--text-strong, var(--text))); background: color-mix(in srgb, var(--danger) 10%, var(--bg-elevated)); }\n.ahk-f-state[data-tone=\"aim\"] { border-color: var(--accent); color: var(--text-strong, var(--text)); background: var(--accent-subtle); }\n.ahk-f-state[data-tone=\"muted\"] { color: var(--muted); }\n.ahk-f-state[data-tone=\"unknown\"] { border-style: dashed; color: var(--muted); font-family: var(--mono, monospace); }\n.ahk-f-steps { display: flex; align-items: center; gap: 0; margin: 0; padding: 0; list-style: none; }\n.ahk-f-steps[data-size=\"large\"] { flex-wrap: wrap; row-gap: 6px; }\n.ahk-f-steps li { position: relative; display: flex; align-items: center; }\n.ahk-f-steps li + li::before { content: \"\"; display: block; width: 8px; height: 2px; background: var(--border); }\n.ahk-f-steps li[data-done=\"true\"] + li::before { background: var(--ok, var(--accent)); }\n.ahk-f-step { display: block; width: 10px; height: 10px; border-radius: 999px; border: 2px solid var(--border-strong, var(--border)); background: var(--card); box-sizing: border-box; }\n.ahk-f-steps[data-size=\"large\"] .ahk-f-step { width: 14px; height: 14px; }\n.ahk-f-steps[data-size=\"large\"] li + li::before { width: 28px; }\nli[data-done=\"true\"] > .ahk-f-step { border-color: var(--ok, var(--accent)); background: var(--ok, var(--accent)); }\nli[data-current=\"true\"] > .ahk-f-step { border-color: var(--accent); background: var(--accent); box-shadow: 0 0 0 3px var(--accent-subtle); }\nli[data-moving=\"true\"] > .ahk-f-step { animation: ahk-f-pulse 1.8s ease-out infinite; }\nli[data-idle=\"true\"] > .ahk-f-step { border-color: var(--border-strong, var(--border)); background: var(--card); box-shadow: none; }\nli[data-failed=\"true\"] > .ahk-f-step { border-color: var(--danger); background: var(--danger); }\nli[data-off=\"true\"] > .ahk-f-step { border-color: var(--muted); background: var(--muted); }\n.ahk-f-stepname { margin-left: 6px; font-size: 12px; color: var(--muted); white-space: nowrap; }\nli[data-current=\"true\"] > .ahk-f-stepname { color: var(--text-strong, var(--text)); font-weight: 600; }\n.ahk-f-unit { display: flex; align-items: center; gap: 8px; margin: 2px 0; font-size: 12px; white-space: nowrap; }\n.ahk-f-unit .ahk-mono { min-width: 22px; }\n.ahk-f-unit .ahk-f-steps { min-width: 154px; }\n.ahk-f-cell-now { min-width: 120px; max-width: 220px; overflow-wrap: anywhere; }\n.ahk-table td.ahk-f-cell-text { min-width: 140px; }\n.ahk-table td.ahk-f-cell-name { overflow-wrap: normal; }\n.ahk-table td.ahk-f-cell-files { min-width: 190px; }\n.ahk-table td.ahk-f-cell-cost { min-width: 106px; }\n.ahk-table td.ahk-f-cell-cost .ahk-note { white-space: normal; max-width: 150px; margin-left: auto; text-wrap: balance; word-break: keep-all; overflow-wrap: anywhere; }\n.ahk-f-list th:first-child, .ahk-f-list td:first-child { padding-left: 10px; }\n.ahk-f-row[data-attention=\"true\"] td { background: color-mix(in srgb, var(--danger) 7%, var(--card)); color: var(--text); }\n.ahk-f-row[data-attention=\"true\"] td:first-child { box-shadow: inset 3px 0 0 var(--danger); }\n.ahk-f-row[data-approval=\"true\"] td:first-child { box-shadow: inset 3px 0 0 var(--accent); }\n.ahk-f-attention { border: 1px solid var(--danger); border-radius: 12px; padding: 14px 16px; background: color-mix(in srgb, var(--danger) 8%, var(--card)); color: var(--text); }\n.ahk-f-attention h3 { margin: 0 0 6px; font-size: 14px; color: color-mix(in srgb, var(--danger) 70%, var(--text-strong, var(--text))); font-weight: 600; }\n.ahk-f-approve { margin-top: 12px; border: 1px solid var(--accent); border-radius: 12px; padding: 14px 16px; background: var(--accent-subtle); color: var(--text); }\n.ahk-f-approve h3 { margin: 0 0 6px; font-size: 14px; color: var(--text-strong, var(--text)); font-weight: 600; }\n.ahk-f-approve:focus { outline: 2px solid var(--accent); outline-offset: 2px; }\n.ahk-f-planhead { margin: 18px 0 4px; padding-top: 14px; border-top: 1px solid var(--border); }\n.ahk-f-tab .ahk-pre.ahk-f-text { max-height: min(60vh, 460px); white-space: break-spaces; }\n.ahk-f-whole { margin-top: 12px; }\n.ahk-f-whole > summary { cursor: pointer; font-size: 13px; color: var(--text); }\n.ahk-f-whole > summary + * { margin-top: 8px; }\n.ahk-f-before { margin: 0 0 12px; border: 1px solid var(--border-strong, var(--border)); border-radius: 12px; padding: 12px 16px; background: var(--bg-elevated); color: var(--text); font-size: 13px; }\n.ahk-f-before > summary { cursor: pointer; font-size: 14px; font-weight: 600; color: var(--text-strong, var(--text)); }\n.ahk-f-points { margin: 4px 0; padding-left: 20px; list-style: disc; font-size: 13px; }\n.ahk-f-points li { margin: 2px 0; }\n.ahk-f-ask { margin-top: 4px; font-size: 12px; font-weight: 600; color: var(--text-strong, var(--text)); }\n.ahk-page .ahk-f-fixed { font-size: 13px; color: var(--text); }\n.ahk-f-wait { margin-top: 12px; border: 1px dashed var(--accent); border-radius: 12px; padding: 12px 16px; background: var(--bg-elevated); color: var(--text); }\n.ahk-f-wait h3 { margin: 0 0 4px; font-size: 13px; color: var(--text-strong, var(--text)); }\n.ahk-f-wait[data-dead=\"true\"] { border: 1px solid var(--danger); }\n.ahk-f-wait[data-dead=\"true\"] h3, .ahk-f-tab .ahk-warn { color: color-mix(in srgb, var(--danger) 70%, var(--text-strong, var(--text))); }\n.ahk-f-facts { display: grid; grid-template-columns: fit-content(45%) minmax(0, 1fr); gap: 4px 16px; margin: 8px 0; font-size: 13px; }\n.ahk-f-facts dt { color: var(--muted); font-size: 12px; }\n.ahk-f-facts dd { margin: 0; overflow-wrap: anywhere; color: var(--text); }\n.ahk-f-timeline { margin: 0; padding: 0; list-style: none; border-left: 2px solid var(--border); }\n.ahk-f-timeline li { position: relative; padding: 2px 0 8px 14px; font-size: 13px; }\n.ahk-f-timeline li::before { content: \"\"; position: absolute; left: -6px; top: 8px; width: 10px; height: 10px; border-radius: 999px; background: var(--card); border: 2px solid var(--border-strong, var(--border)); box-sizing: border-box; }\n.ahk-f-timeline li[data-tone=\"warn\"]::before { border-color: var(--danger); background: var(--danger); }\n.ahk-f-timeline li[data-tone=\"ok\"]::before { border-color: var(--ok, var(--accent)); background: var(--ok, var(--accent)); }\n.ahk-f-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 4px 20px; }\n.ahk-f-form .ahk-field { margin-top: 8px; }\n.ahk-f-tab .ahk-field > input[type=\"text\"], .ahk-f-tab .ahk-field > input[type=\"number\"] { margin-left: 0; }\n.ahk-f-tab .ahk-scroll { position: relative; }\n.ahk-f-tab .ahk-seg { flex-wrap: wrap; }\n.ahk-f-tab .ahk-segbtn { white-space: nowrap; }\n.ahk-f-tab .ahk-mono, .ahk-f-tab strong { unicode-bidi: isolate; }\n.ahk-f-stopped { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 0 0 12px; }\n.ahk-f-panel:focus { outline: none; }\n.ahk-f-tab > .ahk-bar > .ahk-grow { flex-basis: 320px; }\n.ahk-card .ahk-f-big { font-size: 22px; font-weight: 600; color: var(--text-strong, var(--text)); }\n.ahk-card .ahk-f-big[data-tone=\"warn\"] { color: var(--danger); }\n.ahk-card .ahk-f-big[data-tone=\"ok\"] { color: var(--ok, var(--text)); }\n@keyframes ahk-f-pulse { 0% { box-shadow: 0 0 0 3px var(--accent-subtle); } 50% { box-shadow: 0 0 0 6px var(--accent-subtle); } 100% { box-shadow: 0 0 0 3px var(--accent-subtle); } }\n@media (prefers-reduced-motion: reduce) { li[data-moving=\"true\"] > .ahk-f-step { animation: none; } }\n@media (max-width: 640px) {\n  .ahk-f-headline > .ahk-grow { flex-basis: 100%; order: 1; }\n  .ahk-f-steps[data-size=\"large\"] .ahk-f-stepname { display: none; }\n  .ahk-f-steps[data-size=\"large\"] li + li::before { width: 7px; }\n  .ahk-f-plan, .ahk-f-plan tbody, .ahk-f-plan tr, .ahk-f-plan td { display: block; }\n  .ahk-f-plan thead { display: none; }\n  .ahk-f-plan tr { padding: 8px 0; border-bottom: 1px solid var(--border); }\n  .ahk-table.ahk-f-plan td { min-width: 0; padding: 2px 0; border-bottom: 0; white-space: normal; }\n  .ahk-f-plan td::before { content: attr(data-label) \": \"; font-family: var(--font-body, inherit); color: var(--muted); }\n  .ahk-f-unitrow { grid-template-columns: auto minmax(0, 1fr); }\n  .ahk-f-unitrow > .ahk-f-since { grid-column: 2; white-space: normal; }\n}\n", ao = [
+var oo = "\n.ahk-f-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 0 0 12px; }\n.ahk-f-head h2 { margin: 0; font-size: 15px; color: var(--text-strong, var(--text)); }\n.ahk-f-head > .ahk-grow { flex-basis: 240px; }\n.ahk-f-stack { display: grid; gap: 16px; }\n.ahk-f-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); gap: 16px; align-items: start; }\n.ahk-f-title { font-weight: 600; color: var(--text-strong, var(--text)); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }\n.ahk-f-sub { font-size: 12px; color: var(--muted); }\n.ahk-f-link { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere; }\n.ahk-f-link:hover { color: var(--text-strong, var(--text)); }\n.ahk-f-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }\n.ahk-f-state { display: inline-block; padding: 2px 10px; border-radius: 999px; border: 1px solid var(--border); font-size: 12px; white-space: nowrap; background: var(--bg-elevated); color: var(--text); }\n.ahk-f-state[data-tone=\"ok\"] { border-color: var(--ok, var(--border-strong, var(--border))); color: color-mix(in srgb, var(--ok, var(--text)) 60%, var(--text-strong, var(--text))); }\n.ahk-f-state[data-tone=\"warn\"] { border-color: var(--danger); color: color-mix(in srgb, var(--danger) 70%, var(--text-strong, var(--text))); background: color-mix(in srgb, var(--danger) 10%, var(--bg-elevated)); }\n.ahk-f-state[data-tone=\"aim\"] { border-color: var(--accent); color: var(--text-strong, var(--text)); background: var(--accent-subtle); }\n.ahk-f-state[data-tone=\"muted\"] { color: var(--muted); }\n.ahk-f-state[data-tone=\"unknown\"] { border-style: dashed; color: var(--muted); font-family: var(--mono, monospace); }\n.ahk-f-steps { display: flex; align-items: center; gap: 0; margin: 0; padding: 0; list-style: none; }\n.ahk-f-steps[data-size=\"large\"] { flex-wrap: wrap; row-gap: 6px; }\n.ahk-f-steps li { position: relative; display: flex; align-items: center; }\n.ahk-f-steps li + li::before { content: \"\"; display: block; width: 8px; height: 2px; background: var(--border); }\n.ahk-f-steps li[data-done=\"true\"] + li::before { background: var(--ok, var(--accent)); }\n.ahk-f-step { display: block; width: 10px; height: 10px; border-radius: 999px; border: 2px solid var(--border-strong, var(--border)); background: var(--card); box-sizing: border-box; }\n.ahk-f-steps[data-size=\"large\"] .ahk-f-step { width: 14px; height: 14px; }\n.ahk-f-steps[data-size=\"large\"] li + li::before { width: 28px; }\nli[data-done=\"true\"] > .ahk-f-step { border-color: var(--ok, var(--accent)); background: var(--ok, var(--accent)); }\nli[data-current=\"true\"] > .ahk-f-step { border-color: var(--accent); background: var(--accent); box-shadow: 0 0 0 3px var(--accent-subtle); }\nli[data-moving=\"true\"] > .ahk-f-step { animation: ahk-f-pulse 1.8s ease-out infinite; }\nli[data-idle=\"true\"] > .ahk-f-step { border-color: var(--border-strong, var(--border)); background: var(--card); box-shadow: none; }\nli[data-failed=\"true\"] > .ahk-f-step { border-color: var(--danger); background: var(--danger); }\nli[data-off=\"true\"] > .ahk-f-step { border-color: var(--muted); background: var(--muted); }\n.ahk-f-stepname { margin-left: 6px; font-size: 12px; color: var(--muted); white-space: nowrap; }\nli[data-current=\"true\"] > .ahk-f-stepname { color: var(--text-strong, var(--text)); font-weight: 600; }\n.ahk-f-unit { display: flex; align-items: center; gap: 8px; margin: 2px 0; font-size: 12px; white-space: nowrap; }\n.ahk-f-unit .ahk-mono { min-width: 22px; }\n.ahk-f-unit .ahk-f-steps { min-width: 154px; }\n.ahk-f-cell-now { min-width: 120px; max-width: 220px; overflow-wrap: anywhere; }\n.ahk-table td.ahk-f-cell-text { min-width: 140px; }\n.ahk-table td.ahk-f-cell-name { overflow-wrap: normal; }\n.ahk-table td.ahk-f-cell-files { min-width: 190px; }\n.ahk-table td.ahk-f-cell-cost { min-width: 106px; }\n.ahk-table td.ahk-f-cell-cost .ahk-note { white-space: normal; max-width: 150px; margin-left: auto; text-wrap: balance; word-break: keep-all; overflow-wrap: anywhere; }\n.ahk-f-list th:first-child, .ahk-f-list td:first-child { padding-left: 10px; }\n.ahk-f-row[data-attention=\"true\"] td { background: color-mix(in srgb, var(--danger) 7%, var(--card)); color: var(--text); }\n.ahk-f-row[data-attention=\"true\"] td:first-child { box-shadow: inset 3px 0 0 var(--danger); }\n.ahk-f-row[data-approval=\"true\"] td:first-child { box-shadow: inset 3px 0 0 var(--accent); }\n.ahk-f-attention { border: 1px solid var(--danger); border-radius: 12px; padding: 14px 16px; background: color-mix(in srgb, var(--danger) 8%, var(--card)); color: var(--text); }\n.ahk-f-attention h3 { margin: 0 0 6px; font-size: 14px; color: color-mix(in srgb, var(--danger) 70%, var(--text-strong, var(--text))); font-weight: 600; }\n.ahk-f-approve { margin-top: 12px; border: 1px solid var(--accent); border-radius: 12px; padding: 14px 16px; background: var(--accent-subtle); color: var(--text); }\n.ahk-f-approve h3 { margin: 0 0 6px; font-size: 14px; color: var(--text-strong, var(--text)); font-weight: 600; }\n.ahk-f-approve:focus { outline: 2px solid var(--accent); outline-offset: 2px; }\n.ahk-f-planhead { margin: 18px 0 4px; padding-top: 14px; border-top: 1px solid var(--border); }\n.ahk-f-tab .ahk-pre.ahk-f-text { max-height: min(60vh, 460px); white-space: break-spaces; }\n.ahk-f-whole { margin-top: 12px; }\n.ahk-f-whole > summary { cursor: pointer; font-size: 13px; color: var(--text); }\n.ahk-f-whole > summary + * { margin-top: 8px; }\n.ahk-f-before { margin: 0 0 12px; border: 1px solid var(--border-strong, var(--border)); border-radius: 12px; padding: 12px 16px; background: var(--bg-elevated); color: var(--text); font-size: 13px; }\n.ahk-f-before > summary { cursor: pointer; font-size: 14px; font-weight: 600; color: var(--text-strong, var(--text)); }\n.ahk-f-points { margin: 4px 0; padding-left: 20px; list-style: disc; font-size: 13px; }\n.ahk-f-points li { margin: 2px 0; }\n.ahk-f-ask { margin-top: 4px; font-size: 12px; font-weight: 600; color: var(--text-strong, var(--text)); }\n.ahk-page .ahk-f-fixed { font-size: 13px; color: var(--text); }\n.ahk-f-wait { margin-top: 12px; border: 1px dashed var(--accent); border-radius: 12px; padding: 12px 16px; background: var(--bg-elevated); color: var(--text); }\n.ahk-f-wait h3 { margin: 0 0 4px; font-size: 13px; color: var(--text-strong, var(--text)); }\n.ahk-f-wait[data-dead=\"true\"] { border: 1px solid var(--danger); }\n.ahk-f-wait[data-dead=\"true\"] h3, .ahk-f-tab .ahk-warn { color: color-mix(in srgb, var(--danger) 70%, var(--text-strong, var(--text))); }\n.ahk-f-facts { display: grid; grid-template-columns: fit-content(45%) minmax(0, 1fr); gap: 4px 16px; margin: 8px 0; font-size: 13px; }\n.ahk-f-facts dt { color: var(--muted); font-size: 12px; }\n.ahk-f-facts dd { margin: 0; overflow-wrap: anywhere; color: var(--text); }\n.ahk-f-timeline { margin: 0; padding: 0; list-style: none; border-left: 2px solid var(--border); }\n.ahk-f-timeline li { position: relative; padding: 2px 0 8px 14px; font-size: 13px; }\n.ahk-f-timeline li::before { content: \"\"; position: absolute; left: -6px; top: 8px; width: 10px; height: 10px; border-radius: 999px; background: var(--card); border: 2px solid var(--border-strong, var(--border)); box-sizing: border-box; }\n.ahk-f-timeline li[data-tone=\"warn\"]::before { border-color: var(--danger); background: var(--danger); }\n.ahk-f-timeline li[data-tone=\"ok\"]::before { border-color: var(--ok, var(--accent)); background: var(--ok, var(--accent)); }\n.ahk-f-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 4px 20px; }\n.ahk-f-form .ahk-field { margin-top: 8px; }\n.ahk-f-tab .ahk-field > input[type=\"text\"], .ahk-f-tab .ahk-field > input[type=\"number\"] { margin-left: 0; }\n.ahk-f-tab .ahk-scroll { position: relative; }\n.ahk-f-tab .ahk-seg { flex-wrap: wrap; }\n.ahk-f-tab .ahk-segbtn { white-space: nowrap; }\n.ahk-f-tab .ahk-mono, .ahk-f-tab strong { unicode-bidi: isolate; }\n.ahk-f-stopped { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 0 0 12px; }\n.ahk-f-panel:focus { outline: none; }\n.ahk-f-tab > .ahk-bar > .ahk-grow { flex-basis: 320px; }\n.ahk-card .ahk-f-big { font-size: 22px; font-weight: 600; color: var(--text-strong, var(--text)); }\n.ahk-card .ahk-f-big[data-tone=\"warn\"] { color: var(--danger); }\n.ahk-card .ahk-f-big[data-tone=\"ok\"] { color: var(--ok, var(--text)); }\n@keyframes ahk-f-pulse { 0% { box-shadow: 0 0 0 3px var(--accent-subtle); } 50% { box-shadow: 0 0 0 6px var(--accent-subtle); } 100% { box-shadow: 0 0 0 3px var(--accent-subtle); } }\n@media (prefers-reduced-motion: reduce) { li[data-moving=\"true\"] > .ahk-f-step { animation: none; } }\n@media (max-width: 640px) {\n  .ahk-f-headline > .ahk-grow { flex-basis: 100%; order: 1; }\n  .ahk-f-steps[data-size=\"large\"] .ahk-f-stepname { display: none; }\n  .ahk-f-steps[data-size=\"large\"] li + li::before { width: 7px; }\n  .ahk-f-plan, .ahk-f-plan tbody, .ahk-f-plan tr, .ahk-f-plan td { display: block; }\n  .ahk-f-plan thead { display: none; }\n  .ahk-f-plan tr { padding: 8px 0; border-bottom: 1px solid var(--border); }\n  .ahk-table.ahk-f-plan td { min-width: 0; padding: 2px 0; border-bottom: 0; white-space: normal; }\n  .ahk-f-plan td::before { content: attr(data-label) \": \"; font-family: var(--font-body, inherit); color: var(--muted); }\n  .ahk-f-unitrow { grid-template-columns: auto minmax(0, 1fr); }\n  .ahk-f-unitrow > .ahk-f-since { grid-column: 2; white-space: normal; }\n}\n", so = [
 	"list",
 	"create",
 	"settings",
 	"status"
 ];
-function oo({ client: e, useWords: t, shown: n = !0 }) {
+function co({ client: e, useWords: t, shown: n = !0 }) {
 	let r = t(), i = function(e) {
 		return tt[D(e.locale)];
 	}(r), [a, o] = d("list"), [c, l] = d(null), [f, h] = d(!1);
@@ -4684,14 +4735,14 @@ function oo({ client: e, useWords: t, shown: n = !0 }) {
 		className: "ahk-f-tab",
 		"data-testid": "factory-tab",
 		children: [
-			/* @__PURE__ */ p("style", { children: io }),
+			/* @__PURE__ */ p("style", { children: oo }),
 			/* @__PURE__ */ m("div", {
 				className: "ahk-bar",
 				children: [/* @__PURE__ */ p("div", {
 					className: "ahk-seg",
 					role: "group",
 					"aria-label": i.pagesLabel,
-					children: ao.map((e) => /* @__PURE__ */ p("button", {
+					children: so.map((e) => /* @__PURE__ */ p("button", {
 						type: "button",
 						className: "ahk-segbtn",
 						"aria-pressed": a === e || e === "list" && a === "detail",
@@ -4712,7 +4763,7 @@ function oo({ client: e, useWords: t, shown: n = !0 }) {
 				"aria-label": i.pages[a],
 				"data-testid": "factory-panel",
 				children: [
-					a === "list" ? /* @__PURE__ */ p(ia, {
+					a === "list" ? /* @__PURE__ */ p(oa, {
 						client: e,
 						words: i,
 						base: r,
@@ -4721,7 +4772,7 @@ function oo({ client: e, useWords: t, shown: n = !0 }) {
 						onCreate: () => y("create"),
 						onStatus: x
 					}) : null,
-					a === "detail" && c ? /* @__PURE__ */ p(na, {
+					a === "detail" && c ? /* @__PURE__ */ p(ia, {
 						client: e,
 						words: i,
 						base: r,
@@ -4732,7 +4783,7 @@ function oo({ client: e, useWords: t, shown: n = !0 }) {
 					}, c) : null,
 					f ? /* @__PURE__ */ p("div", {
 						hidden: a !== "create",
-						children: /* @__PURE__ */ p(ei, {
+						children: /* @__PURE__ */ p(ni, {
 							client: e,
 							words: i,
 							base: r,
@@ -4741,14 +4792,14 @@ function oo({ client: e, useWords: t, shown: n = !0 }) {
 							onStatus: x
 						})
 					}) : null,
-					a === "settings" ? /* @__PURE__ */ p(da, {
+					a === "settings" ? /* @__PURE__ */ p(to, {
 						client: e,
 						words: i,
 						base: r,
 						shown: n,
 						onStatus: x
 					}) : null,
-					a === "status" ? /* @__PURE__ */ p(ro, {
+					a === "status" ? /* @__PURE__ */ p(ao, {
 						client: e,
 						words: i,
 						base: r,
@@ -4760,13 +4811,13 @@ function oo({ client: e, useWords: t, shown: n = !0 }) {
 	});
 }
 // src/KitPanel.tsx
-var so = "nothing-chosen", co = {
+var lo = "nothing-chosen", uo = {
 	missing: "muted",
 	unfinished: "warn",
 	installed: "ok",
 	changed: "warn"
-}, lo = (e) => e === "missing" || e === "unfinished";
-function uo({ client: e, onInstalled: i }) {
+}, es = (e) => e === "missing" || e === "unfinished";
+function ts({ client: e, onInstalled: i }) {
 	let a = O(), [o, c] = d(null), [l, u] = d([]), [h, g] = d([]), [_, v] = d(null), [y, b] = d(null), [S, C] = d(!1), [w, T] = d(null), E = async () => {
 		b(null);
 		try {
@@ -4791,7 +4842,7 @@ function uo({ client: e, onInstalled: i }) {
 	let D = (e, t) => {
 		T(null), u((n) => t ? Array.from(/* @__PURE__ */ new Set([...n, e])) : n.filter((t) => t !== e));
 	}, k = async () => {
-		if (!l.length) b(so);
+		if (!l.length) b(lo);
 		else {
 			C(!0), b(null);
 			try {
@@ -4823,7 +4874,7 @@ function uo({ client: e, onInstalled: i }) {
 				"data-tone": "error",
 				role: "alert",
 				"data-testid": "kit-error",
-				children: y === so ? a.kit.nothingChosen : x(y, a).message
+				children: y === lo ? a.kit.nothingChosen : x(y, a).message
 			}) : null,
 			!o && !y ? /* @__PURE__ */ p("p", {
 				className: "ahk-muted",
@@ -4833,7 +4884,7 @@ function uo({ client: e, onInstalled: i }) {
 				/* @__PURE__ */ p("div", {
 					className: "ahk-bar",
 					children: /* @__PURE__ */ p(n, {
-						onClick: () => u(o.filter((e) => lo(e.state)).map((e) => e.name)),
+						onClick: () => u(o.filter((e) => es(e.state)).map((e) => e.name)),
 						"data-testid": "kit-select-missing",
 						children: o.some((e) => e.state === "unfinished") ? a.kit.selectToInstall : a.kit.selectMissing
 					})
@@ -4860,7 +4911,7 @@ function uo({ client: e, onInstalled: i }) {
 							children: e.name
 						}),
 						/* @__PURE__ */ p(t, {
-							variant: co[e.state],
+							variant: uo[e.state],
 							"data-testid": `kit-state-${e.name}`,
 							children: a.kit[e.state]
 						}),
@@ -4868,7 +4919,7 @@ function uo({ client: e, onInstalled: i }) {
 							className: "ahk-kitabout",
 							children: e.description
 						}),
-						lo(e.state) ? null : /* @__PURE__ */ m("label", {
+						es(e.state) ? null : /* @__PURE__ */ m("label", {
 							className: "ahk-note",
 							style: { gridColumn: 2 },
 							children: [
@@ -5001,39 +5052,39 @@ var $ = {
 	textRight: 12,
 	labelY: 25,
 	sublabelY: 44
-}, es = .52, ts = $.width - $.textX - $.textRight, ns = Math.floor(ts / (13 * es)), rs = Math.floor(ts / (11 * es)), is = "…", as = 2;
-function os(e) {
+}, ns = .52, rs = $.width - $.textX - $.textRight, is = Math.floor(rs / (13 * ns)), as = Math.floor(rs / (11 * ns)), os = "…", ss = 2;
+function cs(e) {
 	let t = e.codePointAt(0) ?? 0;
 	return t < 128 ? /[ijlI.,:;'!| ftr()[\]/\\-]/.test(e) ? 1 : /[mwMW@%&]/.test(e) ? 1.8 : /[A-Z]/.test(e) ? 1.4 : 1.1 : t >= 65377 && t <= 65439 ? 1 : 2;
 }
-function ss(e) {
+function ls(e) {
 	return e.replace(/\s+/g, " ").trim();
 }
-function cs(e) {
+function us(e) {
 	let t = 0;
-	for (let n of ss(e)) t += os(n);
+	for (let n of ls(e)) t += cs(n);
 	return t;
 }
-function ls(e, t) {
-	let n = ss(e);
-	if (cs(n) <= t) return n;
-	let r = t - as, i = 0, a = "";
+function ds(e, t) {
+	let n = ls(e);
+	if (us(n) <= t) return n;
+	let r = t - ss, i = 0, a = "";
 	for (let e of n) {
-		let t = os(e);
+		let t = cs(e);
 		if (i + t > r) break;
 		i += t, a += e;
 	}
-	return a.trimEnd() + is;
+	return a.trimEnd() + os;
 }
-function us(e, t) {
-	return Number(t.state === "running") - Number(e.state === "running") || (ds(t.started) ?? -1e400) - (ds(e.started) ?? -1e400) || (e.id < t.id ? -1 : +(e.id > t.id));
+function ec(e, t) {
+	return Number(t.state === "running") - Number(e.state === "running") || (tc(t.started) ?? -1e400) - (tc(e.started) ?? -1e400) || (e.id < t.id ? -1 : +(e.id > t.id));
 }
-function ds(e) {
+function tc(e) {
 	if (!e) return null;
 	let t = Date.parse(e);
 	return Number.isNaN(t) ? null : t;
 }
-function ec(e, t) {
+function nc(e, t) {
 	let n = new Set(e.map((e) => e.id)), r = /* @__PURE__ */ new Map();
 	for (let e of t) e.from !== e.to && n.has(e.from) && n.has(e.to) && !r.has(e.to) && r.set(e.to, e.from);
 	let i = /* @__PURE__ */ new Set();
@@ -5050,7 +5101,7 @@ function ec(e, t) {
 	}
 	return r;
 }
-function tc(e, t) {
+function rc(e, t) {
 	let n = /* @__PURE__ */ new Map(), r = /* @__PURE__ */ new Map(), i = e.filter((t, n) => e.findIndex((e) => e.id === t.id) === n);
 	if (!i.length) return {
 		width: 0,
@@ -5058,13 +5109,13 @@ function tc(e, t) {
 		at: n,
 		depth: r
 	};
-	let a = ec(i, t), o = /* @__PURE__ */ new Map(), s = [];
+	let a = nc(i, t), o = /* @__PURE__ */ new Map(), s = [];
 	for (let e of i) {
 		let t = a.get(e.id);
 		t === void 0 ? s.push(e) : o.set(t, [...o.get(t) ?? [], e]);
 	}
-	s.sort(us);
-	for (let e of o.values()) e.sort(us);
+	s.sort(ec);
+	for (let e of o.values()) e.sort(ec);
 	let c = /* @__PURE__ */ new Map(), l = 0, u = 0, d = s.map((e) => ({
 		node: e,
 		depth: 0,
@@ -5095,22 +5146,22 @@ function tc(e, t) {
 	};
 }
 // src/LiveGraph.tsx
-var nc = 2e3, rc = 6e3, ic = 700, ac = [
+var ic = 2e3, ac = 6e3, oc = 700, sc = [
 	"running",
 	"idle",
 	"done"
 ];
-function oc() {
+function cc() {
 	try {
 		return typeof window < "u" && typeof window.matchMedia == "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 	} catch {
 		return !1;
 	}
 }
-function sc(e) {
+function lc(e) {
 	return e === "running" ? "ok" : e === "done" ? "muted" : "aim";
 }
-function cc({ state: e, cx: t, cy: n }) {
+function uc({ state: e, cx: t, cy: n }) {
 	return e === "running" ? /* @__PURE__ */ p("circle", {
 		className: "ahk-mark",
 		"data-mark": "running",
@@ -5129,14 +5180,14 @@ function cc({ state: e, cx: t, cy: n }) {
 		d: `M ${t - 4.5} ${n + .5} L ${t - 1.25} ${n + 3.75} L ${t + 4.75} ${n - 3.5}`
 	});
 }
-function lc({ client: e, project: r, shown: i, pollMs: a = nc }) {
-	let h = O(), [g, _] = d(null), [v, y] = d(null), [b, S] = d(null), [C, w] = d("recent"), [T] = d(oc), E = u(null), D = u(/* @__PURE__ */ new Map()), k = u(/* @__PURE__ */ new Map()), j = u(null), [, M] = d(0), N = u(null), F = () => typeof document > "u" || document.visibilityState !== "hidden", I = o(async () => {
+function dc({ client: e, project: r, shown: i, pollMs: a = ic }) {
+	let h = O(), [g, _] = d(null), [v, y] = d(null), [b, S] = d(null), [C, w] = d("recent"), [T] = d(cc), E = u(null), D = u(/* @__PURE__ */ new Map()), k = u(/* @__PURE__ */ new Map()), j = u(null), [, M] = d(0), N = u(null), F = () => typeof document > "u" || document.visibilityState !== "hidden", I = o(async () => {
 		try {
 			let t = await e.activity(r, E.current, C);
 			E.current = t.now;
 			let n = Date.now();
-			for (let e of t.recent) D.current.set(e.to, n + rc);
-			if (j.current) for (let e of t.nodes) j.current.has(e.id) || k.current.set(e.id, n + ic);
+			for (let e of t.recent) D.current.set(e.to, n + ac);
+			if (j.current) for (let e of t.nodes) j.current.has(e.id) || k.current.set(e.id, n + oc);
 			j.current = new Set(t.nodes.map((e) => e.id));
 			for (let e of [D.current, k.current]) for (let [t, r] of e) r <= n && e.delete(t);
 			_(t), y(null);
@@ -5171,9 +5222,9 @@ function lc({ client: e, project: r, shown: i, pollMs: a = nc }) {
 		I,
 		a
 	]), c(() => {
-		for (let e of N.current?.querySelectorAll(".ahk-label, .ahk-sublabel") ?? []) e.removeAttribute("textLength"), e.removeAttribute("lengthAdjust"), typeof e.getComputedTextLength == "function" && e.getComputedTextLength() > ts && (e.setAttribute("textLength", String(ts)), e.setAttribute("lengthAdjust", "spacingAndGlyphs"));
+		for (let e of N.current?.querySelectorAll(".ahk-label, .ahk-sublabel") ?? []) e.removeAttribute("textLength"), e.removeAttribute("lengthAdjust"), typeof e.getComputedTextLength == "function" && e.getComputedTextLength() > rs && (e.setAttribute("textLength", String(rs)), e.setAttribute("lengthAdjust", "spacingAndGlyphs"));
 	});
-	let L = g?.nodes ?? [], R = g?.edges ?? [], z = l(() => tc(L, R), [L, R]), B = l(() => new Map(L.map((e) => [e.id, e])), [L]), V = b ? B.get(b) ?? null : null, ee = Date.now(), te = (e) => !T && (D.current.get(e) ?? 0) > ee, ne = (e) => !T && (k.current.get(e) ?? 0) > ee, H = g?.hidden ?? 0, re = g?.total ?? L.length, U = Math.max(1, Math.round((g?.window_seconds ?? 3600) / 60)), ie = Math.max(1, Math.round((a > 0 ? a : nc) / 1e3));
+	let L = g?.nodes ?? [], R = g?.edges ?? [], z = l(() => rc(L, R), [L, R]), B = l(() => new Map(L.map((e) => [e.id, e])), [L]), V = b ? B.get(b) ?? null : null, H = Date.now(), ee = (e) => !T && (D.current.get(e) ?? 0) > H, te = (e) => !T && (k.current.get(e) ?? 0) > H, U = g?.hidden ?? 0, ne = g?.total ?? L.length, W = Math.max(1, Math.round((g?.window_seconds ?? 3600) / 60)), re = Math.max(1, Math.round((a > 0 ? a : ic) / 1e3));
 	return /* @__PURE__ */ m("div", {
 		className: "ahk-card",
 		children: [
@@ -5183,7 +5234,7 @@ function lc({ client: e, project: r, shown: i, pollMs: a = nc }) {
 					className: "ahk-grow",
 					children: [/* @__PURE__ */ p("h2", { children: h.live.heading }), /* @__PURE__ */ p("p", {
 						className: "ahk-muted",
-						children: h.live.intro(ie)
+						children: h.live.intro(re)
 					})]
 				}), /* @__PURE__ */ m("div", {
 					className: "ahk-seg",
@@ -5212,7 +5263,7 @@ function lc({ client: e, project: r, shown: i, pollMs: a = nc }) {
 					className: "ahk-counts",
 					"aria-label": h.live.countsLabel,
 					"data-testid": "live-counts",
-					children: ac.map((e) => /* @__PURE__ */ m("li", {
+					children: sc.map((e) => /* @__PURE__ */ m("li", {
 						className: "ahk-count",
 						"data-state": e,
 						"data-testid": `live-count-${e}`,
@@ -5223,7 +5274,7 @@ function lc({ client: e, project: r, shown: i, pollMs: a = nc }) {
 								width: 14,
 								height: 14,
 								"aria-hidden": "true",
-								children: /* @__PURE__ */ p(cc, {
+								children: /* @__PURE__ */ p(uc, {
 									state: e,
 									cx: 7,
 									cy: 7
@@ -5243,9 +5294,9 @@ function lc({ client: e, project: r, shown: i, pollMs: a = nc }) {
 			g ? /* @__PURE__ */ m("p", {
 				className: "ahk-note",
 				"data-testid": "live-scope",
-				children: [C === "recent" ? h.live.recentHint(U) : h.live.allHint(g.limit ?? L.length), H > 0 ? /* @__PURE__ */ m("span", {
+				children: [C === "recent" ? h.live.recentHint(W) : h.live.allHint(g.limit ?? L.length), U > 0 ? /* @__PURE__ */ m("span", {
 					"data-testid": "live-hidden",
-					children: [" ", h.live.hidden(H)]
+					children: [" ", h.live.hidden(U)]
 				}) : null]
 			}) : null,
 			T ? /* @__PURE__ */ p("p", {
@@ -5270,7 +5321,7 @@ function lc({ client: e, project: r, shown: i, pollMs: a = nc }) {
 						g && L.length === 0 ? /* @__PURE__ */ p("div", {
 							className: "ahk-graphempty",
 							"data-testid": "live-empty",
-							children: re === 0 ? /* @__PURE__ */ p("p", {
+							children: ne === 0 ? /* @__PURE__ */ p("p", {
 								className: "ahk-muted",
 								children: h.live.empty
 							}) : /* @__PURE__ */ m(f, { children: [/* @__PURE__ */ p("p", {
@@ -5301,7 +5352,7 @@ function lc({ client: e, project: r, shown: i, pollMs: a = nc }) {
 								children: [R.map((e) => {
 									let t = z.at.get(e.from), n = z.at.get(e.to);
 									return !t || !n ? null : /* @__PURE__ */ p("path", {
-										className: te(e.to) ? "ahk-edge ahk-flow" : "ahk-edge",
+										className: ee(e.to) ? "ahk-edge ahk-flow" : "ahk-edge",
 										"data-live": B.get(e.to)?.state === "running" ? "true" : void 0,
 										"data-testid": "live-edge",
 										d: function(e, t) {
@@ -5317,7 +5368,7 @@ function lc({ client: e, project: r, shown: i, pollMs: a = nc }) {
 										return e.kind === "subagent" ? e.task_preview || n : e.label && e.label !== e.agent && e.label !== e.id ? e.label : n;
 									}(e, h), i = e.state === "running", a = t.x + $.markX, o = t.y + t.height / 2, s = () => S(e.id);
 									return /* @__PURE__ */ m("g", {
-										className: ne(e.id) ? "ahk-cardg ahk-appear" : "ahk-cardg",
+										className: te(e.id) ? "ahk-cardg ahk-appear" : "ahk-cardg",
 										children: [
 											/* @__PURE__ */ p("title", { children: `${n}
 ${r}` }),
@@ -5346,7 +5397,7 @@ ${r}` }),
 												cy: o,
 												r: 5
 											}) : null,
-											/* @__PURE__ */ p(cc, {
+											/* @__PURE__ */ p(uc, {
 												state: e.state,
 												cx: a,
 												cy: o
@@ -5355,13 +5406,13 @@ ${r}` }),
 												className: "ahk-label",
 												x: t.x + $.textX,
 												y: t.y + $.labelY,
-												children: ls(n, ns)
+												children: ds(n, is)
 											}),
 											/* @__PURE__ */ p("text", {
 												className: "ahk-sublabel",
 												x: t.x + $.textX,
 												y: t.y + $.sublabelY,
-												children: ls(r, rs)
+												children: ds(r, as)
 											})
 										]
 									}, e.id);
@@ -5372,13 +5423,13 @@ ${r}` }),
 							className: "ahk-legend",
 							"aria-label": h.live.legend,
 							children: [
-								ac.map((e) => /* @__PURE__ */ m("li", { children: [/* @__PURE__ */ p("svg", {
+								sc.map((e) => /* @__PURE__ */ m("li", { children: [/* @__PURE__ */ p("svg", {
 									className: "ahk-markicon",
 									viewBox: "0 0 14 14",
 									width: 14,
 									height: 14,
 									"aria-hidden": "true",
-									children: /* @__PURE__ */ p(cc, {
+									children: /* @__PURE__ */ p(uc, {
 										state: e,
 										cx: 7,
 										cy: 7
@@ -5394,7 +5445,7 @@ ${r}` }),
 					className: "ahk-card ahk-inset",
 					"aria-live": "polite",
 					"data-testid": "live-detail",
-					children: [/* @__PURE__ */ p("h2", { children: h.live.detail }), V ? /* @__PURE__ */ p(uc, {
+					children: [/* @__PURE__ */ p("h2", { children: h.live.detail }), V ? /* @__PURE__ */ p(el, {
 						node: V,
 						nodes: L,
 						words: h
@@ -5448,7 +5499,7 @@ ${r}` }),
 						/* @__PURE__ */ p("td", {
 							className: "ahk-nowrap",
 							children: /* @__PURE__ */ p(t, {
-								variant: sc(e.state),
+								variant: lc(e.state),
 								children: h.state[e.state]
 							})
 						}),
@@ -5487,7 +5538,7 @@ ${r}` }),
 		]
 	});
 }
-function uc({ node: e, nodes: n, words: r }) {
+function el({ node: e, nodes: n, words: r }) {
 	let i = n.filter((t) => t.agent === e.agent && t.state === "running");
 	return /* @__PURE__ */ m("dl", { children: [
 		/* @__PURE__ */ p("dt", {
@@ -5510,7 +5561,7 @@ function uc({ node: e, nodes: n, words: r }) {
 			children: r.live.state
 		}),
 		/* @__PURE__ */ p("dd", { children: /* @__PURE__ */ p(t, {
-			variant: sc(e.state),
+			variant: lc(e.state),
 			children: r.state[e.state]
 		}) }),
 		/* @__PURE__ */ p("dt", {
@@ -5545,21 +5596,21 @@ function uc({ node: e, nodes: n, words: r }) {
 	] });
 }
 // src/request.ts
-var dc = "https://github.com/Sibakeny/agent-harness-kit/issues/new", el = [
+var tl = "https://github.com/Sibakeny/agent-harness-kit/issues/new", nl = [
 	7,
 	30,
 	90
-], tl = (e) => e.cost + e.estimated;
-function nl(e, t) {
-	if (tl(e) === 0) return t.spend.noAmount;
-	let n = M(tl(e), t);
+], rl = (e) => e.cost + e.estimated;
+function il(e, t) {
+	if (rl(e) === 0) return t.spend.noAmount;
+	let n = M(rl(e), t);
 	return e.estimated > 0 ? t.spend.about(n) : n;
 }
-function rl(e, t) {
-	let n = tl(e) > 0 ? nl(e, t) : "", r = e.credits > 0 ? t.spend.inCredits(N(e.credits, t)) : "";
+function al(e, t) {
+	let n = rl(e) > 0 ? il(e, t) : "", r = e.credits > 0 ? t.spend.inCredits(N(e.credits, t)) : "";
 	return n && r ? t.spend.both(n, r) : n || r || t.spend.noAmount;
 }
-function il({ client: e, project: t, shown: r, known: i, onOpen: a }) {
+function ol({ client: e, project: t, shown: r, known: i, onOpen: a }) {
 	let c = O(), [l, h] = d(30), [g, _] = d(null), [v, y] = d(null), [b, S] = d(!1), C = u(0), w = o(async () => {
 		let n = ++C.current;
 		S(!0);
@@ -5581,8 +5632,8 @@ function il({ client: e, project: t, shown: r, known: i, onOpen: a }) {
 	s(() => {
 		r && w();
 	}, [r, w]);
-	let T = g && g.days === l && g.project === t ? g : null, E = T?.total, D = E ? tl(E) > 0 : !1, k = E ? E.credits > 0 : !1, P = T ? T.problems.length > 0 && !T.recorded : !1, F = (e) => {
-		let [t, n] = D ? [tl(e), E ? tl(E) : 0] : [e.credits, E?.credits ?? 0];
+	let T = g && g.days === l && g.project === t ? g : null, E = T?.total, D = E ? rl(E) > 0 : !1, k = E ? E.credits > 0 : !1, P = T ? T.problems.length > 0 && !T.recorded : !1, F = (e) => {
+		let [t, n] = D ? [rl(e), E ? rl(E) : 0] : [e.credits, E?.credits ?? 0];
 		return t > 0 && n > 0 ? t / n : null;
 	};
 	return /* @__PURE__ */ m("div", {
@@ -5603,7 +5654,7 @@ function il({ client: e, project: t, shown: r, known: i, onOpen: a }) {
 						className: "ahk-seg",
 						role: "group",
 						"aria-label": c.spend.period,
-						children: el.map((e) => /* @__PURE__ */ p("button", {
+						children: nl.map((e) => /* @__PURE__ */ p("button", {
 							type: "button",
 							className: "ahk-segbtn",
 							"aria-pressed": l === e,
@@ -5636,7 +5687,7 @@ function il({ client: e, project: t, shown: r, known: i, onOpen: a }) {
 						className: "ahk-sums",
 						"data-testid": "spend-total",
 						children: [
-							D || !k ? /* @__PURE__ */ m("div", { children: [/* @__PURE__ */ p("dt", { children: c.spend.dollars }), /* @__PURE__ */ p("dd", { children: nl(E, c) })] }) : null,
+							D || !k ? /* @__PURE__ */ m("div", { children: [/* @__PURE__ */ p("dt", { children: c.spend.dollars }), /* @__PURE__ */ p("dd", { children: il(E, c) })] }) : null,
 							k ? /* @__PURE__ */ m("div", { children: [/* @__PURE__ */ p("dt", { children: c.spend.credits }), /* @__PURE__ */ p("dd", { children: N(E.credits, c) })] }) : null,
 							/* @__PURE__ */ m("div", { children: [/* @__PURE__ */ p("dt", { children: c.spend.turns }), /* @__PURE__ */ p("dd", { children: E.turns.toLocaleString(c.locale) })] })
 						]
@@ -5727,7 +5778,7 @@ function il({ client: e, project: t, shown: r, known: i, onOpen: a }) {
 													className: "ahk-hidden",
 													children: c.spend.partsOf(e.name || c.spend.unnamed)
 												})] }),
-												/* @__PURE__ */ p(sl, {
+												/* @__PURE__ */ p(ll, {
 													title: c.spend.uses,
 													parts: e.uses,
 													label: (e) => function(e, t) {
@@ -5735,7 +5786,7 @@ function il({ client: e, project: t, shown: r, known: i, onOpen: a }) {
 													}(e, c),
 													words: c
 												}),
-												/* @__PURE__ */ p(sl, {
+												/* @__PURE__ */ p(ll, {
 													title: c.list.model,
 													parts: e.models,
 													label: (e) => e || c.spend.unknown,
@@ -5750,14 +5801,14 @@ function il({ client: e, project: t, shown: r, known: i, onOpen: a }) {
 									}),
 									/* @__PURE__ */ p("td", {
 										className: "ahk-nowrap",
-										children: /* @__PURE__ */ p(al, {
+										children: /* @__PURE__ */ p(sl, {
 											value: F(e),
 											words: c
 										})
 									}),
 									D || !k ? /* @__PURE__ */ p("td", {
 										className: "ahk-num",
-										children: nl(e, c)
+										children: il(e, c)
 									}) : null,
 									k ? /* @__PURE__ */ p("td", {
 										className: "ahk-num",
@@ -5769,7 +5820,7 @@ function il({ client: e, project: t, shown: r, known: i, onOpen: a }) {
 									}),
 									/* @__PURE__ */ p("td", {
 										className: "ahk-num",
-										children: ol(e, c)
+										children: cl(e, c)
 									}),
 									/* @__PURE__ */ p("td", {
 										className: "ahk-num",
@@ -5800,7 +5851,7 @@ function il({ client: e, project: t, shown: r, known: i, onOpen: a }) {
 				T.elsewhere.turns > 0 ? /* @__PURE__ */ p("p", {
 					className: "ahk-note",
 					"data-testid": "spend-elsewhere",
-					children: c.spend.elsewhere(rl(T.elsewhere, c))
+					children: c.spend.elsewhere(al(T.elsewhere, c))
 				}) : null,
 				/* @__PURE__ */ p("p", {
 					className: "ahk-note",
@@ -5830,7 +5881,7 @@ function il({ client: e, project: t, shown: r, known: i, onOpen: a }) {
 		]
 	});
 }
-function al({ value: e, words: t }) {
+function sl({ value: e, words: t }) {
 	return e === null ? /* @__PURE__ */ p(f, { children: t.spend.noAmount }) : /* @__PURE__ */ m(f, { children: [/* @__PURE__ */ p("span", {
 		className: "ahk-meter",
 		"aria-hidden": "true",
@@ -5843,43 +5894,43 @@ function al({ value: e, words: t }) {
 		return e > 0 && e < .01 ? `< ${n(.01)}` : n(e);
 	}(e, t)] });
 }
-function ol(e, t) {
+function cl(e, t) {
 	let n = e.turns - e.unpriced;
-	return n <= 0 || tl(e) > 0 && e.credits > 0 ? t.spend.noAmount : tl(e) > 0 ? nl({
+	return n <= 0 || rl(e) > 0 && e.credits > 0 ? t.spend.noAmount : rl(e) > 0 ? il({
 		...e,
 		cost: e.cost / n,
 		estimated: e.estimated / n
 	}, t) : e.credits > 0 ? t.spend.inCredits(N(e.credits / n, t)) : t.spend.noAmount;
 }
-function sl({ title: e, parts: t, label: n, words: r }) {
+function ll({ title: e, parts: t, label: n, words: r }) {
 	return /* @__PURE__ */ m("dl", {
 		className: "ahk-partlist",
 		children: [/* @__PURE__ */ p("dt", { children: e }), t.map((e) => /* @__PURE__ */ m("dd", { children: [
 			n(e.name),
 			": ",
-			rl(e, r),
+			al(e, r),
 			" · ",
 			r.spend.times(e.turns)
 		] }, e.name))]
 	});
 }
 // src/styles.ts
-var cl = "\n.ahk-page { padding: 0 24px 40px; overflow-y: auto; flex: 1; min-height: 0; color: var(--text); }\n.ahk-page input[type=\"checkbox\"], .ahk-page input[type=\"radio\"] { accent-color: var(--accent); }\n.ahk-page input[type=\"text\"], .ahk-page input[type=\"number\"], .ahk-page input:not([type]), .ahk-page textarea, .ahk-page select { box-sizing: border-box; padding: 6px 10px; border: 1px solid var(--border-strong, var(--border)); border-radius: 8px; background: var(--bg); color: var(--text); font: inherit; font-size: 13px; line-height: 1.4; }\n.ahk-page input[type=\"text\"]:hover, .ahk-page input[type=\"number\"]:hover, .ahk-page textarea:hover, .ahk-page select:hover { border-color: var(--muted); }\n.ahk-page input[type=\"text\"]:focus-visible, .ahk-page input[type=\"number\"]:focus-visible, .ahk-page input:not([type]):focus-visible, .ahk-page textarea:focus-visible, .ahk-page select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-color: var(--accent); }\n.ahk-page label > input[type=\"text\"], .ahk-page label > input[type=\"number\"], .ahk-page label > select { margin-left: 6px; }\n.ahk-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 12px; }\n.ahk-topbar { min-height: 46px; }\n.ahk-grow { flex: 1; min-width: 0; }\n.ahk-path { font-family: var(--mono, monospace); font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }\n.ahk-muted { color: var(--muted); font-size: 13px; }\n.ahk-note { font-size: 12px; color: var(--muted); }\n.ahk-request { color: var(--text); font-size: 13px; text-decoration: underline; text-underline-offset: 3px; }\n.ahk-request:hover { color: var(--text-strong, var(--text)); }\n.ahk-ok { color: var(--ok, var(--text)); font-size: 13px; }\n.ahk-warn { color: var(--danger); font-size: 13px; }\n.ahk-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }\n.ahk-notice { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; margin: 0 0 12px; font-size: 13px; background: var(--bg-elevated); color: var(--text); }\n.ahk-notice[data-tone=\"error\"] { border-color: var(--danger); }\n.ahk-notice[data-tone=\"ok\"] { border-color: var(--ok, var(--border-strong, var(--border))); }\n.ahk-tabs { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--border); margin: 8px 0 16px; }\n.ahk-tab { position: relative; padding: 8px 14px; border: 1px solid transparent; border-bottom: 0; border-radius: 8px 8px 0 0; background: transparent; color: var(--muted); font: inherit; font-size: 14px; white-space: nowrap; cursor: pointer; }\n.ahk-tab:hover { color: var(--text); background: var(--bg-hover); }\n.ahk-tab[aria-selected=\"true\"] { color: var(--text-strong, var(--text)); border-color: var(--border); background: var(--card); font-weight: 600; }\n.ahk-tabcount { display: inline-block; min-width: 18px; padding: 0 5px; box-sizing: border-box; border: 1px solid var(--accent); border-radius: 999px; background: var(--accent-subtle); color: var(--text-strong, var(--text)); font-size: 12px; font-weight: 600; text-align: center; }\n.ahk-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }\n@media (max-width: 440px) { .ahk-tabs { gap: 0; } .ahk-tab { padding: 8px 4px; } }\n.ahk-card { border: 1px solid var(--border-strong, var(--border)); border-radius: 12px; padding: 16px 18px; background: var(--card); color: var(--card-fg, var(--text)); box-shadow: var(--shadow-sm, none); min-width: 0; }\n.ahk-card h2, .ahk-card h3 { margin: 0 0 8px; font-size: 15px; color: var(--text-strong, var(--text)); }\n.ahk-card h3 { font-size: 13px; color: var(--muted); font-weight: 500; margin-top: 12px; }\n.ahk-card p { margin: 6px 0; font-size: 13px; }\n.ahk-layout { display: grid; grid-template-columns: minmax(0, 3fr) minmax(260px, 2fr); gap: 16px; align-items: start; }\n@media (max-width: 860px) { .ahk-layout { grid-template-columns: minmax(0, 1fr); } }\n.ahk-table { border-collapse: collapse; width: 100%; font-size: 13px; }\n.ahk-table th, .ahk-table td { text-align: left; padding: 6px 10px 6px 0; border-bottom: 1px solid var(--border); vertical-align: top; }\n.ahk-table th { font-weight: 500; color: var(--muted); font-size: 12px; }\n.ahk-table tr[aria-selected=\"true\"] td { background: var(--accent-subtle); color: var(--text-strong, var(--text)); }\n.ahk-table td, .ahk-card dd { overflow-wrap: anywhere; }\n.ahk-table th, .ahk-nowrap { white-space: nowrap; }\n.ahk-table td.ahk-nowrap { overflow-wrap: normal; }\n.ahk-scroll { overflow-x: auto; background-image: linear-gradient(to right, var(--card) 40%, transparent), linear-gradient(to left, var(--card) 40%, transparent), linear-gradient(to right, color-mix(in srgb, var(--text-strong, var(--text)) 18%, transparent), transparent), linear-gradient(to left, color-mix(in srgb, var(--text-strong, var(--text)) 18%, transparent), transparent); background-position: left center, right center, left center, right center; background-size: 48px 100%, 48px 100%, 16px 100%, 16px 100%; background-repeat: no-repeat; background-attachment: local, local, scroll, scroll; }\n.ahk-scroll:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }\n.ahk-table th.ahk-num, .ahk-table td.ahk-num { text-align: right; padding-right: 16px; white-space: nowrap; overflow-wrap: normal; font-variant-numeric: tabular-nums; }\n.ahk-table td.ahk-who { min-width: 168px; }\n.ahk-meter { display: inline-block; width: 72px; height: 6px; margin-right: 8px; border-radius: 999px; background: var(--bg-hover); vertical-align: middle; overflow: hidden; }\n.ahk-meter > span { display: block; height: 100%; border-radius: 999px; background: var(--accent); }\n.ahk-sums { display: flex; flex-wrap: wrap; gap: 8px 28px; margin: 12px 0 8px; }\n.ahk-sums dt { font-size: 12px; color: var(--muted); }\n.ahk-sums dd { margin: 0; font-size: 22px; font-weight: 600; color: var(--text-strong, var(--text)); font-variant-numeric: tabular-nums; }\n.ahk-parts { margin-top: 2px; font-size: 12px; color: var(--muted); }\n.ahk-parts summary { cursor: pointer; }\n.ahk-partlist { margin: 4px 0; }\n.ahk-partlist dt { font-size: 12px; color: var(--muted); }\n.ahk-partlist dd { margin: 0 0 0 12px; color: var(--text); }\n.ahk-table + .ahk-table { margin-top: 14px; }\n.ahk-rowbtn { background: transparent; border: 0; padding: 0; font: inherit; color: var(--accent); cursor: pointer; text-align: left; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }\n.ahk-rowbtn:hover { color: var(--text-strong, var(--text)); text-decoration-thickness: 2px; }\n.ahk-rowbtn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }\n.ahk-mono { font-family: var(--mono, monospace); font-size: 12px; overflow-wrap: anywhere; }\n.ahk-chip { display: inline-block; padding: 1px 8px; margin: 0 4px 2px 0; border: 1px solid var(--border); border-radius: 999px; font-size: 11px; background: var(--bg-elevated); color: var(--text); }\n.ahk-chipbtn { border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 11px; cursor: pointer; padding: 0 0 0 4px; }\n.ahk-chipbtn:hover { color: var(--danger); }\n.ahk-field { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; font-size: 12px; color: var(--muted); }\n.ahk-page .ahk-field > input, .ahk-page .ahk-field > textarea, .ahk-page .ahk-field > select { width: 100%; margin-left: 0; padding: 7px 10px; }\n.ahk-page .ahk-field > textarea { min-height: 180px; font-family: var(--mono, monospace); font-size: 12px; resize: vertical; }\n.ahk-checks { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 4px 0 0; padding: 0; border: 0; font-size: 13px; color: var(--text); }\n.ahk-checks legend { padding: 0; font-size: 12px; color: var(--muted); margin-bottom: 4px; }\n.ahk-checks label { display: inline-flex; align-items: center; gap: 4px; }\n.ahk-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }\n.ahk-pre { font-family: var(--mono, monospace); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-elevated); color: var(--text); max-height: 240px; overflow: auto; margin: 6px 0 0; }\n.ahk-kitrow { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px 12px; align-items: start; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; margin-bottom: 6px; background: var(--bg-elevated); color: var(--text); }\n.ahk-kitrow[data-picked=\"true\"] { border-color: var(--accent); background: var(--accent-subtle); }\n.ahk-kitname { font-family: var(--mono, monospace); font-size: 13px; }\n.ahk-kitabout { grid-column: 2; font-size: 12px; color: var(--muted); }\n.ahk-plan { margin-top: 12px; }\n.ahk-planfile { border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; margin-bottom: 8px; background: var(--bg-elevated); color: var(--text); }\n.ahk-planfile summary { cursor: pointer; font-size: 13px; }\n.ahk-inset { background: var(--bg-elevated); box-shadow: none; }\n.ahk-livehead { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 16px; }\n.ahk-livehead > .ahk-grow { flex-basis: 280px; }\n.ahk-seg { display: inline-flex; padding: 2px; border: 1px solid var(--border-strong, var(--border)); border-radius: 10px; background: var(--bg); }\n.ahk-segbtn { padding: 5px 14px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; }\n.ahk-segbtn:hover { color: var(--text); }\n.ahk-segbtn[aria-pressed=\"true\"] { background: var(--accent-subtle); color: var(--text-strong, var(--text)); font-weight: 600; box-shadow: inset 0 0 0 1px var(--accent); }\n.ahk-segbtn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }\n.ahk-stats { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin: 10px 0 2px; }\n.ahk-counts { display: flex; flex-wrap: wrap; gap: 6px 8px; margin: 0; padding: 0; list-style: none; }\n.ahk-count { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px 3px 8px; border: 1px solid var(--border); border-radius: 999px; background: var(--bg-elevated); color: var(--muted); font-size: 12px; }\n.ahk-count strong { color: var(--text-strong, var(--text)); font-size: 13px; font-variant-numeric: tabular-nums; }\n.ahk-count[data-state=\"running\"] { border-color: var(--ok, var(--border-strong, var(--border))); }\n.ahk-markicon { flex: none; overflow: visible; }\n.ahk-graphcol { min-width: 0; }\n.ahk-graphwrap { position: relative; max-height: 560px; overflow: auto; border: 1px solid var(--border); border-radius: 12px; background: var(--bg-hover); }\n[data-theme=\"dark\"] .ahk-graphwrap { background: var(--bg); }\n.ahk-graphwrap:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }\n.ahk-graph { display: block; flex: none; max-width: none; }\n.ahk-graphempty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; min-height: 160px; padding: 24px 16px; border: 1px dashed var(--border-strong, var(--border)); border-radius: 12px; background: var(--bg); text-align: center; }\n.ahk-edge { stroke: var(--muted); stroke-opacity: 0.55; stroke-width: 1.5; fill: none; stroke-linecap: round; }\n.ahk-edge[data-live=\"true\"] { stroke: var(--ok, var(--accent)); stroke-opacity: 1; stroke-width: 2; }\n.ahk-flow { stroke: var(--accent); stroke-opacity: 1; stroke-width: 2.5; stroke-dasharray: 6 8; animation: ahk-flow 0.9s linear infinite; }\n.ahk-node { cursor: pointer; fill: var(--card); stroke: var(--border-strong, var(--border)); stroke-width: 1.25; filter: drop-shadow(0 1px 2px color-mix(in srgb, var(--text-strong, var(--text)) 14%, transparent)); transition: stroke 0.15s ease; }\n.ahk-node:hover { stroke: var(--muted); }\n.ahk-node[data-state=\"running\"] { stroke: var(--ok, var(--accent)); stroke-width: 1.75; }\n[data-theme=\"dark\"] .ahk-node { fill: var(--bg-hover); }\n.ahk-node[data-state=\"done\"] { fill: var(--bg); filter: none; }\n[data-theme=\"dark\"] .ahk-node[data-state=\"done\"] { fill: var(--bg-elevated); }\n.ahk-node[data-selected=\"true\"] { stroke: var(--accent); stroke-width: 2.5; }\n.ahk-node:focus { outline: none; }\n.ahk-node:focus-visible { outline: none; stroke: var(--accent); stroke-width: 3; }\n.ahk-mark { pointer-events: none; fill: none; stroke: var(--muted); stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }\n.ahk-mark[data-mark=\"running\"] { fill: var(--ok, var(--accent)); stroke: none; }\n.ahk-mark[data-mark=\"idle\"] { stroke: var(--text); }\n.ahk-ring { pointer-events: none; fill: var(--ok, var(--accent)); opacity: 0; }\n.ahk-pulse { animation: ahk-pulse 1.8s ease-out infinite; transform-box: fill-box; transform-origin: center; }\n.ahk-appear { animation: ahk-appear 0.5s ease-out both; }\n.ahk-label { font-size: 13px; font-weight: 600; fill: var(--text-strong, var(--text)); pointer-events: none; }\n.ahk-sublabel { font-size: 11px; fill: var(--muted); pointer-events: none; }\n.ahk-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin: 8px 0 0; padding: 0; list-style: none; font-size: 12px; color: var(--muted); }\n.ahk-legend li { display: inline-flex; align-items: center; gap: 5px; }\n@keyframes ahk-pulse { 0% { transform: scale(1); opacity: 0.55; } 70%, 100% { transform: scale(2.6); opacity: 0; } }\n@keyframes ahk-flow { from { stroke-dashoffset: 28; } to { stroke-dashoffset: 0; } }\n@keyframes ahk-appear { from { opacity: 0; transform: translateX(-8px); } to { opacity: 1; transform: none; } }\n@media (prefers-reduced-motion: reduce) { .ahk-pulse, .ahk-flow, .ahk-appear { animation: none; } .ahk-node { transition: none; } }\n", ll = "agent-harness-kit:project", ul = [
+var ul = "\n.ahk-page { padding: 0 24px 40px; overflow-y: auto; flex: 1; min-height: 0; color: var(--text); }\n.ahk-page input[type=\"checkbox\"], .ahk-page input[type=\"radio\"] { accent-color: var(--accent); }\n.ahk-page input[type=\"text\"], .ahk-page input[type=\"number\"], .ahk-page input:not([type]), .ahk-page textarea, .ahk-page select { box-sizing: border-box; padding: 6px 10px; border: 1px solid var(--border-strong, var(--border)); border-radius: 8px; background: var(--bg); color: var(--text); font: inherit; font-size: 13px; line-height: 1.4; }\n.ahk-page input[type=\"text\"]:hover, .ahk-page input[type=\"number\"]:hover, .ahk-page textarea:hover, .ahk-page select:hover { border-color: var(--muted); }\n.ahk-page input[type=\"text\"]:focus-visible, .ahk-page input[type=\"number\"]:focus-visible, .ahk-page input:not([type]):focus-visible, .ahk-page textarea:focus-visible, .ahk-page select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-color: var(--accent); }\n.ahk-page label > input[type=\"text\"], .ahk-page label > input[type=\"number\"], .ahk-page label > select { margin-left: 6px; }\n.ahk-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 12px; }\n.ahk-topbar { min-height: 46px; }\n.ahk-grow { flex: 1; min-width: 0; }\n.ahk-path { font-family: var(--mono, monospace); font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }\n.ahk-muted { color: var(--muted); font-size: 13px; }\n.ahk-note { font-size: 12px; color: var(--muted); }\n.ahk-request { color: var(--text); font-size: 13px; text-decoration: underline; text-underline-offset: 3px; }\n.ahk-request:hover { color: var(--text-strong, var(--text)); }\n.ahk-ok { color: var(--ok, var(--text)); font-size: 13px; }\n.ahk-warn { color: var(--danger); font-size: 13px; }\n.ahk-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }\n.ahk-notice { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; margin: 0 0 12px; font-size: 13px; background: var(--bg-elevated); color: var(--text); }\n.ahk-notice[data-tone=\"error\"] { border-color: var(--danger); }\n.ahk-notice[data-tone=\"ok\"] { border-color: var(--ok, var(--border-strong, var(--border))); }\n.ahk-tabs { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--border); margin: 8px 0 16px; }\n.ahk-tab { position: relative; padding: 8px 14px; border: 1px solid transparent; border-bottom: 0; border-radius: 8px 8px 0 0; background: transparent; color: var(--muted); font: inherit; font-size: 14px; white-space: nowrap; cursor: pointer; }\n.ahk-tab:hover { color: var(--text); background: var(--bg-hover); }\n.ahk-tab[aria-selected=\"true\"] { color: var(--text-strong, var(--text)); border-color: var(--border); background: var(--card); font-weight: 600; }\n.ahk-tabcount { display: inline-block; min-width: 18px; padding: 0 5px; box-sizing: border-box; border: 1px solid var(--accent); border-radius: 999px; background: var(--accent-subtle); color: var(--text-strong, var(--text)); font-size: 12px; font-weight: 600; text-align: center; }\n.ahk-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }\n@media (max-width: 440px) { .ahk-tabs { gap: 0; } .ahk-tab { padding: 8px 4px; } }\n.ahk-card { border: 1px solid var(--border-strong, var(--border)); border-radius: 12px; padding: 16px 18px; background: var(--card); color: var(--card-fg, var(--text)); box-shadow: var(--shadow-sm, none); min-width: 0; }\n.ahk-card h2, .ahk-card h3 { margin: 0 0 8px; font-size: 15px; color: var(--text-strong, var(--text)); }\n.ahk-card h3 { font-size: 13px; color: var(--muted); font-weight: 500; margin-top: 12px; }\n.ahk-card p { margin: 6px 0; font-size: 13px; }\n.ahk-layout { display: grid; grid-template-columns: minmax(0, 3fr) minmax(260px, 2fr); gap: 16px; align-items: start; }\n@media (max-width: 860px) { .ahk-layout { grid-template-columns: minmax(0, 1fr); } }\n.ahk-table { border-collapse: collapse; width: 100%; font-size: 13px; }\n.ahk-table th, .ahk-table td { text-align: left; padding: 6px 10px 6px 0; border-bottom: 1px solid var(--border); vertical-align: top; }\n.ahk-table th { font-weight: 500; color: var(--muted); font-size: 12px; }\n.ahk-table tr[aria-selected=\"true\"] td { background: var(--accent-subtle); color: var(--text-strong, var(--text)); }\n.ahk-table td, .ahk-card dd { overflow-wrap: anywhere; }\n.ahk-table th, .ahk-nowrap { white-space: nowrap; }\n.ahk-table td.ahk-nowrap { overflow-wrap: normal; }\n.ahk-scroll { overflow-x: auto; background-image: linear-gradient(to right, var(--card) 40%, transparent), linear-gradient(to left, var(--card) 40%, transparent), linear-gradient(to right, color-mix(in srgb, var(--text-strong, var(--text)) 18%, transparent), transparent), linear-gradient(to left, color-mix(in srgb, var(--text-strong, var(--text)) 18%, transparent), transparent); background-position: left center, right center, left center, right center; background-size: 48px 100%, 48px 100%, 16px 100%, 16px 100%; background-repeat: no-repeat; background-attachment: local, local, scroll, scroll; }\n.ahk-scroll:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }\n.ahk-table th.ahk-num, .ahk-table td.ahk-num { text-align: right; padding-right: 16px; white-space: nowrap; overflow-wrap: normal; font-variant-numeric: tabular-nums; }\n.ahk-table td.ahk-who { min-width: 168px; }\n.ahk-meter { display: inline-block; width: 72px; height: 6px; margin-right: 8px; border-radius: 999px; background: var(--bg-hover); vertical-align: middle; overflow: hidden; }\n.ahk-meter > span { display: block; height: 100%; border-radius: 999px; background: var(--accent); }\n.ahk-sums { display: flex; flex-wrap: wrap; gap: 8px 28px; margin: 12px 0 8px; }\n.ahk-sums dt { font-size: 12px; color: var(--muted); }\n.ahk-sums dd { margin: 0; font-size: 22px; font-weight: 600; color: var(--text-strong, var(--text)); font-variant-numeric: tabular-nums; }\n.ahk-parts { margin-top: 2px; font-size: 12px; color: var(--muted); }\n.ahk-parts summary { cursor: pointer; }\n.ahk-partlist { margin: 4px 0; }\n.ahk-partlist dt { font-size: 12px; color: var(--muted); }\n.ahk-partlist dd { margin: 0 0 0 12px; color: var(--text); }\n.ahk-table + .ahk-table { margin-top: 14px; }\n.ahk-rowbtn { background: transparent; border: 0; padding: 0; font: inherit; color: var(--accent); cursor: pointer; text-align: left; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }\n.ahk-rowbtn:hover { color: var(--text-strong, var(--text)); text-decoration-thickness: 2px; }\n.ahk-rowbtn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }\n.ahk-mono { font-family: var(--mono, monospace); font-size: 12px; overflow-wrap: anywhere; }\n.ahk-chip { display: inline-block; padding: 1px 8px; margin: 0 4px 2px 0; border: 1px solid var(--border); border-radius: 999px; font-size: 11px; background: var(--bg-elevated); color: var(--text); }\n.ahk-chipbtn { border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 11px; cursor: pointer; padding: 0 0 0 4px; }\n.ahk-chipbtn:hover { color: var(--danger); }\n.ahk-field { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; font-size: 12px; color: var(--muted); }\n.ahk-page .ahk-field > input, .ahk-page .ahk-field > textarea, .ahk-page .ahk-field > select { width: 100%; margin-left: 0; padding: 7px 10px; }\n.ahk-page .ahk-field > textarea { min-height: 180px; font-family: var(--mono, monospace); font-size: 12px; resize: vertical; }\n.ahk-checks { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 4px 0 0; padding: 0; border: 0; font-size: 13px; color: var(--text); }\n.ahk-checks legend { padding: 0; font-size: 12px; color: var(--muted); margin-bottom: 4px; }\n.ahk-checks label { display: inline-flex; align-items: center; gap: 4px; }\n.ahk-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }\n.ahk-pre { font-family: var(--mono, monospace); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-elevated); color: var(--text); max-height: 240px; overflow: auto; margin: 6px 0 0; }\n.ahk-kitrow { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px 12px; align-items: start; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; margin-bottom: 6px; background: var(--bg-elevated); color: var(--text); }\n.ahk-kitrow[data-picked=\"true\"] { border-color: var(--accent); background: var(--accent-subtle); }\n.ahk-kitname { font-family: var(--mono, monospace); font-size: 13px; }\n.ahk-kitabout { grid-column: 2; font-size: 12px; color: var(--muted); }\n.ahk-plan { margin-top: 12px; }\n.ahk-planfile { border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; margin-bottom: 8px; background: var(--bg-elevated); color: var(--text); }\n.ahk-planfile summary { cursor: pointer; font-size: 13px; }\n.ahk-inset { background: var(--bg-elevated); box-shadow: none; }\n.ahk-livehead { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 16px; }\n.ahk-livehead > .ahk-grow { flex-basis: 280px; }\n.ahk-seg { display: inline-flex; padding: 2px; border: 1px solid var(--border-strong, var(--border)); border-radius: 10px; background: var(--bg); }\n.ahk-segbtn { padding: 5px 14px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; }\n.ahk-segbtn:hover { color: var(--text); }\n.ahk-segbtn[aria-pressed=\"true\"] { background: var(--accent-subtle); color: var(--text-strong, var(--text)); font-weight: 600; box-shadow: inset 0 0 0 1px var(--accent); }\n.ahk-segbtn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }\n.ahk-stats { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin: 10px 0 2px; }\n.ahk-counts { display: flex; flex-wrap: wrap; gap: 6px 8px; margin: 0; padding: 0; list-style: none; }\n.ahk-count { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px 3px 8px; border: 1px solid var(--border); border-radius: 999px; background: var(--bg-elevated); color: var(--muted); font-size: 12px; }\n.ahk-count strong { color: var(--text-strong, var(--text)); font-size: 13px; font-variant-numeric: tabular-nums; }\n.ahk-count[data-state=\"running\"] { border-color: var(--ok, var(--border-strong, var(--border))); }\n.ahk-markicon { flex: none; overflow: visible; }\n.ahk-graphcol { min-width: 0; }\n.ahk-graphwrap { position: relative; max-height: 560px; overflow: auto; border: 1px solid var(--border); border-radius: 12px; background: var(--bg-hover); }\n[data-theme=\"dark\"] .ahk-graphwrap { background: var(--bg); }\n.ahk-graphwrap:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }\n.ahk-graph { display: block; flex: none; max-width: none; }\n.ahk-graphempty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; min-height: 160px; padding: 24px 16px; border: 1px dashed var(--border-strong, var(--border)); border-radius: 12px; background: var(--bg); text-align: center; }\n.ahk-edge { stroke: var(--muted); stroke-opacity: 0.55; stroke-width: 1.5; fill: none; stroke-linecap: round; }\n.ahk-edge[data-live=\"true\"] { stroke: var(--ok, var(--accent)); stroke-opacity: 1; stroke-width: 2; }\n.ahk-flow { stroke: var(--accent); stroke-opacity: 1; stroke-width: 2.5; stroke-dasharray: 6 8; animation: ahk-flow 0.9s linear infinite; }\n.ahk-node { cursor: pointer; fill: var(--card); stroke: var(--border-strong, var(--border)); stroke-width: 1.25; filter: drop-shadow(0 1px 2px color-mix(in srgb, var(--text-strong, var(--text)) 14%, transparent)); transition: stroke 0.15s ease; }\n.ahk-node:hover { stroke: var(--muted); }\n.ahk-node[data-state=\"running\"] { stroke: var(--ok, var(--accent)); stroke-width: 1.75; }\n[data-theme=\"dark\"] .ahk-node { fill: var(--bg-hover); }\n.ahk-node[data-state=\"done\"] { fill: var(--bg); filter: none; }\n[data-theme=\"dark\"] .ahk-node[data-state=\"done\"] { fill: var(--bg-elevated); }\n.ahk-node[data-selected=\"true\"] { stroke: var(--accent); stroke-width: 2.5; }\n.ahk-node:focus { outline: none; }\n.ahk-node:focus-visible { outline: none; stroke: var(--accent); stroke-width: 3; }\n.ahk-mark { pointer-events: none; fill: none; stroke: var(--muted); stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }\n.ahk-mark[data-mark=\"running\"] { fill: var(--ok, var(--accent)); stroke: none; }\n.ahk-mark[data-mark=\"idle\"] { stroke: var(--text); }\n.ahk-ring { pointer-events: none; fill: var(--ok, var(--accent)); opacity: 0; }\n.ahk-pulse { animation: ahk-pulse 1.8s ease-out infinite; transform-box: fill-box; transform-origin: center; }\n.ahk-appear { animation: ahk-appear 0.5s ease-out both; }\n.ahk-label { font-size: 13px; font-weight: 600; fill: var(--text-strong, var(--text)); pointer-events: none; }\n.ahk-sublabel { font-size: 11px; fill: var(--muted); pointer-events: none; }\n.ahk-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin: 8px 0 0; padding: 0; list-style: none; font-size: 12px; color: var(--muted); }\n.ahk-legend li { display: inline-flex; align-items: center; gap: 5px; }\n@keyframes ahk-pulse { 0% { transform: scale(1); opacity: 0.55; } 70%, 100% { transform: scale(2.6); opacity: 0; } }\n@keyframes ahk-flow { from { stroke-dashoffset: 28; } to { stroke-dashoffset: 0; } }\n@keyframes ahk-appear { from { opacity: 0; transform: translateX(-8px); } to { opacity: 1; transform: none; } }\n@media (prefers-reduced-motion: reduce) { .ahk-pulse, .ahk-flow, .ahk-appear { animation: none; } .ahk-node { transition: none; } }\n", dl = "agent-harness-kit:project", eu = [
 	"live",
 	"factory",
 	"agents",
 	"spend",
 	"kit"
 ];
-function dl() {
+function tu() {
 	try {
-		return window.localStorage.getItem(ll) ?? "";
+		return window.localStorage.getItem(dl) ?? "";
 	} catch {
 		return "";
 	}
 }
-function eu() {
-	let t = O(), r = e.useAppApi(), a = l(() => v(r), [r]), c = l(() => ee(r), [r]), [h, g] = d(dl), [_, y] = d(!1), [b, C] = d(""), w = u(null), [T, E] = d("live"), D = sr(c, T === "factory"), k = u(null), [A, j] = d(null), [M, N] = d(null), [P, F] = d(null), [R, z] = d(""), [B, V] = d(null), te = (S("APP_SDK_LEVEL") ?? 0) >= 7 ? S("ProjectPicker") : void 0, ne = S("useAppInfo")?.()?.version, H = o(async () => {
+function nu() {
+	let t = O(), r = e.useAppApi(), a = l(() => v(r), [r]), c = l(() => H(r), [r]), [h, g] = d(tu), [_, y] = d(!1), [b, C] = d(""), w = u(null), [T, E] = d("live"), D = lr(c, T === "factory"), k = u(null), [A, j] = d(null), [M, N] = d(null), [P, F] = d(null), [R, z] = d(""), [B, V] = d(null), ee = (S("APP_SDK_LEVEL") ?? 0) >= 7 ? S("ProjectPicker") : void 0, te = S("useAppInfo")?.()?.version, U = o(async () => {
 		N(null);
 		try {
 			let e = await a.agents(h);
@@ -5889,33 +5940,33 @@ function eu() {
 		}
 	}, [a, h]);
 	s(() => {
-		H();
-	}, [H]);
-	let re = (e) => {
+		U();
+	}, [U]);
+	let ne = (e) => {
 		let t = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
 		if (!t) return;
 		e.preventDefault();
-		let n = ul[(ul.indexOf(T) + t + ul.length) % ul.length];
+		let n = eu[(eu.indexOf(T) + t + eu.length) % eu.length];
 		E(n), k.current?.querySelector(`#ahk-tab-${n}`)?.focus();
-	}, U = (e) => {
+	}, W = (e) => {
 		g(e), y(!1), F(null), j(null);
 		try {
-			e ? window.localStorage.setItem(ll, e) : window.localStorage.removeItem(ll);
+			e ? window.localStorage.setItem(dl, e) : window.localStorage.removeItem(dl);
 		} catch {}
-	}, ie = (e) => {
-		e.preventDefault(), b.trim() && U(b.trim());
-	}, W = async (e) => {
+	}, re = (e) => {
+		e.preventDefault(), b.trim() && W(b.trim());
+	}, G = async (e) => {
 		e.preventDefault(), V(null);
 		let t = Number(R);
 		try {
 			let e = await a.saveSettings(Number.isInteger(t) ? t : -1);
-			z(String(e.dormant_days)), V({ saved: !0 }), await H();
+			z(String(e.dormant_days)), V({ saved: !0 }), await U();
 		} catch (e) {
 			V({ thrown: e });
 		}
-	}, G = l(() => new Set((A?.agents ?? []).map((e) => e.name)), [A]);
+	}, K = l(() => new Set((A?.agents ?? []).map((e) => e.name)), [A]);
 	return /* @__PURE__ */ m(f, { children: [
-		/* @__PURE__ */ p("style", { children: cl }),
+		/* @__PURE__ */ p("style", { children: ul }),
 		/* @__PURE__ */ p(i, {
 			title: t.title,
 			subtitle: t.subtitle,
@@ -5923,8 +5974,8 @@ function eu() {
 				className: "ahk-request",
 				href: function(e) {
 					let t = new URLSearchParams({ template: "request.yml" });
-					return e && t.set("version", e), `${dc}?${t}`;
-				}(ne),
+					return e && t.set("version", e), `${tl}?${t}`;
+				}(te),
 				target: "_blank",
 				rel: "noopener noreferrer",
 				"data-testid": "request-link",
@@ -5949,20 +6000,20 @@ function eu() {
 							"data-testid": "project-path",
 							children: h || t.project.none
 						}),
-						te ? /* @__PURE__ */ m(f, { children: [/* @__PURE__ */ p(n, {
+						ee ? /* @__PURE__ */ m(f, { children: [/* @__PURE__ */ p(n, {
 							ref: w,
 							onClick: () => y(!0),
 							"data-testid": "project-pick",
 							children: t.project.pick
-						}), /* @__PURE__ */ p(te, {
+						}), /* @__PURE__ */ p(ee, {
 							open: _,
 							onOpenChange: y,
 							anchorRef: w,
 							startPath: h,
-							onSelect: U
+							onSelect: W
 						})] }) : /* @__PURE__ */ m("form", {
 							className: "ahk-bar",
-							onSubmit: ie,
+							onSubmit: re,
 							children: [/* @__PURE__ */ m("label", {
 								className: "ahk-note",
 								children: [t.project.typed, /* @__PURE__ */ p("input", {
@@ -5977,13 +6028,13 @@ function eu() {
 							})]
 						}),
 						h ? /* @__PURE__ */ p(n, {
-							onClick: () => U(""),
+							onClick: () => W(""),
 							"data-testid": "project-clear",
 							children: t.project.clear
 						}) : null,
 						/* @__PURE__ */ m("form", {
 							className: "ahk-bar",
-							onSubmit: W,
+							onSubmit: G,
 							"data-testid": "settings-form",
 							children: [
 								/* @__PURE__ */ m("label", {
@@ -6022,8 +6073,8 @@ function eu() {
 					role: "tablist",
 					"aria-label": t.tabsLabel,
 					ref: k,
-					onKeyDown: re,
-					children: ul.map((e) => /* @__PURE__ */ m("button", {
+					onKeyDown: ne,
+					children: eu.map((e) => /* @__PURE__ */ m("button", {
 						type: "button",
 						role: "tab",
 						id: `ahk-tab-${e}`,
@@ -6048,7 +6099,7 @@ function eu() {
 					id: "ahk-panel-live",
 					"aria-labelledby": "ahk-tab-live",
 					hidden: T !== "live",
-					children: /* @__PURE__ */ p(lc, {
+					children: /* @__PURE__ */ p(dc, {
 						client: a,
 						project: h,
 						shown: T === "live"
@@ -6059,7 +6110,7 @@ function eu() {
 					id: "ahk-panel-factory",
 					"aria-labelledby": "ahk-tab-factory",
 					hidden: T !== "factory",
-					children: /* @__PURE__ */ p(oo, {
+					children: /* @__PURE__ */ p(co, {
 						client: c,
 						useWords: O,
 						shown: T === "factory"
@@ -6079,7 +6130,7 @@ function eu() {
 								x(M, t).message,
 								" ",
 								/* @__PURE__ */ p(n, {
-									onClick: () => void H(),
+									onClick: () => void U(),
 									children: t.reload
 								})
 							]
@@ -6100,7 +6151,7 @@ function eu() {
 								client: a,
 								row: P,
 								project: h,
-								onSaved: () => void H(),
+								onSaved: () => void U(),
 								onTags: (e) => {
 									if (!P) return;
 									let t = {
@@ -6121,11 +6172,11 @@ function eu() {
 					id: "ahk-panel-spend",
 					"aria-labelledby": "ahk-tab-spend",
 					hidden: T !== "spend",
-					children: /* @__PURE__ */ p(il, {
+					children: /* @__PURE__ */ p(ol, {
 						client: a,
 						project: h,
 						shown: T === "spend",
-						known: G,
+						known: K,
 						onOpen: (e) => {
 							let t = A?.agents.find((t) => t.name === e);
 							t && (F(t), E("agents"), k.current?.querySelector("#ahk-tab-agents")?.focus());
@@ -6137,13 +6188,13 @@ function eu() {
 					id: "ahk-panel-kit",
 					"aria-labelledby": "ahk-tab-kit",
 					hidden: T !== "kit",
-					children: T === "kit" || A ? /* @__PURE__ */ p(uo, {
+					children: T === "kit" || A ? /* @__PURE__ */ p(ts, {
 						client: a,
-						onInstalled: () => void H()
+						onInstalled: () => void U()
 					}) : null
 				})
 			]
 		})
 	] });
 }
-export { eu as default };
+export { nu as default };

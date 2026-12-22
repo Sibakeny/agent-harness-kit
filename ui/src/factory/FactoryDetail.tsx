@@ -11,7 +11,7 @@ import type { FactoryClient } from './api'
 import { marked } from './marked'
 import { asksToStart, at, costNotes, costText, Detail, Each, filled, isLive, NotRunning, nowOf, Outward, RequestSteps, requestTone, said, saysMore, short, StateBadge, UnitSteps, unitTone, useEvery, useInOrder, useSettings, useStatus, Waiting } from './parts'
 import { useText, WholeText, type TextRead } from './FactoryText'
-import { nameOf, type FactoryWords } from './words'
+import { nameOf, README_BEFORE, type FactoryWords } from './words'
 
 export interface FactoryDetailProps {
   client: FactoryClient
@@ -32,7 +32,7 @@ const UNREAD = 2
 
 /** The events that are a stop or a failure are drawn in the danger colour; the ones that finish something, in the ok colour. */
 function eventTone(kind: string): 'warn' | 'ok' | undefined {
-  if (/not_ready|failed|timed_out|blocked|cancelled|cost_ceiling|not_possible|ci_red|input_changed/.test(kind)) return 'warn'
+  if (/not_ready|failed|timed_out|blocked|cancelled|cost_ceiling|not_possible|unavailable|pr_closed|ci_red|input_changed/.test(kind)) return 'warn'
   if (/ready|passed|merged|approved|done|green|resumed/.test(kind)) return 'ok'
   return undefined
 }
@@ -67,7 +67,7 @@ function whoSaid(who: string, words: FactoryWords): string {
 
 export function FactoryDetail({ client, words, base, id, shown, onBack, onStatus }: FactoryDetailProps) {
   /** The answer as it may be shown, with how many marks the table of the plan has (`marked.ts`). */
-  const [detail, setDetail] = useState<(RequestDetail & { hidden: number; folder_path?: string }) | null>(null)
+  const [detail, setDetail] = useState<(RequestDetail & { hidden: number }) | null>(null)
   const [thrown, setThrown] = useState<unknown>(null)
   const [failures, setFailures] = useState(0)
   // The button the factory has yet to answer, as the inbox holds it, and what the factory then said of it.
@@ -185,10 +185,9 @@ export function FactoryDetail({ client, words, base, id, shown, onBack, onStatus
   const refused = held?.outcome?.code === 'plan_files_changed'
   const cannotApprove = refused && awaiting && held.action.data.plan_hash === request.plan_hash
   const starting = request.runs.some((run) => run.status === 'starting')
-  // The whole path of the request's folder on this machine. A backend that does not say it leaves the one inside the app's data.
-  const wholePath = typeof detail.folder_path === 'string' ? detail.folder_path : ''
-  const folder = wholePath || request.folder
-  const findings = wholePath ? findingsOf(request) : []
+  // A backend from before an update does not say the whole path: then the one inside the app's data stands, which no shell finds.
+  const folder = detail.folder_path || request.folder
+  const findings = detail.folder_path ? findingsOf(request) : []
   const specs = specsOf(request)
   const taken = request.frozen ?? request.input
   // What the approval is of, place by place: a person who has to look for the marks is told where they are.
@@ -300,6 +299,13 @@ export function FactoryDetail({ client, words, base, id, shown, onBack, onStatus
             <p data-testid="factory-detail-before">
               <strong>{words.detail.attentionBefore}:</strong> {(request.source.kind === 'page' && known.beforeFromPage) || known.before}
             </p>
+            {known.readme ? (
+              <p>
+                <Outward href={README_BEFORE} words={words} testId="factory-detail-readme">
+                  {known.readme}
+                </Outward>
+              </p>
+            ) : null}
             {findings.length ? (
               <div data-testid="factory-detail-files">
                 <strong>{words.detail.attentionFiles}:</strong>

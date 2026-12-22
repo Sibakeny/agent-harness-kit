@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { FactoryDetail } from '../src/factory/FactoryDetail'
+import { WAITS } from '../src/factory/parts'
 import { FACTORY_STYLES } from '../src/factory/styles'
 import { FACTORY_TABLES } from '../src/factory/words'
 import { ATTENTION_REASONS, REQUEST_STATES, type ActionList, type FactoryStatus, type RequestDetail, type RequestList, type RequestText, type Settings } from '../src/factoryTypes'
@@ -19,7 +20,7 @@ const DONE = 'req-000000000d0e'
 function detailOf(id: string, change: (detail: RequestDetail) => void = () => undefined): RequestDetail {
   const whole = example<RequestDetail>('request-detail.json')
   const row = example<RequestList>('requests.json').requests.find((one) => one.request.id === id && (id !== BUILDING || one.request.state === 'building'))!
-  const detail: RequestDetail = id === BUILDING ? whole : { now: whole.now, request: row.request, cost: row.cost, current: row.current, outcomes: [] }
+  const detail: RequestDetail = id === BUILDING ? whole : { now: whole.now, request: row.request, folder_path: whole.folder_path.replace(whole.request.folder, row.request.folder), cost: row.cost, current: row.current, outcomes: [] }
   change(detail)
   return detail
 }
@@ -238,6 +239,23 @@ describe('FactoryDetail', () => {
     expect(befores.size).toBe(ATTENTION_REASONS.length)
   })
 
+  it('says in words why a role cannot run alone, and leads to the part of the README on it, for that stop only', async () => {
+    const stopped = (reason: string, detail: string) => detailOf(STOPPED, (one) => void Object.assign(one.request.attention!, { reason, detail }))
+    const why = 'implement: ahk-developer uses a shell and the approval mode is ask'
+    const readme = 'https://github.com/Sibakeny/agent-harness-kit#before-you-start-it'
+    await show(stopped('unattended_not_possible', why))
+    expect(text('factory-detail-why')).toBe(`詳細: ${why} · 役が道具を使う前に、人に許可を聞く設定です`)
+    const link = screen.getByTestId('factory-detail-readme')
+    expect([link.getAttribute('href'), link.textContent]).toEqual([readme, 'くわしくは README の「Before you start it」（新しいウィンドウで開きます）'])
+    cleanup()
+    await show(stopped('unattended_not_possible', why), {}, 'en')
+    expect(text('factory-detail-why')).toContain('Kiro Crew is set to ask a person before a role uses a tool')
+    expect(screen.getByTestId('factory-detail-readme').getAttribute('href')).toBe(readme)
+    cleanup()
+    await show(stopped('cost_ceiling', '20.10 of 20.00 US dollars are spent'))
+    expect(screen.queryByTestId('factory-detail-readme')).toBeNull()
+  })
+
   it('asks before cancelling, and sends the cancel only on yes', async () => {
     const { calls } = await show(detailOf(BUILDING))
     fireEvent.click(screen.getByTestId('factory-detail-cancel'))
@@ -353,7 +371,7 @@ describe('FactoryDetail', () => {
       detailOf(STOPPED, (one) => {
         Object.assign(one.request.attention!, { reason, unit_id })
         one.request.runs = runs
-        if (folder_path !== undefined) Object.assign(one, { folder_path })
+        Object.assign(one, { folder_path })
       })
     const shown = () => [...screen.getByTestId('factory-detail-files').querySelectorAll('.ahk-mono')].map((one) => one.textContent)
 
@@ -389,19 +407,21 @@ describe('FactoryDetail', () => {
     })
   })
 
-  it('has words for the stops a newer backend may send, and draws one it has no words for by its name', async () => {
-    const stopped = (reason: string) =>
-      detailOf(STOPPED, (one) => {
-        one.request.attention!.reason = reason as never
-      })
-    for (const [reason, said] of [['model_unavailable', '「設定」の「役ごとのモデル」'], ['pr_closed_by_person', '工場が新しい PR を作ります。'], ['branch_behind_repeatedly', '工場がもう一度取り込みます。']]) {
-      await show(stopped(reason))
+  it('says of a refused model, a closed pull request and a branch that kept falling behind what to do and what the detail means, and draws a stop it has no words for by its name', async () => {
+    const stopped = (reason: string, detail: string) => detailOf(STOPPED, (one) => void Object.assign(one.request.attention!, { reason, detail }))
+    for (const [reason, detail, said, means] of [
+      ['model_unavailable', 'implement, attempt 1: Kiro Crew does not take the model `opus` that ahk-developer was to run with', '「設定」の「役ごとのモデル」', 'この名前のモデルは、いまの Kiro Crew では使えません'],
+      ['pr_closed_by_person', 'pull request 95 was closed without a merge', '工場が新しい PR を作ります。', 'マージされないまま、閉じられました'],
+      ['branch_behind_repeatedly', 'the default branch has commits that the pull request does not hold', '工場がもう一度取り込みます。', '既定ブランチに、この PR がまだ取り込んでいない変更があります'],
+    ]) {
+      await show(stopped(reason, detail))
       expect(text('factory-detail-before'), reason).toContain(said)
+      expect(text('factory-detail-why'), reason).toBe(`詳細: ${detail} · ${means}`)
       expect(text('factory-detail-attention')).not.toContain('知らない理由')
       expect(screen.getByTestId('factory-detail-resume')).toBeTruthy()
       cleanup()
     }
-    await show(stopped('moon_phase'))
+    await show(stopped('moon_phase', 'x'))
     expect(text('factory-detail-attention')).toContain('この版の画面が知らない理由で止まりました。')
     expect(text('factory-detail-attention')).toContain('moon_phase')
     expect(screen.getByTestId('factory-detail-resume')).toBeTruthy()
@@ -664,8 +684,7 @@ describe('FactoryDetail', () => {
 
   it('says a run waits for the person’s permission to start, when the factory says so, and where to look when it does not', async () => {
     const starting = detailOf(BUILDING, (one) => {
-      one.request.runs[5].status = 'starting'
-      one.request.runs[5].ended_at = null
+      Object.assign(one.request.runs[5], { status: 'starting', ended_at: null, note: WAITS })
     })
     const status = example<FactoryStatus>('status.json')
     status.warnings = ['runs_waiting_for_start_approval']
@@ -675,8 +694,15 @@ describe('FactoryDetail', () => {
     expect(text('factory-run-u1:implement:1')).toContain('開始待ち')
     expect(text('factory-run-u1:implement:1')).not.toContain('動作中')
     cleanup()
-    await show(starting)
-    expect(text('factory-detail-start')).toContain('Approvals に、始める許可が来ていないか見てください。')
+    // Without the warning, or with one about another request while this run waits for a free place.
+    const queued = structuredClone(starting)
+    queued.request.runs[5].note = ''
+    for (const [one, over] of [[starting, {}], [queued, { status: async () => status }]] as const) {
+      await show(one, over)
+      expect(text('factory-detail-now')).toBe('いま: u1: 実装（ahk-developer が始まるのを待っています）')
+      expect(text('factory-detail-start')).toContain('Approvals に、始める許可が来ていないか見てください。')
+      cleanup()
+    }
     // No run of this request is waiting to start, one going included: the factory's warning is about another request.
     for (const run of ['finished', 'running'] as const) {
       cleanup()

@@ -230,8 +230,17 @@ const isRunning = (run: StageRun) => run.status === 'running'
 
 const isOver = (request: Request) => request.state === 'done' || request.state === 'cancelled'
 
-/** Whether a role of this request may only start once the person allows it. The warning is the whole factory's: it is about a request only while a run of it has yet to start. */
-export const asksToStart = (request: Request, status: FactoryStatus | null) => !isOver(request) && !!status?.warnings?.includes('runs_waiting_for_start_approval') && request.runs.some((run) => run.status === 'starting')
+/** The factory's note on a run while a person has to allow its start (`WAITS` in backend/factory/resident.py). */
+export const WAITS = 'waits for a person to approve its start'
+
+/**
+ * Whether a run may only start once the person allows it. The factory's warning is about all its runs, and one that waits for
+ * a free place is `starting` too: the run's own note tells them apart. What a factory that stopped saw last is not said as now.
+ */
+const runAsks = (run: StageRun, status: FactoryStatus | null) => !!status?.alive && !!status.warnings?.includes('runs_waiting_for_start_approval') && run.status === 'starting' && run.note === WAITS
+
+/** Whether a role of this request waits for that. */
+export const asksToStart = (request: Request, status: FactoryStatus | null) => !isOver(request) && request.runs.some((run) => runAsks(run, status))
 
 /** Whether nothing goes on before the person does something: it is stopped, its plan waits for approval, or a role for the permission to start. */
 export const waitsForPerson = (request: Request, status: FactoryStatus | null) => request.state === 'needs_attention' || request.state === 'awaiting_approval' || asksToStart(request, status)
@@ -259,12 +268,11 @@ export function filled<T extends { request: Request; cost: Cost; current: Curren
 export function nowOf(request: Request, { stages, unit_id }: Current, words: FactoryWords, now: string, status: FactoryStatus | null): string {
   const live = request.runs.filter(isLive)
   if (live.length) {
-    const asks = asksToStart(request, status)
     return live
       .map((run) => {
         const stage = nameOf(words.stage, run.stage)
         const went = Date.parse(now) / 1000 - run.started_at
-        const doing = run.status === 'running' ? words.now.running(stage, run.role, Number.isFinite(went) ? words.time.duration(Math.max(0, went)) : '') : asks ? words.now.asking(stage, run.role) : words.now.starting(stage, run.role)
+        const doing = run.status === 'running' ? words.now.running(stage, run.role, Number.isFinite(went) ? words.time.duration(Math.max(0, went)) : '') : runAsks(run, status) ? words.now.asking(stage, run.role) : words.now.starting(stage, run.role)
         return run.unit_id ? words.now.unit(run.unit_id, doing) : doing
       })
       .join(' / ')

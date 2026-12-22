@@ -16,12 +16,13 @@ export type Role = (typeof ROLES)[number]
 
 export const EVENT_KINDS = [
   'created', 'intake_started', 'intake_done', 'plan_done', 'plan_check_ready', 'plan_check_not_ready', 'approved', 'input_changed', 'cancelled', 'cost_ceiling_reached', 'resumed',
-  'run_failed', 'run_timed_out', 'run_blocked_on_approval', 'unattended_not_possible',
+  'run_failed', 'run_timed_out', 'run_blocked_on_approval', 'unattended_not_possible', 'model_unavailable',
   'unit_started', 'design_done', 'implement_done', 'fix_done', 'verify_passed', 'verify_failed', 'pr_ready', 'ci_green', 'ci_red', 'review_ready', 'review_not_ready', 'merged', 'merge_failed',
+  'branch_behind', 'pr_closed_by_person',
 ] as const
 export type EventKind = (typeof EVENT_KINDS)[number]
 
-export const ATTENTION_REASONS = ['ci_red_repeatedly', 'review_not_ready_twice', 'plan_not_ready_twice', 'verify_failed_repeatedly', 'run_failed_repeatedly', 'awaiting_tool_approval', 'unattended_not_possible', 'cost_ceiling', 'merge_failed_repeatedly'] as const
+export const ATTENTION_REASONS = ['ci_red_repeatedly', 'review_not_ready_twice', 'plan_not_ready_twice', 'verify_failed_repeatedly', 'run_failed_repeatedly', 'awaiting_tool_approval', 'unattended_not_possible', 'cost_ceiling', 'merge_failed_repeatedly', 'branch_behind_repeatedly', 'pr_closed_by_person', 'model_unavailable'] as const
 export type AttentionReason = (typeof ATTENTION_REASONS)[number]
 
 export const ATTENTION_ACTIONS = ['resume', 'cancel'] as const
@@ -43,7 +44,7 @@ export const MERGE_METHODS = ['merge', 'squash'] as const
 export type MergeMethod = (typeof MERGE_METHODS)[number]
 
 /** The short names `FactoryStatus.warnings` carries; the status page has words for each. */
-export const WARNINGS = ['token_is_owner_login', 'default_branch_unprotected', 'github_writes_waiting', 'gateway_unreachable', 'timed_out_run_still_alive', 'runs_waiting_for_start_approval', 'inbox_unreadable', 'github_unreachable', 'request_step_failed'] as const
+export const WARNINGS = ['token_is_owner_login', 'default_branch_unprotected', 'github_writes_waiting', 'gateway_unreachable', 'timed_out_run_still_alive', 'runs_waiting_for_start_approval', 'inbox_unreadable', 'github_unreachable', 'request_step_failed', 'default_branch_mismatch', 'kiro_crew_busy'] as const
 export type Warning = (typeof WARNINGS)[number]
 
 /** The short names `Outcome.code` carries: `taken` when the action was done, the others when it was refused. */
@@ -235,6 +236,8 @@ export interface FactoryStatus {
   token_source: TokenSource
   github_writes_last_hour: number
   default_branch_protected: boolean | null
+  /** As GitHub named it last; `Settings.default_branch` has to be the same. Null before the first answer. */
+  github_default_branch: string | null
   warnings: string[]
   inbox_pending: number
 }
@@ -276,6 +279,8 @@ export interface RequestList {
 export interface RequestDetail {
   now: string
   request: Request
+  /** Where `request.folder` is on this machine: the outputs of the runs are named relative to it. */
+  folder_path: string
   cost: Cost
   current: Current
   /** The outcomes of the person's actions on this request, newest first. */

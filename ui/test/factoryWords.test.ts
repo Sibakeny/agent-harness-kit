@@ -1,6 +1,7 @@
 /// <reference types="vite/client" />
 // The factory's pages speak Japanese and English from one file, as the page does.
 import { describe, expect, it } from 'vitest'
+import { WAITS } from '../src/factory/parts'
 import { FACTORY_TABLES, factoryWordsFor, nameOf, startCommand } from '../src/factory/words'
 import { ATTENTION_REASONS, EVENT_KINDS, MERGE_METHODS, OUTCOME_CODES, REQUEST_STATES, RUN_STATUSES, STAGES, TOKEN_SOURCES, UNIT_KINDS, UNIT_STATES, WARNINGS } from '../src/factoryTypes'
 import { TABLES } from '../src/words'
@@ -51,11 +52,8 @@ describe('the two factory word tables', () => {
       for (const name of WARNINGS) expect(table.warnings[name], name).toBeTruthy()
       for (const code of OUTCOME_CODES) expect(table.outcomes[code], code).toBeTruthy()
       // Every reason has what happened and what to do before resuming, and the two differ.
-      // The last three may come from a newer backend than the list of the types.
-      const reasons = [...new Set([...ATTENTION_REASONS, 'model_unavailable', 'pr_closed_by_person', 'branch_behind_repeatedly'] as const)]
-      expect(Object.keys(table.attention).sort()).toEqual([...reasons].sort())
-      for (const name of ['default_branch_mismatch', 'kiro_crew_busy']) expect(table.warnings[name], name).toBeTruthy()
-      for (const reason of reasons) {
+      expect(Object.keys(table.attention).sort()).toEqual([...ATTENTION_REASONS].sort())
+      for (const reason of ATTENTION_REASONS) {
         expect(table.attention[reason].what.length).toBeGreaterThan(5)
         expect(table.attention[reason].before.length).toBeGreaterThan(5)
         expect(table.attention[reason].before).not.toBe(table.attention[reason].what)
@@ -93,6 +91,22 @@ describe('the two factory word tables', () => {
       expect(table.get('status.stopNote')).toContain('Ctrl-C')
       expect(table.get('status.startPython')).toContain('Kiro Crew 0.16.1')
     }
+  })
+
+  it('say of every role that it reads other files, and of which ones that they change them or push', () => {
+    expect(ja.get('status.before.care.2')).toContain('どの役も、ほかのファイルを読めます。レビュー役 2 つのほかは、書き換えもできます。シェルを持つ役は、あなたの git のログインで push もできます。')
+    expect(en.get('status.before.care.2')).toContain('All of them can read other files on it, and all but the two reviewers can change them. Those with a shell can also push with your git login.')
+    // The tools the kit gives them say the same.
+    const kit = Object.values(import.meta.glob<{ name: string; tools: string[] }>('../../kit/agents/*.json', { eager: true, import: 'default' })).filter(({ name }) => name !== 'ahk-crew')
+    expect(kit).toHaveLength(10)
+    expect(kit.filter(({ tools }) => !tools.includes('fs_read'))).toEqual([])
+    expect(kit.filter(({ tools }) => !tools.includes('fs_write') && !tools.includes('execute_bash')).map(({ name }) => name).sort()).toEqual(['ahk-architecture-reviewer', 'ahk-product-lead'])
+  })
+
+  it('knows a run that waits for permission by the very note the factory writes, and explains only phrases it writes', () => {
+    const factory = Object.values(import.meta.glob<string>('../../backend/factory/*.py', { query: '?raw', import: 'default', eager: true })).join('\n')
+    expect(factory).toContain(`\nWAITS = "${WAITS}"`)
+    expect(Object.keys(FACTORY_TABLES.ja.phrases).filter((phrase) => !factory.includes(phrase))).toEqual([])
   })
 
   it('put the values a sentence is asked with into the sentence', () => {

@@ -43,7 +43,7 @@ export function fakeFactory(over: Partial<FactoryClient> = {}): { client: Factor
       // The other requests of the list, whole: no outcomes yet.
       const row = example<RequestList>('requests.json').requests.find((one) => one.request.id === id)
       if (!row) throw refusal(404, 'not_found', 'no such request')
-      return { now: whole.now, request: row.request, cost: row.cost, current: row.current, outcomes: [] }
+      return { now: whole.now, request: row.request, folder_path: whole.folder_path.replace(whole.request.folder, row.request.folder), cost: row.cost, current: row.current, outcomes: [] }
     },
     async text(id, of) {
       return textOf(of, of === 'plan' ? (request?.plan_hash ?? null) : ((request?.frozen ?? request?.input)?.hash ?? null), id)

@@ -19,10 +19,9 @@ export interface Attention {
   before: string
   /** The same for a request made on the page, when the advice names the issue. */
   beforeFromPage?: string
+  /** The link to "Before you start it" in the README, for a stop it has more on. */
+  readme?: string
 }
-
-/** Reasons the page has words for before `factoryTypes.ts` lists them: that list is held to the backend's own, name for name. */
-type ComingReason = 'model_unavailable' | 'pr_closed_by_person' | 'branch_behind_repeatedly'
 
 export interface FactoryWords {
   intro: string
@@ -38,7 +37,7 @@ export interface FactoryWords {
   via: { label: string; page: string }
   tokenSource: Record<TokenSource, string>
   mergeMethod: Record<MergeMethod, string>
-  attention: Record<AttentionReason | ComingReason, Attention>
+  attention: Record<AttentionReason, Attention>
   /** For a reason this table has no words for: the backend's name is shown beside these. */
   attentionUnknown: Attention
   /** What the factory's own short English phrases mean, by the phrase: said beside the detail of a stop and the note of a run. */
@@ -329,8 +328,13 @@ export interface FactoryWords {
     protectedNo: string
     warnings: string
     warningsNone: string
+    /** Before the two names of a default branch that do not agree. */
+    branchOurs: string
+    branchTheirs: string
     /** Of a factory that does not run any more: what its last round saw. */
     warningsLast: string
+    /** The same, over the warnings it had then. */
+    warningsThen: string
     /** Before the first start: nothing has looked yet. */
     warningsNever: string
     inbox: string
@@ -341,6 +345,7 @@ export interface FactoryWords {
 const APP = '~/.kiro/crew/apps/agent-harness-kit'
 /** The part of the README on the factory. */
 export const README = 'https://github.com/Sibakeny/agent-harness-kit#run-the-factory'
+export const README_BEFORE = 'https://github.com/Sibakeny/agent-harness-kit#before-you-start-it'
 export const README_STOP = 'https://github.com/Sibakeny/agent-harness-kit#stop-it'
 /** Stands in the start command until the factory's repository is known. */
 export const ANY_REPO = 'owner/name'
@@ -429,6 +434,7 @@ const JA: FactoryWords = {
     run_timed_out: '実行が時間切れになった',
     run_blocked_on_approval: '実行がツールの承認待ちで止まった',
     unattended_not_possible: '無人運転ができない設定だった',
+    model_unavailable: 'モデルの名前が断られた',
     unit_started: 'unit を始めた',
     design_done: '画面の仕様ができた',
     implement_done: '実装ができた',
@@ -442,6 +448,8 @@ const JA: FactoryWords = {
     review_not_ready: 'レビューが NOT-READY',
     merged: 'マージされた',
     merge_failed: 'マージに失敗した',
+    branch_behind: '既定ブランチが先に進んでいた',
+    pr_closed_by_person: '人が PR を閉じた',
   },
   unitKind: { code: 'コード', ui: '画面', docs: '文書' },
   via: { label: 'issue のラベル', page: 'この画面' },
@@ -476,6 +484,7 @@ const JA: FactoryWords = {
     unattended_not_possible: {
       what: 'いまの Kiro Crew の設定では、人がいないと役が動けません。',
       before: '設定が今のままだと、「再開」を押しても、また同じ所で止まります。この依頼をやめるなら、取り消します。工場はこの設定を変えません。',
+      readme: 'くわしくは README の「Before you start it」',
     },
     cost_ceiling: {
       what: '費用が上限に達しました。',
@@ -487,7 +496,7 @@ const JA: FactoryWords = {
     },
     model_unavailable: {
       what: '役のモデルの名前を、この機械の Kiro Crew が断りました。',
-      before: '「設定」の「役ごとのモデル」で、その役を、使えるモデルの名前に変えます。それから再開します。',
+      before: 'Kiro Crew を Claude Code のハーネスで動かすか、「設定」の「役ごとのモデル」で、その役に、使えるモデルの正式な名前を書きます。それから再開します。',
     },
     pr_closed_by_person: {
       what: '人が PR を閉じたので、止まりました。',
@@ -515,6 +524,11 @@ const JA: FactoryWords = {
     'the security review asks for changes': 'セキュリティの役が、直しを求めました',
     'no check ran': 'PR で動くチェックが、1 つも始まりませんでした',
     'the checks did not end': 'PR のチェックが、時間内に終わりませんでした',
+    'the approval mode is': '役が道具を使う前に、人に許可を聞く設定です',
+    'Kiro Crew does not take the model': 'この名前のモデルは、いまの Kiro Crew では使えません',
+    'was closed without a merge': 'マージされないまま、閉じられました',
+    'the default branch has commits that the pull request does not hold': '既定ブランチに、この PR がまだ取り込んでいない変更があります',
+    'GitHub has no branch': 'その名前のブランチが、GitHub にありません。「設定」の「既定ブランチ」を直します',
   },
   warnings: {
     token_is_owner_login: '専用の GitHub トークンが無いので、この機械の gh のログイン（持ち主の全権限）で動いています。このままでも動きます。権限をせばめるなら、README の「A token of its own」を見てください。',
@@ -526,7 +540,7 @@ const JA: FactoryWords = {
     inbox_unreadable: '読めない操作のファイルがあります。直すまで、画面からの操作は進みません。アプリのデータの factory/inbox フォルダで、ファイルの権限と中身を確かめてください。',
     github_unreachable: 'GitHub に届かないか、断られました。次の見回りでやり直します。続く時は、ネットと、この機械の gh のログインを確かめてください。',
     request_step_failed: 'ある依頼の手順が、思わぬ形で失敗しました。次の見回りでやり直します。続く時は、常駐プロセスのログ（起動した端末か、launchd や systemd のログ）を見てください。',
-    default_branch_mismatch: '工場の設定の既定ブランチが、GitHub の既定ブランチと違います。合うまで、役を始めません。「設定」の「既定ブランチ」を直してください。',
+    default_branch_mismatch: '工場の設定の既定ブランチが、GitHub の既定ブランチと違います。合うまで、工場は役を始めず、PR も作らず、マージもしません。「設定」の「既定ブランチ」を直してください。',
     kiro_crew_busy: 'Kiro Crew が混んでいるので、役の開始を待っています。空くと、自分で始めます。待つだけでかまいません。',
   },
   outcomes: {
@@ -793,12 +807,12 @@ const JA: FactoryWords = {
       heading: '始める前に',
       what: '工場は、issue か画面からの依頼を、キットの役に計画させ、作らせ、PR にして main に入れる、別のプログラムです。始めるのも、止めるのも、あなたです。',
       needsLabel: '要る物',
-      needs: ['動いている Kiro Crew 0.16.1 以上と、Python 3.12 以上', 'キット全部（「キット」のタブで入れます）', 'gh のログイン（リポジトリに書ける人）と、聞かれずに push できる git', 'PR で動くチェック（GitHub Actions など）。無いと、何も main に入りません'],
+      needs: ['動いている Kiro Crew 0.16.1 以上、Python 3.12 以上、git 2.31 以上', 'Kiro Crew のエージェントのハーネスは Claude Code。ほかのハーネスなら、工場の「設定」の「役ごとのモデル」で、どの役にも、使えるモデルの名前を書きます', 'キット全部（「キット」のタブで入れます）', 'gh のログイン（リポジトリに書ける人）と、聞かれずに push できる git', 'PR で動くチェック（GitHub Actions など）。無いと、何も main に入りません'],
       careLabel: '気を付ける事',
       care: [
         '本物のリポジトリでは、まだ試していません。まちがって入っても困らないリポジトリで始めてください。',
         '人が承認するのは、計画の 1 回だけです。そのあとは、だれも見ないまま main に入ります。',
-        '役は、あなたの権限でこの機械の上で動き、あなたの git で push します。シェルを持つ役は、ほかのファイルにも届きます。',
+        '役は、あなたの権限で、この機械の上で動きます。どの役も、ほかのファイルを読めます。レビュー役 2 つのほかは、書き換えもできます。シェルを持つ役は、あなたの git のログインで push もできます。',
         '費用がかかります。上限は「設定」で、依頼ごとの額を決めます。',
         '初めの設定では、役が始まるたびに、Kiro Crew があなたに許可を聞きます。',
         'アプリを無効にしても、消しても、工場は止まりません。止め方は下にあります。',
@@ -833,7 +847,10 @@ const JA: FactoryWords = {
     protectedNo: 'ありません',
     warnings: '警告',
     warningsNone: '警告はありません。',
+    branchOurs: '設定の名前:',
+    branchTheirs: 'GitHub の名前:',
     warningsLast: '最後の見回りでは、警告はありませんでした。いまの事は分かりません。',
+    warningsThen: '最後の見回りの時の警告です。いまは違うかもしれません。',
     warningsNever: 'まだ分かりません。工場を動かすと、ここに出ます。',
     inbox: '待っている操作',
     inboxCount: (count) => `${count} 件`,
@@ -908,6 +925,7 @@ const EN: FactoryWords = {
     run_timed_out: 'Run timed out',
     run_blocked_on_approval: 'Run stopped on a tool approval',
     unattended_not_possible: 'Unattended operation not allowed',
+    model_unavailable: 'Model name refused',
     unit_started: 'Unit started',
     design_done: 'Screen design written',
     implement_done: 'Implementation done',
@@ -921,6 +939,8 @@ const EN: FactoryWords = {
     review_not_ready: 'Review NOT-READY',
     merged: 'Merged',
     merge_failed: 'Merge failed',
+    branch_behind: 'The default branch had moved on',
+    pr_closed_by_person: 'A person closed the pull request',
   },
   unitKind: { code: 'code', ui: 'screen', docs: 'docs' },
   via: { label: 'the issue label', page: 'this page' },
@@ -955,6 +975,7 @@ const EN: FactoryWords = {
     unattended_not_possible: {
       what: 'With the current Kiro Crew setting, roles cannot run without a person.',
       before: 'While the setting stays as it is, pressing Resume stops at the same place again. To give this request up, cancel it. The factory never changes this setting.',
+      readme: 'More in "Before you start it" in the README',
     },
     cost_ceiling: {
       what: 'The cost reached the ceiling.',
@@ -966,7 +987,7 @@ const EN: FactoryWords = {
     },
     model_unavailable: {
       what: "Kiro Crew on this machine refused the name of a role's model.",
-      before: 'Under "Model per role" in Settings, give that role the name of a model you can use. Then resume.',
+      before: 'Run Kiro Crew with Claude Code as its agent harness, or give that role the full name of a model it can use, under "Model per role" in Settings. Then resume.',
     },
     pr_closed_by_person: {
       what: 'A person closed the pull request, so the factory stopped.',
@@ -994,6 +1015,11 @@ const EN: FactoryWords = {
     'the security review asks for changes': 'The security role found something to fix',
     'no check ran': 'No check started on the pull request',
     'the checks did not end': 'The checks of the pull request took too long',
+    'the approval mode is': 'Kiro Crew is set to ask a person before a role uses a tool',
+    'Kiro Crew does not take the model': 'No model of this name can be used here',
+    'was closed without a merge': 'Somebody closed it before it was merged',
+    'the default branch has commits that the pull request does not hold': 'Other changes went in first',
+    'GitHub has no branch': 'Correct "Default branch" in Settings',
   },
   warnings: {
     token_is_owner_login: "No dedicated GitHub token is set, so the factory runs on this machine's gh login, with the owner's full rights. It works like this. To give it fewer rights, see 'A token of its own' in the README.",
@@ -1005,7 +1031,7 @@ const EN: FactoryWords = {
     inbox_unreadable: "An action file cannot be read, so no button pressed on this page takes effect until it is fixed. Check the permissions and contents of the files in the factory/inbox folder of the app's data.",
     github_unreachable: "GitHub could not be reached, or refused. The factory tries again on its next round. If this stays, check the network and this machine's gh login.",
     request_step_failed: 'A step of a request failed in an unexpected way. The factory tries again on its next round. If this stays, read the log of the factory process (the terminal it was started in, or the launchd or systemd log).',
-    default_branch_mismatch: 'The default branch in the factory settings is not the one on GitHub. No role starts until they are the same. Correct "Default branch" in Settings.',
+    default_branch_mismatch: 'The default branch in the factory settings is not the one on GitHub. Until they are the same, no role starts, no pull request is opened and nothing is merged. Correct "Default branch" in Settings.',
     kiro_crew_busy: 'Kiro Crew is busy, so a role waits to start. It starts by itself when there is room. Nothing to do but wait.',
   },
   outcomes: {
@@ -1272,12 +1298,12 @@ const EN: FactoryWords = {
       heading: 'Before you start it',
       what: "The factory is a separate program. It has the kit's roles plan and build a request from an issue or from this page, opens pull requests and merges them. You start it, and you stop it.",
       needsLabel: 'What it needs',
-      needs: ['Kiro Crew 0.16.1 or later, running, and Python 3.12 or later', 'The whole kit (install it from the Kit tab)', 'gh signed in as someone who can write to the repository, and a git that can push without asking', 'Checks that run on pull requests, such as GitHub Actions. Without any, nothing is merged'],
+      needs: ['Kiro Crew 0.16.1 or later, running, Python 3.12 or later and git 2.31 or later', 'Claude Code as the agent harness in Kiro Crew. On another one, give every role the full name of a model it can use, under "Model per role" in the factory\'s Settings', 'The whole kit (install it from the Kit tab)', 'gh signed in as someone who can write to the repository, and a git that can push without asking', 'Checks that run on pull requests, such as GitHub Actions. Without any, nothing is merged'],
       careLabel: 'What to look out for',
       care: [
         'It has not been tried on a real repository yet. Begin with one where a wrong merge does no harm.',
         'A person approves one thing, the plan. After that, pull requests are merged and nobody looks at them.',
-        'The roles run on this machine with your rights and push with your git login. Those with a shell can reach other files too.',
+        'The roles run on this machine as you. All of them can read other files on it, and all but the two reviewers can change them. Those with a shell can also push with your git login.',
         'It costs money. Settings has the ceiling for each request.',
         'Unless you changed it, Kiro Crew asks for your permission each time a role starts.',
         'Disabling or uninstalling the app does not stop the factory. How to stop it is below.',
@@ -1312,7 +1338,10 @@ const EN: FactoryWords = {
     protectedNo: 'Not set',
     warnings: 'Warnings',
     warningsNone: 'No warnings.',
+    branchOurs: 'In Settings:',
+    branchTheirs: 'On GitHub:',
     warningsLast: 'The last round had no warnings. How things are now is not known.',
+    warningsThen: 'These are the warnings of the last round. Things may be different now.',
     warningsNever: 'Not known yet. They appear here once the factory runs.',
     inbox: 'Actions waiting',
     inboxCount: (count) => `${count}`,
