@@ -27,7 +27,9 @@ from dataclasses import dataclass
 from .model import (
     ATTENTION_ACTIONS,
     REQUEST_STATES,
+    SEQUENTIAL_STATES,
     STAGES,
+    STAGES_OF_STATE,
     TERMINAL_REQUEST_STATES,
     TERMINAL_UNIT_STATES,
     UNIT_STATES,
@@ -41,6 +43,7 @@ from .model import (
     Settings,
     Unit,
     UnitSpec,
+    check_plan_order,
     from_json,
 )
 
@@ -198,8 +201,8 @@ def is_terminal(request: Request) -> bool:
     return request.state in TERMINAL_REQUEST_STATES
 
 
-def stages_due(request: Request) -> tuple[tuple[str, str | None], ...]:
-    """The (stage, unit id) pairs the resident process has to run for the request as it stands.
+def stages_of(request: Request) -> tuple[tuple[str, str | None], ...]:
+    """The (stage, unit id) pairs the request's state runs, for the page (`Current.stages`).
 
     A request-level state names its stages; `building` names the stages of the one unit in flight. States code
     or a person moves (received, awaiting_approval, awaiting_ci, merging, the terminal ones) name none.
@@ -208,8 +211,40 @@ def stages_due(request: Request) -> tuple[tuple[str, str | None], ...]:
         unit = unit_in_flight(request)
         if unit is None:
             return ()
-        return tuple((stage, unit.spec.id) for stage, spec in STAGES.items() if spec["unit"] and spec["state"] == unit.state)
-    return tuple((stage, None) for stage, spec in STAGES.items() if not spec["unit"] and spec["state"] == request.state)
+        return tuple((stage, unit.spec.id) for stage in STAGES_OF_STATE.get(unit.state, ()))
+    return tuple((stage, None) for stage in STAGES_OF_STATE.get(request.state, ()) if not STAGES[stage]["unit"])
+
+
+def stages_due(request: Request) -> tuple[tuple[str, str | None], ...]:
+    """The (stage, unit id) pairs the resident process has to start now, read from `request.runs`.
+
+    A stage of the current state is due until a run of it that started since the state was entered (`state_since`)
+    is `finished`; a stage with a run that is `starting` or `running` is never started again, whenever it started.
+    In a state of `SEQUENTIAL_STATES` (planning: `split` reads what `design_plan` wrote) the stages come one at a
+    time, in `STAGES_OF_STATE` order, and nothing is due while one of them runs. The other states with two stages
+    (plan_check, verifying) run them side by side. A failed or timed-out run does not count, so the stage is due
+    again, which is the retry the `run_failed` rows allow.
+    """
+    if request.state == "building":
+        unit = unit_in_flight(request)
+        if unit is None:
+            return ()
+        since, sequential = unit.state_since, unit.state in SEQUENTIAL_STATES
+    else:
+        since, sequential = request.state_since, request.state in SEQUENTIAL_STATES
+    due = []
+    for stage, unit_id in stages_of(request):
+        runs = [run for run in request.runs if run.stage == stage and run.unit_id == unit_id]
+        if any(run.status in ("starting", "running") for run in runs):
+            if sequential:
+                return ()
+            continue
+        if any(run.status == "finished" and run.started_at >= since for run in runs):
+            continue
+        due.append((stage, unit_id))
+        if sequential:
+            break
+    return tuple(due)
 
 
 def unit_in_flight(request: Request) -> Unit | None:
@@ -223,8 +258,9 @@ def unit_in_flight(request: Request) -> Unit | None:
 def next_unit(request: Request) -> Unit | None:
     """The unit to start next: the first queued one, in id order, once every unit it depends on is merged.
 
-    None while a unit is in flight, when nothing is queued, or when the next queued unit waits on one that is not
-    merged (a plan whose order contradicts its dependencies stops here, visibly).
+    None while a unit is in flight or when nothing is queued. Because `plan_done` refuses a plan whose units depend
+    on later ones (`check_plan_order`), and units run one at a time in id order, the first queued unit's
+    dependencies are always merged already: a plan can never leave the request waiting on itself.
     """
     if request.state != "building" or unit_in_flight(request) is not None:
         return None
@@ -281,7 +317,7 @@ def _apply_request(request: Request, row: Transition, event: Event) -> Request:
         to = request.resume_to
         changes.update(attention=None, resume_to=None, plan_not_ready_count=0, stage_failures=0)
         if request.attention is not None and request.attention.unit_id is not None:
-            changes["units"] = tuple(_resumed(unit) if unit.spec.id == request.attention.unit_id else unit for unit in request.units)
+            changes["units"] = tuple(_resumed(unit, event.at) if unit.spec.id == request.attention.unit_id else unit for unit in request.units)
     elif to == SAME:
         to = request.state
         if event.kind in ("run_failed", "run_timed_out"):
@@ -295,8 +331,10 @@ def _apply_request(request: Request, row: Transition, event: Event) -> Request:
         try:
             changes["plan_units"] = tuple(from_json(UnitSpec, spec, "plan_done.units[]") for spec in event.data.get("units", []))
             changes["plan_hash"] = event.data["plan_hash"]
+            check_plan_order(changes["plan_units"])
         except (KeyError, Malformed) as error:
-            raise IllegalTransition(f"plan_done carries no plan: {error}") from None
+            # The resident process records a refused plan as a run that did not meet its form: `run_failed`.
+            raise IllegalTransition(f"plan_done carries no usable plan: {error}") from None
         if not changes["plan_units"]:
             raise IllegalTransition("plan_done with no unit")
     if event.kind == "plan_check_not_ready":
@@ -311,11 +349,15 @@ def _apply_request(request: Request, row: Transition, event: Event) -> Request:
             raise IllegalTransition(f"approved carries no approval: {error}") from None
         if approval.input_hash != frozen.hash or approval.plan_hash != request.plan_hash:
             raise IllegalTransition("the approval is of another text or another plan than this request holds")
+        if approval.at < request.state_since:
+            # A label set before this plan came up for approval approved an earlier plan, or nothing: it does not count.
+            raise IllegalTransition("the approval is older than the plan it would approve")
         changes.update(
             approval=approval,
             frozen=frozen,
             units=tuple(
-                Unit(spec, "queued", f"factory/{request.id}-{spec.id}-{spec.slug}", None, 0, 0, 0, 0, 0, None, None, None) for spec in request.plan_units
+                Unit(spec, "queued", f"factory/{request.id}-{spec.id}-{spec.slug}", None, 0, 0, 0, 0, 0, None, event.at, None, None)
+                for spec in request.plan_units
             ),
         )
     if to == "needs_attention":
@@ -323,6 +365,7 @@ def _apply_request(request: Request, row: Transition, event: Event) -> Request:
         changes["resume_to"] = row.resume or request.state
     if to != request.state:
         changes.setdefault("stage_failures", 0)
+        changes["state_since"] = event.at
     return dataclasses.replace(request, state=to, **changes)
 
 
@@ -352,6 +395,8 @@ def _apply_unit(request: Request, unit: Unit, row: Transition, event: Event) -> 
     if to == "failed":
         changes["resume_to"] = row.resume or unit.state
         changes["finished_at"] = event.at
+    if to != unit.state:
+        changes["state_since"] = event.at
     new_unit = dataclasses.replace(unit, state=to, **changes)
     units = tuple(new_unit if one.spec.id == unit.spec.id else one for one in request.units)
     request_changes: dict = {"units": units, "updated_at": event.at, "events": (*request.events, event)}
@@ -366,12 +411,21 @@ def _apply_unit(request: Request, unit: Unit, row: Transition, event: Event) -> 
     return dataclasses.replace(request, state=state, **request_changes)
 
 
-def _resumed(unit: Unit) -> Unit:
-    """The unit as `resume` puts it back: in its resume state, with a fresh budget of failures."""
+def _resumed(unit: Unit, at: float) -> Unit:
+    """The unit as `resume` puts it back: in its resume state from now, with a fresh budget of failures."""
     if unit.state != "failed" or unit.resume_to is None:
         return unit
     return dataclasses.replace(
-        unit, state=unit.resume_to, resume_to=None, finished_at=None, ci_red_count=0, not_ready_count=0, verify_failed_count=0, merge_failed_count=0, stage_failures=0
+        unit,
+        state=unit.resume_to,
+        resume_to=None,
+        finished_at=None,
+        state_since=at,
+        ci_red_count=0,
+        not_ready_count=0,
+        verify_failed_count=0,
+        merge_failed_count=0,
+        stage_failures=0,
     )
 
 

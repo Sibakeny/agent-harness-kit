@@ -144,6 +144,8 @@ export interface Unit {
   merge_failed_count: number
   stage_failures: number
   resume_to: UnitState | null
+  /** When the unit entered its state; a stage run counts for this state only from then on. */
+  state_since: Epoch
   started_at: Epoch | null
   finished_at: Epoch | null
 }
@@ -187,6 +189,8 @@ export interface Request {
   plan_not_ready_count: number
   stage_failures: number
   resume_to: RequestState | null
+  /** When the request entered its state. An approval older than this is of an earlier plan and does not count. */
+  state_since: Epoch
 }
 
 export interface Action {
@@ -231,19 +235,27 @@ export interface Cost {
   runs_pending: number
 }
 
-/** What the factory is doing on a request right now: the stages due in its state, the unit in flight, the mirror label. */
+// --- the answers and bodies of the factory routes (see docs/factory.md, the pages section) ---
+// The answers are the same frozen dataclasses in backend/factory/model.py; part 1 builds them, part 5 reads them.
+
+/** What the factory is doing on a request right now: the stages of its state, the unit in flight, the mirror label. */
 export interface Current {
   stages: Stage[]
   unit_id: string | null
   label: string
 }
 
-// --- the answers and bodies of the factory routes (see docs/factory.md, the pages section) ---
+/** One line of the request list. */
+export interface RequestRow {
+  request: Request
+  cost: Cost
+  current: Current
+}
 
 /** GET /api/factory/requests */
 export interface RequestList {
   now: string
-  requests: { request: Request; cost: Cost; current: Current }[]
+  requests: RequestRow[]
 }
 
 /** GET /api/factory/requests/detail?id= */

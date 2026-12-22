@@ -99,6 +99,7 @@
             "merge_failed_count": 0,
             "stage_failures": 0,
             "resume_to": null,
+            "state_since": 1798007500.0,
             "started_at": 1798004801.0,
             "finished_at": null
           },
@@ -127,6 +128,7 @@
             "merge_failed_count": 0,
             "stage_failures": 0,
             "resume_to": null,
+            "state_since": 1798004800.0,
             "started_at": null,
             "finished_at": null
           }
@@ -440,7 +442,8 @@
         "attention": null,
         "plan_not_ready_count": 0,
         "stage_failures": 0,
-        "resume_to": null
+        "resume_to": null,
+        "state_since": 1798004800.0
       },
       "cost": {
         "cost": 4.812345,
@@ -585,7 +588,8 @@
         "attention": null,
         "plan_not_ready_count": 0,
         "stage_failures": 0,
-        "resume_to": null
+        "resume_to": null,
+        "state_since": 1798001200.0
       },
       "cost": {
         "cost": 1.234567,
@@ -695,6 +699,7 @@
             "merge_failed_count": 0,
             "stage_failures": 0,
             "resume_to": "fixing",
+            "state_since": 1797923600.0,
             "started_at": 1797918401.0,
             "finished_at": 1797923600.0
           },
@@ -723,6 +728,7 @@
             "merge_failed_count": 0,
             "stage_failures": 0,
             "resume_to": null,
+            "state_since": 1797918400.0,
             "started_at": null,
             "finished_at": null
           }
@@ -948,7 +954,8 @@
         },
         "plan_not_ready_count": 0,
         "stage_failures": 0,
-        "resume_to": "building"
+        "resume_to": "building",
+        "state_since": 1797918400.0
       },
       "cost": {
         "cost": 9.5,
@@ -1003,7 +1010,8 @@
         "attention": null,
         "plan_not_ready_count": 0,
         "stage_failures": 0,
-        "resume_to": null
+        "resume_to": null,
+        "state_since": 1798000010.0
       },
       "cost": {
         "cost": 0.0,
@@ -1113,6 +1121,7 @@
             "merge_failed_count": 0,
             "stage_failures": 0,
             "resume_to": null,
+            "state_since": 1797749000.0,
             "started_at": 1797745601.0,
             "finished_at": 1797749000.0
           },
@@ -1147,6 +1156,7 @@
             "merge_failed_count": 0,
             "stage_failures": 0,
             "resume_to": null,
+            "state_since": 1797752400.0,
             "started_at": 1797749001.0,
             "finished_at": 1797752400.0
           }
@@ -1378,7 +1388,8 @@
         "attention": null,
         "plan_not_ready_count": 0,
         "stage_failures": 0,
-        "resume_to": null
+        "resume_to": null,
+        "state_since": 1797745600.0
       },
       "cost": {
         "cost": 6.25,

@@ -50,6 +50,7 @@ def issue_request(at: float = T0) -> Request:
         plan_not_ready_count=0,
         stage_failures=0,
         resume_to=None,
+        state_since=at,
     )
 
 
@@ -75,6 +76,7 @@ def page_request(at: float = T0 + 10) -> Request:
         plan_not_ready_count=0,
         stage_failures=0,
         resume_to=None,
+        state_since=at,
     )
 
 
@@ -135,6 +137,15 @@ def to_done(request: Request, settings: Settings = SETTINGS) -> Request:
     request = to_building(request, settings)
     request = unit_to_merged(request, "u1", 101, settings)
     return unit_to_merged(request, "u2", 102, settings)
+
+
+def run(stage: str, started_at: float, status: str, unit_id: str | None = None, attempt: int = 1) -> StageRun:
+    """One stage run as the resident process records it, with the role its stage names."""
+    from factory.model import STAGES
+
+    ended = None if status in ("starting", "running") else started_at + 60
+    ref = None if status == "starting" else RunRef("subagent", f"{attempt:016x}")
+    return StageRun(f"{unit_id or '-'}:{stage}:{attempt}", stage, STAGES[stage]["role"], "sonnet", unit_id, attempt, status, ref, started_at, ended, (), "")
 
 
 def with_runs(request: Request) -> Request:
