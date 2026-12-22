@@ -264,7 +264,7 @@ class FormTests(unittest.TestCase):
             with self.subTest(text):
                 self.put("plan-check-product.md", f"{text}\n\nmore\nREADY\n")
                 self.refused("plan_check_product", "the first line of plan-check-product.md", None)
-        for text, word in (("READY", "READY"), ("**NOT-READY**", "NOT-READY"), ("## READY", "READY"), (f"<!-- {runner.DATA_MARK} -->\nREADY", "READY"), ("\n\nREADY", "READY")):
+        for text, word in (("READY", "READY"), ("**NOT-READY**", "NOT-READY"), ("## READY", "READY"), (f"<!-- {runner.DATA_MARK} -->\nREADY", "READY"), ("\n \t\nREADY\t", "READY")):
             with self.subTest(text):
                 self.put("plan-check-product.md", f"{text}\n\nmore\n{word}")
                 self.assertEqual(runner.verdict("plan_check_product", self.folder, None), word)
@@ -285,14 +285,14 @@ class FormTests(unittest.TestCase):
                         self.put(name, runner.report_in(f"I look around.\n{line}\n{body}{end}\n", LABEL))
                         self.refused(stage, f"{name} does not end in a line with the verdict of its first line", unit_id)
                 for end in (
-                    one, f"{one}\n\n \n", f"**{one}**", f"`{one}`", f"## {one}", f"  {one}\t", f"{one}\n```", f"{one}\n\n---\n", f"{one}\n***\n~~~~", f"---\n{one}", f"{one}\n{line}\n{one}\n\nfinal\n{one}",
+                    one, f"{one}\n\n \n", f"**{one}**", f"`{one}`", f"## {one}", f"  {one}\t\n---", f"{one}\n```", f"{one}\n\n---\n", f"{one}\n***\n~~~~", f"---\n{one}", f"{one}\n{line}\n{one}\n\nfinal\n{one}",
                 ):
                     for text in (body + end, (body + end).replace("\n", "\r\n")):
                         with self.subTest(stage, one=one, text=text):
                             (self.folder / name).write_bytes(runner.report_in(f"I look around.\n{line}\n{text}", LABEL).encode())
                             runner.check_form(stage, self.folder, unit_id)
                             self.assertEqual(runner.verdict(stage, self.folder, unit_id), one)
-                for text in (one, f"{one}\n", f"{one}\n---", f"{one}\n\n{one}\n", f"```\n{one}\n```"):  # nothing was found, and nothing said about it
+                for text in (one, f"{one}\n", f"{one}\n---", f"{one}\n\n{one}\n", f"{one}\n---\n{one}\n```\n", f"```\n{one}\n```"):  # nothing was found, and nothing said about it
                     with self.subTest(stage, text=text):
                         self.put(name, text)
                         self.refused(stage, name, unit_id)
@@ -310,9 +310,9 @@ class FormTests(unittest.TestCase):
                     f"Verdict: {other}", f"**Verdict:** {spoken.capitalize()} because of finding 1", f"FINAL VERDICT: {other.lower()}", f"The final verdict: {spoken}", f"- Conclusion: {other}", f"Summary: {spoken}, see 1", f"Overall decision: \u2192 {other}",
                 ):
                     with self.subTest(stage, one=one, line=line):
-                        self.put(name, f"{one}\n\n| 1 | Minor | a.py | x | y |\n\n{line}\n\nmore\n{one}\n")
+                        self.put(name, f"{one}\n\n| 1 | Minor | a.py | x | y |\n\n{line}\n{one}\n")
                         self.refused(stage, f"{name} has a line with the other verdict", unit_id)
-                for line in (one, f"判定: {one}", f"Final verdict: {one}", f"Summary: {one} or {other}", "判定の根拠: 下の表", f"Verdict: {other}2 is a name", f"判定: {other}_LIMIT は 2"):
+                for line in (one, f"判定: {one}", f"Final verdict: {one}", f"Summary: {one} or {other}", f"Verdict {other} sends it back", f"判定 {other} の時の試験", "判定の根拠: 下の表", f"Verdict: {other}2 is a name", f"判定: {other}_LIMIT は 2"):
                     with self.subTest(stage, one=one, line=line):
                         self.put(name, f"{one}\n\n{line}\n\n{one}\n")
                         self.assertEqual(runner.verdict(stage, self.folder, unit_id), one)
@@ -757,6 +757,9 @@ class RedactTests(unittest.TestCase):
                 self.assertNotIn("example", redact(text))
 
     def test_a_count_of_what_passed_is_no_secret_and_a_longer_value_is_one(self):
+        for line in ("password: 1234", "db_auth: 12/12", "API key: 0.5"):
+            with self.subTest(line):
+                self.assertIn("[redacted]", Redactor({})(line))
         for value, stays in (("3", True), ("1024", True), ("12/12", True), ("0.5", True), ("98.75, then", True), ("12345", False), ("12/12345", False), ("1/2/3", False), ("1.2.3", False), ("12a", False), ("hunt3r2", False), ("RenderPassDescriptor", False)):
             for name in ("test_pass", "mysql_pass", "DB_PASS"):
                 for sign in (": ", "=", " = "):

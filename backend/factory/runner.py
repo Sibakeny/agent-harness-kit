@@ -462,11 +462,10 @@ def verdict(stage: str, folder: Path, unit_id: str | None) -> str:
     path = outputs_of(stage, unit_id)[0]
     good, bad = VERDICTS[stage]
     lines = [line for line in _unmarked(handed_text(folder / path)).splitlines() if line.strip()]
-    while lines and not lines[-1].strip(" \t`~*_-"):  # the end of a block of code or a ruled line says nothing
-        lines.pop()
     word = _bare(lines[0]) if lines else ""
     if word not in (good, bad):
         raise NotInForm(f"the first line of {path} is not {good} or {bad}")
+    lines = [line for line in lines if line.strip(" \t`~*_-")]  # the edge of a block of code or a ruled line says nothing
     if len(lines) < 3 or _bare(lines[-1]) != word:
         raise NotInForm(f"{path} does not end in a line with the verdict of its first line, after what was found")
     other = r"[\W_]{0,3}".join(re.split("[-_]", bad if word == good else good))
