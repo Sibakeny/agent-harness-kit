@@ -499,7 +499,8 @@ has "Approve the plan" and "Cancel the request".
 Read the plan on that page before you approve it, by the button or by the
 label: it shows all five files of it, whole. The comment on the issue holds
 only the list of units and the beginning of one file, `plan.md`. In both, a
-character that would be invisible is written out as a mark such as `[U+202E]`.
+character that would be invisible is written out as a mark such as `[U+202E]`,
+apart from line ends and the parts of an emoji.
 
 Cancelling leaves the open pull requests and the branches as they are, and does
 not stop a role that is running: stop that one in the dashboard. Closing a pull
@@ -632,7 +633,7 @@ How it works inside, with every state and limit, is in
 |---|---|
 | `icon.svg`, `icon.png` | The icon: three nodes and two lines on a dark rounded square. The PNG is 512 by 512, written by `python3 scripts/make_icon.py 512` with the standard library alone. |
 | `hero-light.svg`, `hero-dark.svg`, and a `.png` of each | The picture on store cards: the live graph as shapes, with no words. One drawing in the two themes' colours. `app.json` names the PNGs, the SVGs drawn at 1600 by 900: the store's catalog takes no SVG. |
-| `screenshots/` | Six views in light and in dark, 1200 wide: the live graph, an agent's capabilities, what each agent cost, the edit form, the kit, and the files an install would write. They show the page as it is built from `ui/src/`, in English, with made-up agents and chats and the dashboard's own stylesheet. Buttons and badges come from the dashboard at run time; in these pictures a plain stand-in draws them. File paths are shown as a made-up home folder (`/Users/sam/.kiro`), not the folder the pictures were taken in. The script that drew them is not kept here: pictures taken from a running dashboard can take their place. |
+| `screenshots/` | Six views in light and in dark, 1200 wide, taken before the Factory tab was added: the live graph, an agent's capabilities, what each agent cost, the edit form, the kit, and the files an install would write. They show the page as it was built from `ui/src/` then, in English, with made-up agents and chats and the dashboard's own stylesheet. Buttons and badges come from the dashboard at run time; in these pictures a plain stand-in draws them. File paths are shown as a made-up home folder (`/Users/sam/.kiro`), not the folder the pictures were taken in. The script that drew them is not kept here: pictures taken from a running dashboard can take their place. |
 
 ## License
 
