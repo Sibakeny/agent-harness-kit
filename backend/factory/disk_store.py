@@ -1,0 +1,230 @@
+"""The store on disk: `Store` over the files the resident process and the backend share.
+
+Under the factory's folder (`<app data>/factory/`, `docs/factory.md` section 8):
+
+    state.json              the whole `FactoryState`; the resident process alone writes it
+    inbox/<action id>.json  one `Action` per file, until it is settled
+    settled/<action id>.json its `Outcome`; the newest `KEEP_OUTCOMES` stay
+    .lock                   held for the moment of a write; an empty file
+
+Every file is written beside its place and renamed into it (`store.write_atomic`), so a reader sees
+the version before or the version after, never a part, and reads take no lock. A write holds the
+lock: two writers with the same revision, or two posts of one id, cannot both succeed. The system
+drops the lock when a program dies.
+
+`settle` writes the outcome first and removes the action after. A crash in between leaves both, and
+an action with an outcome is not in the inbox: it is neither given out again nor is its outcome lost.
+
+A state file that is there and cannot be read is `UnreadableState`, for `save` too: it is never taken
+for a factory that has not started, and never written over. A file in `inbox/` or `settled/` that is
+not one of ours, or is damaged, or was written by a newer version of the app, is passed over and left
+where it is, so an action an older resident process does not know waits for the newer one.
+
+shortcut: nothing is flushed to the disk itself (`fsync`), so this holds when a program dies, not when
+the machine loses power; add it to `store.write_atomic` if a lost minute ever matters.
+"""
+from __future__ import annotations
+
+import errno
+import json
+import os
+import re
+import stat
+import threading
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any
+
+import store as app_files
+
+from .model import SCHEMA_VERSION, Action, FactoryState, Malformed, Outcome, empty_state, from_json, to_json
+from .store import KEEP_OUTCOMES, DuplicateAction, StaleState, Store, UnknownAction
+
+try:
+    import fcntl
+except ImportError:  # Windows: writers in one program still wait for each other, two programs do not
+    fcntl = None
+
+# The longest action a page can send: 64 KB of text, each character up to six bytes once written as JSON.
+MAX_ACTION_BYTES = 512 * 1024
+_ACTION_FILE = re.compile(r"(act-[0-9a-f]{12})\.json\Z")
+_THREADS = threading.Lock()
+
+
+class UnreadableState(Exception):
+    """The state file is there and cannot be read: damaged, no permission, or written by another version of the app."""
+
+
+class DiskStore(Store):
+    """The store in `folder`, the factory's own folder. The folder is made by the first write, not by a read."""
+
+    def __init__(self, folder: Path | str):
+        self.folder = Path(folder)
+        self._read_state: tuple[tuple[int, int, int], FactoryState] | None = None  # the state file last read, and which one it was
+
+    # --- state
+
+    def load(self) -> FactoryState:
+        path = self.folder / "state.json"
+        try:
+            found = _plain_file(path)
+            which = (found.st_mtime_ns, found.st_size, found.st_ino)
+            known = self._read_state
+            if known is not None and known[0] == which:
+                return known[1]
+            data = _parse(path.read_bytes())
+            if isinstance(data, dict) and data.get("version") != SCHEMA_VERSION:
+                raise Malformed(f"it was written as version {str(data.get('version'))[:20]}, and this app reads version {SCHEMA_VERSION}")
+            state = from_json(FactoryState, data)
+        except FileNotFoundError:
+            return empty_state()
+        except OSError as error:
+            raise UnreadableState(f"the factory's state file cannot be opened: {error.strerror}") from error
+        except Malformed as error:
+            raise UnreadableState(f"the factory's state file cannot be read: {error}") from error
+        self._read_state = (which, state)
+        return state
+
+    def save(self, state: FactoryState) -> None:
+        content = _written(state)
+        with self._locked():
+            stored = self.load().revision
+            if state.revision != stored + 1:
+                raise StaleState(f"stored revision is {stored}; got {state.revision}")
+            app_files.write_atomic(self.folder / "state.json", content)
+
+    # --- actions
+
+    def post(self, action: Action) -> None:
+        content = _written(action)
+        if len(content) > MAX_ACTION_BYTES:
+            raise Malformed(f"an action is at most {MAX_ACTION_BYTES} bytes")
+        with self._locked():
+            waiting = self._subfolder("inbox") / f"{action.id}.json"
+            if os.path.lexists(waiting) or os.path.lexists(self._subfolder("settled") / waiting.name):
+                raise DuplicateAction(action.id)
+            app_files.write_atomic(waiting, content)
+
+    def inbox(self) -> list[Action]:
+        folder = self._subfolder("inbox")
+        waiting = _ids(folder)
+        settled = set(_ids(self._subfolder("settled")))
+        found = [_read_action(folder, action_id) for action_id in waiting if action_id not in settled]
+        return sorted((action for action in found if action is not None), key=lambda action: (action.at, action.id))
+
+    def settle(self, outcome: Outcome) -> None:
+        content = _written(outcome)
+        with self._locked():
+            inbox, settled = self._subfolder("inbox"), self._subfolder("settled")
+            target = settled / f"{outcome.action_id}.json"
+            if os.path.lexists(target) or _read_action(inbox, outcome.action_id) is None:
+                raise UnknownAction(outcome.action_id)
+            before = _by_age(settled)
+            app_files.write_atomic(target, content)
+            # The file's time is the order of settling: later than every other, whatever the clock did meanwhile.
+            settled_at = max(time.time_ns(), before[0][0] + 1 if before else 0)
+            os.utime(target, ns=(settled_at, settled_at))
+            # Every settled action leaves the inbox, one a crash left there included, and only then are old outcomes
+            # dropped: the other way round, an action whose outcome is gone would be given out again.
+            for action_id in set(_ids(inbox)) & set(_ids(settled)):
+                (inbox / f"{action_id}.json").unlink(missing_ok=True)
+            for _settled_at, action_id in before[KEEP_OUTCOMES - 1 :]:
+                (settled / f"{action_id}.json").unlink(missing_ok=True)
+
+    def outcomes(self) -> list[Outcome]:
+        folder = self._subfolder("settled")
+        found = (_read_one(folder, action_id, Outcome) for _settled_at, action_id in _by_age(folder))
+        return [outcome for outcome in found if outcome is not None][:KEEP_OUTCOMES]
+
+    # --- the folder
+
+    def _subfolder(self, name: str) -> Path:
+        """`inbox` or `settled`. A link put in its place is not followed, like the app's backups folder."""
+        folder = self.folder / name
+        if folder.is_symlink():
+            raise OSError(errno.ELOOP, f"the factory's {name} folder is a link, which this app does not follow")
+        return folder
+
+    @contextmanager
+    def _locked(self) -> Iterator[None]:
+        """One writer at a time, over every program that uses this folder. Makes the folder when it is not there."""
+        self.folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with _THREADS:
+            held = os.open(self.folder / ".lock", os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
+            try:
+                if fcntl is not None:
+                    fcntl.flock(held, fcntl.LOCK_EX)
+                yield
+            finally:
+                os.close(held)  # and with it the lock
+
+
+def _written(value: Any) -> bytes:
+    """The value as the bytes of its file, read back once: what a store could not read again is `Malformed` here, before
+    it replaces anything."""
+    try:
+        text = json.dumps(to_json(value), indent=2, ensure_ascii=False, allow_nan=False) + "\n"
+    except (ValueError, RecursionError) as error:
+        raise Malformed(f"{type(value).__name__} has no JSON: {error}") from None
+    # Half of a surrogate pair has no UTF-8 bytes: it is written as its JSON escape, as `store.write_json` does.
+    content = text.encode("utf-8", "backslashreplace")
+    from_json(type(value), _parse(content))
+    return content
+
+
+def _parse(content: bytes) -> Any:
+    try:
+        return json.loads(content.decode("utf-8"), parse_constant=_not_json)
+    except (ValueError, RecursionError) as error:
+        raise Malformed(f"not JSON: {error}") from None
+
+
+def _not_json(word: str) -> None:
+    raise Malformed(f"{word} is not JSON")  # NaN and Infinity, which a page cannot read back
+
+
+def _plain_file(path: Path) -> os.stat_result:
+    """The file's own record. A link, a folder or a pipe in its place is `Malformed`: a link could lead anywhere, and
+    opening a pipe waits for ever."""
+    found = os.lstat(path)
+    if not stat.S_ISREG(found.st_mode):
+        raise Malformed("it is not a plain file")
+    return found
+
+
+def _ids(folder: Path) -> list[str]:
+    """The action ids the folder has a file for. Anything else in it, a write's temporary file included, is not ours."""
+    try:
+        names = os.listdir(folder)
+    except FileNotFoundError:
+        return []
+    return [match[1] for name in names if (match := _ACTION_FILE.match(name))]
+
+
+def _by_age(folder: Path) -> list[tuple[int, str]]:
+    """The settled files as (time settled, action id), newest first."""
+    found = []
+    for action_id in _ids(folder):
+        try:
+            found.append((os.lstat(folder / f"{action_id}.json").st_mtime_ns, action_id))
+        except FileNotFoundError:  # dropped as an old one just now
+            continue
+    return sorted(found, reverse=True)
+
+
+def _read_one(folder: Path, action_id: str, kind: type) -> Any:
+    """One action or outcome, or None for a file that is gone, damaged, too large or not that action's."""
+    path = folder / f"{action_id}.json"
+    try:
+        if _plain_file(path).st_size > MAX_ACTION_BYTES:
+            return None
+        found = from_json(kind, _parse(path.read_bytes()))
+    except (OSError, Malformed):
+        return None
+    return found if (found.id if kind is Action else found.action_id) == action_id else None
+
+
+def _read_action(folder: Path, action_id: str) -> Action | None:
+    return _read_one(folder, action_id, Action)

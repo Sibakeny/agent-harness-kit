@@ -1,0 +1,194 @@
+"""What the page reads of the factory, and how a person's press reaches it.
+
+Functions over a `Store` that answer the types of `model.py`; the server signs, routes and turns them into JSON
+(`to_json`). The backend only reads the state. A press becomes an `Action` in the inbox and the resident process
+judges it: whether the request still waits for approval, or its plan is still the one the page showed, is not decided
+here, because the state may move on before the action is taken. Refused here is what no state could make right: a body
+of the wrong form, or a request that does not exist.
+
+Every refusal is `Refused`, with the status, the short code and the message of a `FactoryError`:
+
+    400 bad_request       the body is not of the form the design gives it
+    404 not_found         no request has this id
+    409 inbox_full        too many actions wait; the resident process is most likely not running
+    500 state_unreadable  the state file is there and cannot be read
+
+A factory that never ran is not an error: the list is empty, and the status has no last tick and is not alive.
+A folder that cannot be written raises `OSError`, which the server already answers.
+"""
+from __future__ import annotations
+
+import dataclasses
+import json
+import secrets
+import threading
+import time
+from typing import Any
+
+import activity
+
+from . import machine
+from .disk_store import UnreadableState
+from .model import (
+    _LABEL,
+    _SHA256,
+    ACTION_KINDS,
+    REQUEST_STATES,
+    Action,
+    ActionAccepted,
+    ActionList,
+    Current,
+    FactoryError,
+    FactoryState,
+    FactoryStatus,
+    Malformed,
+    Request,
+    RequestDetail,
+    RequestList,
+    RequestRow,
+    Settings,
+    _matches,
+    from_json,
+    to_json,
+)
+from .ports import CostOf
+from .store import Store
+
+MAX_WAITING = 200
+# The keys of each body: the ones it needs, and the ones it may have. `settings` carries the fields that change.
+BODIES: dict[str, tuple[frozenset[str], frozenset[str]]] = {
+    "create": (frozenset({"title", "body"}), frozenset({"repo"})),
+    "approve": (frozenset({"id", "plan_hash"}), frozenset()),
+    "resume": (frozenset({"id"}), frozenset()),
+    "cancel": (frozenset({"id"}), frozenset()),
+}
+# A resident process that has not ticked for this long, or for three rounds of a slower poll, is taken for dead.
+SILENT_SECONDS = 180
+# Looking for the same press and posting it are one step: a double click arrives as two requests at once.
+_POSTING = threading.Lock()
+
+
+class Refused(Exception):
+    """The answer to send instead: an HTTP status and the `FactoryError` to go with it."""
+
+    def __init__(self, status: int, code: str, message: str):
+        super().__init__(message)
+        self.status, self.code, self.message = status, code, message[:512]
+
+    @property
+    def answer(self) -> FactoryError:
+        return FactoryError(self.code, self.message)
+
+
+def list_requests(store: Store, cost_of: CostOf, now: float) -> RequestList:
+    state = _load(store)
+    return RequestList(
+        activity.iso(now),
+        tuple(RequestRow(request, cost_of(request, now), _current(request, state.settings)) for request in state.requests),
+    )
+
+
+def detail(store: Store, request_id: str, cost_of: CostOf, now: float) -> RequestDetail:
+    state = _load(store)
+    request = _request(state, request_id)
+    outcomes = tuple(outcome for outcome in store.outcomes() if outcome.request_id == request.id)
+    return RequestDetail(activity.iso(now), request, cost_of(request, now), _current(request, state.settings), outcomes)
+
+
+def settings(store: Store) -> Settings:
+    return _load(store).settings
+
+
+def status(store: Store, now: float | None = None) -> FactoryStatus:
+    """What the resident process last wrote, with the two things it cannot say once it is gone: that it is, and how
+    many actions wait for it."""
+    state = _load(store)
+    last = state.status
+    silent = max(SILENT_SECONDS, 3 * state.settings.poll_seconds)
+    alive = last.alive and last.last_tick is not None and (time.time() if now is None else now) - last.last_tick <= silent
+    return dataclasses.replace(last, alive=alive, inbox_pending=len(store.inbox()))
+
+
+def actions(store: Store) -> ActionList:
+    # The inbox first: an action settled between the two reads is then in both, and never in neither.
+    pending, settled = store.inbox(), store.outcomes()
+    done = {outcome.action_id for outcome in settled}
+    return ActionList(tuple(action for action in pending if action.id not in done), tuple(settled))
+
+
+def post_action(store: Store, kind: str, by: str, body: Any) -> ActionAccepted:
+    """Put what `by`, the owner of the signed session, pressed into the inbox.
+
+    A press that is already waiting word for word is answered with the action that waits, so a double click or a page
+    that asks again does not ask for the work twice. Settings are not looked up like that: they are set and not added
+    to, and the last of A, B, A has to stay the last.
+    """
+    if not isinstance(by, str) or not by:
+        raise Refused(400, "bad_request", "an action names the signed-in person")
+    try:
+        request_id, data = _read_body(store, kind, body)
+        action = Action(f"act-{secrets.token_hex(6)}", kind, time.time(), by, request_id, data)
+    except Malformed as error:
+        raise Refused(400, "bad_request", str(error)) from None
+    with _POSTING:
+        waiting = store.inbox()
+        for known in waiting if kind != "settings" else ():
+            if (known.kind, known.by, known.request_id, known.data) == (kind, by, request_id, data):
+                return ActionAccepted(known)
+        if len(waiting) >= MAX_WAITING:
+            raise Refused(409, "inbox_full", "too many actions wait for the factory")
+        store.post(action)
+    return ActionAccepted(action)
+
+
+def _read_body(store: Store, kind: str, body: Any) -> tuple[str | None, dict[str, Any]]:
+    """The request a body names, and the action's data; `Malformed` when it has not the form of its kind."""
+    if kind not in ACTION_KINDS:
+        raise Malformed(f"an action is one of {', '.join(ACTION_KINDS)}")
+    if not isinstance(body, dict):
+        raise Malformed("the body is an object")
+    try:
+        json.dumps(body, ensure_ascii=False).encode("utf-8")
+    except UnicodeEncodeError:  # half of a surrogate pair: the resident process could not write it to a file
+        raise Malformed("the body holds text that has no UTF-8 form") from None
+    if kind == "settings":
+        _check_settings(_load(store).settings, body)
+        return None, body
+    needed, allowed = BODIES[kind]
+    if not needed <= set(body) <= needed | allowed:
+        raise Malformed(f"the body of {kind} has {', '.join(sorted(needed))}" + (f", and may have {', '.join(sorted(allowed))}" if allowed else ""))
+    if kind == "create":
+        return None, body
+    data = {key: value for key, value in body.items() if key != "id"}
+    if kind == "approve":
+        # The plan the page showed. It is passed on as it came and never filled in from the state: the resident process
+        # compares it with the plan the request holds by then, and an approval of another plan does not count.
+        _matches(data["plan_hash"], _SHA256, "approve.plan_hash")
+    return _request(_load(store), body["id"]).id, data
+
+
+def _check_settings(current: Settings, changes: dict[str, Any]) -> None:
+    if "repo" in changes:
+        raise Malformed("repo is not changed from the page")
+    after = from_json(Settings, {**to_json(current), **changes}, "settings")
+    for state in REQUEST_STATES:  # a longer prefix makes a label neither GitHub nor `Current` takes
+        _matches(after.labels.of_state(state), _LABEL, "labels.state_prefix with a state's name")
+
+
+def _load(store: Store) -> FactoryState:
+    try:
+        return store.load()
+    except UnreadableState as error:
+        raise Refused(500, "state_unreadable", str(error)) from error
+
+
+def _request(state: FactoryState, request_id: Any) -> Request:
+    for request in state.requests:
+        if request.id == request_id:
+            return request
+    raise Refused(404, "not_found", "no request has this id")
+
+
+def _current(request: Request, of: Settings) -> Current:
+    unit = machine.unit_in_flight(request)
+    return Current(tuple(stage for stage, _unit in machine.stages_of(request)), unit.spec.id if unit else None, of.labels.of_state(request.state))
