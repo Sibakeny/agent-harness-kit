@@ -1912,6 +1912,86 @@ class LateRunTests(unittest.TestCase):
         world.tick(work=False)
         self.assertEqual((world.request.units[0].stage_failures, world.store.load().cursor["watch"], len(self.starts(world, "u1/verify/2"))), (1, [], 1))
 
+    def unanswered_and_down(self, step: str, starts: int) -> World:
+        """So many starts of a step were not answered, one after the other. Then the process is down for ten minutes."""
+        world = World(self, units=UNITS[:1], stage_retries=3)
+        world.ask()
+        if step == "u1/verify":
+            world.until_state("awaiting_approval")
+            world.approve()
+        world.until(lambda: ("u1/implement/1" if step == "u1/verify" else "-/intake/1") in world.host.labels())
+        world.host.unanswered = UnansweredStartTests.ANSWERS["busy"]
+        world.until(lambda: self.starts(world, f"{step}/{starts}"))
+        world.now += 600
+        world.host.unanswered = None
+        return world
+
+    def failures(self, world: World, step: str) -> tuple[int, list[str]]:
+        """How many are counted, and the attempts that are said not to be there."""
+        said = [event.data["detail"] for event in world.request.events if event.kind == "run_failed" and "no such run is there" in event.data["detail"]]
+        place = world.request.units[0] if step == "u1/verify" else world.request
+        return place.stage_failures, [one.split(":")[0].rsplit(" ", 1)[1] for one in said]
+
+    def test_one_that_came_while_nobody_looked_is_not_said_to_be_missing(self):
+        """Neither of two starts was answered, and both runs came while the process was down. The second is given up as the
+        first is, and it is on the list: that is no failure, and the third is not given up for it."""
+        for step, stage in (("u1/verify", "verify"), ("-/design_plan", "design_plan")):
+            for second in ("has ended", "runs", "waits for its start", "waits, and the list cannot be read at first"):
+                with self.subTest(step=step, second=second):
+                    world = self.unanswered_and_down(step, 2)
+                    first = self.arrive(world, f"{step}/1")
+                    world.host.complete(first, world.play(first))
+                    world.host.asks_to_start = second.startswith("waits")
+                    late = self.arrive(world, f"{step}/2")
+                    world.host.asks_to_start = False
+                    if second == "has ended":
+                        world.host.complete(late, world.play(late))
+                    world.start()
+                    if second.endswith("at first"):  # the folder of the first says that it ended; one that waits has none yet
+                        world.host.down = True
+                        for _ in range(3):
+                            world.tick(work=False)
+                            self.assertEqual((self.statuses(world, stage), self.failures(world, step)), ([(1, "failed", True), (2, "failed", False)], (1, ["1"])))
+                        world.host.down = False
+                    world.tick(work=False)
+                    self.assertEqual((self.statuses(world, stage)[:2], self.failures(world, step)), ([(1, "failed", True), (2, "failed", True)], (1, ["1"])))
+                    self.assertEqual(world.runs(stage)[1].ref.id, late)
+                    if second != "has ended":
+                        self.assertIn("runs_waiting_for_start_approval" if second.startswith("waits") else "timed_out_run_still_alive", world.status.warnings)
+                        world.host.start_waiting()
+                        world.tick(work=False)
+                        self.assertEqual(self.starts(world, f"{step}/3"), [])
+                        world.host.complete(late, world.play(late))
+                        world.tick(work=False)
+                    self.assertEqual((len(self.starts(world, f"{step}/3")), self.failures(world, step)), (1, (1, ["1"])))
+                    world.until(lambda: self.statuses(world, stage)[-1][1] == "finished")
+                    self.assertEqual(self.statuses(world, stage), [(1, "failed", True), (2, "failed", True), (3, "finished", True)])
+
+    def test_one_that_is_off_the_list_by_then_keeps_its_id(self):
+        world = self.verifying()
+        self.second(world)
+        second = self.run_of(world, "u1/verify/2")
+        world.host.forget(second)
+        self.arrive(world, "u1/verify/1")
+        world.tick(work=False)
+        self.assertEqual((self.statuses(world), world.runs("verify")[1].ref.id), ([(1, "failed", True), (2, "failed", True)], second))
+
+    def test_of_those_that_came_while_nobody_looked_only_the_missing_one_counts(self):
+        for step, stage in (("u1/verify", "verify"), ("-/design_plan", "design_plan")):
+            for came in ((1, 2, 3), (1, 3), (1, 2)):
+                with self.subTest(step=step, came=came):
+                    world = self.unanswered_and_down(step, 3)
+                    for attempt in came:
+                        run_id = self.arrive(world, f"{step}/{attempt}")
+                        world.host.complete(run_id, world.play(run_id))
+                    world.start()
+                    world.tick(work=False)
+                    missing = ["1", "2"] if 3 in came else ["1", "2", "3"]  # the first two were counted before they came
+                    self.assertEqual(self.failures(world, step), (len(missing), missing))
+                    self.assertEqual(self.statuses(world, stage)[:3], [(attempt, "failed", attempt in came) for attempt in (1, 2, 3)])
+                    world.until(lambda: self.statuses(world, stage)[-1][1] == "finished")
+                    self.assertEqual(self.statuses(world, stage)[3:], [(4, "finished", True)])
+
     def test_starts_that_all_come_late_end_in_a_stop_soon(self):
         """No start is answered, each run is there after 100 seconds and ends after 30 more. Each gave the next one up, and
         nothing was counted: it took an hour and about 50 runs to stop."""
@@ -1921,7 +2001,9 @@ class LateRunTests(unittest.TestCase):
                 world.ask()
                 world.host.unanswered = UnansweredStartTests.ANSWERS["busy"]
                 asked, came = [], {}
-                while len(asked) < 9 and (not asked or world.request.state != "needs_attention"):
+                for _ in range(200):  # an end also when no start is made at all; 5 seconds a tick need about 60
+                    if asked and world.request.state == "needs_attention":
+                        break
                     asked += [world.now] * (len(world.host.starts()) - len(asked))
                     for place, at in enumerate(asked):
                         if place not in came and world.now - at >= 100:
