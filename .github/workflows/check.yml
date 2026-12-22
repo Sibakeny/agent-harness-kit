@@ -4,6 +4,9 @@ on:
   pull_request:
   push:
     branches: [main]
+  # merge-dependabot.yml starts this on main after it merges a pull request: a merge made with a
+  # workflow's own token does not start the push run by itself.
+  workflow_dispatch:
 
 permissions:
   contents: read
