@@ -196,7 +196,7 @@ class GitHub(GitHubApi):
                 for entry in entries
                 if entry.get("event") in ("labeled", "unlabeled") and _same((entry.get("label") or {}).get("name"), label)
             ]
-            return sorted(mine, key=_epoch)  # stable: entries of the same second stay in GitHub's order
+            return sorted(mine, key=lambda entry: (_epoch(entry), entry["id"]))  # the id tells entries of the same second apart
 
     def _label_event(self, issue: int, label: str, entry: dict[str, Any], permissions: dict[str, str]) -> LabelEvent:
         with _shape("timeline"):
@@ -244,8 +244,9 @@ class GitHub(GitHubApi):
         - every check, status and suite ended as success, skipped or neutral, and at least one check or status is a success.
           The suites are read because a job that waits for another (`needs:`) has no check run yet: only its suite shows it;
         - when GitHub Actions has a suite here, one of its own jobs is a success, so that another app's green does not stand
-          in for a workflow that was skipped whole;
-        - every check the default branch requires is there, as far as this token can read their names.
+          in for a workflow that was skipped whole. A job of its own without a suite is an answer that is not whole yet;
+        - every check the default branch requires is there. Rulesets that cannot be read are an error, never "none required";
+          only the branch's own protection may be out of this token's sight.
 
         shortcut: with no required checks and no suite of GitHub Actions yet, another app's green is all there is to see.
         A required check in the repository's ruleset closes that.
@@ -263,9 +264,10 @@ class GitHub(GitHubApi):
             counted = [suite for suite in suites if suite["latest_check_runs_count"] or _of_actions(suite)]
             ended = all(result in PASSING for _, result, _ in seen) and all(suite["conclusion"] in PASSING for suite in counted)
             by_actions = any(_of_actions(suite) for suite in suites)
+            whole = by_actions or not any(ours for _, _, ours in seen)
             passed = any(result == "success" and (ours or not by_actions) for _, result, ours in seen)
         names = {name for name, _, _ in seen}
-        green = ended and passed and self._branch_rules(self._default_branch())[0] <= names
+        green = ended and whole and passed and self._branch_rules(self._default_branch())[0] <= names
         with _shape("checks"):
             return CheckResult(head, "red" if failed else "green" if green else "pending", len(seen), failed)
 
@@ -300,8 +302,8 @@ class GitHub(GitHubApi):
     def default_branch_protection(self) -> BranchProtection:
         """What the rulesets and the branch's own protection say together.
 
-        shortcut: the branch's own protection needs a token that may read administration. What a token may not read does not
-        count, so a branch protected only that way reads as unprotected: a warning too many, never one too few.
+        shortcut: the branch's own protection needs a token that may read administration. Without one it does not count, so a
+        branch protected only that way reads as unprotected: a warning too many, never one too few.
         """
         branch = self._default_branch()
         names, force_push_blocked = self._branch_rules(branch)
@@ -309,19 +311,38 @@ class GitHub(GitHubApi):
             return BranchProtection(branch, tuple(sorted(name[:200] for name in names)), force_push_blocked, self._clock())
 
     def _branch_rules(self, branch: str) -> tuple[set[str], bool]:
-        """(the names of the required checks, whether force pushes are blocked), as far as this token may read them."""
+        """(the names of the required checks, whether force pushes are blocked).
+
+        Any token that sees the repository may read the rulesets, so a refusal there is always an error: "could not read"
+        must not pass for "nothing is required".
+
+        shortcut: that holds too for a private repository on a plan without rulesets, where GitHub is said to answer 403. Its
+        documents do not give the words of that answer, so nothing here tells it from the other refusals. When they do, that
+        one answer can count as "no rules".
+        """
         names: set[str] = set()
         force_push_blocked = False
-        rules = _if_readable(lambda: self._list(f"repos/{self.repo}/rules/branches/{_part(branch)}"))
-        own = _if_readable(lambda: self._api("GET", f"repos/{self.repo}/branches/{_part(branch)}/protection"))
+        rules = self._list(f"repos/{self.repo}/rules/branches/{_part(branch)}")
+        try:
+            own = self._api("GET", f"repos/{self.repo}/branches/{_part(branch)}/protection")
+        except _Refused as error:
+            if error.status not in (403, 404) or "rate limit" in str(error):  # 404: it has none; 403: this token may not look
+                raise
+            own = None
         with _shape("rules"):
-            for rule in rules or ():
+            for rule in rules:
                 if rule["type"] == "non_fast_forward":
                     force_push_blocked = True
                 elif rule["type"] == "required_status_checks":
                     names.update(_name(check["context"]) for check in rule["parameters"]["required_status_checks"])
             if own is not None:
-                names.update(_name(context) for context in (own.get("required_status_checks") or {}).get("contexts") or ())
+                required = own.get("required_status_checks")
+                if required is not None:
+                    contexts, checks = required.get("contexts"), required.get("checks")  # GitHub fills both and is closing down the first
+                    if contexts is None and checks is None:
+                        raise KeyError
+                    names.update(_name(context) for context in contexts or ())
+                    names.update(_name(check["context"]) for check in checks or ())
                 force_push_blocked = force_push_blocked or own["allow_force_pushes"]["enabled"] is False
         return names, force_push_blocked
 
@@ -535,16 +556,6 @@ def _shape(what: str) -> Iterator[None]:
         yield
     except (KeyError, TypeError, AttributeError, IndexError, ValueError) as error:
         raise GitHubError(f"{what}: GitHub's answer has another shape ({type(error).__name__})") from None
-
-
-def _if_readable(read: Callable[[], Any]) -> Any:
-    """What `read` gives, or None when GitHub has nothing there (404) or this token may not look (403)."""
-    try:
-        return read()
-    except _Refused as error:
-        if error.status not in (403, 404) or "rate limit" in str(error):
-            raise
-        return None
 
 
 def _of_actions(found: dict[str, Any]) -> bool:

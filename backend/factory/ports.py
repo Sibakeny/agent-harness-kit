@@ -23,6 +23,7 @@ are not counted.
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -180,6 +181,14 @@ class BranchProtection:
         return bool(self.required_checks) and self.force_push_blocked
 
 
+def _or_now(at: float, now: float) -> float:
+    try:
+        _time(at, "a write's time")
+    except Malformed:
+        return now
+    return min(at, now)
+
+
 class WriteBudget:
     """At most `per_hour` writes in any sliding hour. `take(now)` records one and answers True, or answers False and
     records nothing when the hour is full. Reads never go through it.
@@ -199,13 +208,11 @@ class WriteBudget:
         return list(self._times)
 
     def restore(self, times: list[float], now: float) -> None:
-        """Take these as the writes made so far, in place of what was counted. One later than `now` (the clock was set
-        back) counts as made now, so it is out of the count in an hour."""
-        if not isinstance(times, list):
-            raise Malformed("write_budget.times is a list")
-        for at in times:
-            _time(at, "write_budget.times[]")
-        self._times = [min(at, now) for at in times]
+        """Take these as the writes made so far, in place of what was counted. It never refuses and never counts less than
+        it was given, because what cannot be read may be a write: a time that is no time, or one later than `now` (the
+        clock was set back), counts as made now, and anything but a list counts as a full hour made now. Either way it is
+        out of the count in an hour."""
+        self._times = [_or_now(at, now) for at in times] if isinstance(times, list) else [now] * self.per_hour
 
     def used(self, now: float) -> int:
         return len(self.times(now))
@@ -229,7 +236,9 @@ class GitHubApi:
         raise NotImplementedError
 
     def approval_event(self, issue: int, since: float) -> LabelEvent | None:
-        """The first `labeled` event of the approve label on `issue` at or after `since`, by whole seconds, or None.
+        """The `labeled` event that put the approve label on `issue` as it is now, when that was at or after `since` by whole
+        seconds, or None. As with the trigger, a label that was taken off approves nothing, and one that was put back is
+        the event of who put it back.
 
         `since` is the request's `state_since` while it is `awaiting_approval`: a label set before this plan came up
         for approval approved an earlier plan, or nothing, and does not count. GitHub stamps the event to the second
@@ -239,7 +248,7 @@ class GitHubApi:
         raise NotImplementedError
 
     def stop_event(self, issue: int, since: float) -> LabelEvent | None:
-        """The first `labeled` event of the stop label on `issue` after `since`, or None."""
+        """The `labeled` event that put the stop label on `issue` as it is now, when that was after `since`, or None."""
         raise NotImplementedError
 
     def issue_input(self, issue: int) -> IssueInput:
@@ -281,7 +290,8 @@ class GitHubApi:
         raise NotImplementedError
 
     def merge(self, number: int, head: str, method: str) -> MergeResult:
-        """`gh pr merge <number> --<method> --match-head-commit <head>`: merges this head into the default branch or nothing."""
+        """`gh pr merge <number> --<method> --match-head-commit <head>`: merges this head into the default branch or nothing.
+        One that is already merged at this head is `merged`, without a write."""
         raise NotImplementedError
 
     # --- mirrors: on WriteDeferred the caller moves the state on and writes the mirror next tick
@@ -380,22 +390,23 @@ class FakeGitHub(GitHubApi):
     # --- reads
 
     def trigger_events(self, since: float) -> list[LabelEvent]:
-        # GitHub has no event for a label that is there already, so the last one is who set the label as it is now.
-        last = {event.issue: event for event in self.label_events if event.label == self.labels.trigger}
-        standing = [event for event in last.values() if event.label in self.issue_labels.get(event.issue, ()) and event.at > since]
-        return sorted(standing, key=lambda event: (event.at, event.event_id))
+        standing = [self._standing_event(issue, self.labels.trigger, lambda at: at > since) for issue in self.issue_labels]
+        return sorted((event for event in standing if event is not None), key=lambda event: (event.at, event.event_id))
 
     def approval_event(self, issue: int, since: float) -> LabelEvent | None:
-        for event in self.label_events:
-            if event.issue == issue and event.label == self.labels.approve and approval_at_or_after(event.at, since):
-                return event
-        return None
+        return self._standing_event(issue, self.labels.approve, lambda at: approval_at_or_after(at, since))
 
     def stop_event(self, issue: int, since: float) -> LabelEvent | None:
-        for event in self.label_events:
-            if event.issue == issue and event.label == self.labels.stop and event.at > since:
-                return event
-        return None
+        return self._standing_event(issue, self.labels.stop, lambda at: at > since)
+
+    def _standing_event(self, issue: int, label: str, counts: Callable[[float], bool]) -> LabelEvent | None:
+        """The event that put `label` on the issue as it is now, when that event counts. GitHub has no event for a label that
+        is there already, so it is the last one."""
+        events = [event for event in self.label_events if (event.issue, event.label) == (issue, label)]
+        if not events or label not in self.issue_labels.get(issue, ()):
+            return None
+        last = max(events, key=lambda event: (event.at, event.event_id))
+        return last if counts(last.at) else None
 
     def issue_input(self, issue: int) -> IssueInput:
         if issue not in self.issues:
@@ -459,6 +470,8 @@ class FakeGitHub(GitHubApi):
         current = self.pr(number)
         if current.head != head:
             return MergeResult(number, "other_head", None)
+        if current.merged_sha is not None:  # nothing to write, so nothing to count
+            return MergeResult(number, "merged", current.merged_sha)
         if self.merge_answers.get(number) == "not_mergeable":
             return MergeResult(number, "not_mergeable", None)
         self._write("merge", number, f"--{method} --match-head-commit {head}")

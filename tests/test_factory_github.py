@@ -11,7 +11,7 @@ import unittest
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
-from urllib.parse import parse_qsl, unquote, urlsplit
+from urllib.parse import parse_qsl, quote, unquote, urlsplit
 
 import backend_path  # noqa: F401
 import factory_sample as sample
@@ -232,6 +232,9 @@ class Gh:
         if unquote(name) not in self.labels_on.get(int(number), ()):
             raise Refusal(404, "Label does not exist")
         self.labels_on[int(number)].discard(unquote(name))
+        entries = self.timelines.setdefault(int(number), [])  # its entry is of the same second as the last one: the hardest order to read
+        entries.append({"id": self.new_id(), "event": "unlabeled", "created_at": max((one["created_at"] for one in entries), default=stamp(0)),
+                        "label": {"name": unquote(name)}, "actor": {"login": self.login, "type": "User"}})
         return [{"name": one} for one in self.labels_on[int(number)]]
 
     def add_comment(self, issue, author, body):
@@ -295,7 +298,7 @@ class GitHubOnGh(GitHub):
         return ports.LabelEvent(issue, label, actor, actor_type, permission, at, event_id)
 
     def unlabel(self, issue, label):
-        self.gh.unlabel(issue, label, "someone", self.now)
+        self.gh.take_label_off(issue, quote(label))
 
     def set_checks(self, head, result, failed=(), total=0):
         for index in range(total):
@@ -408,6 +411,16 @@ class LabelEventTest(Case):
         third = self.gh.label(42, "factory", "dev", T0 + 4)  # the same second
         self.assertEqual([(event.event_id, event.authorized) for event in self.api.trigger_events(T0 + 3)], [(third, True)])
         self.assertEqual(self.api.trigger_events(T0 + 4), [])
+
+    def test_one_second_is_read_in_the_order_it_happened(self):
+        for label, read in (("factory", lambda: self.api.trigger_events(T0)[0]), ("factory:approved", lambda: self.api.approval_event(42, T0))):
+            with self.subTest(label):
+                self.gh.timelines.clear()
+                self.gh.label(42, label, "dev", T0 + 1)
+                self.gh.unlabel(42, label, "dev", T0 + 1)
+                self.gh.label(42, label, "helper", T0 + 1, permission="triage")
+                self.gh.timelines[42].reverse()  # whatever order the answer has
+                self.assertEqual((read().actor, read().authorized), ("helper", False))
 
     def test_a_label_that_went_off_without_an_entry_is_of_who_set_it_after(self):
         for label, read in (("factory", lambda: self.api.trigger_events(T0)[0]), ("factory:approved", lambda: self.api.approval_event(42, T0))):
@@ -575,20 +588,33 @@ class ChecksTest(Case):
                 self.gh.statuses[HEAD_1] = [{"context": "deploy", "state": "success"}]
                 self.assertEqual(self.result()[0], "green")
 
-    def test_a_token_that_may_not_read_the_rules_keeps_the_other_conditions(self):
-        refused = (1, b"{}", b"gh: Resource not accessible by personal access token (HTTP 403)")
+    def test_a_token_that_may_not_read_the_branchs_own_protection_keeps_the_other_conditions(self):
         self.gh.rules = [{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "unseen"}]}}]
         self.gh.protection = Refusal(403, "Resource not accessible by personal access token")
         self.gh.add_run(HEAD_1, "check")
         self.assertEqual(self.result()[0], "pending")  # the ruleset can be read, and it names a check that is not there
-        self.gh.broken.append(("/rules/branches/", refused, False))
+        self.gh.rules = []
         self.assertEqual(self.result()[0], "green")
         self.gh.add_run(HEAD_1, "other", None)
-        self.gh.broken.append(("/rules/branches/", refused, False))
         self.assertEqual(self.result()[0], "pending")
         self.gh.runs[HEAD_1].pop()
         self.gh.add_run(HEAD_1, "check", "skipped")
         self.assertEqual(self.result()[0], "pending")
+
+    def test_rulesets_that_are_refused_are_not_read_as_no_rules(self):
+        self.gh.add_run(HEAD_1, "check")
+        for refusal in (
+            Refusal(403, "Resource not accessible by personal access token"),
+            Refusal(403, "Upgrade to GitHub Pro or make this repository public to enable this feature."),
+            Refusal(403, "Rate Limit Exceeded"),
+            Refusal(403, "You have triggered an abuse detection mechanism."),
+            Refusal(404, "Not Found"),
+        ):
+            for read in (lambda: self.api.checks(HEAD_1), self.api.default_branch_protection):
+                self.gh.broken = [("/rules/branches/", (1, b"{}", f"gh: {refusal.args[1]} (HTTP {refusal.args[0]})".encode()), False)]
+                with self.subTest(refusal.args[1]), self.assertRaises(ports.GitHubError):
+                    read()
+        self.assertEqual(self.result()[0], "green")  # read again, and nothing is required
 
     def test_rules_that_could_not_be_read_this_time_are_an_error(self):
         self.gh.add_run(HEAD_1, "check")
@@ -610,6 +636,26 @@ class ChecksTest(Case):
             self.assertEqual(self.result()[0], "pending", ended)
         self.gh.add_suite(HEAD_1, 2, "skipped")  # a workflow that had nothing to do here
         self.assertEqual(self.result()[0], "green")
+
+    def test_the_suite_of_another_app_that_did_run_holds_it_back(self):
+        self.gh.add_run(HEAD_1, "check")
+        self.gh.add_run(HEAD_1, "scan", "success", suite=2, app="some-app")
+        self.assertEqual(self.result(), ("green", 2, ()))
+        for ended in (None, "failure", "cancelled", "a new kind of end"):
+            with self.subTest(ended):
+                self.gh.add_suite(HEAD_1, 2, ended, app="some-app", count=1)
+                self.assertEqual(self.result(), ("pending", 2, ()))
+
+    def test_a_job_without_its_suite_is_an_answer_that_is_not_whole(self):
+        self.gh.add_run(HEAD_1, "check")
+        self.gh.add_run(HEAD_1, "scan", "success", suite=2, app="some-app")
+        for suites in ({}, {2: self.gh.suites[HEAD_1][2]}):
+            with self.subTest(list(suites)):
+                self.gh.suites[HEAD_1] = suites
+                self.assertEqual(self.result(), ("pending", 2, ()))
+        self.gh.add_run(HEAD_1, "test", "failure", suite=3)
+        self.gh.suites[HEAD_1] = {}
+        self.assertEqual(self.result(), ("red", 3, ("test",)))
 
     def test_an_app_that_never_runs_does_not_hold_it_back(self):
         self.gh.add_run(HEAD_1, "check")
@@ -866,6 +912,15 @@ class CommentTest(Case):
                 self.api.upsert_status_comment(42, self.file("two"), made)
             self.assertEqual([comment["body"] for comment in self.gh.comments[42]], [f"{ports.STATUS_COMMENT_MARK}\none"])
 
+    def test_a_comment_this_token_may_not_read_is_not_taken_for_deleted(self):
+        made = self.api.upsert_status_comment(42, self.file("one"), None)
+        written = len(self.gh.written())
+        for said in (b"gh: Resource not accessible by personal access token (HTTP 403)", b"gh: Gone (HTTP 410)", b"gh: Too Many Requests (HTTP 429)"):
+            with self.subTest(said), self.assertRaises(ports.GitHubError):
+                self.gh.broken = [("--method GET", (1, b"", said), False)]
+                self.api.upsert_status_comment(42, self.file("two"), made)
+            self.assertEqual((len(self.gh.written()), self.api.writes_last_hour(T0)), (written, 1))
+
     def test_a_long_text_keeps_the_mark_and_says_it_was_cut(self):
         self.api.upsert_status_comment(42, self.file("x" * 70000), None)
         body = self.gh.comments[42][0]["body"]
@@ -996,6 +1051,24 @@ class ProtectionTest(Case):
                     self.gh.rules, self.gh.protection, self.gh.default_branch = rules, own, branch
                     self.assertEqual(self.api.default_branch_protection(), ports.BranchProtection(branch, checks, blocked, T0))
 
+    def test_a_required_check_is_read_from_either_list(self):
+        for name, required, expected in (
+            ("the new list alone", {"checks": [{"context": "build", "app_id": 15368}, {"context": "lint", "app_id": None}]}, ("build", "lint")),
+            ("both, as GitHub answers now", {"contexts": ["build"], "checks": [{"context": "build", "app_id": 15368}]}, ("build",)),
+            ("a name in one of them only", {"contexts": ["build"], "checks": [{"context": "lint", "app_id": None}]}, ("build", "lint")),
+            ("one of them null", {"contexts": None, "checks": [{"context": "lint", "app_id": None}]}, ("lint",)),
+            ("none named", {"strict": True, "contexts": [], "checks": []}, ()),
+        ):
+            with self.subTest(name):
+                self.gh.protection = {"required_status_checks": required, "allow_force_pushes": {"enabled": False}}
+                self.assertEqual(self.api.default_branch_protection().required_checks, expected)
+        self.gh.add_run(HEAD_1, "build")
+        for required in ({}, {"strict": True}, {"contexts": None, "checks": None}, [], "", {"checks": [{}]}, {"checks": {"context": "build"}}):
+            self.gh.protection = {"required_status_checks": required, "allow_force_pushes": {"enabled": False}}
+            for read in (self.api.default_branch_protection, lambda: self.api.checks(HEAD_1)):
+                with self.subTest(required), self.assertRaises(ports.GitHubError):  # not "none required"
+                    read()
+
     def test_an_error_is_not_read_as_unprotected(self):
         for refusal in (Refusal(500, "Server Error"), Refusal(403, "API rate limit exceeded for user ID 1.")):
             self.gh.protection = refusal
@@ -1087,10 +1160,11 @@ class OddAnswerTest(Case):
     def test_the_name_of_a_required_check(self):
         for odd in self.ODD[:-1]:
             ruleset = [{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": odd}]}}]
-            own = {"required_status_checks": {"contexts": [odd]}, "allow_force_pushes": {"enabled": False}}
-            for rules, protection in ((ruleset, Refusal(404, "Branch not protected")), ([], own)):
-                self.gh.rules, self.gh.protection = rules, protection
-                with self.subTest(repr(odd), rules=bool(rules)), self.assertRaises(ports.GitHubError):
+            for name, rules, required in (
+                ("a ruleset", ruleset, None), ("contexts", [], {"contexts": [odd]}), ("checks", [], {"checks": [{"context": odd}]}),
+            ):
+                self.gh.rules, self.gh.protection = rules, {"required_status_checks": required, "allow_force_pushes": {"enabled": False}}
+                with self.subTest(repr(odd), where=name), self.assertRaises(ports.GitHubError):
                     self.api.default_branch_protection()
 
 
