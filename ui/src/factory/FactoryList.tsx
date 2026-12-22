@@ -9,7 +9,7 @@ import { useState } from 'react'
 import { REQUEST_STATES, type RequestList, type RequestRow } from '../factoryTypes'
 import { clock, type Words } from '../words'
 import type { FactoryClient } from './api'
-import { costNotes, costText, filled, NotRunning, nowOf, Outward, RequestSteps, requestTone, said, StateBadge, UnitSteps, useEvery, useInOrder, useStatus } from './parts'
+import { costNotes, costText, filled, NotRunning, nowOf, Outward, RequestSteps, requestTone, said, StateBadge, UnitSteps, useEvery, useInOrder, useSettings, useStatus } from './parts'
 import { nameOf, type FactoryWords } from './words'
 
 export interface FactoryListProps {
@@ -53,6 +53,8 @@ export function FactoryList({ client, words, base, shown, onOpen, onCreate, onSt
   }
   useEvery(shown, read, [client])
   const status = useStatus(client, shown)
+  // For the name of the label that starts a request, said only where there is none yet.
+  const settings = useSettings(client, shown && list?.requests.length === 0)
 
   const rows = list ? order(list.requests) : []
   // A state the page does not know is still offered in the filter, by its own name.
@@ -93,7 +95,7 @@ export function FactoryList({ client, words, base, shown, onOpen, onCreate, onSt
       {!list && !thrown ? <p className="ahk-muted">{base.loading}</p> : null}
       {list && rows.length === 0 ? (
         <p className="ahk-muted" data-testid="factory-list-empty">
-          {words.list.empty}
+          {words.list.empty(settings?.labels?.trigger || null)}
         </p>
       ) : null}
       {list && rows.length > 0 && shownRows.length === 0 ? (

@@ -62,6 +62,8 @@ describe('the two factory word tables', () => {
 
   it('say ten roles, and that what the person approves is the plan', () => {
     expect(FACTORY_TABLES.ja.intro).toContain('10 の役')
+    expect(FACTORY_TABLES.ja.intro).toContain('計画は、PR 1 本ぶんの仕事（unit）に分かれます。')
+    expect(FACTORY_TABLES.en.intro).toContain('The plan is split into units, each the work of one pull request.')
     expect(FACTORY_TABLES.ja.intro).toContain('あなたが承認するのは計画の 1 回だけで、PR のマージに人の承認はありません。')
     expect(FACTORY_TABLES.en.intro).toMatch(/^Ten roles /)
     expect(FACTORY_TABLES.en.intro).toContain('You approve the plan once')
@@ -98,8 +100,10 @@ describe('the two factory word tables', () => {
   it('give the start command in the form the resident process takes, and only a repository in it', () => {
     const app = '~/.kiro/crew/apps/agent-harness-kit'
     expect(startCommand('Some-Org/some.app_1')).toBe(`cd ${app}/backend && python3 -m factory.resident --data ${app}/data --repo Some-Org/some.app_1`)
+    // The form the backend takes: an owner of a company's own GitHub can have these.
+    for (const repo of ['a_company/b', 'a.b/c_d', 'a/b.c-d']) expect(startCommand(repo)).toMatch(new RegExp(` --repo ${repo.replaceAll('.', '\\.')}$`))
     // It is pasted into a shell: nothing that is not a repository's name gets into it.
-    for (const odd of [undefined, '', 'owner', 'a/b/c', 'a/b; echo x', 'a/$(x)', '-x/y', 'a/b\nc']) expect(startCommand(odd), odd).toMatch(/--repo owner\/name$/)
+    for (const odd of [undefined, '', 'owner', 'a/b/c', 'a/b; echo x', 'a/$(x)', '-x/y', 'a/-b', 'a/b\nc', 'a/b\n', `a/${'b'.repeat(101)}`]) expect(startCommand(odd), odd).toMatch(/--repo owner\/name$/)
   })
 
   it('follow the language of the page’s own table', () => {

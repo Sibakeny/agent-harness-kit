@@ -26,6 +26,7 @@ describe('FactoryStatus', () => {
     expect(screen.queryByTestId('factory-status-dead')).toBeNull()
     expect(text('factory-status-command')).toBe(startCommand('example-org/example-app'))
     expect(screen.queryByTestId('factory-status-command-repo')).toBeNull()
+    expect(text('factory-status-command-python')).toContain('Python 3.12 以上が要ります。')
     expect(text('factory-status-facts')).toContain('48213')
     expect(text('factory-status-facts')).toContain('0.3.0')
     expect(text('factory-status-tick')).not.toBe('まだ一度も')

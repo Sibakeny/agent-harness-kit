@@ -5,10 +5,11 @@
 
 import { Btn } from '@kirocrew/app-sdk/ui'
 import { useEffect, useRef, useState } from 'react'
-import type { Action, Event as FactoryEvent, Outcome, RequestDetail, TextOf, Unit, UnitSpec } from '../factoryTypes'
+import type { Action, Event as FactoryEvent, Outcome, Request, RequestDetail, TextOf, Unit, UnitSpec } from '../factoryTypes'
 import { dollars, type Words } from '../words'
 import type { FactoryClient } from './api'
-import { at, costNotes, costText, filled, isLive, NotRunning, nowOf, Outward, RequestSteps, requestTone, said, short, StateBadge, UnitSteps, unitTone, useEvery, useInOrder, useStatus, Waiting } from './parts'
+import { marked } from './marked'
+import { at, costNotes, costText, Each, filled, isLive, NotRunning, nowOf, Outward, RequestSteps, requestTone, said, short, StateBadge, UnitSteps, unitTone, useEvery, useInOrder, useSettings, useStatus, Waiting } from './parts'
 import { useText, WholeText, type TextRead } from './FactoryText'
 import { nameOf, type FactoryWords } from './words'
 
@@ -33,6 +34,9 @@ function eventTone(kind: string): 'warn' | 'ok' | undefined {
   return undefined
 }
 
+/** The plan's units as the person approved them, or as they were planned before approval. */
+const specsOf = ({ units, plan_units }: Request): UnitSpec[] => (units?.length ? units.map((unit) => unit.spec) : (plan_units ?? []))
+
 /** Who did a thing, in words: `person:<login>`, `person:page`, `factory`, `role:<name>`, `github` or `clock`. */
 function whoSaid(who: string, words: FactoryWords): string {
   if (who === 'person:page') return words.detail.who.page
@@ -43,7 +47,8 @@ function whoSaid(who: string, words: FactoryWords): string {
 }
 
 export function FactoryDetail({ client, words, base, id, shown, onBack, onStatus }: FactoryDetailProps) {
-  const [detail, setDetail] = useState<RequestDetail | null>(null)
+  /** The answer as it may be shown, with how many hidden characters the table of the plan has. */
+  const [detail, setDetail] = useState<(RequestDetail & { hidden: number }) | null>(null)
   const [thrown, setThrown] = useState<unknown>(null)
   const [failures, setFailures] = useState(0)
   // The button the factory has yet to answer, as the inbox holds it, and what the factory then said of it.
@@ -53,8 +58,6 @@ export function FactoryDetail({ client, words, base, id, shown, onBack, onStatus
   const [pressFailed, setPressFailed] = useState<unknown>(null)
   /** The last button pressed here. */
   const pressed = useRef<Action['kind'] | null>(null)
-  // The ceiling in the approve box: undefined until read, null when it cannot be.
-  const [ceiling, setCeiling] = useState<number | null | undefined>(undefined)
   // The plan last shown for approval, to say so when a read brings another.
   const planShown = useRef<string | null>(null)
   const [planChanged, setPlanChanged] = useState(false)
@@ -66,7 +69,8 @@ export function FactoryDetail({ client, words, base, id, shown, onBack, onStatus
       // Both together: a button pressed before this page was opened must not be offered again for a moment.
       const [answer, list] = await Promise.all([client.detail(id), client.actions().catch(() => null)])
       if (!lands() || answer.request.id !== id) return
-      const next = { ...filled(answer), outcomes: answer.outcomes ?? [] }
+      const next = { ...filled(answer), hidden: marked(specsOf(answer.request)).hidden }
+      next.outcomes ??= []
       const { state, plan_hash } = next.request
       if (state === 'awaiting_approval') {
         if (planShown.current && planShown.current !== plan_hash) setPlanChanged(true)
@@ -90,13 +94,14 @@ export function FactoryDetail({ client, words, base, id, shown, onBack, onStatus
   useEvery(shown, read, [client, id])
 
   const awaiting = detail?.request.state === 'awaiting_approval'
-  useEvery(shown && awaiting, async () => setCeiling(await client.settings().then((settings) => settings.cost_ceiling_usd, () => null)), [client])
+  // For the ceiling in the approve box, and the label in the line on a changed issue.
+  const settings = useSettings(client, shown && (awaiting || !!detail?.request.edited_after_approval))
   const status = useStatus(client, shown)
 
   // The whole texts, by the hashes the request holds. The plan is read at once while it waits for approval; else each when it is opened.
   const [opened, setOpened] = useState<Record<TextOf, boolean>>({ plan: false, input: false })
   const planText = useText(client, id, 'plan', detail?.request.plan_hash ?? null, shown && (awaiting || opened.plan))
-  const inputText = useText(client, id, 'input', (detail?.request.frozen ?? detail?.request.input)?.hash ?? null, shown && opened.input)
+  const inputText = useText(client, id, 'input', (detail?.request.frozen ?? detail?.request.input)?.hash ?? null, shown && (awaiting || opened.input))
   const approveBox = useRef<HTMLDivElement>(null)
 
   // The question takes the focus; "keep it" gives it back to the button that asked.
@@ -158,9 +163,11 @@ export function FactoryDetail({ client, words, base, id, shown, onBack, onStatus
   const free = !held || held.outcome !== undefined
   // The warning is the whole factory's: it is about this request only while a run of it has yet to start.
   const starting = request.runs.some((run) => run.status === 'starting')
-  // The plan's units as the person approved them, or as they were planned before approval.
-  const specs: UnitSpec[] = request.units.length ? request.units.map((unit) => unit.spec) : request.plan_units
+  const specs = specsOf(request)
   const taken = request.frozen ?? request.input
+  // What the approval is of, place by place: a person who has to look for the marks is told where they are.
+  const places = ([[words.hidden.table, detail.hidden], [words.text.plan.heading, planText.hidden], [words.text.input.heading, inputText.hidden]] as const).filter(([, count]) => count > 0)
+  const hidden = places.reduce((sum, [, count]) => sum + count, 0)
   const byUnit = (unit: Unit) => {
     const counts = [
       [words.detail.counts.ci_red, unit.ci_red_count],
@@ -284,7 +291,17 @@ export function FactoryDetail({ client, words, base, id, shown, onBack, onStatus
                 </p>
               ) : null}
               <p>{words.detail.approveNote(specs.length)}</p>
-              {ceiling === undefined ? null : <p>{ceiling === null ? words.detail.approveCeilingUnread : words.detail.approveCeiling(dollars(ceiling, base))}</p>}
+              {hidden > 0 ? (
+                <p className="ahk-warn" role="alert" data-testid="factory-detail-hidden">
+                  {words.hidden.found(hidden, places.map(([place, count]) => `${place} ${count}`).join(words.hidden.and))}
+                </p>
+              ) : null}
+              {taken && inputText.state !== 'recorded' && inputText.state !== 'reading' ? (
+                <p className="ahk-warn" data-testid="factory-detail-input-unread">
+                  {words.hidden.inputUnread}
+                </p>
+              ) : null}
+              {settings === undefined ? null : <p>{settings === null ? words.detail.approveCeilingUnread : words.detail.approveCeiling(dollars(settings.cost_ceiling_usd, base))}</p>}
               {failures >= UNREAD ? (
                 <p className="ahk-warn" data-testid="factory-detail-plan-unread">
                   {words.detail.planUnread}
@@ -312,7 +329,7 @@ export function FactoryDetail({ client, words, base, id, shown, onBack, onStatus
 
         {request.edited_after_approval ? (
           <p className="ahk-notice" data-tone="error" role="status" data-testid="factory-detail-edited">
-            {words.detail.editedAfterApproval}
+            {words.detail.editedAfterApproval(settings?.labels?.trigger || null)}
           </p>
         ) : null}
 
@@ -489,7 +506,7 @@ export function FactoryDetail({ client, words, base, id, shown, onBack, onStatus
                     </td>
                     <td className="ahk-nowrap">{at(run.started_at, base)}</td>
                     <td className="ahk-num">{run.ended_at === null && isLive(run) ? (run.status === 'starting' ? words.time.notYet : words.time.running) : words.time.duration(Math.max(0, seconds(run.started_at, run.ended_at)))}</td>
-                    <td className="ahk-mono ahk-f-cell-files">{run.outputs.join(', ')}</td>
+                    <td className="ahk-mono ahk-f-cell-files"><Each texts={run.outputs} by=", " /></td>
                     <td className="ahk-mono ahk-f-cell-text">{run.note}</td>
                   </tr>
                 ))}
@@ -549,8 +566,11 @@ export function FactoryDetail({ client, words, base, id, shown, onBack, onStatus
   /** A whole text behind its heading, read once it is opened. */
   function closedText(of: TextOf, read: TextRead) {
     return (
-      <details className="ahk-f-whole" onToggle={({ currentTarget: { open } }) => setOpened((before) => ({ ...before, [of]: open }))} data-testid={`factory-detail-whole-${of}`}>
-        <summary>{words.text[of].heading}</summary>
+      <details className="ahk-f-whole" open={read.hidden > 0 || undefined} onToggle={({ currentTarget: { open } }) => setOpened((before) => ({ ...before, [of]: open }))} data-testid={`factory-detail-whole-${of}`}>
+        <summary>
+          {words.text[of].heading}
+          {read.hidden ? <span className="ahk-warn"> {words.hidden.count(read.hidden)}</span> : null}
+        </summary>
         <WholeText of={of} read={read} words={words} base={base} />
       </details>
     )
@@ -581,9 +601,9 @@ export function FactoryDetail({ client, words, base, id, shown, onBack, onStatus
                   <td className="ahk-mono" data-label={words.detail.planId}>{spec.id}</td>
                   <td className="ahk-f-cell-text" data-label={words.detail.planTitle}>{spec.title}</td>
                   <td className="ahk-nowrap" data-label={words.detail.planKind}>{nameOf(words.unitKind, spec.kind)}</td>
-                  <td className="ahk-mono" data-label={words.detail.planDependsOn}>{spec.depends_on.join(', ') || words.now.nothing}</td>
-                  <td className="ahk-mono ahk-f-cell-files" data-label={words.detail.planFiles}>{spec.files.join(', ')}</td>
-                  <td className="ahk-f-cell-text" data-label={words.detail.planDoneWhen}>{spec.done_when.join('; ')}</td>
+                  <td className="ahk-mono" data-label={words.detail.planDependsOn}>{spec.depends_on.length ? <Each texts={spec.depends_on} by=", " /> : words.now.nothing}</td>
+                  <td className="ahk-mono ahk-f-cell-files" data-label={words.detail.planFiles}><Each texts={spec.files} by=", " /></td>
+                  <td className="ahk-f-cell-text" data-label={words.detail.planDoneWhen}><Each texts={spec.done_when} by="; " /></td>
                 </tr>
               ))}
             </tbody>

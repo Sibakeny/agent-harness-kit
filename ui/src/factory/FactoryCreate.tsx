@@ -35,6 +35,8 @@ export function FactoryCreate({ client, words, base, shown, onOpen, onStatus }: 
   // What is wrong with the form, as the key of the sentence; what was thrown by the backend.
   const [missing, setMissing] = useState<'needTitle' | 'needBody' | 'needWords' | 'needRepo' | null>(null)
   const [thrown, setThrown] = useState<unknown>(null)
+  // Why the settings could not be read, said before anything is typed: the same will meet what is sent.
+  const [unread, setUnread] = useState<unknown>(null)
   const [busy, setBusy] = useState(false)
   const [action, setAction] = useState<Action | null>(null)
   const [outcome, setOutcome] = useState<Outcome | null | undefined>(undefined)
@@ -50,9 +52,11 @@ export function FactoryCreate({ client, words, base, shown, onOpen, onStatus }: 
         if (stale) return
         setRepo((typed) => typed || settings.repo)
         setSettingsRepo(settings.repo)
+        setUnread(null)
       })
-      .catch(() => {
-        // Settings could not be read: the field stays for the person to fill in.
+      .catch((error) => {
+        // The field stays for the person to fill in.
+        if (!stale) setUnread(error ?? new Error('unknown'))
       })
     return () => {
       stale = true
@@ -98,6 +102,11 @@ export function FactoryCreate({ client, words, base, shown, onOpen, onStatus }: 
     <div className="ahk-card" data-testid="factory-create">
       <h2>{words.create.heading}</h2>
       <p className="ahk-muted">{words.create.intro}</p>
+      {unread ? (
+        <p className="ahk-notice" data-tone="error" role="alert" data-testid="factory-create-unread">
+          {said(unread, words, base)}
+        </p>
+      ) : null}
       {action ? (
         <Waiting client={client} action={action} words={words} base={base} shown={shown} onStatus={onStatus} onSettled={setOutcome}>
           {outcome !== undefined ? (

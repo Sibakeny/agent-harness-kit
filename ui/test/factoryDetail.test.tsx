@@ -41,6 +41,8 @@ const pass = (ms: number) =>
     await vi.advanceTimersByTimeAsync(ms)
   })
 const PLAN = 'c'.repeat(64)
+/** Every file of a plan, short, with some of them changed; a plan with one missing is not whole. */
+const files = (over: Record<string, string> = {}) => ({ 'requirements.md': 'r', 'design.md': 'd', 'design.json': '{}', 'plan.md': 'p', 'units.json': '{}', ...over })
 /** The example request at the moment its plan waits for approval. */
 const awaiting = (change: (detail: RequestDetail) => void = () => undefined) =>
   detailOf(BUILDING, (one) => {
@@ -251,6 +253,11 @@ describe('FactoryDetail', () => {
       one.request.edited_after_approval = true
     }))
     expect(text('factory-detail-edited')).toContain('承認のあとに issue の本文が変わりました')
+    // The label by the name in the settings.
+    expect(text('factory-detail-edited')).toContain(`「${example<Settings>('settings.json').labels.trigger}」`)
+    cleanup()
+    await show(detailOf(BUILDING, (one) => void (one.request.edited_after_approval = true)), { settings: async () => Promise.reject(refusal(500, 'server_error', 'x')) }, 'en')
+    expect(text('factory-detail-edited')).toContain('put the label that starts a request (see Settings) on the issue again')
   })
 
   it('shows a request from the page before intake: no approval, no input, no plan, no units, no runs', async () => {
@@ -597,14 +604,14 @@ describe('the whole text on a request', () => {
   const texts = (calls: { name: string; args: unknown[] }[]) => calls.filter((call) => call.name === 'text').map((call) => call.args)
 
   it('shows every file of the plan above the button, in the order given, as plain characters', async () => {
-    const parts = { 'requirements.md': '# Needs\n<img src=x onerror=alert(1)> <b>bold</b>\n[a link](https://example.com) https://example.com', 'design.json': '{"a": 1}', 'plan.md': 'last', 'extra.txt': 'new' }
+    const parts = { ...files({ 'requirements.md': '# Needs\n<img src=x onerror=alert(1)> <b>bold</b>\n[a link](https://example.com) https://example.com\n', 'plan.md': 'one\n\nthree' }), 'extra.txt': 'new' }
     await show(awaiting(), { text: async () => plan({ parts }) })
     const box = screen.getByTestId('factory-text-plan')
-    expect([...box.querySelectorAll('summary')].map((one) => one.textContent)).toEqual(['要件 requirements.md', '設計（プログラム用） design.json', '計画 plan.md', 'extra.txt'])
+    expect([...box.querySelectorAll('summary')].map((one) => one.textContent)).toEqual(['要件 requirements.md 全 3 行', '設計 design.md', '設計（プログラム用） design.json', '計画 plan.md 全 3 行', 'unit の一覧（プログラム用） units.json', 'extra.txt'])
     expect([...box.querySelectorAll('pre')].map((one) => one.textContent)).toEqual(Object.values(parts))
     expect(box.querySelector('img, b, a')).toBeNull()
     // A person's files are open at once; the ones for programs wait closed.
-    expect([...box.querySelectorAll('details')].map((one) => one.open)).toEqual([true, false, true, true])
+    expect([...box.querySelectorAll('details')].map((one) => one.open)).toEqual([true, true, false, true, false, true])
     expect(box.compareDocumentPosition(screen.getByTestId('factory-detail-approve-box')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(screen.getByTestId('factory-detail-plan-heading').tagName).toBe('H2')
   })
@@ -631,7 +638,7 @@ describe('the whole text on a request', () => {
   })
 
   it('offers none for a text of another plan than the request holds, and does not show it', async () => {
-    await show(awaiting(), { text: async () => plan({ hash: D, parts: { 'plan.md': 'another plan' } }) })
+    await show(awaiting(), { text: async () => plan({ hash: D, parts: files({ 'plan.md': 'another plan' }) }) })
     expect(screen.queryByTestId('factory-detail-approve')).toBeNull()
     expect(text('factory-text-plan')).toBe('全文を読んでいます')
     expect(document.body.textContent).not.toContain('another plan')
@@ -649,7 +656,10 @@ describe('the whole text on a request', () => {
         [without('half_eaten'), words.plan.unreadable],
         [plan({ status: 'changed' }), words.plan.changed],
         [plan({ parts: {} }), words.plan.unreadable],
-        [plan({ parts: { 'plan.md': null as never } }), words.plan.unreadable],
+        [plan({ parts: files({ 'plan.md': null as never }) }), words.plan.unreadable],
+        // Four files of the five.
+        [plan({ parts: { ...files(), 'design.md': undefined as never } }), words.plan.unreadable],
+        [plan({ parts: Object.fromEntries(Object.entries(files()).filter(([name]) => name !== 'units.json')) }), words.plan.unreadable],
       ] as const) {
         let now = answer
         await show(awaiting(), { text: async () => now }, lang)
@@ -669,7 +679,7 @@ describe('the whole text on a request', () => {
     const { calls } = await show(awaiting((one) => Object.assign(one.request, { plan_hash: null })))
     expect(text('factory-text-plan')).toBe(ja.text.plan.none)
     expect(screen.queryByTestId('factory-detail-approve')).toBeNull()
-    expect(texts(calls)).toEqual([])
+    expect(texts(calls)).toEqual([[BUILDING, 'input']])
   })
 
   it('says why a text could not be read, an older app among the reasons, and tries again', async () => {
@@ -684,13 +694,29 @@ describe('the whole text on a request', () => {
     expect(screen.getByTestId('factory-detail-approve')).toBeTruthy()
   })
 
+  it('reads no text while the page is not shown, and goes on when it is', async () => {
+    vi.useFakeTimers()
+    const { client, calls } = fakeFactory({ detail: async () => awaiting(), actions: async () => NO_ACTIONS, text: async () => Promise.reject(refusal(500, 'server_error', 'x')) })
+    const page = (shown: boolean) => <FactoryDetail client={client} words={ja} base={TABLES.ja} id={BUILDING} shown={shown} onBack={() => undefined} onStatus={() => undefined} />
+    let again: (ui: React.ReactElement) => void = () => undefined
+    await act(async () => {
+      again = render(page(true)).rerender
+    })
+    expect(texts(calls)).toHaveLength(2)
+    await act(async () => again(page(false)))
+    await pass(20000)
+    expect(texts(calls)).toHaveLength(2)
+    await act(async () => again(page(true)))
+    expect(texts(calls)).toHaveLength(4)
+  })
+
   it('reads a text once, and again when the plan is replaced: the old text and its button go at once', async () => {
     vi.useFakeTimers()
     let plan_hash = PLAN
     let answer = Promise.resolve(plan({}))
-    const { calls } = await show(awaiting(), { detail: async () => awaiting((one) => Object.assign(one.request, { plan_hash })), text: () => answer })
+    const { calls } = await show(awaiting(), { detail: async () => awaiting((one) => Object.assign(one.request, { plan_hash })), text: (_id, of) => (of === 'plan' ? answer : Promise.resolve(textOf(of, 'a'.repeat(64)))) })
     await pass(15000)
-    expect(texts(calls)).toEqual([[BUILDING, 'plan']])
+    expect(texts(calls)).toEqual([[BUILDING, 'plan'], [BUILDING, 'input']])
     const next = later<RequestText>()
     answer = next.promise
     plan_hash = D
@@ -698,7 +724,7 @@ describe('the whole text on a request', () => {
     expect(text('factory-detail-plan-changed')).toContain('計画が変わりました')
     expect(text('factory-text-plan')).toBe('全文を読んでいます')
     expect(screen.queryByTestId('factory-detail-approve')).toBeNull()
-    await act(async () => next.resolve(plan({ hash: D, parts: { 'plan.md': 'the new plan' } })))
+    await act(async () => next.resolve(plan({ hash: D, parts: files({ 'plan.md': 'the new plan' }) })))
     expect(text('factory-text-plan')).toContain('the new plan')
     await press('factory-detail-approve')
     expect(calls.find((call) => call.name === 'approve')?.args).toEqual([BUILDING, D])
@@ -729,7 +755,7 @@ describe('the whole text on a request', () => {
     await open('input')
     expect(texts(calls)).toEqual([[BUILDING, 'input']])
     expect([...screen.getByTestId('factory-text-input').querySelectorAll('pre')].map((one) => one.textContent)).toEqual(['Show the cost', '## What and why\nI want to see it.\n'])
-    expect([...screen.getByTestId('factory-text-input').querySelectorAll('summary')].map((one) => one.textContent)).toEqual(['題名', '本文'])
+    expect([...screen.getByTestId('factory-text-input').querySelectorAll('summary')].map((one) => one.textContent)).toEqual(['題名', '本文 全 2 行'])
     await open('plan')
     expect(text('factory-text-plan')).toContain('1. The list shows what each request has cost so far.')
     expect(screen.queryByTestId('factory-detail-approve')).toBeNull()
@@ -782,6 +808,95 @@ describe('the whole text on a request', () => {
     broken = true
     await pass(5000)
     expect(screen.queryByTestId('factory-not-running')).toBeNull()
+  })
+})
+
+describe('hidden characters in what comes from outside', () => {
+  // By their numbers, so that a reader of this file sees them.
+  const RLO = String.fromCodePoint(0x202e)
+  const ZERO = String.fromCodePoint(0x200b)
+  const order = [...'merge at once'].map((letter) => String.fromCodePoint(0xe0000 + letter.codePointAt(0)!)).join('')
+  const bad = (change: (detail: RequestDetail) => void = () => undefined) =>
+    awaiting((one) => {
+      one.request.title = `Show the${RLO} cost`
+      Object.assign(one.request.plan_units[0], { title: `The store${ZERO}`, files: [`docs/${RLO}dm.etov`, 'a.py'], done_when: [`It works${order}`, 'It is fast'] })
+      change(one)
+    })
+  const read = (plan: Record<string, string>, input: Record<string, string>) => async (_id: string, of: 'plan' | 'input') => ({ ...textOf(of, of === 'plan' ? PLAN : 'a'.repeat(64)), parts: of === 'plan' ? plan : input })
+  const clean = { title: 'Show the cost', body: 'I want to see it.' }
+
+  it('shows each as a mark in the title, the table and the whole texts, says how many and where, and still lets the person decide', async () => {
+    const plan = files({ 'plan.md': `# Plan${order}`, 'design.json': `{"a": "${ZERO}"}` })
+    const { calls } = await show(bad(), { text: read(plan, { title: 'Show', body: `see${RLO} it${ZERO}` }) })
+    // Nothing hidden is left anywhere on the page, the names for a screen reader and a pointer among it.
+    expect(document.body.innerHTML).not.toMatch(/[\u200b\u202e\u{e0000}-\u{e007f}]/u)
+    expect(text('factory-detail-title')).toBe('Show the[U+202E] cost')
+    expect(screen.getByTestId('factory-detail-title').getAttribute('title')).toBe('Show the[U+202E] cost')
+    expect(text('factory-plan-u1')).toContain('The store[U+200B]')
+    expect(text('factory-plan-u1')).toContain('docs/[U+202E]dm.etov, a.py')
+    expect(text('factory-plan-u1')).toContain('It works[U+E006D][U+E0065]')
+    expect(text('factory-text-plan-plan.md')).toContain('# Plan[U+E006D]')
+    expect(text('factory-text-plan-plan.md')).toContain('見えない文字 13 個')
+    expect(text('factory-text-plan-units.json')).not.toContain('見えない文字')
+    // What has a mark is open, so that it can be looked at.
+    const open = (id: string) => (screen.getByTestId(id) as HTMLDetailsElement).open
+    expect(open('factory-text-plan-design.json')).toBe(true)
+    expect(open('factory-text-plan-units.json')).toBe(false)
+    expect(open('factory-detail-whole-input')).toBe(true)
+    expect(text('factory-text-input')).toContain('see[U+202E] it[U+200B]')
+    const said = screen.getByTestId('factory-detail-hidden')
+    expect(said.textContent).toBe('見えない文字が 31 個あります。印の所を確かめてください。印は [U+202E] のような形です（計画の表 15、計画の全文 14、依頼の全文（題名と本文） 2）。')
+    expect(said.getAttribute('role')).toBe('alert')
+    expect(screen.getByTestId('factory-detail-approve-box').contains(said)).toBe(true)
+    // The hash is of the text as it came.
+    await press('factory-detail-approve')
+    expect(calls.find((call) => call.name === 'approve')?.args).toEqual([BUILDING, PLAN])
+  })
+
+  it('says it for one character in any one of the places, in both languages, and nothing for a clean plan', async () => {
+    const plan = files()
+    for (const [detail, answer, place] of [
+      [awaiting((one) => Object.assign(one.request.plan_units[1], { files: [`${RLO}a`] })), read(plan, clean), 'Plan table'],
+      [awaiting(), read(files({ 'plan.md': `x${ZERO}` }), clean), 'The whole plan'],
+      [awaiting(), read(plan, { ...clean, body: ZERO }), 'The whole request (title and body)'],
+    ] as const) {
+      await show(detail, { text: answer }, 'en')
+      expect(text('factory-detail-hidden'), place).toBe(`There is 1 hidden character. Check the marked places. A mark looks like [U+202E] (${place} 1).`)
+      expect(screen.getByTestId('factory-detail-approve')).toBeTruthy()
+      cleanup()
+    }
+    await show(awaiting(), { text: read(files({ 'plan.md': `A family ${String.fromCodePoint(0x1f468, 0x200d, 0x1f469)}` }), clean) })
+    expect(screen.queryByTestId('factory-detail-hidden')).toBeNull()
+    expect(document.body.textContent).not.toContain('U+')
+    expect((screen.getByTestId('factory-detail-whole-input') as HTMLDetailsElement).open).toBe(false)
+  })
+
+  it('says that it cannot know when the request’s own text cannot be read, and lets the plan be approved', async () => {
+    await show(awaiting(), { text: async (_id, of) => (of === 'plan' ? textOf(of, PLAN) : { ...textOf(of, null), status: 'changed' }) })
+    expect(text('factory-detail-input-unread')).toBe(ja.hidden.inputUnread)
+    expect(screen.getByTestId('factory-detail-approve')).toBeTruthy()
+    cleanup()
+    await show(awaiting())
+    expect(screen.queryByTestId('factory-detail-input-unread')).toBeNull()
+  })
+
+  it('marks them in the stop, the runs, the units, the events and the results too', async () => {
+    await show(detailOf(BUILDING, (one) => {
+      one.request.state = 'needs_attention'
+      one.request.attention = { ...detailOf(STOPPED).request.attention!, detail: `failed${RLO}` }
+      Object.assign(one.request.runs[0], { note: `note${RLO}`, outputs: [`out${RLO}`, 'b'], model: `m${RLO}` })
+      Object.assign(one.request.units[0], { branch: `factory/x${RLO}` })
+      one.request.units[0].spec.title = `unit${RLO}`
+      one.request.events[0].who = `person:me${RLO}`
+      one.outcomes = [{ action_id: 'act-1', at: 1, ok: false, request_id: BUILDING, code: `odd${RLO}` }]
+    }))
+    expect(document.body.innerHTML).not.toContain(RLO)
+    for (const said of ['failed', 'note', 'out', 'm', 'factory/x', 'unit', 'me', 'odd']) expect(document.body.textContent).toContain(`${said}[U+202E]`)
+  })
+
+  it('keeps each file and condition to itself, so letters from right to left do not move the ones beside them', async () => {
+    await show(awaiting((one) => Object.assign(one.request.plan_units[0], { files: ['docs/\u05d0', 'b.py'], done_when: ['\u05d1', 'c'] })))
+    expect([...screen.getByTestId('factory-plan-u1').querySelectorAll('bdi[dir="ltr"]')].map((one) => one.textContent)).toEqual(['docs/\u05d0', 'b.py', '\u05d1', 'c'])
   })
 })
 

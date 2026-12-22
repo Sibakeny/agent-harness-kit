@@ -79,7 +79,8 @@ export interface FactoryWords {
   list: {
     heading: string
     intro: string
-    empty: string
+    /** With the label that starts a request, or null while it is not known. */
+    empty: (label: string | null) => string
     emptyFiltered: string
     filterState: string
     all: string
@@ -169,7 +170,8 @@ export interface FactoryWords {
     planUnread: string
     /** In the approve box while the whole text is not on screen. */
     textFirst: string
-    editedAfterApproval: string
+    /** With the label that starts a request, or null while it is not known. */
+    editedAfterApproval: (label: string | null) => string
     units: string
     unitsNone: string
     unitNoPr: string
@@ -210,11 +212,22 @@ export interface FactoryWords {
     cancelNo: string
     working: string
   }
+  /** Characters that are drawn as nothing or turn the direction of text, each replaced by a mark (`marked.ts`). */
+  hidden: {
+    found: (count: number, places: string) => string
+    /** Between two places, each with its count. */
+    and: string
+    table: string
+    count: (count: number) => string
+    inputUnread: string
+  }
   /** The whole text of the plan and of the request. */
   text: Record<TextOf, { heading: string } & Record<Exclude<TextStatus, 'recorded'>, string>> & {
     reading: string
     /** After the reason a text could not be read. */
     again: string
+    /** How long a part is: a long one scrolls in a frame of its own. */
+    lines: (count: number) => string
     /** A part by its name: a file of the plan, or `title` and `body`. */
     parts: Record<string, string>
   }
@@ -260,6 +273,8 @@ export interface FactoryWords {
     dead: string
     deadNote: string
     startCommand: string
+    /** The version the command needs: the `python3` that comes with macOS is older. */
+    startPython: string
     startNote: string
     /** Beside a command that still has `owner/name` in it. */
     startRepo: string
@@ -295,10 +310,10 @@ export const ANY_REPO = 'owner/name'
 /**
  * The command that starts the resident process of the installed app (docs/factory.md, the tick section), with the
  * factory's repository in it. Not a sentence: the same in both languages. It is made to be pasted into a shell, so a
- * repository that has not the form of one on GitHub is left out of it.
+ * repository that has not the form the backend takes (`_REPO` in backend/factory/model.py) is left out of it.
  */
 export function startCommand(repo?: string): string {
-  const named = repo && /^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9._-]+$/.test(repo) ? repo : ANY_REPO
+  const named = repo && /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}\/[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(repo) ? repo : ANY_REPO
   return `cd ${APP}/backend && python3 -m factory.resident --data ${APP}/data --repo ${named}`
 }
 
@@ -306,7 +321,7 @@ export function startCommand(repo?: string): string {
 const TEMPLATE = '## What and why\n\n\n## Acceptance criteria\n- \n\n## Pointers\n- \n\n## Out of scope\n- \n'
 
 const JA: FactoryWords = {
-  intro: 'issue か、この画面から出した依頼を、10 の役が計画から作成、確認まで進めます。あなたが承認するのは計画の 1 回だけで、PR のマージに人の承認はありません。PR は unit ごとに分かれ、テストとレビューが通ると main に入ります。',
+  intro: 'issue か、この画面から出した依頼を、10 の役が計画から作成、確認まで進めます。計画は、PR 1 本ぶんの仕事（unit）に分かれます。あなたが承認するのは計画の 1 回だけで、PR のマージに人の承認はありません。PR は、テストとレビューが通ると main に入ります。',
   pages: { list: '依頼の一覧', create: '依頼を作る', detail: '依頼の詳細', settings: '設定', status: '工場の状態' },
   pagesLabel: '工場のページ',
   back: '一覧へ戻る',
@@ -507,7 +522,7 @@ const JA: FactoryWords = {
   list: {
     heading: '依頼の一覧',
     intro: '要注意の依頼が上、次にあなたの承認を待つ依頼、あとは新しい順です。5 秒ごとに読み直します。',
-    empty: '依頼はまだありません。issue に trigger ラベルを付けるか、「依頼を作る」で出せます。',
+    empty: (label) => `依頼はまだありません。${label ? `「${label}」ラベル` : '設定にある、始めるラベル'}を issue に付けるか、「依頼を作る」で出せます。`,
     emptyFiltered: 'この状態の依頼はありません。',
     filterState: '状態で絞る',
     all: 'すべて',
@@ -590,7 +605,7 @@ const JA: FactoryWords = {
     planChanged: '見ている間に計画が変わりました。上の新しい計画を読んでから承認してください。',
     planUnread: 'いま計画を読み直せないので、承認を止めています。読めるようになると、ボタンが戻ります。',
     textFirst: '計画の全文が上に出ていないので、承認のボタンは出していません。全文が出ると、ボタンも出ます。',
-    editedAfterApproval: '承認のあとに issue の本文が変わりました。工場は承認時の写しで進めています。変えた内容を入れるには、取り消してから issue にラベルを付け直してください。',
+    editedAfterApproval: (label) => `承認のあとに issue の本文が変わりました。工場は承認時の写しで進めています。変えた内容を入れるには、取り消してから、${label ? `「${label}」ラベル` : '設定にある、始めるラベル'}を issue に付け直してください。`,
     units: 'unit と PR',
     unitsNone: '承認のあとに unit ができます。',
     unitNoPr: 'PR はまだありません',
@@ -630,6 +645,13 @@ const JA: FactoryWords = {
     cancelNo: 'やめる',
     working: '送っています',
   },
+  hidden: {
+    found: (count, places) => `見えない文字が ${count} 個あります。印の所を確かめてください。印は [U+202E] のような形です（${places}）。`,
+    and: '、',
+    table: '計画の表',
+    count: (count) => `見えない文字 ${count} 個`,
+    inputUnread: '依頼の全文を読めないので、そこに見えない文字があるかは分かりません。',
+  },
   text: {
     plan: {
       heading: '計画の全文',
@@ -645,6 +667,7 @@ const JA: FactoryWords = {
     },
     reading: '全文を読んでいます',
     again: '5 秒ごとに読み直しています。',
+    lines: (count) => `全 ${count} 行`,
     parts: { 'requirements.md': '要件', 'design.md': '設計', 'design.json': '設計（プログラム用）', 'plan.md': '計画', 'units.json': 'unit の一覧（プログラム用）', title: '題名', body: '本文' },
   },
   settings: {
@@ -688,6 +711,7 @@ const JA: FactoryWords = {
     dead: '動いていません',
     deadNote: '常駐プロセスが動いていないので、依頼は進みません。下のコマンドで起動してください。',
     startCommand: '起動コマンド',
+    startPython: 'Python 3.12 以上が要ります。版は python3 --version で分かります。',
     startNote: 'Kiro Crew のエージェントの子としては起動しないでください。常駐させるには launchd か systemd の user unit を使います。',
     startRepo: 'owner/name は、工場に任せるリポジトリの名前に書き換えてください。',
     pid: 'プロセス id',
@@ -716,7 +740,7 @@ const JA: FactoryWords = {
 }
 
 const EN: FactoryWords = {
-  intro: 'Ten roles plan, build and check each request from an issue or from this page. You approve the plan once; merging a pull request needs no approval. Each unit gets its own pull request, merged when CI is green and the review says READY.',
+  intro: 'Ten roles plan, build and check each request from an issue or from this page. The plan is split into units, each the work of one pull request. You approve the plan once; merging a pull request needs no approval. It is merged when CI is green and the review says READY.',
   pages: { list: 'Requests', create: 'New request', detail: 'Request', settings: 'Settings', status: 'Factory status' },
   pagesLabel: 'Factory pages',
   back: 'Back to the list',
@@ -917,7 +941,7 @@ const EN: FactoryWords = {
   list: {
     heading: 'Requests',
     intro: 'Requests that need attention come first, then those waiting for your approval, then the newest. Read again every 5 seconds.',
-    empty: 'No requests yet. Put the trigger label on an issue, or use New request.',
+    empty: (label) => `No requests yet. Put ${label ? `the label "${label}"` : 'the label that starts a request (see Settings)'} on an issue, or use New request.`,
     emptyFiltered: 'No request is in this state.',
     filterState: 'Filter by state',
     all: 'All',
@@ -1000,7 +1024,7 @@ const EN: FactoryWords = {
     planChanged: 'The plan changed while you were looking. Read the new plan above, then approve.',
     planUnread: 'The plan cannot be read again right now, so approval is held. The button comes back when it can.',
     textFirst: 'The whole plan is not shown above, so there is no approve button yet. It appears together with the text.',
-    editedAfterApproval: 'The issue text changed after approval. The factory goes on with the copy frozen at approval. To take the new text in, cancel and put the trigger label on the issue again.',
+    editedAfterApproval: (label) => `The issue text changed after approval. The factory goes on with the copy frozen at approval. To take the new text in, cancel and put ${label ? `the label "${label}"` : 'the label that starts a request (see Settings)'} on the issue again.`,
     units: 'Units and pull requests',
     unitsNone: 'Units appear after approval.',
     unitNoPr: 'No pull request yet',
@@ -1040,6 +1064,13 @@ const EN: FactoryWords = {
     cancelNo: 'Keep it',
     working: 'Sending',
   },
+  hidden: {
+    found: (count, places) => `There ${count === 1 ? 'is 1 hidden character' : `are ${count} hidden characters`}. Check the marked places. A mark looks like [U+202E] (${places}).`,
+    and: ', ',
+    table: 'Plan table',
+    count: (count) => `${count} hidden character${count === 1 ? '' : 's'}`,
+    inputUnread: 'The whole request cannot be read, so it is not known whether it has hidden characters.',
+  },
   text: {
     plan: {
       heading: 'The whole plan',
@@ -1055,6 +1086,7 @@ const EN: FactoryWords = {
     },
     reading: 'Reading the whole text',
     again: 'Trying again every 5 seconds.',
+    lines: (count) => `${count} line${count === 1 ? '' : 's'}`,
     parts: { 'requirements.md': 'Requirements', 'design.md': 'Design', 'design.json': 'Design (for programs)', 'plan.md': 'Plan', 'units.json': 'Units (for programs)', title: 'Title', body: 'Body' },
   },
   settings: {
@@ -1098,6 +1130,7 @@ const EN: FactoryWords = {
     dead: 'Not running',
     deadNote: 'The factory process is not running, so no request moves. Start it with the command below.',
     startCommand: 'Start command',
+    startPython: 'Needs Python 3.12 or later. python3 --version tells which one you have.',
     startNote: "Do not start it as a child of a Kiro Crew agent. To keep it running, use launchd or a systemd user unit.",
     startRepo: 'Replace owner/name with the repository the factory is to work on.',
     pid: 'Process id',

@@ -1,5 +1,5 @@
 // Making a request from the page: the form, what it refuses, the wait for the factory, and the result.
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MAX_SENT_BYTES, sentBytes } from '../src/factory/api'
 import { FactoryCreate } from '../src/factory/FactoryCreate'
@@ -183,6 +183,7 @@ describe('FactoryCreate', () => {
   it('leaves the repository blank when the settings cannot be read, and still sends what is typed', async () => {
     const { calls } = await show({ settings: async () => Promise.reject(refusal(500, 'server_error', 'x')) })
     expect(field('repo').value).toBe('')
+    expect(text('factory-create-unread')).toBeTruthy()
     type('title', 'A')
     type('body', 'A dark theme')
     type('repo', 'me/app')
@@ -190,6 +191,14 @@ describe('FactoryCreate', () => {
       fireEvent.click(screen.getByTestId('factory-create-send'))
     })
     expect(calls.find((call) => call.name === 'create')?.args).toEqual([{ title: 'A', body: 'A dark theme', repo: 'me/app' }])
+  })
+
+  it('says on opening that the running app is older than the page, before anything is typed', async () => {
+    await show({ settings: async () => Promise.reject(refusal(404, 'backend_too_old', 'x')) })
+    expect(text('factory-create-unread')).toContain('動いているアプリが、この画面より古い版です。Kiro Crew を再起動してください。')
+    cleanup()
+    await show()
+    expect(screen.queryByTestId('factory-create-unread')).toBeNull()
   })
 
   it('refuses the headings alone, however they are spaced, and says what to write', async () => {

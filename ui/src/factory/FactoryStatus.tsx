@@ -79,6 +79,9 @@ export function FactoryStatus({ client, words, base, shown }: FactoryStatusProps
           <pre className="ahk-pre" data-testid="factory-status-command">
             {command}
           </pre>
+          <p className="ahk-note" data-testid="factory-status-command-python">
+            {words.status.startPython}
+          </p>
           {command.endsWith(ANY_REPO) ? (
             <p className="ahk-note" data-testid="factory-status-command-repo">
               {words.status.startRepo}

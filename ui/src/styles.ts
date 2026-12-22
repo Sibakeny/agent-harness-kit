@@ -39,7 +39,7 @@ export const STYLES = `
 .ahk-tab:hover { color: var(--text); background: var(--bg-hover); }
 .ahk-tab[aria-selected="true"] { color: var(--text-strong, var(--text)); border-color: var(--border); background: var(--card); font-weight: 600; }
 .ahk-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-@media (max-width: 400px) { .ahk-tabs { gap: 2px; } .ahk-tab { padding: 8px 5px; } }
+@media (max-width: 400px) { .ahk-tabs { gap: 0; } .ahk-tab { padding: 8px 4px; } }
 .ahk-card { border: 1px solid var(--border-strong, var(--border)); border-radius: 12px; padding: 16px 18px; background: var(--card); color: var(--card-fg, var(--text)); box-shadow: var(--shadow-sm, none); min-width: 0; }
 .ahk-card h2, .ahk-card h3 { margin: 0 0 8px; font-size: 15px; color: var(--text-strong, var(--text)); }
 .ahk-card h3 { font-size: 13px; color: var(--muted); font-weight: 500; margin-top: 12px; }

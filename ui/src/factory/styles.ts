@@ -61,7 +61,7 @@ li[data-current="true"] > .ahk-f-stepname { color: var(--text-strong, var(--text
 .ahk-f-wait { margin-top: 12px; border: 1px dashed var(--accent); border-radius: 12px; padding: 12px 16px; background: var(--bg-elevated); color: var(--text); }
 .ahk-f-wait h3 { margin: 0 0 4px; font-size: 13px; color: var(--text-strong, var(--text)); }
 .ahk-f-wait[data-dead="true"] { border: 1px solid var(--danger); }
-.ahk-f-wait[data-dead="true"] h3 { color: var(--danger); }
+.ahk-f-wait[data-dead="true"] h3 { color: color-mix(in srgb, var(--danger) 85%, var(--text-strong, var(--text))); }
 .ahk-f-facts { display: grid; grid-template-columns: fit-content(45%) minmax(0, 1fr); gap: 4px 16px; margin: 8px 0; font-size: 13px; }
 .ahk-f-facts dt { color: var(--muted); font-size: 12px; }
 .ahk-f-facts dd { margin: 0; overflow-wrap: anywhere; color: var(--text); }
@@ -76,6 +76,7 @@ li[data-current="true"] > .ahk-f-stepname { color: var(--text-strong, var(--text
 .ahk-f-tab .ahk-scroll { position: relative; }
 .ahk-f-tab .ahk-seg { flex-wrap: wrap; }
 .ahk-f-tab .ahk-segbtn { white-space: nowrap; }
+.ahk-f-tab .ahk-mono, .ahk-f-tab strong { unicode-bidi: isolate; }
 .ahk-f-stopped { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 0 0 12px; }
 .ahk-f-panel:focus { outline: none; }
 .ahk-f-tab > .ahk-bar > .ahk-grow { flex-basis: 320px; }
