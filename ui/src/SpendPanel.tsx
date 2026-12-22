@@ -153,10 +153,11 @@ export function SpendPanel({ client, project, shown, known, onOpen }: SpendPanel
               ) : null}
               {/* The table may be wider than the page: it scrolls, a shade at an edge says there is more, and the keyboard reaches it. */}
               <div className="ahk-scroll" role="region" aria-label={words.spend.tableLabel} tabIndex={0} data-testid="spend-scroll">
-                <table className="ahk-table" data-testid="spend-table">
+                {/* Apart: a name stays in place with its own lines, and its ground leaves the line above it free. */}
+                <table className="ahk-table ahk-apart" data-testid="spend-table">
                   <thead>
                     <tr>
-                      <th scope="col">{words.list.name}</th>
+                      <th scope="col" className="ahk-who">{words.list.name}</th>
                       <th scope="col">{inDollars && hasCredits ? words.spend.shareDollars : words.spend.share}</th>
                       {inDollars || !hasCredits ? <th scope="col" className="ahk-num">{words.spend.dollars}</th> : null}
                       {hasCredits ? <th scope="col" className="ahk-num">{words.spend.credits}</th> : null}
@@ -167,7 +168,7 @@ export function SpendPanel({ client, project, shown, known, onOpen }: SpendPanel
                     </tr>
                   </thead>
                   <tbody>
-                    {current.agents.map((row) => (
+                    {current.agents.map((row, index) => (
                       <tr key={row.name} data-testid={`spend-row-${row.name || 'unnamed'}`}>
                         <td className="ahk-who">
                           {row.name && known.has(row.name) ? (
@@ -178,10 +179,12 @@ export function SpendPanel({ client, project, shown, known, onOpen }: SpendPanel
                             <span title={words.spend.notListed}>{row.name || words.spend.unnamed}</span>
                           )}
                           <details className="ahk-parts">
-                            <summary>
+                            <summary aria-describedby={known.has(row.name) ? undefined : `ahk-spend-why-${index}`}>
                               {words.spend.parts}
                               <span className="ahk-hidden">{words.spend.partsOf(row.name || words.spend.unnamed)}</span>
                             </summary>
+                            {/* The title of the name reaches the mouse only; this reaches the keyboard, touch and a screen reader. */}
+                            {known.has(row.name) ? null : <p id={`ahk-spend-why-${index}`} className="ahk-note">{words.spend.notListed}</p>}
                             <Parts title={words.spend.uses} parts={row.uses} label={(name) => useLabel(name, words)} words={words} />
                             <Parts title={words.list.model} parts={row.models} label={(name) => name || words.spend.unknown} words={words} />
                             {row.estimated > 0 ? <p className="ahk-note">{words.spend.recorded(dollars(row.cost, words), dollars(row.estimated, words))}</p> : null}

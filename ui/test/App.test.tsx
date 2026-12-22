@@ -1,8 +1,10 @@
+/// <reference types="vite/client" />
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import App from '../src/App'
 import { WAITS } from '../src/factory/parts'
 import type { FactoryStatus, RequestDetail, RequestList, Settings } from '../src/factoryTypes'
+import { STYLES } from '../src/styles'
 import { example, NO_ACTIONS, refusal, textOf } from './factorySample'
 import { fakeBackend, setApi } from './sample-app'
 import { setAppInfo, setLocale } from './sdk-stub'
@@ -130,6 +132,15 @@ describe('sending a request', () => {
       expect(link().href).toBe(address.href)
     }
     await waitFor(() => screen.getByTestId('kit-panel'))
+  })
+
+  it('is seen when the keyboard is on it, and leads to a form whose names and choices are in Japanese too', () => {
+    expect(STYLES).toMatch(/\.ahk-request:focus-visible \{ outline: 2px solid var\(--accent\);/)
+    const form = Object.values(import.meta.glob<string>('../../.github/ISSUE_TEMPLATE/request.yml', { query: '?raw', import: 'default', eager: true }))[0]
+    const names = form.split('\n').filter((line) => /^ +(label:|- (?!type:))/.test(line))
+    expect(names).toHaveLength(6)
+    for (const name of names) expect(name).toMatch(/[A-Za-z].* \([^()]*[\u3040-\u30ff\u4e00-\u9fff][^()]*\)$/)
+    for (const id of ['kind', 'request', 'version']) expect(form).toContain(`    id: ${id}\n`) // the link fills the version in by its id
   })
 
   it('carries no version on a dashboard that does not say one, and speaks the dashboard\'s language', () => {

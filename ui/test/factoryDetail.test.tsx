@@ -315,7 +315,7 @@ describe('FactoryDetail', () => {
       })
     const merged = done().request.units.filter((unit) => unit.state === 'merged')
     await show(done())
-    expect(text('factory-detail-summary')).toContain(`${merged.length} 本の PR が main に入りました。 費用は $12.17 です。 始めから 2 時間 48 分かかりました。`)
+    expect(text('factory-detail-summary')).toContain(`${merged.length} 本の PR が既定ブランチに入りました。 費用は $12.17 です。 始めから 2 時間 48 分かかりました。`)
     expect(within(screen.getByTestId('factory-detail-summary')).getAllByRole('link').map((one) => one.getAttribute('href'))).toEqual(merged.map((unit) => unit.pr!.url))
     expect(screen.queryByTestId('factory-detail-now')).toBeNull()
     expect(screen.queryByTestId('factory-detail-since')).toBeNull()
@@ -361,7 +361,18 @@ describe('FactoryDetail', () => {
       Object.assign(fourth, { status: 'failed', note: 'constructor' })
     }))
     const notes = [...screen.getByTestId('factory-detail-runs').querySelectorAll('tbody tr')].slice(0, 4).map((row) => row.lastElementChild!.textContent)
-    expect(notes).toEqual(['', 'its answer was not used: the request had moved on', 'it did not end in time · 時間内に終わりませんでした', 'constructor'])
+    expect(notes).toEqual(['', 'its answer was not used: the request had moved on · この実行の答えは、使いませんでした', 'it did not end in time · 時間内に終わりませんでした', 'constructor'])
+  })
+
+  it('says every note of its own that the factory leaves on a run in words, and one it does not know as it is', async () => {
+    const notes = [WAITS, 'it never began', 'it never started', 'the run is gone and left no usable output', 'the approval to start the run was not given', 'the start was not answered, and no such run is there', 'the folder for the run could not be made ready', 'a note of a later version']
+    for (const lang of ['ja', 'en'] as const) {
+      const { phrases } = FACTORY_TABLES[lang]
+      await show(detailOf(BUILDING, (one) => notes.forEach((note, index) => Object.assign(one.request.runs[index], { status: 'failed', note }))), {}, lang)
+      const said = [...screen.getByTestId('factory-detail-runs').querySelectorAll('tbody tr')].slice(0, notes.length).map((row) => row.lastElementChild!.textContent)
+      expect(said).toEqual([...notes.slice(0, 5).map((note) => `${note} · ${phrases[note]}`), `${notes[5]} · ${phrases['the start was not answered']}`, `${notes[6]} · ${phrases[notes[6]]}`, notes[7]])
+      cleanup()
+    }
   })
 
   describe('the files a stop tells the person to read', () => {
@@ -481,7 +492,7 @@ describe('FactoryDetail', () => {
   it('says what an approval starts, how many pull requests, that no merge waits, and the ceiling from the settings, under the plan', async () => {
     await show(awaiting(), { settings: async () => ({ ...example<Settings>('settings.json'), cost_ceiling_usd: 35 }) })
     const box = screen.getByTestId('factory-detail-approve-box')
-    expect(box.textContent).toContain('承認すると、上の計画のとおりに 2 本の PR を順に作り、テストとレビューが通れば自動で main に入れます。')
+    expect(box.textContent).toContain('承認すると、上の計画のとおりに 2 本の PR を順に作り、テストとレビューが通れば自動で既定ブランチに入れます。')
     expect(box.textContent).toContain('PR のマージに人の承認はありません。')
     expect(box.textContent).toContain('費用の上限は $35.00 です（少し越えることがあります）。')
     // The plan is read before the button is reached, and is on the page once.

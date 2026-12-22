@@ -55,15 +55,16 @@ describe('FactoryStatus', () => {
     expect(text('factory-status-token')).toBe('この機械の gh のログイン（持ち主の全権限）')
     expect(text('factory-status-protected')).toBe('ありません')
     expect(text('factory-status-inbox')).toBe('0 件')
-    const warnings = [...screen.getByTestId('factory-status-warnings').querySelectorAll('li')].map((one) => one.textContent)
+    const warnings = [...screen.getByTestId('factory-status-warnings-past').querySelectorAll('li')].map((one) => one.textContent)
     // What asks for something now comes first, then a name the page does not know, then what is only to be known.
     expect(warnings[0]).toBe('時間切れにした実行がまだ動いています。ダッシュボードで止めてください。')
     expect(warnings[1]).toBe('solar_flare')
     expect(warnings[2]).toContain('gh のログイン')
     expect(warnings[3]).toContain('必須チェック')
-    expect([...screen.getByTestId('factory-status-warnings').querySelectorAll('li')].map((one) => one.className)).toEqual(['ahk-warn', 'ahk-warn', '', ''])
+    expect([...screen.getByTestId('factory-status-warnings-past').querySelectorAll('li')].map((one) => one.className)).toEqual(['ahk-warn', 'ahk-warn', '', ''])
     // They are of its last round, and are said as that; of one that runs, they are how things are.
-    expect(text('factory-status-warnings-then')).toBe('最後の見回りの時の警告です。いまは違うかもしれません。')
+    expect(text('factory-status-warnings-then')).toBe('下は、最後の見回りの時の警告です。いまは違うかもしれません。')
+    expect(screen.queryByTestId('factory-status-warnings')).toBeNull() // nothing here is of now
     cleanup()
     // The inbox is looked at by the backend itself, whether the factory runs or not.
     for (const over of [{ alive: true }, { warnings: ['inbox_unreadable'] satisfies Status['warnings'] }]) {
@@ -71,6 +72,34 @@ describe('FactoryStatus', () => {
       expect(screen.queryByTestId('factory-status-warnings-then')).toBeNull()
       cleanup()
     }
+  })
+
+  it('calls only the old warnings of a stopped factory old: what the backend looked at just now stands before that, without it', async () => {
+    const inbox = '読めない操作のファイルがあります。'
+    const lists = () => ['factory-status-warnings', 'factory-status-warnings-then', 'factory-status-warnings-past'].map((id) => screen.queryByTestId(id))
+    const stopped = (...warnings: Status['warnings']) => show({ status: async () => ({ ...running(false), warnings }) })
+    // None, one of either kind, and both kinds together.
+    await stopped()
+    expect(lists().map((one) => !!one)).toEqual([true, false, false])
+    cleanup()
+    await stopped('inbox_unreadable')
+    expect(lists().map((one) => !!one)).toEqual([true, false, false])
+    expect(text('factory-status-warnings')).toContain(inbox)
+    cleanup()
+    await stopped('gateway_unreachable')
+    expect(lists().map((one) => !!one)).toEqual([false, true, true])
+    cleanup()
+    await stopped('gateway_unreachable', 'inbox_unreadable')
+    const [now, then, past] = lists()
+    expect(now!.textContent).toContain(inbox)
+    expect(past!.textContent).toBe('Kiro Crew に届きません。Kiro Crew を起動してください。')
+    expect(now!.compareDocumentPosition(then!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(then!.nextElementSibling).toBe(past)
+    cleanup()
+    // Of a factory that runs, all of them are how things are.
+    await show({ status: async () => ({ ...running(true), warnings: ['gateway_unreachable', 'inbox_unreadable'] }) })
+    expect(lists().map((one) => !!one)).toEqual([true, false, false])
+    expect(screen.getByTestId('factory-status-warnings').querySelectorAll('li')).toHaveLength(2)
   })
 
   /** What the backend answers for a data folder nothing ever ran in. */
@@ -82,7 +111,7 @@ describe('FactoryStatus', () => {
     const before = screen.getByTestId('factory-status-before') as HTMLDetailsElement
     expect(before.open).toBe(true)
     expect(before.compareDocumentPosition(screen.getByTestId('factory-status-command')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    for (const said of ['別のプログラム', 'Kiro Crew 0.16.1 以上', 'git 2.31 以上', 'Claude Code', '「役ごとのモデル」', 'キット全部', 'gh のログイン', 'PR で動くチェック', 'まだ試していません', 'あなたの権限で', 'だれも見ないまま', '費用がかかります', '許可を聞きます', '工場は止まりません']) expect(before.textContent, said).toContain(said)
+    for (const said of ['別のプログラム', 'Kiro Crew 0.16.1 以上', 'git 2.31 以上', 'Claude Code', '「役ごとのモデル」', 'キット全部', 'gh 2.48 以上', 'PR で動くチェック', 'まだ試していません', 'あなたの権限で', 'だれも見ないまま', '費用がかかります', '許可を聞きます', '工場は止まりません']) expect(before.textContent, said).toContain(said)
     expect(before.querySelector('a')?.getAttribute('href')).toBe('https://github.com/Sibakeny/agent-harness-kit#run-the-factory')
     expect(text('factory-status-tick')).toBe('まだ一度も')
   })

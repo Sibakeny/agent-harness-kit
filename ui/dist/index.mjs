@@ -1299,7 +1299,7 @@ function oe(e) {
 // src/factory/words.ts
 var q = "~/.kiro/crew/apps/agent-harness-kit", se = "https://github.com/Sibakeny/agent-harness-kit#run-the-factory", ce = "https://github.com/Sibakeny/agent-harness-kit#before-you-start-it", le = "https://github.com/Sibakeny/agent-harness-kit#stop-it", ue = "owner/name", de = (e) => /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}\/[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(e), et = "## What and why\n\n\n## Acceptance criteria\n- \n\n## Pointers\n- \n\n## Out of scope\n- \n", tt = {
 	ja: {
-		intro: "issue か、この画面から出した依頼を、10 の役が計画から作成、確認まで進めます。計画は、PR 1 本ぶんの仕事（unit）に分かれます。あなたが承認するのは計画の 1 回だけで、PR のマージに人の承認はありません。PR は、テストとレビューが通ると main に入ります。",
+		intro: "issue か、この画面から出した依頼を、10 の役が計画から作成、確認まで進めます。計画は、PR 1 本ぶんの仕事（unit）に分かれます。あなたが承認するのは計画の 1 回だけで、PR のマージに人の承認はありません。PR は、テストとレビューが通ると既定ブランチに入ります。",
 		pages: {
 			list: "依頼の一覧",
 			create: "依頼を作る",
@@ -1443,7 +1443,7 @@ var q = "~/.kiro/crew/apps/agent-harness-kit", se = "https://github.com/Sibakeny
 				before: "続けるなら、「設定」で上限を上げてから再開します。やめるなら取り消します。"
 			},
 			merge_failed_repeatedly: {
-				what: "main に入れられませんでした。",
+				what: "PR を既定ブランチに入れられませんでした。",
 				before: "ほかの変更とぶつかったか、必須のチェックが通っていません。下の PR で理由を確かめ、直してから再開します。"
 			},
 			model_unavailable: {
@@ -1455,8 +1455,8 @@ var q = "~/.kiro/crew/apps/agent-harness-kit", se = "https://github.com/Sibakeny
 				before: "続けるなら「再開」を押します。工場が新しい PR を作ります。もう要らないなら、取り消します。"
 			},
 			branch_behind_repeatedly: {
-				what: "main が何度も先に進み、取り込み直しが上限に達しました。",
-				before: "main への変更が落ち着いてから「再開」を押すと、工場がもう一度取り込みます。"
+				what: "既定ブランチが何度も先に進み、取り込み直しが上限に達しました。",
+				before: "既定ブランチへの変更が落ち着いてから「再開」を押すと、工場がもう一度取り込みます。"
 			}
 		},
 		attentionUnknown: {
@@ -1480,6 +1480,15 @@ var q = "~/.kiro/crew/apps/agent-harness-kit", se = "https://github.com/Sibakeny
 			"Kiro Crew does not take the model": "この名前のモデルは、いまの Kiro Crew では使えません",
 			"was closed without a merge": "マージされないまま、閉じられました",
 			"the default branch has commits that the pull request does not hold": "既定ブランチに、この PR がまだ取り込んでいない変更があります",
+			"waits for a person to approve its start": "人が、始める許可を出すのを待っています",
+			"the approval to start the run was not given": "始める許可が、出ませんでした",
+			"it never began": "この実行は、始まりませんでした",
+			"it never started": "始まった跡が、見つかりませんでした",
+			"the start was not answered": "始めるように頼みましたが、Kiro Crew から答えがありませんでした",
+			"its answer was not used": "この実行の答えは、使いませんでした",
+			"the run is gone and left no usable output": "実行が見当たらず、使える出力も残っていません",
+			"the folder for the run could not be made ready": "実行に使うフォルダを、用意できませんでした",
+			"GitHub does not say how the checks stand": "PR のチェックの結果を、GitHub から聞けませんでした",
 			"GitHub has no branch": "その名前のブランチが、GitHub にありません。「設定」の「既定ブランチ」を直します"
 		},
 		warnings: {
@@ -1639,7 +1648,7 @@ var q = "~/.kiro/crew/apps/agent-harness-kit", se = "https://github.com/Sibakeny
 			toApproval: "承認の欄へ進む",
 			approvePlan: "計画を承認",
 			approving: "承認を送っています",
-			approveNote: (e) => `承認すると、上の計画のとおりに ${e} 本の PR を順に作り、テストとレビューが通れば自動で main に入れます。このあと、PR のマージに人の承認はありません。`,
+			approveNote: (e) => `承認すると、上の計画のとおりに ${e} 本の PR を順に作り、テストとレビューが通れば自動で既定ブランチに入れます。このあと、PR のマージに人の承認はありません。`,
 			approveCeiling: (e) => `費用の上限は ${e} です（少し越えることがあります）。`,
 			approveCeilingUnread: "費用の上限をいま読めません。「設定」で確かめてください。",
 			planChanged: "見ている間に計画が変わりました。上の新しい計画を読んでから承認してください。",
@@ -1692,7 +1701,7 @@ var q = "~/.kiro/crew/apps/agent-harness-kit", se = "https://github.com/Sibakeny
 			attentionPr: "関わる PR",
 			attentionFiles: "読むファイル",
 			inState: (e, t) => `「${e}」になって ${t}`,
-			donePulls: (e) => `${e} 本の PR が main に入りました。`,
+			donePulls: (e) => `${e} 本の PR が既定ブランチに入りました。`,
 			doneCost: (e) => `費用は ${e} です。`,
 			doneTook: (e) => `始めから ${e}かかりました。`,
 			resume: "再開",
@@ -1778,19 +1787,19 @@ var q = "~/.kiro/crew/apps/agent-harness-kit", se = "https://github.com/Sibakeny
 			neverNote: "まだ一度も動かしていません。下の「始める前に」を読んでから、その下のコマンドで起動してください。",
 			before: {
 				heading: "始める前に",
-				what: "工場は、issue か画面からの依頼を、キットの役に計画させ、作らせ、PR にして main に入れる、別のプログラムです。始めるのも、止めるのも、あなたです。",
+				what: "工場は、issue か画面からの依頼を、キットの役に計画させ、作らせ、PR にして既定ブランチに入れる、別のプログラムです。始めるのも、止めるのも、あなたです。",
 				needsLabel: "要る物",
 				needs: [
 					"動いている Kiro Crew 0.16.1 以上、Python 3.12 以上、git 2.31 以上",
-					"Kiro Crew のエージェントのハーネスは Claude Code。ほかのハーネスなら、工場の「設定」の「役ごとのモデル」で、どの役にも、使えるモデルの名前を書きます",
+					"Kiro Crew のエージェントのハーネスは Claude Code。ほかのハーネスなら、工場の「設定」の「役ごとのモデル」で、どの役にも、使えるモデルの正式な名前を書きます",
 					"キット全部（「キット」のタブで入れます）",
-					"gh のログイン（リポジトリに書ける人）と、聞かれずに push できる git",
-					"PR で動くチェック（GitHub Actions など）。無いと、何も main に入りません"
+					"gh 2.48 以上（リポジトリに書ける人でログイン）と、聞かれずに push できる git",
+					"PR で動くチェック（GitHub Actions など）。無いと、何も既定ブランチに入りません"
 				],
 				careLabel: "気を付ける事",
 				care: [
 					"本物のリポジトリでは、まだ試していません。まちがって入っても困らないリポジトリで始めてください。",
-					"人が承認するのは、計画の 1 回だけです。そのあとは、だれも見ないまま main に入ります。",
+					"人が承認するのは、計画の 1 回だけです。そのあとは、だれも見ないまま既定ブランチに入ります。",
 					"役は、あなたの権限で、この機械の上で動きます。どの役も、ほかのファイルを読めます。レビュー役 2 つのほかは、書き換えもできます。シェルを持つ役は、あなたの git のログインで push もできます。",
 					"費用がかかります。上限は「設定」で、依頼ごとの額を決めます。",
 					"初めの設定では、役が始まるたびに、Kiro Crew があなたに許可を聞きます。",
@@ -1829,7 +1838,7 @@ var q = "~/.kiro/crew/apps/agent-harness-kit", se = "https://github.com/Sibakeny
 			branchOurs: "設定の名前:",
 			branchTheirs: "GitHub の名前:",
 			warningsLast: "最後の見回りでは、警告はありませんでした。いまの事は分かりません。",
-			warningsThen: "最後の見回りの時の警告です。いまは違うかもしれません。",
+			warningsThen: "下は、最後の見回りの時の警告です。いまは違うかもしれません。",
 			warningsNever: "まだ分かりません。工場を動かすと、ここに出ます。",
 			inbox: "待っている操作",
 			inboxCount: (e) => `${e} 件`
@@ -1992,8 +2001,8 @@ var q = "~/.kiro/crew/apps/agent-harness-kit", se = "https://github.com/Sibakeny
 				before: "To go on, press Resume: the factory opens a new pull request. If you do not need this any more, cancel."
 			},
 			branch_behind_repeatedly: {
-				what: "main kept moving ahead, and the limit for taking it in again was reached.",
-				before: "Wait until fewer changes go into main, then press Resume: the factory takes main in once more."
+				what: "The default branch kept moving ahead, and the limit for taking it in again was reached.",
+				before: "Wait until fewer changes go into it, then press Resume: the factory takes it in once more."
 			}
 		},
 		attentionUnknown: {
@@ -2017,6 +2026,15 @@ var q = "~/.kiro/crew/apps/agent-harness-kit", se = "https://github.com/Sibakeny
 			"Kiro Crew does not take the model": "No model of this name can be used here",
 			"was closed without a merge": "Somebody closed it before it was merged",
 			"the default branch has commits that the pull request does not hold": "Other changes went in first",
+			"waits for a person to approve its start": "The role begins once somebody allows it",
+			"the approval to start the run was not given": "Nobody allowed the role to begin",
+			"it never began": "The role did no work in this run",
+			"it never started": "No trace of this run was found",
+			"the start was not answered": "Kiro Crew was asked to start the role and did not reply",
+			"its answer was not used": "What this run wrote was left aside",
+			"the run is gone and left no usable output": "Kiro Crew no longer knows the run, and its files cannot be used",
+			"the folder for the run could not be made ready": "The role had no place to work in",
+			"GitHub does not say how the checks stand": "GitHub gave no answer about the checks for too long",
 			"GitHub has no branch": "Correct \"Default branch\" in Settings"
 		},
 		warnings: {
@@ -2321,7 +2339,7 @@ var q = "~/.kiro/crew/apps/agent-harness-kit", se = "https://github.com/Sibakeny
 					"Kiro Crew 0.16.1 or later, running, Python 3.12 or later and git 2.31 or later",
 					"Claude Code as the agent harness in Kiro Crew. On another one, give every role the full name of a model it can use, under \"Model per role\" in the factory's Settings",
 					"The whole kit (install it from the Kit tab)",
-					"gh signed in as someone who can write to the repository, and a git that can push without asking",
+					"gh 2.48 or later, signed in as someone who can write to the repository, and a git that can push without asking",
 					"Checks that run on pull requests, such as GitHub Actions. Without any, nothing is merged"
 				],
 				careLabel: "What to look out for",
@@ -2366,7 +2384,7 @@ var q = "~/.kiro/crew/apps/agent-harness-kit", se = "https://github.com/Sibakeny
 			branchOurs: "In Settings:",
 			branchTheirs: "On GitHub:",
 			warningsLast: "The last round had no warnings. How things are now is not known.",
-			warningsThen: "These are the warnings of the last round. Things may be different now.",
+			warningsThen: "Below are the warnings of the last round. Things may be different now.",
 			warningsNever: "Not known yet. They appear here once the factory runs.",
 			inbox: "Actions waiting",
 			inboxCount: (e) => `${e}`
@@ -4510,7 +4528,34 @@ function ao({ client: e, words: t, base: r, shown: i }) {
 		t() && l(n);
 	};
 	or(i, y, [e]);
-	let b = (a = c?.repo, `cd ${q}/backend && python3 -m factory.resident --data ${q}/data --repo ${a && de(a) ? a : ue}`), x = !!o && !o.alive && o.last_tick === null, S = !!o && !o.alive && !x && o.warnings.some((e) => e !== "inbox_unreadable"), [C, w] = oe([c?.default_branch, o?.github_default_branch]).value, T = (e, n, r) => e === null ? t.status.unknown : e ? n : r;
+	let b = (a = c?.repo, `cd ${q}/backend && python3 -m factory.resident --data ${q}/data --repo ${a && de(a) ? a : ue}`), x = !!o && !o.alive && o.last_tick === null, S = [...o?.warnings ?? []].sort((e, t) => io(e) - io(t)), C = o && !o.alive && !x ? S.filter((e) => e !== "inbox_unreadable") : [], w = S.filter((e) => !C.includes(e)), [T, E] = oe([c?.default_branch, o?.github_default_branch]).value, D = (e, n) => /* @__PURE__ */ p("ul", {
+		className: "ahk-f-points",
+		"data-testid": n,
+		children: e.map((e) => /* @__PURE__ */ m("li", {
+			className: ro.includes(e) ? void 0 : "ahk-warn",
+			children: [Object.hasOwn(t.warnings, e) ? t.warnings[e] : /* @__PURE__ */ p("span", {
+				className: "ahk-mono",
+				children: e
+			}), e === "default_branch_mismatch" && T && E && T !== E ? /* @__PURE__ */ m("div", {
+				"data-testid": "factory-status-branches",
+				children: [
+					t.status.branchOurs,
+					" ",
+					/* @__PURE__ */ p("bdi", {
+						className: "ahk-mono",
+						children: T
+					}),
+					" · ",
+					t.status.branchTheirs,
+					" ",
+					/* @__PURE__ */ p("bdi", {
+						className: "ahk-mono",
+						children: E
+					})
+				]
+			}) : null]
+		}, e))
+	}), O = (e, n, r) => e === null ? t.status.unknown : e ? n : r;
 	return /* @__PURE__ */ m("div", {
 		className: "ahk-card",
 		"data-testid": "factory-status",
@@ -4634,7 +4679,7 @@ function ao({ client: e, words: t, base: r, shown: i }) {
 						/* @__PURE__ */ p("dt", { children: t.status.gateway }),
 						/* @__PURE__ */ p("dd", {
 							"data-testid": "factory-status-gateway",
-							children: T(o.gateway_reachable, t.status.gatewayYes, t.status.gatewayNo)
+							children: O(o.gateway_reachable, t.status.gatewayYes, t.status.gatewayNo)
 						}),
 						/* @__PURE__ */ p("dt", { children: t.status.approvalMode }),
 						/* @__PURE__ */ p("dd", {
@@ -4644,7 +4689,7 @@ function ao({ client: e, words: t, base: r, shown: i }) {
 						/* @__PURE__ */ p("dt", { children: t.status.unattended }),
 						/* @__PURE__ */ p("dd", {
 							"data-testid": "factory-status-unattended",
-							children: T(o.unattended_possible, t.status.unattendedYes, t.status.unattendedNo)
+							children: O(o.unattended_possible, t.status.unattendedYes, t.status.unattendedNo)
 						}),
 						/* @__PURE__ */ p("dt", { children: t.status.tokenSource }),
 						/* @__PURE__ */ p("dd", {
@@ -4659,7 +4704,7 @@ function ao({ client: e, words: t, base: r, shown: i }) {
 						/* @__PURE__ */ p("dt", { children: t.status.protectedBranch }),
 						/* @__PURE__ */ p("dd", {
 							"data-testid": "factory-status-protected",
-							children: T(o.default_branch_protected, t.status.protectedYes, t.status.protectedNo)
+							children: O(o.default_branch_protected, t.status.protectedYes, t.status.protectedNo)
 						}),
 						/* @__PURE__ */ p("dt", { children: t.status.inbox }),
 						/* @__PURE__ */ p("dd", {
@@ -4669,39 +4714,13 @@ function ao({ client: e, words: t, base: r, shown: i }) {
 					]
 				}),
 				/* @__PURE__ */ p("h3", { children: t.status.warnings }),
-				S ? /* @__PURE__ */ p("p", {
+				w.length ? D(w, "factory-status-warnings") : null,
+				C.length ? /* @__PURE__ */ m(f, { children: [/* @__PURE__ */ p("p", {
 					className: "ahk-muted",
 					"data-testid": "factory-status-warnings-then",
 					children: t.status.warningsThen
-				}) : null,
-				o.warnings.length ? /* @__PURE__ */ p("ul", {
-					className: "ahk-f-points",
-					"data-testid": "factory-status-warnings",
-					children: [...o.warnings].sort((e, t) => io(e) - io(t)).map((e) => /* @__PURE__ */ m("li", {
-						className: ro.includes(e) ? void 0 : "ahk-warn",
-						children: [Object.hasOwn(t.warnings, e) ? t.warnings[e] : /* @__PURE__ */ p("span", {
-							className: "ahk-mono",
-							children: e
-						}), e === "default_branch_mismatch" && C && w && C !== w ? /* @__PURE__ */ m("div", {
-							"data-testid": "factory-status-branches",
-							children: [
-								t.status.branchOurs,
-								" ",
-								/* @__PURE__ */ p("bdi", {
-									className: "ahk-mono",
-									children: C
-								}),
-								" · ",
-								t.status.branchTheirs,
-								" ",
-								/* @__PURE__ */ p("bdi", {
-									className: "ahk-mono",
-									children: w
-								})
-							]
-						}) : null]
-					}, e))
-				}) : /* @__PURE__ */ p("p", {
+				}), D(C, "factory-status-warnings-past")] }) : null,
+				S.length ? null : /* @__PURE__ */ p("p", {
 					className: "ahk-muted",
 					"data-testid": "factory-status-warnings",
 					children: x ? t.status.warningsNever : o.alive ? t.status.warningsNone : t.status.warningsLast
@@ -5717,11 +5736,12 @@ function ol({ client: e, project: t, shown: r, known: i, onOpen: a }) {
 						tabIndex: 0,
 						"data-testid": "spend-scroll",
 						children: /* @__PURE__ */ m("table", {
-							className: "ahk-table",
+							className: "ahk-table ahk-apart",
 							"data-testid": "spend-table",
 							children: [/* @__PURE__ */ p("thead", { children: /* @__PURE__ */ m("tr", { children: [
 								/* @__PURE__ */ p("th", {
 									scope: "col",
+									className: "ahk-who",
 									children: c.list.name
 								}),
 								/* @__PURE__ */ p("th", {
@@ -5757,7 +5777,7 @@ function ol({ client: e, project: t, shown: r, known: i, onOpen: a }) {
 									scope: "col",
 									children: c.list.lastActive
 								})
-							] }) }), /* @__PURE__ */ p("tbody", { children: T.agents.map((e) => /* @__PURE__ */ m("tr", {
+							] }) }), /* @__PURE__ */ p("tbody", { children: T.agents.map((e, t) => /* @__PURE__ */ m("tr", {
 								"data-testid": `spend-row-${e.name || "unnamed"}`,
 								children: [
 									/* @__PURE__ */ m("td", {
@@ -5774,10 +5794,18 @@ function ol({ client: e, project: t, shown: r, known: i, onOpen: a }) {
 										}), /* @__PURE__ */ m("details", {
 											className: "ahk-parts",
 											children: [
-												/* @__PURE__ */ m("summary", { children: [c.spend.parts, /* @__PURE__ */ p("span", {
-													className: "ahk-hidden",
-													children: c.spend.partsOf(e.name || c.spend.unnamed)
-												})] }),
+												/* @__PURE__ */ m("summary", {
+													"aria-describedby": i.has(e.name) ? void 0 : `ahk-spend-why-${t}`,
+													children: [c.spend.parts, /* @__PURE__ */ p("span", {
+														className: "ahk-hidden",
+														children: c.spend.partsOf(e.name || c.spend.unnamed)
+													})]
+												}),
+												i.has(e.name) ? null : /* @__PURE__ */ p("p", {
+													id: `ahk-spend-why-${t}`,
+													className: "ahk-note",
+													children: c.spend.notListed
+												}),
 												/* @__PURE__ */ p(ll, {
 													title: c.spend.uses,
 													parts: e.uses,
@@ -5915,7 +5943,7 @@ function ll({ title: e, parts: t, label: n, words: r }) {
 	});
 }
 // src/styles.ts
-var ul = "\n.ahk-page { padding: 0 24px 40px; overflow-y: auto; flex: 1; min-height: 0; color: var(--text); }\n.ahk-page input[type=\"checkbox\"], .ahk-page input[type=\"radio\"] { accent-color: var(--accent); }\n.ahk-page input[type=\"text\"], .ahk-page input[type=\"number\"], .ahk-page input:not([type]), .ahk-page textarea, .ahk-page select { box-sizing: border-box; padding: 6px 10px; border: 1px solid var(--border-strong, var(--border)); border-radius: 8px; background: var(--bg); color: var(--text); font: inherit; font-size: 13px; line-height: 1.4; }\n.ahk-page input[type=\"text\"]:hover, .ahk-page input[type=\"number\"]:hover, .ahk-page textarea:hover, .ahk-page select:hover { border-color: var(--muted); }\n.ahk-page input[type=\"text\"]:focus-visible, .ahk-page input[type=\"number\"]:focus-visible, .ahk-page input:not([type]):focus-visible, .ahk-page textarea:focus-visible, .ahk-page select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-color: var(--accent); }\n.ahk-page label > input[type=\"text\"], .ahk-page label > input[type=\"number\"], .ahk-page label > select { margin-left: 6px; }\n.ahk-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 12px; }\n.ahk-topbar { min-height: 46px; }\n.ahk-grow { flex: 1; min-width: 0; }\n.ahk-path { font-family: var(--mono, monospace); font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }\n.ahk-muted { color: var(--muted); font-size: 13px; }\n.ahk-note { font-size: 12px; color: var(--muted); }\n.ahk-request { color: var(--text); font-size: 13px; text-decoration: underline; text-underline-offset: 3px; }\n.ahk-request:hover { color: var(--text-strong, var(--text)); }\n.ahk-ok { color: var(--ok, var(--text)); font-size: 13px; }\n.ahk-warn { color: var(--danger); font-size: 13px; }\n.ahk-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }\n.ahk-notice { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; margin: 0 0 12px; font-size: 13px; background: var(--bg-elevated); color: var(--text); }\n.ahk-notice[data-tone=\"error\"] { border-color: var(--danger); }\n.ahk-notice[data-tone=\"ok\"] { border-color: var(--ok, var(--border-strong, var(--border))); }\n.ahk-tabs { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--border); margin: 8px 0 16px; }\n.ahk-tab { position: relative; padding: 8px 14px; border: 1px solid transparent; border-bottom: 0; border-radius: 8px 8px 0 0; background: transparent; color: var(--muted); font: inherit; font-size: 14px; white-space: nowrap; cursor: pointer; }\n.ahk-tab:hover { color: var(--text); background: var(--bg-hover); }\n.ahk-tab[aria-selected=\"true\"] { color: var(--text-strong, var(--text)); border-color: var(--border); background: var(--card); font-weight: 600; }\n.ahk-tabcount { display: inline-block; min-width: 18px; padding: 0 5px; box-sizing: border-box; border: 1px solid var(--accent); border-radius: 999px; background: var(--accent-subtle); color: var(--text-strong, var(--text)); font-size: 12px; font-weight: 600; text-align: center; }\n.ahk-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }\n@media (max-width: 440px) { .ahk-tabs { gap: 0; } .ahk-tab { padding: 8px 4px; } }\n.ahk-card { border: 1px solid var(--border-strong, var(--border)); border-radius: 12px; padding: 16px 18px; background: var(--card); color: var(--card-fg, var(--text)); box-shadow: var(--shadow-sm, none); min-width: 0; }\n.ahk-card h2, .ahk-card h3 { margin: 0 0 8px; font-size: 15px; color: var(--text-strong, var(--text)); }\n.ahk-card h3 { font-size: 13px; color: var(--muted); font-weight: 500; margin-top: 12px; }\n.ahk-card p { margin: 6px 0; font-size: 13px; }\n.ahk-layout { display: grid; grid-template-columns: minmax(0, 3fr) minmax(260px, 2fr); gap: 16px; align-items: start; }\n@media (max-width: 860px) { .ahk-layout { grid-template-columns: minmax(0, 1fr); } }\n.ahk-table { border-collapse: collapse; width: 100%; font-size: 13px; }\n.ahk-table th, .ahk-table td { text-align: left; padding: 6px 10px 6px 0; border-bottom: 1px solid var(--border); vertical-align: top; }\n.ahk-table th { font-weight: 500; color: var(--muted); font-size: 12px; }\n.ahk-table tr[aria-selected=\"true\"] td { background: var(--accent-subtle); color: var(--text-strong, var(--text)); }\n.ahk-table td, .ahk-card dd { overflow-wrap: anywhere; }\n.ahk-table th, .ahk-nowrap { white-space: nowrap; }\n.ahk-table td.ahk-nowrap { overflow-wrap: normal; }\n.ahk-scroll { overflow-x: auto; background-image: linear-gradient(to right, var(--card) 40%, transparent), linear-gradient(to left, var(--card) 40%, transparent), linear-gradient(to right, color-mix(in srgb, var(--text-strong, var(--text)) 18%, transparent), transparent), linear-gradient(to left, color-mix(in srgb, var(--text-strong, var(--text)) 18%, transparent), transparent); background-position: left center, right center, left center, right center; background-size: 48px 100%, 48px 100%, 16px 100%, 16px 100%; background-repeat: no-repeat; background-attachment: local, local, scroll, scroll; }\n.ahk-scroll:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }\n.ahk-table th.ahk-num, .ahk-table td.ahk-num { text-align: right; padding-right: 16px; white-space: nowrap; overflow-wrap: normal; font-variant-numeric: tabular-nums; }\n.ahk-table td.ahk-who { min-width: 168px; }\n.ahk-meter { display: inline-block; width: 72px; height: 6px; margin-right: 8px; border-radius: 999px; background: var(--bg-hover); vertical-align: middle; overflow: hidden; }\n.ahk-meter > span { display: block; height: 100%; border-radius: 999px; background: var(--accent); }\n.ahk-sums { display: flex; flex-wrap: wrap; gap: 8px 28px; margin: 12px 0 8px; }\n.ahk-sums dt { font-size: 12px; color: var(--muted); }\n.ahk-sums dd { margin: 0; font-size: 22px; font-weight: 600; color: var(--text-strong, var(--text)); font-variant-numeric: tabular-nums; }\n.ahk-parts { margin-top: 2px; font-size: 12px; color: var(--muted); }\n.ahk-parts summary { cursor: pointer; }\n.ahk-partlist { margin: 4px 0; }\n.ahk-partlist dt { font-size: 12px; color: var(--muted); }\n.ahk-partlist dd { margin: 0 0 0 12px; color: var(--text); }\n.ahk-table + .ahk-table { margin-top: 14px; }\n.ahk-rowbtn { background: transparent; border: 0; padding: 0; font: inherit; color: var(--accent); cursor: pointer; text-align: left; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }\n.ahk-rowbtn:hover { color: var(--text-strong, var(--text)); text-decoration-thickness: 2px; }\n.ahk-rowbtn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }\n.ahk-mono { font-family: var(--mono, monospace); font-size: 12px; overflow-wrap: anywhere; }\n.ahk-chip { display: inline-block; padding: 1px 8px; margin: 0 4px 2px 0; border: 1px solid var(--border); border-radius: 999px; font-size: 11px; background: var(--bg-elevated); color: var(--text); }\n.ahk-chipbtn { border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 11px; cursor: pointer; padding: 0 0 0 4px; }\n.ahk-chipbtn:hover { color: var(--danger); }\n.ahk-field { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; font-size: 12px; color: var(--muted); }\n.ahk-page .ahk-field > input, .ahk-page .ahk-field > textarea, .ahk-page .ahk-field > select { width: 100%; margin-left: 0; padding: 7px 10px; }\n.ahk-page .ahk-field > textarea { min-height: 180px; font-family: var(--mono, monospace); font-size: 12px; resize: vertical; }\n.ahk-checks { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 4px 0 0; padding: 0; border: 0; font-size: 13px; color: var(--text); }\n.ahk-checks legend { padding: 0; font-size: 12px; color: var(--muted); margin-bottom: 4px; }\n.ahk-checks label { display: inline-flex; align-items: center; gap: 4px; }\n.ahk-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }\n.ahk-pre { font-family: var(--mono, monospace); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-elevated); color: var(--text); max-height: 240px; overflow: auto; margin: 6px 0 0; }\n.ahk-kitrow { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px 12px; align-items: start; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; margin-bottom: 6px; background: var(--bg-elevated); color: var(--text); }\n.ahk-kitrow[data-picked=\"true\"] { border-color: var(--accent); background: var(--accent-subtle); }\n.ahk-kitname { font-family: var(--mono, monospace); font-size: 13px; }\n.ahk-kitabout { grid-column: 2; font-size: 12px; color: var(--muted); }\n.ahk-plan { margin-top: 12px; }\n.ahk-planfile { border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; margin-bottom: 8px; background: var(--bg-elevated); color: var(--text); }\n.ahk-planfile summary { cursor: pointer; font-size: 13px; }\n.ahk-inset { background: var(--bg-elevated); box-shadow: none; }\n.ahk-livehead { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 16px; }\n.ahk-livehead > .ahk-grow { flex-basis: 280px; }\n.ahk-seg { display: inline-flex; padding: 2px; border: 1px solid var(--border-strong, var(--border)); border-radius: 10px; background: var(--bg); }\n.ahk-segbtn { padding: 5px 14px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; }\n.ahk-segbtn:hover { color: var(--text); }\n.ahk-segbtn[aria-pressed=\"true\"] { background: var(--accent-subtle); color: var(--text-strong, var(--text)); font-weight: 600; box-shadow: inset 0 0 0 1px var(--accent); }\n.ahk-segbtn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }\n.ahk-stats { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin: 10px 0 2px; }\n.ahk-counts { display: flex; flex-wrap: wrap; gap: 6px 8px; margin: 0; padding: 0; list-style: none; }\n.ahk-count { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px 3px 8px; border: 1px solid var(--border); border-radius: 999px; background: var(--bg-elevated); color: var(--muted); font-size: 12px; }\n.ahk-count strong { color: var(--text-strong, var(--text)); font-size: 13px; font-variant-numeric: tabular-nums; }\n.ahk-count[data-state=\"running\"] { border-color: var(--ok, var(--border-strong, var(--border))); }\n.ahk-markicon { flex: none; overflow: visible; }\n.ahk-graphcol { min-width: 0; }\n.ahk-graphwrap { position: relative; max-height: 560px; overflow: auto; border: 1px solid var(--border); border-radius: 12px; background: var(--bg-hover); }\n[data-theme=\"dark\"] .ahk-graphwrap { background: var(--bg); }\n.ahk-graphwrap:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }\n.ahk-graph { display: block; flex: none; max-width: none; }\n.ahk-graphempty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; min-height: 160px; padding: 24px 16px; border: 1px dashed var(--border-strong, var(--border)); border-radius: 12px; background: var(--bg); text-align: center; }\n.ahk-edge { stroke: var(--muted); stroke-opacity: 0.55; stroke-width: 1.5; fill: none; stroke-linecap: round; }\n.ahk-edge[data-live=\"true\"] { stroke: var(--ok, var(--accent)); stroke-opacity: 1; stroke-width: 2; }\n.ahk-flow { stroke: var(--accent); stroke-opacity: 1; stroke-width: 2.5; stroke-dasharray: 6 8; animation: ahk-flow 0.9s linear infinite; }\n.ahk-node { cursor: pointer; fill: var(--card); stroke: var(--border-strong, var(--border)); stroke-width: 1.25; filter: drop-shadow(0 1px 2px color-mix(in srgb, var(--text-strong, var(--text)) 14%, transparent)); transition: stroke 0.15s ease; }\n.ahk-node:hover { stroke: var(--muted); }\n.ahk-node[data-state=\"running\"] { stroke: var(--ok, var(--accent)); stroke-width: 1.75; }\n[data-theme=\"dark\"] .ahk-node { fill: var(--bg-hover); }\n.ahk-node[data-state=\"done\"] { fill: var(--bg); filter: none; }\n[data-theme=\"dark\"] .ahk-node[data-state=\"done\"] { fill: var(--bg-elevated); }\n.ahk-node[data-selected=\"true\"] { stroke: var(--accent); stroke-width: 2.5; }\n.ahk-node:focus { outline: none; }\n.ahk-node:focus-visible { outline: none; stroke: var(--accent); stroke-width: 3; }\n.ahk-mark { pointer-events: none; fill: none; stroke: var(--muted); stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }\n.ahk-mark[data-mark=\"running\"] { fill: var(--ok, var(--accent)); stroke: none; }\n.ahk-mark[data-mark=\"idle\"] { stroke: var(--text); }\n.ahk-ring { pointer-events: none; fill: var(--ok, var(--accent)); opacity: 0; }\n.ahk-pulse { animation: ahk-pulse 1.8s ease-out infinite; transform-box: fill-box; transform-origin: center; }\n.ahk-appear { animation: ahk-appear 0.5s ease-out both; }\n.ahk-label { font-size: 13px; font-weight: 600; fill: var(--text-strong, var(--text)); pointer-events: none; }\n.ahk-sublabel { font-size: 11px; fill: var(--muted); pointer-events: none; }\n.ahk-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin: 8px 0 0; padding: 0; list-style: none; font-size: 12px; color: var(--muted); }\n.ahk-legend li { display: inline-flex; align-items: center; gap: 5px; }\n@keyframes ahk-pulse { 0% { transform: scale(1); opacity: 0.55; } 70%, 100% { transform: scale(2.6); opacity: 0; } }\n@keyframes ahk-flow { from { stroke-dashoffset: 28; } to { stroke-dashoffset: 0; } }\n@keyframes ahk-appear { from { opacity: 0; transform: translateX(-8px); } to { opacity: 1; transform: none; } }\n@media (prefers-reduced-motion: reduce) { .ahk-pulse, .ahk-flow, .ahk-appear { animation: none; } .ahk-node { transition: none; } }\n", dl = "agent-harness-kit:project", eu = [
+var ul = "\n.ahk-page { padding: 0 24px 40px; overflow-y: auto; flex: 1; min-height: 0; color: var(--text); }\n.ahk-page input[type=\"checkbox\"], .ahk-page input[type=\"radio\"] { accent-color: var(--accent); }\n.ahk-page input[type=\"text\"], .ahk-page input[type=\"number\"], .ahk-page input:not([type]), .ahk-page textarea, .ahk-page select { box-sizing: border-box; padding: 6px 10px; border: 1px solid var(--border-strong, var(--border)); border-radius: 8px; background: var(--bg); color: var(--text); font: inherit; font-size: 13px; line-height: 1.4; }\n.ahk-page input[type=\"text\"]:hover, .ahk-page input[type=\"number\"]:hover, .ahk-page textarea:hover, .ahk-page select:hover { border-color: var(--muted); }\n.ahk-page input[type=\"text\"]:focus-visible, .ahk-page input[type=\"number\"]:focus-visible, .ahk-page input:not([type]):focus-visible, .ahk-page textarea:focus-visible, .ahk-page select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-color: var(--accent); }\n.ahk-page label > input[type=\"text\"], .ahk-page label > input[type=\"number\"], .ahk-page label > select { margin-left: 6px; }\n.ahk-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 12px; }\n.ahk-topbar { min-height: 46px; }\n.ahk-grow { flex: 1; min-width: 0; }\n.ahk-path { font-family: var(--mono, monospace); font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }\n.ahk-muted { color: var(--muted); font-size: 13px; }\n.ahk-note { font-size: 12px; color: var(--muted); }\n.ahk-request { color: var(--text); font-size: 13px; text-decoration: underline; text-underline-offset: 3px; }\n.ahk-request:hover { color: var(--text-strong, var(--text)); }\n.ahk-request:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }\n.ahk-ok { color: var(--ok, var(--text)); font-size: 13px; }\n.ahk-warn { color: var(--danger); font-size: 13px; }\n.ahk-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }\n.ahk-notice { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; margin: 0 0 12px; font-size: 13px; background: var(--bg-elevated); color: var(--text); }\n.ahk-notice[data-tone=\"error\"] { border-color: var(--danger); }\n.ahk-notice[data-tone=\"ok\"] { border-color: var(--ok, var(--border-strong, var(--border))); }\n.ahk-tabs { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--border); margin: 8px 0 16px; }\n.ahk-tab { position: relative; padding: 8px 14px; border: 1px solid transparent; border-bottom: 0; border-radius: 8px 8px 0 0; background: transparent; color: var(--muted); font: inherit; font-size: 14px; white-space: nowrap; cursor: pointer; }\n.ahk-tab:hover { color: var(--text); background: var(--bg-hover); }\n.ahk-tab[aria-selected=\"true\"] { color: var(--text-strong, var(--text)); border-color: var(--border); background: var(--card); font-weight: 600; }\n.ahk-tabcount { display: inline-block; min-width: 18px; padding: 0 5px; box-sizing: border-box; border: 1px solid var(--accent); border-radius: 999px; background: var(--accent-subtle); color: var(--text-strong, var(--text)); font-size: 12px; font-weight: 600; text-align: center; }\n.ahk-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }\n@media (max-width: 440px) { .ahk-tabs { gap: 0; } .ahk-tab { padding: 8px 4px; } }\n.ahk-card { border: 1px solid var(--border-strong, var(--border)); border-radius: 12px; padding: 16px 18px; background: var(--card); color: var(--card-fg, var(--text)); box-shadow: var(--shadow-sm, none); min-width: 0; }\n.ahk-card h2, .ahk-card h3 { margin: 0 0 8px; font-size: 15px; color: var(--text-strong, var(--text)); }\n.ahk-card h3 { font-size: 13px; color: var(--muted); font-weight: 500; margin-top: 12px; }\n.ahk-card p { margin: 6px 0; font-size: 13px; }\n.ahk-layout { display: grid; grid-template-columns: minmax(0, 3fr) minmax(260px, 2fr); gap: 16px; align-items: start; }\n@media (max-width: 860px) { .ahk-layout { grid-template-columns: minmax(0, 1fr); } }\n.ahk-table { border-collapse: collapse; width: 100%; font-size: 13px; }\n.ahk-table th, .ahk-table td { text-align: left; padding: 6px 10px 6px 0; border-bottom: 1px solid var(--border); vertical-align: top; }\n.ahk-table th { font-weight: 500; color: var(--muted); font-size: 12px; }\n.ahk-table tr[aria-selected=\"true\"] td { background: var(--accent-subtle); color: var(--text-strong, var(--text)); }\n.ahk-table td, .ahk-card dd { overflow-wrap: anywhere; }\n.ahk-table th, .ahk-nowrap { white-space: nowrap; }\n.ahk-table td.ahk-nowrap { overflow-wrap: normal; }\n.ahk-scroll { overflow-x: auto; background-image: linear-gradient(to right, var(--card) 40%, transparent), linear-gradient(to left, var(--card) 40%, transparent), linear-gradient(to right, color-mix(in srgb, var(--text-strong, var(--text)) 18%, transparent), transparent), linear-gradient(to left, color-mix(in srgb, var(--text-strong, var(--text)) 18%, transparent), transparent); background-position: left center, right center, left center, right center; background-size: 48px 100%, 48px 100%, 16px 100%, 16px 100%; background-repeat: no-repeat; background-attachment: local, local, scroll, scroll; }\n.ahk-scroll:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }\n.ahk-table th.ahk-num, .ahk-table td.ahk-num { text-align: right; padding-right: 16px; white-space: nowrap; overflow-wrap: normal; font-variant-numeric: tabular-nums; }\n.ahk-table td.ahk-who { min-width: 168px; }\n.ahk-apart { border-collapse: separate; border-spacing: 0; }\n.ahk-table .ahk-who { position: sticky; left: 0; z-index: 1; background: linear-gradient(var(--card), var(--card)) 0 1px no-repeat; box-shadow: 1px 0 0 var(--border); }\n.ahk-meter { display: inline-block; width: 72px; height: 6px; margin-right: 8px; border-radius: 999px; background: var(--bg-hover); vertical-align: middle; overflow: hidden; }\n.ahk-meter > span { display: block; height: 100%; border-radius: 999px; background: var(--accent); }\n.ahk-sums { display: flex; flex-wrap: wrap; gap: 8px 28px; margin: 12px 0 8px; }\n.ahk-sums dt { font-size: 12px; color: var(--muted); }\n.ahk-sums dd { margin: 0; font-size: 22px; font-weight: 600; color: var(--text-strong, var(--text)); font-variant-numeric: tabular-nums; }\n.ahk-parts { margin-top: 2px; font-size: 12px; color: var(--muted); }\n.ahk-parts summary { cursor: pointer; }\n.ahk-partlist { margin: 4px 0; }\n.ahk-partlist dt { font-size: 12px; color: var(--muted); }\n.ahk-partlist dd { margin: 0 0 0 12px; color: var(--text); }\n.ahk-table + .ahk-table { margin-top: 14px; }\n.ahk-rowbtn { background: transparent; border: 0; padding: 0; font: inherit; color: var(--accent); cursor: pointer; text-align: left; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }\n.ahk-rowbtn:hover { color: var(--text-strong, var(--text)); text-decoration-thickness: 2px; }\n.ahk-rowbtn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }\n.ahk-mono { font-family: var(--mono, monospace); font-size: 12px; overflow-wrap: anywhere; }\n.ahk-chip { display: inline-block; padding: 1px 8px; margin: 0 4px 2px 0; border: 1px solid var(--border); border-radius: 999px; font-size: 11px; background: var(--bg-elevated); color: var(--text); }\n.ahk-chipbtn { border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 11px; cursor: pointer; padding: 0 0 0 4px; }\n.ahk-chipbtn:hover { color: var(--danger); }\n.ahk-field { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; font-size: 12px; color: var(--muted); }\n.ahk-page .ahk-field > input, .ahk-page .ahk-field > textarea, .ahk-page .ahk-field > select { width: 100%; margin-left: 0; padding: 7px 10px; }\n.ahk-page .ahk-field > textarea { min-height: 180px; font-family: var(--mono, monospace); font-size: 12px; resize: vertical; }\n.ahk-checks { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 4px 0 0; padding: 0; border: 0; font-size: 13px; color: var(--text); }\n.ahk-checks legend { padding: 0; font-size: 12px; color: var(--muted); margin-bottom: 4px; }\n.ahk-checks label { display: inline-flex; align-items: center; gap: 4px; }\n.ahk-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }\n.ahk-pre { font-family: var(--mono, monospace); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-elevated); color: var(--text); max-height: 240px; overflow: auto; margin: 6px 0 0; }\n.ahk-kitrow { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px 12px; align-items: start; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; margin-bottom: 6px; background: var(--bg-elevated); color: var(--text); }\n.ahk-kitrow[data-picked=\"true\"] { border-color: var(--accent); background: var(--accent-subtle); }\n.ahk-kitname { font-family: var(--mono, monospace); font-size: 13px; }\n.ahk-kitabout { grid-column: 2; font-size: 12px; color: var(--muted); }\n.ahk-plan { margin-top: 12px; }\n.ahk-planfile { border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; margin-bottom: 8px; background: var(--bg-elevated); color: var(--text); }\n.ahk-planfile summary { cursor: pointer; font-size: 13px; }\n.ahk-inset { background: var(--bg-elevated); box-shadow: none; }\n.ahk-livehead { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 16px; }\n.ahk-livehead > .ahk-grow { flex-basis: 280px; }\n.ahk-seg { display: inline-flex; padding: 2px; border: 1px solid var(--border-strong, var(--border)); border-radius: 10px; background: var(--bg); }\n.ahk-segbtn { padding: 5px 14px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; }\n.ahk-segbtn:hover { color: var(--text); }\n.ahk-segbtn[aria-pressed=\"true\"] { background: var(--accent-subtle); color: var(--text-strong, var(--text)); font-weight: 600; box-shadow: inset 0 0 0 1px var(--accent); }\n.ahk-segbtn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }\n.ahk-stats { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin: 10px 0 2px; }\n.ahk-counts { display: flex; flex-wrap: wrap; gap: 6px 8px; margin: 0; padding: 0; list-style: none; }\n.ahk-count { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px 3px 8px; border: 1px solid var(--border); border-radius: 999px; background: var(--bg-elevated); color: var(--muted); font-size: 12px; }\n.ahk-count strong { color: var(--text-strong, var(--text)); font-size: 13px; font-variant-numeric: tabular-nums; }\n.ahk-count[data-state=\"running\"] { border-color: var(--ok, var(--border-strong, var(--border))); }\n.ahk-markicon { flex: none; overflow: visible; }\n.ahk-graphcol { min-width: 0; }\n.ahk-graphwrap { position: relative; max-height: 560px; overflow: auto; border: 1px solid var(--border); border-radius: 12px; background: var(--bg-hover); }\n[data-theme=\"dark\"] .ahk-graphwrap { background: var(--bg); }\n.ahk-graphwrap:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }\n.ahk-graph { display: block; flex: none; max-width: none; }\n.ahk-graphempty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; min-height: 160px; padding: 24px 16px; border: 1px dashed var(--border-strong, var(--border)); border-radius: 12px; background: var(--bg); text-align: center; }\n.ahk-edge { stroke: var(--muted); stroke-opacity: 0.55; stroke-width: 1.5; fill: none; stroke-linecap: round; }\n.ahk-edge[data-live=\"true\"] { stroke: var(--ok, var(--accent)); stroke-opacity: 1; stroke-width: 2; }\n.ahk-flow { stroke: var(--accent); stroke-opacity: 1; stroke-width: 2.5; stroke-dasharray: 6 8; animation: ahk-flow 0.9s linear infinite; }\n.ahk-node { cursor: pointer; fill: var(--card); stroke: var(--border-strong, var(--border)); stroke-width: 1.25; filter: drop-shadow(0 1px 2px color-mix(in srgb, var(--text-strong, var(--text)) 14%, transparent)); transition: stroke 0.15s ease; }\n.ahk-node:hover { stroke: var(--muted); }\n.ahk-node[data-state=\"running\"] { stroke: var(--ok, var(--accent)); stroke-width: 1.75; }\n[data-theme=\"dark\"] .ahk-node { fill: var(--bg-hover); }\n.ahk-node[data-state=\"done\"] { fill: var(--bg); filter: none; }\n[data-theme=\"dark\"] .ahk-node[data-state=\"done\"] { fill: var(--bg-elevated); }\n.ahk-node[data-selected=\"true\"] { stroke: var(--accent); stroke-width: 2.5; }\n.ahk-node:focus { outline: none; }\n.ahk-node:focus-visible { outline: none; stroke: var(--accent); stroke-width: 3; }\n.ahk-mark { pointer-events: none; fill: none; stroke: var(--muted); stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }\n.ahk-mark[data-mark=\"running\"] { fill: var(--ok, var(--accent)); stroke: none; }\n.ahk-mark[data-mark=\"idle\"] { stroke: var(--text); }\n.ahk-ring { pointer-events: none; fill: var(--ok, var(--accent)); opacity: 0; }\n.ahk-pulse { animation: ahk-pulse 1.8s ease-out infinite; transform-box: fill-box; transform-origin: center; }\n.ahk-appear { animation: ahk-appear 0.5s ease-out both; }\n.ahk-label { font-size: 13px; font-weight: 600; fill: var(--text-strong, var(--text)); pointer-events: none; }\n.ahk-sublabel { font-size: 11px; fill: var(--muted); pointer-events: none; }\n.ahk-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin: 8px 0 0; padding: 0; list-style: none; font-size: 12px; color: var(--muted); }\n.ahk-legend li { display: inline-flex; align-items: center; gap: 5px; }\n@keyframes ahk-pulse { 0% { transform: scale(1); opacity: 0.55; } 70%, 100% { transform: scale(2.6); opacity: 0; } }\n@keyframes ahk-flow { from { stroke-dashoffset: 28; } to { stroke-dashoffset: 0; } }\n@keyframes ahk-appear { from { opacity: 0; transform: translateX(-8px); } to { opacity: 1; transform: none; } }\n@media (prefers-reduced-motion: reduce) { .ahk-pulse, .ahk-flow, .ahk-appear { animation: none; } .ahk-node { transition: none; } }\n", dl = "agent-harness-kit:project", eu = [
 	"live",
 	"factory",
 	"agents",
