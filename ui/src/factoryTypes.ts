@@ -42,6 +42,14 @@ export type TokenSource = (typeof TOKEN_SOURCES)[number]
 export const MERGE_METHODS = ['merge', 'squash'] as const
 export type MergeMethod = (typeof MERGE_METHODS)[number]
 
+/** The short names `FactoryStatus.warnings` carries; the status page has words for each. */
+export const WARNINGS = ['token_is_owner_login', 'default_branch_unprotected', 'github_writes_waiting', 'gateway_unreachable', 'timed_out_run_still_alive', 'runs_waiting_for_start_approval'] as const
+export type Warning = (typeof WARNINGS)[number]
+
+/** The short names `Outcome.code` carries: `taken` when the action was done, the others when it was refused. */
+export const OUTCOME_CODES = ['taken', 'unknown_request', 'terminal', 'not_awaiting_approval', 'not_needs_attention', 'plan_changed', 'not_the_text_that_was_planned', 'duplicate', 'other_repo', 'not_valid'] as const
+export type OutcomeCode = (typeof OUTCOME_CODES)[number]
+
 /** Epoch seconds, as the state file keeps every time. `now` in an answer is ISO 8601 UTC like the other routes. */
 export type Epoch = number
 
@@ -275,7 +283,13 @@ export interface CreateBody {
   repo: string
 }
 
-/** POST /api/factory/requests/approve, /resume, /cancel: the body. */
+/** POST /api/factory/requests/approve: the body. `plan_hash` is the `Request.plan_hash` the page was showing. */
+export interface ApproveBody {
+  id: string
+  plan_hash: string
+}
+
+/** POST /api/factory/requests/resume, /cancel: the body. */
 export interface RequestBody {
   id: string
 }

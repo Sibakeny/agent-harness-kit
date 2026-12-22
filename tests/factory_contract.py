@@ -63,7 +63,7 @@ class StoreContract:
     def test_posted_actions_wait_in_the_inbox_oldest_first(self):
         store = self.make_store()
         later = Action("act-0000000000cc", "cancel", sample.T0 + 50, "owner-1", "req-0123456789ab", {})
-        earlier = Action("act-0000000000bb", "approve", sample.T0 + 40, "owner-1", "req-0123456789ab", {})
+        earlier = Action("act-0000000000bb", "approve", sample.T0 + 40, "owner-1", "req-0123456789ab", {"plan_hash": sample.PLAN_HASH})
         store.post(later)
         store.post(earlier)
         self.assertEqual([action.id for action in store.inbox()], [earlier.id, later.id])
@@ -71,7 +71,7 @@ class StoreContract:
 
     def test_an_action_is_posted_once(self):
         store = self.make_store()
-        action = Action("act-0000000000bb", "approve", sample.T0, "owner-1", "req-0123456789ab", {})
+        action = Action("act-0000000000bb", "approve", sample.T0, "owner-1", "req-0123456789ab", {"plan_hash": sample.PLAN_HASH})
         store.post(action)
         with self.assertRaises(factory_store.DuplicateAction):
             store.post(action)
@@ -82,7 +82,7 @@ class StoreContract:
 
     def test_settle_moves_an_action_from_the_inbox_to_the_outcomes_newest_first(self):
         store = self.make_store()
-        first = Action("act-0000000000bb", "approve", sample.T0, "owner-1", "req-0123456789ab", {})
+        first = Action("act-0000000000bb", "approve", sample.T0, "owner-1", "req-0123456789ab", {"plan_hash": sample.PLAN_HASH})
         second = Action("act-0000000000cc", "settings", sample.T0 + 1, "owner-1", None, {"cost_ceiling_usd": 5})
         store.post(first)
         store.post(second)
@@ -109,7 +109,7 @@ class StoreContract:
 
     def test_the_state_and_the_inbox_are_kept_apart(self):
         store = self.make_store()
-        store.post(Action("act-0000000000bb", "approve", sample.T0, "owner-1", "req-0123456789ab", {}))
+        store.post(Action("act-0000000000bb", "approve", sample.T0, "owner-1", "req-0123456789ab", {"plan_hash": sample.PLAN_HASH}))
         store.save(dataclasses.replace(sample.sample_state(), revision=1))
         self.assertEqual(len(store.inbox()), 1)
         self.assertEqual(store.load().revision, 1)

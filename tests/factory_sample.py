@@ -180,7 +180,7 @@ def sample_state() -> FactoryState:
 
 
 def sample_actions() -> tuple[list[Action], list[Outcome]]:
-    pending = [Action("act-0000000000bb", "approve", T0 + 1500, "owner-1", "req-0123456789ab", {})]
+    pending = [Action("act-0000000000bb", "approve", T0 + 1500, "owner-1", "req-0123456789ab", {"plan_hash": PLAN_HASH})]
     settled = [Outcome("act-0000000000aa", T0 + 20, True, "req-ba9876543210", "taken")]
     return pending, settled
 
