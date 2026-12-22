@@ -1,0 +1,1399 @@
+{
+  "now": "2026-12-23T06:26:40Z",
+  "requests": [
+    {
+      "request": {
+        "id": "req-0123456789ab",
+        "source": {
+          "kind": "issue",
+          "repo": "example-org/example-app",
+          "issue_number": 42,
+          "url": "https://github.com/example-org/example-app/issues/42",
+          "created_by": "maintainer",
+          "trigger_event_id": 9001
+        },
+        "title": "Show each request's cost on the list",
+        "state": "building",
+        "created_at": 1798000000.0,
+        "updated_at": 1798007500.0,
+        "folder": "requests/req-0123456789ab",
+        "input": {
+          "title": "Show each request's cost on the list",
+          "body_path": "input/input.md",
+          "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "taken_at": 1798000001.0
+        },
+        "plan_units": [
+          {
+            "id": "u1",
+            "title": "Backend: the request store",
+            "kind": "code",
+            "slug": "request-store",
+            "depends_on": [],
+            "files": [
+              "backend/factory/disk_store.py"
+            ],
+            "done_when": [
+              "tests/test_factory_disk_store.py passes"
+            ]
+          },
+          {
+            "id": "u2",
+            "title": "Page: the request list",
+            "kind": "ui",
+            "slug": "request-list",
+            "depends_on": [
+              "u1"
+            ],
+            "files": [
+              "ui/src/factory/FactoryList.tsx"
+            ],
+            "done_when": [
+              "ui/test/FactoryList.test.tsx passes"
+            ]
+          }
+        ],
+        "plan_hash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "approval": {
+          "by": "maintainer",
+          "via": "label",
+          "at": 1798004800.0,
+          "event_id": 9002,
+          "input_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "plan_hash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        },
+        "frozen": {
+          "title": "Show each request's cost on the list",
+          "body_path": "frozen/input.md",
+          "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "taken_at": 1798004800.0
+        },
+        "edited_after_approval": false,
+        "units": [
+          {
+            "spec": {
+              "id": "u1",
+              "title": "Backend: the request store",
+              "kind": "code",
+              "slug": "request-store",
+              "depends_on": [],
+              "files": [
+                "backend/factory/disk_store.py"
+              ],
+              "done_when": [
+                "tests/test_factory_disk_store.py passes"
+              ]
+            },
+            "state": "awaiting_ci",
+            "branch": "factory/req-0123456789ab-u1-request-store",
+            "pr": {
+              "number": 101,
+              "url": "https://github.com/example-org/example-app/pull/101",
+              "head": "1111111111111111111111111111111111111111",
+              "draft": true,
+              "merged_sha": null
+            },
+            "ci_red_count": 0,
+            "not_ready_count": 0,
+            "verify_failed_count": 0,
+            "merge_failed_count": 0,
+            "stage_failures": 0,
+            "resume_to": null,
+            "started_at": 1798004801.0,
+            "finished_at": null
+          },
+          {
+            "spec": {
+              "id": "u2",
+              "title": "Page: the request list",
+              "kind": "ui",
+              "slug": "request-list",
+              "depends_on": [
+                "u1"
+              ],
+              "files": [
+                "ui/src/factory/FactoryList.tsx"
+              ],
+              "done_when": [
+                "ui/test/FactoryList.test.tsx passes"
+              ]
+            },
+            "state": "queued",
+            "branch": "factory/req-0123456789ab-u2-request-list",
+            "pr": null,
+            "ci_red_count": 0,
+            "not_ready_count": 0,
+            "verify_failed_count": 0,
+            "merge_failed_count": 0,
+            "stage_failures": 0,
+            "resume_to": null,
+            "started_at": null,
+            "finished_at": null
+          }
+        ],
+        "runs": [
+          {
+            "id": "-:intake:1",
+            "stage": "intake",
+            "role": "ahk-product",
+            "model": "sonnet",
+            "unit_id": null,
+            "attempt": 1,
+            "status": "finished",
+            "ref": {
+              "kind": "subagent",
+              "id": "46a00056b347de3d"
+            },
+            "started_at": 1798000001.0,
+            "ended_at": 1798000300.0,
+            "outputs": [
+              "requirements.md",
+              "intake.json"
+            ],
+            "note": "exit 0"
+          },
+          {
+            "id": "-:design_plan:1",
+            "stage": "design_plan",
+            "role": "ahk-architect",
+            "model": "opus",
+            "unit_id": null,
+            "attempt": 1,
+            "status": "finished",
+            "ref": {
+              "kind": "subagent",
+              "id": "da72838389eb7e9f"
+            },
+            "started_at": 1798000301.0,
+            "ended_at": 1798000700.0,
+            "outputs": [
+              "design.md",
+              "design.json"
+            ],
+            "note": "exit 0"
+          },
+          {
+            "id": "-:split:1",
+            "stage": "split",
+            "role": "ahk-delivery",
+            "model": "sonnet",
+            "unit_id": null,
+            "attempt": 1,
+            "status": "finished",
+            "ref": {
+              "kind": "subagent",
+              "id": "ae8e73af613a57e7"
+            },
+            "started_at": 1798000701.0,
+            "ended_at": 1798000900.0,
+            "outputs": [
+              "plan.md",
+              "units.json"
+            ],
+            "note": "exit 0"
+          },
+          {
+            "id": "-:plan_check_product:1",
+            "stage": "plan_check_product",
+            "role": "ahk-product-lead",
+            "model": "sonnet",
+            "unit_id": null,
+            "attempt": 1,
+            "status": "finished",
+            "ref": {
+              "kind": "subagent",
+              "id": "d1d4beb6c96a43d8"
+            },
+            "started_at": 1798000901.0,
+            "ended_at": 1798001100.0,
+            "outputs": [
+              "plan-check-product.md"
+            ],
+            "note": "READY"
+          },
+          {
+            "id": "-:plan_check_architecture:1",
+            "stage": "plan_check_architecture",
+            "role": "ahk-architecture-reviewer",
+            "model": "opus",
+            "unit_id": null,
+            "attempt": 1,
+            "status": "finished",
+            "ref": {
+              "kind": "subagent",
+              "id": "0a1b2c3d4e5f6071"
+            },
+            "started_at": 1798001101.0,
+            "ended_at": 1798001200.0,
+            "outputs": [
+              "plan-check-architecture.md"
+            ],
+            "note": "READY"
+          },
+          {
+            "id": "u1:implement:1",
+            "stage": "implement",
+            "role": "ahk-developer",
+            "model": "opus",
+            "unit_id": "u1",
+            "attempt": 1,
+            "status": "finished",
+            "ref": {
+              "kind": "subagent",
+              "id": "1122334455667788"
+            },
+            "started_at": 1798004802.0,
+            "ended_at": 1798006600.0,
+            "outputs": [
+              "units/u1/implementation.md"
+            ],
+            "note": "exit 0"
+          },
+          {
+            "id": "u1:verify:1",
+            "stage": "verify",
+            "role": "ahk-quality",
+            "model": "sonnet",
+            "unit_id": "u1",
+            "attempt": 1,
+            "status": "finished",
+            "ref": {
+              "kind": "subagent",
+              "id": "99aabbccddeeff00"
+            },
+            "started_at": 1798006601.0,
+            "ended_at": 1798007100.0,
+            "outputs": [
+              "units/u1/verification.md",
+              "units/u1/verification.json"
+            ],
+            "note": "passed"
+          },
+          {
+            "id": "u1:security:1",
+            "stage": "security",
+            "role": "ahk-devsecops",
+            "model": "opus",
+            "unit_id": "u1",
+            "attempt": 1,
+            "status": "finished",
+            "ref": {
+              "kind": "subagent",
+              "id": "0f1e2d3c4b5a6978"
+            },
+            "started_at": 1798007101.0,
+            "ended_at": 1798007200.0,
+            "outputs": [
+              "units/u1/security.md"
+            ],
+            "note": "APPROVE"
+          },
+          {
+            "id": "u1:prepare_pr:1",
+            "stage": "prepare_pr",
+            "role": "ahk-pipeline-deploy",
+            "model": "opus",
+            "unit_id": "u1",
+            "attempt": 1,
+            "status": "finished",
+            "ref": {
+              "kind": "subagent",
+              "id": "5566778899aabbcc"
+            },
+            "started_at": 1798007201.0,
+            "ended_at": 1798007500.0,
+            "outputs": [
+              "units/u1/pr-title.txt",
+              "units/u1/pr-body.md",
+              "units/u1/pr.json"
+            ],
+            "note": "pushed"
+          }
+        ],
+        "events": [
+          {
+            "at": 1798000000.0,
+            "kind": "created",
+            "who": "person:maintainer",
+            "unit_id": null,
+            "data": {
+              "issue": 42,
+              "event_id": 9001
+            }
+          },
+          {
+            "at": 1798000001.0,
+            "kind": "intake_started",
+            "who": "factory",
+            "unit_id": null,
+            "data": {}
+          },
+          {
+            "at": 1798000300.0,
+            "kind": "intake_done",
+            "who": "role:ahk-product",
+            "unit_id": null,
+            "data": {}
+          },
+          {
+            "at": 1798000900.0,
+            "kind": "plan_done",
+            "who": "role:ahk-delivery",
+            "unit_id": null,
+            "data": {
+              "units": [
+                {
+                  "id": "u1",
+                  "title": "Backend: the request store",
+                  "kind": "code",
+                  "slug": "request-store",
+                  "depends_on": [],
+                  "files": [
+                    "backend/factory/disk_store.py"
+                  ],
+                  "done_when": [
+                    "tests/test_factory_disk_store.py passes"
+                  ]
+                },
+                {
+                  "id": "u2",
+                  "title": "Page: the request list",
+                  "kind": "ui",
+                  "slug": "request-list",
+                  "depends_on": [
+                    "u1"
+                  ],
+                  "files": [
+                    "ui/src/factory/FactoryList.tsx"
+                  ],
+                  "done_when": [
+                    "ui/test/FactoryList.test.tsx passes"
+                  ]
+                }
+              ],
+              "plan_hash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+            }
+          },
+          {
+            "at": 1798001200.0,
+            "kind": "plan_check_ready",
+            "who": "factory",
+            "unit_id": null,
+            "data": {}
+          },
+          {
+            "at": 1798004800.0,
+            "kind": "approved",
+            "who": "person:maintainer",
+            "unit_id": null,
+            "data": {
+              "approval": {
+                "by": "maintainer",
+                "via": "label",
+                "at": 1798004800.0,
+                "event_id": 9002,
+                "input_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "plan_hash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+              },
+              "frozen": {
+                "title": "Show each request's cost on the list",
+                "body_path": "frozen/input.md",
+                "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "taken_at": 1798004800.0
+              }
+            }
+          },
+          {
+            "at": 1798004801.0,
+            "kind": "unit_started",
+            "who": "factory",
+            "unit_id": "u1",
+            "data": {}
+          },
+          {
+            "at": 1798006600.0,
+            "kind": "implement_done",
+            "who": "role:ahk-developer",
+            "unit_id": "u1",
+            "data": {}
+          },
+          {
+            "at": 1798007200.0,
+            "kind": "verify_passed",
+            "who": "factory",
+            "unit_id": "u1",
+            "data": {}
+          },
+          {
+            "at": 1798007500.0,
+            "kind": "pr_ready",
+            "who": "factory",
+            "unit_id": "u1",
+            "data": {
+              "number": 101,
+              "url": "https://github.com/example-org/example-app/pull/101",
+              "head": "1111111111111111111111111111111111111111",
+              "draft": true
+            }
+          }
+        ],
+        "attention": null,
+        "plan_not_ready_count": 0,
+        "stage_failures": 0,
+        "resume_to": null
+      },
+      "cost": {
+        "cost": 4.812345,
+        "estimated": 0.0,
+        "credits": 0.0,
+        "turns": 41,
+        "unpriced": 0,
+        "runs_counted": 9,
+        "runs_pending": 0
+      },
+      "current": {
+        "stages": [],
+        "unit_id": "u1",
+        "label": "factory:building"
+      }
+    },
+    {
+      "request": {
+        "id": "req-0123456789ab",
+        "source": {
+          "kind": "issue",
+          "repo": "example-org/example-app",
+          "issue_number": 42,
+          "url": "https://github.com/example-org/example-app/issues/42",
+          "created_by": "maintainer",
+          "trigger_event_id": 9001
+        },
+        "title": "Show each request's cost on the list",
+        "state": "awaiting_approval",
+        "created_at": 1798000000.0,
+        "updated_at": 1798001200.0,
+        "folder": "requests/req-0123456789ab",
+        "input": null,
+        "plan_units": [
+          {
+            "id": "u1",
+            "title": "Backend: the request store",
+            "kind": "code",
+            "slug": "request-store",
+            "depends_on": [],
+            "files": [
+              "backend/factory/disk_store.py"
+            ],
+            "done_when": [
+              "tests/test_factory_disk_store.py passes"
+            ]
+          },
+          {
+            "id": "u2",
+            "title": "Page: the request list",
+            "kind": "ui",
+            "slug": "request-list",
+            "depends_on": [
+              "u1"
+            ],
+            "files": [
+              "ui/src/factory/FactoryList.tsx"
+            ],
+            "done_when": [
+              "ui/test/FactoryList.test.tsx passes"
+            ]
+          }
+        ],
+        "plan_hash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "approval": null,
+        "frozen": null,
+        "edited_after_approval": false,
+        "units": [],
+        "runs": [],
+        "events": [
+          {
+            "at": 1798000000.0,
+            "kind": "created",
+            "who": "person:maintainer",
+            "unit_id": null,
+            "data": {
+              "issue": 42,
+              "event_id": 9001
+            }
+          },
+          {
+            "at": 1798000001.0,
+            "kind": "intake_started",
+            "who": "factory",
+            "unit_id": null,
+            "data": {}
+          },
+          {
+            "at": 1798000300.0,
+            "kind": "intake_done",
+            "who": "role:ahk-product",
+            "unit_id": null,
+            "data": {}
+          },
+          {
+            "at": 1798000900.0,
+            "kind": "plan_done",
+            "who": "role:ahk-delivery",
+            "unit_id": null,
+            "data": {
+              "units": [
+                {
+                  "id": "u1",
+                  "title": "Backend: the request store",
+                  "kind": "code",
+                  "slug": "request-store",
+                  "depends_on": [],
+                  "files": [
+                    "backend/factory/disk_store.py"
+                  ],
+                  "done_when": [
+                    "tests/test_factory_disk_store.py passes"
+                  ]
+                },
+                {
+                  "id": "u2",
+                  "title": "Page: the request list",
+                  "kind": "ui",
+                  "slug": "request-list",
+                  "depends_on": [
+                    "u1"
+                  ],
+                  "files": [
+                    "ui/src/factory/FactoryList.tsx"
+                  ],
+                  "done_when": [
+                    "ui/test/FactoryList.test.tsx passes"
+                  ]
+                }
+              ],
+              "plan_hash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+            }
+          },
+          {
+            "at": 1798001200.0,
+            "kind": "plan_check_ready",
+            "who": "factory",
+            "unit_id": null,
+            "data": {}
+          }
+        ],
+        "attention": null,
+        "plan_not_ready_count": 0,
+        "stage_failures": 0,
+        "resume_to": null
+      },
+      "cost": {
+        "cost": 1.234567,
+        "estimated": 0.08,
+        "credits": 0.0,
+        "turns": 12,
+        "unpriced": 0,
+        "runs_counted": 5,
+        "runs_pending": 0
+      },
+      "current": {
+        "stages": [],
+        "unit_id": null,
+        "label": "factory:awaiting-approval"
+      }
+    },
+    {
+      "request": {
+        "id": "req-00000000cafe",
+        "source": {
+          "kind": "issue",
+          "repo": "example-org/example-app",
+          "issue_number": 37,
+          "url": "https://github.com/example-org/example-app/issues/37",
+          "created_by": "maintainer",
+          "trigger_event_id": 8800
+        },
+        "title": "Add a dark theme to the spend table",
+        "state": "needs_attention",
+        "created_at": 1797913600.0,
+        "updated_at": 1797923600.0,
+        "folder": "requests/req-00000000cafe",
+        "input": null,
+        "plan_units": [
+          {
+            "id": "u1",
+            "title": "Backend: the request store",
+            "kind": "code",
+            "slug": "request-store",
+            "depends_on": [],
+            "files": [
+              "backend/factory/disk_store.py"
+            ],
+            "done_when": [
+              "tests/test_factory_disk_store.py passes"
+            ]
+          },
+          {
+            "id": "u2",
+            "title": "Page: the request list",
+            "kind": "ui",
+            "slug": "request-list",
+            "depends_on": [
+              "u1"
+            ],
+            "files": [
+              "ui/src/factory/FactoryList.tsx"
+            ],
+            "done_when": [
+              "ui/test/FactoryList.test.tsx passes"
+            ]
+          }
+        ],
+        "plan_hash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "approval": {
+          "by": "maintainer",
+          "via": "label",
+          "at": 1797918400.0,
+          "event_id": 9002,
+          "input_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "plan_hash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        },
+        "frozen": {
+          "title": "Show each request's cost on the list",
+          "body_path": "frozen/input.md",
+          "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "taken_at": 1797918400.0
+        },
+        "edited_after_approval": false,
+        "units": [
+          {
+            "spec": {
+              "id": "u1",
+              "title": "Backend: the request store",
+              "kind": "code",
+              "slug": "request-store",
+              "depends_on": [],
+              "files": [
+                "backend/factory/disk_store.py"
+              ],
+              "done_when": [
+                "tests/test_factory_disk_store.py passes"
+              ]
+            },
+            "state": "failed",
+            "branch": "factory/req-00000000cafe-u1-request-store",
+            "pr": {
+              "number": 95,
+              "url": "https://github.com/example-org/example-app/pull/95",
+              "head": "4444444444444444444444444444444444444444",
+              "draft": true,
+              "merged_sha": null
+            },
+            "ci_red_count": 3,
+            "not_ready_count": 0,
+            "verify_failed_count": 0,
+            "merge_failed_count": 0,
+            "stage_failures": 0,
+            "resume_to": "fixing",
+            "started_at": 1797918401.0,
+            "finished_at": 1797923600.0
+          },
+          {
+            "spec": {
+              "id": "u2",
+              "title": "Page: the request list",
+              "kind": "ui",
+              "slug": "request-list",
+              "depends_on": [
+                "u1"
+              ],
+              "files": [
+                "ui/src/factory/FactoryList.tsx"
+              ],
+              "done_when": [
+                "ui/test/FactoryList.test.tsx passes"
+              ]
+            },
+            "state": "queued",
+            "branch": "factory/req-00000000cafe-u2-request-list",
+            "pr": null,
+            "ci_red_count": 0,
+            "not_ready_count": 0,
+            "verify_failed_count": 0,
+            "merge_failed_count": 0,
+            "stage_failures": 0,
+            "resume_to": null,
+            "started_at": null,
+            "finished_at": null
+          }
+        ],
+        "runs": [],
+        "events": [
+          {
+            "at": 1797913600.0,
+            "kind": "created",
+            "who": "person:maintainer",
+            "unit_id": null,
+            "data": {
+              "issue": 42,
+              "event_id": 9001
+            }
+          },
+          {
+            "at": 1797913601.0,
+            "kind": "intake_started",
+            "who": "factory",
+            "unit_id": null,
+            "data": {}
+          },
+          {
+            "at": 1797913900.0,
+            "kind": "intake_done",
+            "who": "role:ahk-product",
+            "unit_id": null,
+            "data": {}
+          },
+          {
+            "at": 1797914500.0,
+            "kind": "plan_done",
+            "who": "role:ahk-delivery",
+            "unit_id": null,
+            "data": {
+              "units": [
+                {
+                  "id": "u1",
+                  "title": "Backend: the request store",
+                  "kind": "code",
+                  "slug": "request-store",
+                  "depends_on": [],
+                  "files": [
+                    "backend/factory/disk_store.py"
+                  ],
+                  "done_when": [
+                    "tests/test_factory_disk_store.py passes"
+                  ]
+                },
+                {
+                  "id": "u2",
+                  "title": "Page: the request list",
+                  "kind": "ui",
+                  "slug": "request-list",
+                  "depends_on": [
+                    "u1"
+                  ],
+                  "files": [
+                    "ui/src/factory/FactoryList.tsx"
+                  ],
+                  "done_when": [
+                    "ui/test/FactoryList.test.tsx passes"
+                  ]
+                }
+              ],
+              "plan_hash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+            }
+          },
+          {
+            "at": 1797914800.0,
+            "kind": "plan_check_ready",
+            "who": "factory",
+            "unit_id": null,
+            "data": {}
+          },
+          {
+            "at": 1797918400.0,
+            "kind": "approved",
+            "who": "person:maintainer",
+            "unit_id": null,
+            "data": {
+              "approval": {
+                "by": "maintainer",
+                "via": "label",
+                "at": 1797918400.0,
+                "event_id": 9002,
+                "input_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "plan_hash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+              },
+              "frozen": {
+                "title": "Show each request's cost on the list",
+                "body_path": "frozen/input.md",
+                "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "taken_at": 1797918400.0
+              }
+            }
+          },
+          {
+            "at": 1797918401.0,
+            "kind": "unit_started",
+            "who": "factory",
+            "unit_id": "u1",
+            "data": {}
+          },
+          {
+            "at": 1797919400.0,
+            "kind": "implement_done",
+            "who": "role:ahk-developer",
+            "unit_id": "u1",
+            "data": {}
+          },
+          {
+            "at": 1797919900.0,
+            "kind": "verify_passed",
+            "who": "factory",
+            "unit_id": "u1",
+            "data": {}
+          },
+          {
+            "at": 1797920000.0,
+            "kind": "pr_ready",
+            "who": "factory",
+            "unit_id": "u1",
+            "data": {
+              "number": 95,
+              "url": "https://github.com/example-org/example-app/pull/95",
+              "head": "1111111111111111111111111111111111111111",
+              "draft": true
+            }
+          },
+          {
+            "at": 1797920400.0,
+            "kind": "ci_red",
+            "who": "github",
+            "unit_id": "u1",
+            "data": {
+              "head": "1111111111111111111111111111111111111111"
+            }
+          },
+          {
+            "at": 1797921400.0,
+            "kind": "fix_done",
+            "who": "role:ahk-developer",
+            "unit_id": "u1",
+            "data": {}
+          },
+          {
+            "at": 1797921700.0,
+            "kind": "verify_passed",
+            "who": "factory",
+            "unit_id": "u1",
+            "data": {}
+          },
+          {
+            "at": 1797921800.0,
+            "kind": "pr_ready",
+            "who": "factory",
+            "unit_id": "u1",
+            "data": {
+              "number": 95,
+              "url": "https://github.com/example-org/example-app/pull/95",
+              "head": "2222222222222222222222222222222222222222",
+              "draft": true
+            }
+          },
+          {
+            "at": 1797922200.0,
+            "kind": "ci_red",
+            "who": "github",
+            "unit_id": "u1",
+            "data": {
+              "head": "2222222222222222222222222222222222222222"
+            }
+          },
+          {
+            "at": 1797922900.0,
+            "kind": "fix_done",
+            "who": "role:ahk-developer",
+            "unit_id": "u1",
+            "data": {}
+          },
+          {
+            "at": 1797923200.0,
+            "kind": "verify_passed",
+            "who": "factory",
+            "unit_id": "u1",
+            "data": {}
+          },
+          {
+            "at": 1797923300.0,
+            "kind": "pr_ready",
+            "who": "factory",
+            "unit_id": "u1",
+            "data": {
+              "number": 95,
+              "url": "https://github.com/example-org/example-app/pull/95",
+              "head": "4444444444444444444444444444444444444444",
+              "draft": true
+            }
+          },
+          {
+            "at": 1797923600.0,
+            "kind": "ci_red",
+            "who": "github",
+            "unit_id": "u1",
+            "data": {
+              "head": "4444444444444444444444444444444444444444",
+              "detail": "check: 3 tests failed on the same assertion"
+            }
+          }
+        ],
+        "attention": {
+          "reason": "ci_red_repeatedly",
+          "detail": "check: 3 tests failed on the same assertion",
+          "since": 1797923600.0,
+          "unit_id": "u1",
+          "resume_to": "building",
+          "actions": [
+            "resume",
+            "cancel"
+          ]
+        },
+        "plan_not_ready_count": 0,
+        "stage_failures": 0,
+        "resume_to": "building"
+      },
+      "cost": {
+        "cost": 9.5,
+        "estimated": 0.0,
+        "credits": 0.0,
+        "turns": 70,
+        "unpriced": 1,
+        "runs_counted": 13,
+        "runs_pending": 0
+      },
+      "current": {
+        "stages": [],
+        "unit_id": null,
+        "label": "factory:needs-attention"
+      }
+    },
+    {
+      "request": {
+        "id": "req-ba9876543210",
+        "source": {
+          "kind": "page",
+          "repo": "example-org/example-app",
+          "issue_number": null,
+          "url": "",
+          "created_by": "page",
+          "trigger_event_id": null
+        },
+        "title": "Rename the dormant setting",
+        "state": "received",
+        "created_at": 1798000010.0,
+        "updated_at": 1798000010.0,
+        "folder": "requests/req-ba9876543210",
+        "input": null,
+        "plan_units": [],
+        "plan_hash": null,
+        "approval": null,
+        "frozen": null,
+        "edited_after_approval": false,
+        "units": [],
+        "runs": [],
+        "events": [
+          {
+            "at": 1798000010.0,
+            "kind": "created",
+            "who": "person:page",
+            "unit_id": null,
+            "data": {
+              "action": "act-0000000000aa"
+            }
+          }
+        ],
+        "attention": null,
+        "plan_not_ready_count": 0,
+        "stage_failures": 0,
+        "resume_to": null
+      },
+      "cost": {
+        "cost": 0.0,
+        "estimated": 0.0,
+        "credits": 0.0,
+        "turns": 0,
+        "unpriced": 0,
+        "runs_counted": 0,
+        "runs_pending": 0
+      },
+      "current": {
+        "stages": [],
+        "unit_id": null,
+        "label": "factory:received"
+      }
+    },
+    {
+      "request": {
+        "id": "req-000000000d0e",
+        "source": {
+          "kind": "issue",
+          "repo": "example-org/example-app",
+          "issue_number": 31,
+          "url": "https://github.com/example-org/example-app/issues/31",
+          "created_by": "maintainer",
+          "trigger_event_id": 8100
+        },
+        "title": "Say when the run ledger was last written",
+        "state": "done",
+        "created_at": 1797740800.0,
+        "updated_at": 1797752400.0,
+        "folder": "requests/req-000000000d0e",
+        "input": null,
+        "plan_units": [
+          {
+            "id": "u1",
+            "title": "Backend: the request store",
+            "kind": "code",
+            "slug": "request-store",
+            "depends_on": [],
+            "files": [
+              "backend/factory/disk_store.py"
+            ],
+            "done_when": [
+              "tests/test_factory_disk_store.py passes"
+            ]
+          },
+          {
+            "id": "u2",
+            "title": "Page: the request list",
+            "kind": "ui",
+            "slug": "request-list",
+            "depends_on": [
+              "u1"
+            ],
+            "files": [
+              "ui/src/factory/FactoryList.tsx"
+            ],
+            "done_when": [
+              "ui/test/FactoryList.test.tsx passes"
+            ]
+          }
+        ],
+        "plan_hash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "approval": {
+          "by": "maintainer",
+          "via": "label",
+          "at": 1797745600.0,
+          "event_id": 9002,
+          "input_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "plan_hash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        },
+        "frozen": {
+          "title": "Show each request's cost on the list",
+          "body_path": "frozen/input.md",
+          "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "taken_at": 1797745600.0
+        },
+        "edited_after_approval": false,
+        "units": [
+          {
+            "spec": {
+              "id": "u1",
+              "title": "Backend: the request store",
+              "kind": "code",
+              "slug": "request-store",
+              "depends_on": [],
+              "files": [
+                "backend/factory/disk_store.py"
+              ],
+              "done_when": [
+                "tests/test_factory_disk_store.py passes"
+              ]
+            },
+            "state": "merged",
+            "branch": "factory/req-000000000d0e-u1-request-store",
+            "pr": {
+              "number": 101,
+              "url": "https://github.com/example-org/example-app/pull/101",
+              "head": "1111111111111111111111111111111111111111",
+              "draft": false,
+              "merged_sha": "3333333333333333333333333333333333333333"
+            },
+            "ci_red_count": 0,
+            "not_ready_count": 0,
+            "verify_failed_count": 0,
+            "merge_failed_count": 0,
+            "stage_failures": 0,
+            "resume_to": null,
+            "started_at": 1797745601.0,
+            "finished_at": 1797749000.0
+          },
+          {
+            "spec": {
+              "id": "u2",
+              "title": "Page: the request list",
+              "kind": "ui",
+              "slug": "request-list",
+              "depends_on": [
+                "u1"
+              ],
+              "files": [
+                "ui/src/factory/FactoryList.tsx"
+              ],
+              "done_when": [
+                "ui/test/FactoryList.test.tsx passes"
+              ]
+            },
+            "state": "merged",
+            "branch": "factory/req-000000000d0e-u2-request-list",
+            "pr": {
+              "number": 102,
+              "url": "https://github.com/example-org/example-app/pull/102",
+              "head": "1111111111111111111111111111111111111111",
+              "draft": false,
+              "merged_sha": "3333333333333333333333333333333333333333"
+            },
+            "ci_red_count": 0,
+            "not_ready_count": 0,
+            "verify_failed_count": 0,
+            "merge_failed_count": 0,
+            "stage_failures": 0,
+            "resume_to": null,
+            "started_at": 1797749001.0,
+            "finished_at": 1797752400.0
+          }
+        ],
+        "runs": [],
+        "events": [
+          {
+            "at": 1797740800.0,
+            "kind": "created",
+            "who": "person:maintainer",
+            "unit_id": null,
+            "data": {
+              "issue": 42,
+              "event_id": 9001
+            }
+          },
+          {
+            "at": 1797740801.0,
+            "kind": "intake_started",
+            "who": "factory",
+            "unit_id": null,
+            "data": {}
+          },
+          {
+            "at": 1797741100.0,
+            "kind": "intake_done",
+            "who": "role:ahk-product",
+            "unit_id": null,
+            "data": {}
+          },
+          {
+            "at": 1797741700.0,
+            "kind": "plan_done",
+            "who": "role:ahk-delivery",
+            "unit_id": null,
+            "data": {
+              "units": [
+                {
+                  "id": "u1",
+                  "title": "Backend: the request store",
+                  "kind": "code",
+                  "slug": "request-store",
+                  "depends_on": [],
+                  "files": [
+                    "backend/factory/disk_store.py"
+                  ],
+                  "done_when": [
+                    "tests/test_factory_disk_store.py passes"
+                  ]
+                },
+                {
+                  "id": "u2",
+                  "title": "Page: the request list",
+                  "kind": "ui",
+                  "slug": "request-list",
+                  "depends_on": [
+                    "u1"
+                  ],
+                  "files": [
+                    "ui/src/factory/FactoryList.tsx"
+                  ],
+                  "done_when": [
+                    "ui/test/FactoryList.test.tsx passes"
+                  ]
+                }
+              ],
+              "plan_hash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+            }
+          },
+          {
+            "at": 1797742000.0,
+            "kind": "plan_check_ready",
+            "who": "factory",
+            "unit_id": null,
+            "data": {}
+          },
+          {
+            "at": 1797745600.0,
+            "kind": "approved",
+            "who": "person:maintainer",
+            "unit_id": null,
+            "data": {
+              "approval": {
+                "by": "maintainer",
+                "via": "label",
+                "at": 1797745600.0,
+                "event_id": 9002,
+                "input_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "plan_hash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+              },
+              "frozen": {
+                "title": "Show each request's cost on the list",
+                "body_path": "frozen/input.md",
+                "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "taken_at": 1797745600.0
+              }
+            }
+          },
+          {
+            "at": 1797745601.0,
+            "kind": "unit_started",
+            "who": "factory",
+            "unit_id": "u1",
+            "data": {}
+          },
+          {
+            "at": 1797747400.0,
+            "kind": "implement_done",
+            "who": "role:ahk-developer",
+            "unit_id": "u1",
+            "data": {}
+          },
+          {
+            "at": 1797748000.0,
+            "kind": "verify_passed",
+            "who": "factory",
+            "unit_id": "u1",
+            "data": {}
+          },
+          {
+            "at": 1797748300.0,
+            "kind": "pr_ready",
+            "who": "factory",
+            "unit_id": "u1",
+            "data": {
+              "number": 101,
+              "url": "https://github.com/example-org/example-app/pull/101",
+              "head": "1111111111111111111111111111111111111111",
+              "draft": true
+            }
+          },
+          {
+            "at": 1797748600.0,
+            "kind": "ci_green",
+            "who": "github",
+            "unit_id": "u1",
+            "data": {
+              "head": "1111111111111111111111111111111111111111"
+            }
+          },
+          {
+            "at": 1797748900.0,
+            "kind": "review_ready",
+            "who": "role:ahk-architecture-reviewer",
+            "unit_id": "u1",
+            "data": {
+              "head": "1111111111111111111111111111111111111111"
+            }
+          },
+          {
+            "at": 1797749000.0,
+            "kind": "merged",
+            "who": "github",
+            "unit_id": "u1",
+            "data": {
+              "head": "1111111111111111111111111111111111111111",
+              "sha": "3333333333333333333333333333333333333333"
+            }
+          },
+          {
+            "at": 1797749001.0,
+            "kind": "unit_started",
+            "who": "factory",
+            "unit_id": "u2",
+            "data": {}
+          },
+          {
+            "at": 1797749400.0,
+            "kind": "design_done",
+            "who": "role:ahk-design",
+            "unit_id": "u2",
+            "data": {}
+          },
+          {
+            "at": 1797750800.0,
+            "kind": "implement_done",
+            "who": "role:ahk-developer",
+            "unit_id": "u2",
+            "data": {}
+          },
+          {
+            "at": 1797751400.0,
+            "kind": "verify_passed",
+            "who": "factory",
+            "unit_id": "u2",
+            "data": {}
+          },
+          {
+            "at": 1797751700.0,
+            "kind": "pr_ready",
+            "who": "factory",
+            "unit_id": "u2",
+            "data": {
+              "number": 102,
+              "url": "https://github.com/example-org/example-app/pull/102",
+              "head": "1111111111111111111111111111111111111111",
+              "draft": true
+            }
+          },
+          {
+            "at": 1797752000.0,
+            "kind": "ci_green",
+            "who": "github",
+            "unit_id": "u2",
+            "data": {
+              "head": "1111111111111111111111111111111111111111"
+            }
+          },
+          {
+            "at": 1797752300.0,
+            "kind": "review_ready",
+            "who": "role:ahk-architecture-reviewer",
+            "unit_id": "u2",
+            "data": {
+              "head": "1111111111111111111111111111111111111111"
+            }
+          },
+          {
+            "at": 1797752400.0,
+            "kind": "merged",
+            "who": "github",
+            "unit_id": "u2",
+            "data": {
+              "head": "1111111111111111111111111111111111111111",
+              "sha": "3333333333333333333333333333333333333333"
+            }
+          }
+        ],
+        "attention": null,
+        "plan_not_ready_count": 0,
+        "stage_failures": 0,
+        "resume_to": null
+      },
+      "cost": {
+        "cost": 6.25,
+        "estimated": 0.0,
+        "credits": 0.0,
+        "turns": 55,
+        "unpriced": 0,
+        "runs_counted": 14,
+        "runs_pending": 0
+      },
+      "current": {
+        "stages": [],
+        "unit_id": null,
+        "label": "factory:done"
+      }
+    }
+  ]
+}

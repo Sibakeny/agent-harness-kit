@@ -1,0 +1,10 @@
+{
+  "cost_ceiling_usd": 30,
+  "max_parallel_runs": 1,
+  "labels": {
+    "trigger": "factory",
+    "approve": "factory:approved",
+    "stop": "factory:stop",
+    "state_prefix": "factory:"
+  }
+}

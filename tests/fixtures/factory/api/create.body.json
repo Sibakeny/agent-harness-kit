@@ -1,0 +1,5 @@
+{
+  "title": "Rename the dormant setting",
+  "body": "## What and why\nThe word 'dormant' is unclear to new users.\n\n## Acceptance criteria\n- The settings page says 'unused for N days'.\n\n## Out of scope\n- Changing the threshold itself.",
+  "repo": "example-org/example-app"
+}
