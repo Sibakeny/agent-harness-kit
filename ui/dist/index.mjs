@@ -1428,7 +1428,7 @@ var se = "~/.kiro/crew/apps/agent-harness-kit", ce = "owner/name", le = "## What
 			},
 			unattended_not_possible: {
 				what: "いまの Kiro Crew の設定では、人がいないと役が動けません。",
-				before: "どう動かすかは README の「工場を動かす」を読んで決めてください。工場はこの設定を変えません。"
+				before: "どう動かすかは README の「Run the factory」を読んで決めてください。工場はこの設定を変えません。"
 			},
 			cost_ceiling: {
 				what: "費用が上限に達しました。",
@@ -1887,7 +1887,7 @@ var se = "~/.kiro/crew/apps/agent-harness-kit", ce = "owner/name", le = "## What
 			},
 			unattended_not_possible: {
 				what: "With the current Kiro Crew setting, roles cannot run without a person.",
-				before: "Read \"Running the factory\" in the README and decide how to run it. The factory never changes this setting."
+				before: "Read \"Run the factory\" in the README and decide how to run it. The factory never changes this setting."
 			},
 			cost_ceiling: {
 				what: "The cost reached the ceiling.",
