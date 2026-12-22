@@ -28,6 +28,7 @@ import json
 import os
 import re
 import subprocess
+import unicodedata
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -385,45 +386,8 @@ VERDICTS: dict[str, tuple[str, str]] = {
     "review": ("READY", "NOT-READY"),
     "security": ("APPROVE", "REQUEST_CHANGES"),
 }
-_LEADS_UP = frozenset("THE MY A THIS IT IS STILL FINAL OVERALL VERDICT DECISION RESULT STATUS CONCLUSION REVIEW RECOMMENDATION PLAN UNIT CHANGE PR".split())
-# The same in Japanese, where words stand without blanks: 判定, 最終判定, このレビューの結論は. Not 前回の判定, an earlier one.
-_LEADS_UP_JA = re.compile(r"(?!前|以前|先|過去|旧|初回).{0,40}(?:判定|結論|結果|評価|判断|総評|審査|レビュー)[はもが]?")
-_WIDE = {code: code - 0xFEE0 for code in range(0xFF01, 0xFF5F)}  # ：｜＝ and the letters, as a Japanese keyboard writes them
-# What a word right behind it answers, whatever stands in front: `x: `, `| x | `, `x = `, `x -> `. Then only marks and quotes.
-_ANSWERS = r"[:|=>\u2192\u21d2][^\w:|=>\u2192\u21d2]{0,20}_{0,2}"
-# "READY ではない", "APPROVE できません", "READY としない". Not "READY ではない間は 503", which is about something that is ready or not.
-_DENIED_JA = (
-    r"[^\w]{0,5}(?:(?:で|と|に)は|じゃ|に?でき(?:な|ませ)|と?し(?:な|ませ)|[はを]\s?(?:取り?消|撤回|出せ|出さな))"
-    r"(?!(?:(?:でき)?な)?い?\s?(?:間|時|とき|場合|限り|なら|理由[はがも]\s?(?:特に)?\s?(?:無|な[いかし]|ありま|見つから|見当た)))"
-)
-# What makes the word before it the verdict of a sentence: the sentence, the line or the cell ends, or it is so, is made so or
-# is judged so: "よって NOT-READY とする", "On balance this is NOT-READY." Not "NOT-READY とする理由は無い" or "NOT-READY と判定しない".
-_CONCLUDES = (
-    r"[`\"'」』*_)\]】]{0,6}(?:\([^()\n]{0,200}\))?\s*+(?:\Z|[|。;!?\u2013\u2014]|[.:](?=\s|\Z)|(?<!`)(?:、|,\s)|-\s|(?i:because|since|due to|until)\b|の(?:理由|根拠)(?:\s?:|は(?:次|以下))"
-    r"|(?:です|でしょう|だ(?![っろ])|であ[るり]|(?:と|に)(?:し(?:ます|た|て)|する|すべ|な[るり]|判[定断]|結論|評価|変更|改め|変え|訂正)(?:する|し(?:ます|た|て))?+|のまま(?=です|だ|とす|\W*\Z)"
-    r"|が(?:妥当|適切|正し)|相当|を維持)(?!しな|しませ|でき|\s?(?:ほど|程|理由|根拠|必要|材料|指摘|基準|条件|規則|コード|分岐|時|とき|場合|なら|\d)))"
-)
-# Where the word is only spoken of. Behind it: "NOT-READY の時は", "NOT-READY にする理由は無い". In front: "no grounds for NOT-READY".
-_ABOUT_IT = (
-    r"[`\"'」』*_)]{0,6}\s?(?:の(?:時|とき|場合|扱い|意味|行|検査|テスト|分岐)|を(?:返|読|受|送|含|数|渡|書|探|扱)"
-    r"|(?:と|に)(?:する|した|判[定断]する)?(?:ほど|程|理由|根拠|必要|材料)[^。]{0,20}?(?:無[いかくし]|な[いかくし]|ありませ|見つから|見当た)"
-    r"|(?:と|に)(?:する|判[定断]する)(?:時|とき|場合|基準|条件|コード|分岐)|だった\s?(?:\d|指摘|所|点|理由)|\s(?i:of|from|in) the (?i:last|previous|first|earlier)\b)"
-)
-_NOT_ENOUGH = (
-    r"\b(?i:(?:no|not|nothing|none|never|without)\b(?:(?!\b(?:and|but|so)\b)[^.,;:|]){0,60}"
-    r"\b(?:for|worth|warrants?|justif(?:y|ies)|(?:calls?|makes?) (?:it|this))|no longer)\s+[`\"'*]{0,3}"
-)
-_IN_CASE = r"\b(?i:(?:when|if|unless|while|until)(?:\s+(?!(?:this|change|pr|unit)\b)[\w`\"'.]{1,40}){0,4}|after|from)\s+[`\"'*]{0,3}"
-_DENIED = r"\b(?i:not|never|no longer|(?:cannot|can't) (?:be|say|give|call (?:it|this)))(?:\s+(?i:yet|really|quite|fully))?\s+[`\"'*]{0,3}"  # "On balance this is not READY."
-# An earlier verdict, told as one at the beginning of a line. "前回の指摘が残るので NOT-READY です" is one of now.
-_EARLIER = (
-    r"\A[\W\d]*(?:(?:前回|前の|以前)の?(?:版|回|設計|安全|レビュー|審査)?の?(?:判定|結論|結果|評価|判断|総評|審査|レビュー)?[はもがで]?"
-    r"|(?i:previous|earlier|prior)(?: (?i:verdict|review|round|report|result|decision))*(?: (?i:was))?)[^\w。、]{0,5}"
-)
-_NOT_YET = r"(?![^。]{0,8}(?:まま|維持|変わら|変えな|継続|同じ))"  # "前回の判定 NOT-READY を維持する"
-_LANGUAGES = frozenset(
-    "bash c cpp cs css diff go html java javascript js json jsx kotlin patch php py python rb ruby rs rust scss sh sql swift toml ts tsx typescript xml yaml yml zsh".split()
-)
+# What says at the beginning of a line that a verdict comes next: "最終判定: ", "**Final verdict:** ", "2. Summary: ".
+_SAYS_IT = r"[\W\d_]*(?:(?:最終|総合)?(?:判定|結論|要約|総評)|(?:(?:the|my|final|overall)\s+)*(?:verdict|conclusion|summary|decision))[\s*`_]*:[\W_]*"
 _HEADINGS: dict[str, tuple[str, ...]] = {
     "requirements.md": ("## Summary", "## Requirements", "## Acceptance criteria", "## Open questions"),
     "{u}/design.md": ("## Screens", "## States", "## Accessibility"),
@@ -450,7 +414,7 @@ def report_line(run_label: str) -> str:
 
 def report_in(answer: str, run_label: str) -> str:
     """The report in a role's answer: what follows the first report line of this very run, else the whole answer. A second
-    report in it stays in it, and `verdict` refuses the two."""
+    report in it stays in it, and so does a remark after it: `verdict` reads the end too."""
     lines = answer.splitlines()
     wanted = report_line(run_label)
     for at, line in enumerate(lines):
@@ -488,89 +452,33 @@ def check_form(stage: str, folder: Path, unit_id: str | None) -> None:
 
 
 def verdict(stage: str, folder: Path, unit_id: str | None) -> str:
-    """The verdict of a review: one of the stage's two words, alone on the first line and said nowhere else.
+    """The verdict of a review: one of the stage's two words, alone on the first line and alone again on the last one.
 
-    Nobody reads the report before the factory acts on it, so one that can be read in two ways has no verdict: a draft
-    before the final report, a word alone on a line again, or a line that leads up to the other word or begins with it
-    ("Final verdict: NOT-READY", "NOT READY because ..."). In any language, the other word right behind a colon, a bar of
-    a table or an arrow is such a line: the report is written in the language of the request. So is a sentence that ends
-    in it, or says "NOT-READY とする". A line that only speaks of the word is none (`_without_talk`): a change can have a
-    `not_ready` or a `REQUEST_CHANGES` of its own.
+    Nobody reads the report before the factory acts on it. One that was cut off, that changed its mind on the way or that
+    goes on after its end does not end in the word it began with, so it has no verdict. Between the two lines only a line
+    that gives the other verdict counts: the word alone, or right behind "Verdict:" and the like. Sentences and tables are
+    not read, for a review of this very code speaks of both words.
     """
     path = outputs_of(stage, unit_id)[0]
     good, bad = VERDICTS[stage]
-    lines = _unmarked(handed_text(folder / path)).strip().splitlines()
-    word = lines[0].strip(" *`#") if lines else ""
+    lines = [line for line in _unmarked(handed_text(folder / path)).splitlines() if line.strip()]
+    while lines and not lines[-1].strip(" \t`~*_-"):  # the end of a block of code or a ruled line says nothing
+        lines.pop()
+    word = _bare(lines[0]) if lines else ""
     if word not in (good, bad):
         raise NotInForm(f"the first line of {path} is not {good} or {bad}")
-    yes, no = _words(good), _words(bad)
-    not_good = _as_written(no)
-    if word == good:
-        denied = rf"(?<!NOT)(?<!NOT.)(?<![A-Za-z0-9]){good}{_DENIED_JA}|{_DENIED}{good}(?![A-Za-z0-9])"
-        other = re.compile(rf"{_ANSWERS}{not_good}|{not_good}{_CONCLUDES}|{denied}")
-    else:  # the good word alone: "Status: READY when that is fixed" goes with the first line
-        other = re.compile(_ANSWERS + good + r"(?:です|だ)?[^\w|]{0,20}_{0,2}(?:\||\Z)")
-    talk = re.compile(
-        rf"{_EARLIER}{not_good}{_NOT_YET}|{not_good}{_ABOUT_IT}|(?:{_NOT_ENOUGH}|{_IN_CASE}){not_good}|{_IN_CASE}(?i:not)\s+[`\"'*]{{0,3}}{good}"
-        # The two words there are: "READY or NOT-READY". Not "READY、NOT-READY とする".
-        rf"|(?<![A-Za-z0-9-]){good}[`\"'」』*]{{0,3}}\s?(?:[/,、・]|or|and|か|と|または)\s?[`\"'「『*]{{0,3}}{not_good}(?!\W{{0,3}}(?:[とに](?:する|し)|のまま))"
-        rf"|{not_good}[`」]{{0,2}}\s?[とか]\s?[`「]{{0,2}}{good}"
-        rf"|\bevent[\"']?\s?[:=]\s?[\"'`]{{0,2}}{not_good}"  # what GitHub calls a review with that end
-    )
-    for line, is_code in _with_code(lines[1:]):
-        line = line.translate(_WIDE)
-        rest = _without_talk(line, talk, yes, no)
-        said = _behind_the_lead(rest)
-        if _words(line) in (yes, no) or (said[: len(no)] == no if word == good else said in (yes, [*yes, "です"], [*yes, "だ"])) or not is_code and other.search(rest):
-            raise NotInForm(f"{path} has more than one line with a verdict")
+    if len(lines) < 3 or _bare(lines[-1]) != word:
+        raise NotInForm(f"{path} does not end in a line with the verdict of its first line, after what was found")
+    other = r"[\W_]{0,3}".join(re.split("[-_]", bad if word == good else good))
+    against = re.compile(rf"[\W_]*{other}[\W_]*\Z|{_SAYS_IT}{other}(?!_{{0,2}}[A-Z0-9])", re.IGNORECASE)
+    if any(against.match(unicodedata.normalize("NFKC", line)) for line in lines[1:-1]):
+        raise NotInForm(f"{path} has a line with the other verdict")
     return word
 
 
-def _as_written(words: list[str]) -> str:
-    """A pattern for the verdict as a role writes it: in capitals, and not the beginning of a longer word."""
-    return r"[\W_]{0,3}".join(words) + "(?!_{0,2}[A-Za-z0-9])"
-
-
-def _with_code(lines: list[str]) -> list[tuple[str, bool]]:
-    """The lines, each with whether it stands in a block of a language for programs or data. A block of another kind, or one
-    that never ends, may be the report itself."""
-    marks, since, fence = [False] * len(lines), None, ""
-    for at, line in enumerate(lines):
-        found = re.match(r" {0,3}(`{3,}(?!.*`)|~{3,})[ \t]*(\S*)", line)
-        if not found:
-            continue
-        if not fence:
-            fence, since = found[1], at if found[2].lower() in _LANGUAGES else None
-        elif found[1].startswith(fence) and not found[2]:
-            if since is not None:
-                marks[since:at] = [True] * (at - since)
-            fence = ""
-    return list(zip(lines, marks))
-
-
-def _without_talk(line: str, talk: re.Pattern, yes: list[str], no: list[str]) -> str:
-    """The line without the places that only speak of a verdict: a longer name with the word in it, `not_ready` as a value, a
-    piece of code between other words, and what `talk` finds."""
-    name = "_".join(no)
-    line = re.sub(rf"(?ai)(?<!\w)(?:[a-z0-9]\w*_{name}\w*|{name}_\w*[a-z0-9]\w*)", " x ", line)
-    if not re.search(r"(?i)判定|結論|総評|verdict|decision|conclusion|recommendation", line):
-        line = re.sub(r"(?a)(?<!\w)not_ready(?!\w)", " x ", line)
-    if re.search(r"\w", re.sub(r"`[^`]+`", "", line)):
-        line = re.sub(r"`[^`]+`", lambda code: code[0] if _words(code[0]) == yes or _behind_the_lead(code[0])[: len(no)] == no else " x ", line)
-    return talk.sub(" x ", line)
-
-
-def _behind_the_lead(line: str) -> list[str]:
-    """The words of a line behind those that only lead up to a verdict, such as "Final verdict:" or "最終判定は"."""
-    said = _words(line)
-    while said and (said[0] in _LEADS_UP or said[0].isdigit() or _LEADS_UP_JA.fullmatch(said[0])):
-        said = said[1:]
-    return said
-
-
-def _words(line: str) -> list[str]:
-    """The words of the line's beginning: of Latin letters and digits, or of others, for "判定はNOT-READYです" has no blank."""
-    return re.findall(r"[A-Z0-9]+|[^\W_A-Z0-9]+", line[:200].upper())
+def _bare(line: str) -> str:
+    """The line without the marks that make a word stand out."""
+    return line.strip(" \t*`#")
 
 
 def reviewed_head(folder: Path, unit_id: str) -> str | None:

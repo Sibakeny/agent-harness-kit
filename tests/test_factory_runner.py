@@ -257,130 +257,90 @@ class FormTests(unittest.TestCase):
         self.put("units.json", {"units": [self.unit(1), self.unit(2, depends_on=["u1"])]})
         runner.check_form("split", self.folder, None)
 
+    REVIEWS = (("plan_check_product", None), ("plan_check_architecture", None), ("review", "u1"), ("security", "u1"))
+
     def test_a_verdict_stands_alone_on_the_first_line(self):
-        for text in ("READY if fixed", "The plan is READY", "NOT READY", "ready", ""):
+        for text in ("READY if fixed", "The plan is READY", "NOT READY", "ready", "READY.", "READY です", "- READY", "```\nREADY"):
             with self.subTest(text):
-                self.put("plan-check-product.md", f"{text}\n\nmore")
-                self.refused("plan_check_product", "plan-check-product.md", None)
-        for text, word in (("READY", "READY"), ("**NOT-READY**", "NOT-READY"), ("## READY", "READY"), (f"<!-- {runner.DATA_MARK} -->\nREADY", "READY")):
+                self.put("plan-check-product.md", f"{text}\n\nmore\nREADY\n")
+                self.refused("plan_check_product", "the first line of plan-check-product.md", None)
+        for text, word in (("READY", "READY"), ("**NOT-READY**", "NOT-READY"), ("## READY", "READY"), (f"<!-- {runner.DATA_MARK} -->\nREADY", "READY"), ("\n\nREADY", "READY")):
             with self.subTest(text):
-                self.put("plan-check-product.md", f"{text}\n\nmore")
+                self.put("plan-check-product.md", f"{text}\n\nmore\n{word}")
                 self.assertEqual(runner.verdict("plan_check_product", self.folder, None), word)
 
-    def test_a_report_that_can_be_read_in_two_ways_has_no_verdict(self):
+    def test_a_report_ends_in_the_word_it_began_with(self):
         line = runner.report_line(LABEL)
-        twice = lambda one, two: runner.report_in(f"{line}\n{one}\n\ndraft\n{line}\n{two}\n\nfinal\n", LABEL)  # noqa: E731
-        for stage, unit_id in (("plan_check_product", None), ("plan_check_architecture", None), ("review", "u1"), ("security", "u1")):
+        for stage, unit_id in self.REVIEWS:
             good, bad = runner.VERDICTS[stage]
-            spoken = bad.replace("-", " ").replace("_", " ").lower()
-            for text in (
-                f"{good}\n{bad}", f"{good}\n\n| 1 | x |\n\n{bad}", f"{bad}\n\nmore\n{good}", f"{good}\nmore\n{good}", f"{bad}\n{bad}",
-                twice(good, bad), twice(bad, good), twice(good, good), f"{good}\nx\u2028{bad}", f"{good}\rx\r{bad}", f"{good}\n**{bad}**", f"{good}\n> {bad}.",
-                f"{good}\n- `{bad}`", f"{good}\n{spoken}", f"{good}\nVerdict: {bad}", f"{good}\n**Final verdict:** {spoken}!", f"{good}\n{bad}: finding 2 has to be fixed",
-                f"{good}\n| {bad} | 1 |", f"{good}\n2. {bad} because of x", f"{good}\nThis change is still {spoken}.", f"{bad}\nVerdict: {good}",
-            ):
-                with self.subTest(stage, text=text):
-                    self.put(runner.outputs_of(stage, unit_id)[0], text)
-                    self.refused(stage, "more than one line with a verdict", unit_id)
-            for text, word in (
-                (f"{good}\n\nIt was {bad} the last time; that is fixed.", good), (f"{good}\n\nVerdict: {good}", good), (f"{bad}\n\n{bad}: finding 1", bad),
-                (f"{good}\n\n| 1 | note | a.py | the word {bad} is misspelt | |", good), (f"{bad}\n\nReady to merge once 1 is fixed. Approve it then.", bad),
-            ):
-                with self.subTest(stage, text=text):
-                    self.put(runner.outputs_of(stage, unit_id)[0], text)
-                    runner.check_form(stage, self.folder, unit_id)
-                    self.assertEqual(runner.verdict(stage, self.folder, unit_id), word)
+            name = runner.outputs_of(stage, unit_id)[0]
+            for one, other in ((good, bad), (bad, good)):
+                body = f"{one}\n\n| 1 | Minor | a.py | x | y |\n\nSummary: one wish.\n\n"
+                for end in (
+                    "", "| 2 | Critical | b.py | it lo", other, f"**{other}**", f"{one} {other}", f"{one}\n{other}", f"{one}\n\nWait: finding 1 loses data.", f"{one}\nI could not read the last file.",  # cut off, changed, talked on
+                    f"{one}.", f"{one} です", f"Verdict: {one}", f"- {one}", f"> {one}", one.lower(), one.replace("-", " ").replace("_", " ").title(), one[:-1], f"{one}\n…", f"{one}\n[...truncated 9 bytes...]", f"{one}\n<!-- end -->",
+                    f"{one}\n{line}\n{other}\n\nfinal\n{other}", f"{one}\n{line}\n{one}\n\nfinal", f"{one}\n{line}",  # two reports
+                ):
+                    with self.subTest(stage, one=one, end=end):
+                        self.put(name, runner.report_in(f"I look around.\n{line}\n{body}{end}\n", LABEL))
+                        self.refused(stage, f"{name} does not end in a line with the verdict of its first line", unit_id)
+                for end in (
+                    one, f"{one}\n\n \n", f"**{one}**", f"`{one}`", f"## {one}", f"  {one}\t", f"{one}\n```", f"{one}\n\n---\n", f"{one}\n***\n~~~~", f"---\n{one}", f"{one}\n{line}\n{one}\n\nfinal\n{one}",
+                ):
+                    for text in (body + end, (body + end).replace("\n", "\r\n")):
+                        with self.subTest(stage, one=one, text=text):
+                            (self.folder / name).write_bytes(runner.report_in(f"I look around.\n{line}\n{text}", LABEL).encode())
+                            runner.check_form(stage, self.folder, unit_id)
+                            self.assertEqual(runner.verdict(stage, self.folder, unit_id), one)
+                for text in (one, f"{one}\n", f"{one}\n---", f"{one}\n\n{one}\n", f"```\n{one}\n```"):  # nothing was found, and nothing said about it
+                    with self.subTest(stage, text=text):
+                        self.put(name, text)
+                        self.refused(stage, name, unit_id)
 
-    def test_a_second_verdict_in_the_language_of_the_request_is_one_too(self):
-        for stage, unit_id in (("plan_check_product", None), ("review", "u1"), ("security", "u1")):
+    def test_a_line_that_gives_the_other_verdict(self):
+        for stage, unit_id in self.REVIEWS:
             good, bad = runner.VERDICTS[stage]
-            spoken, wide = bad.replace("-", " ").replace("_", " "), "".join(chr(ord(one) + 0xFEE0) if one != " " else one for one in bad)
-            for line in (
-                f"判定: {bad}", f"最終判定：{bad}", f"**結論: {bad}**", f"| 判定 | {bad} |", f"総合判定 {bad}", f"## 最終結論: `{bad}`", f"結果＝{bad}", f"評価 → {bad}", f"判定（{bad}）",
-                f"判定は{bad}です。", f"このレビューの判定は「{bad}」です", f"設計レビューの結論は、{spoken} です", f"2. 判定: {spoken}", f"判定｜{bad}", f"｜判定｜{bad}｜", f"判定：{wide}",
-                f"Fazit: {bad}", f"Verdict final : {spoken}", f"| 結び | **{bad}** |", f"x -> {bad}", f"まとめ：__{bad}__", f"判定: {good} ではありません", f"まだ {good}とは言えない", f"{good}にできない",
-            ):
-                with self.subTest(stage, line=line):
-                    self.put(runner.outputs_of(stage, unit_id)[0], f"{good}\n\n{line}\n")
-                    self.refused(stage, "more than one line with a verdict", unit_id)
-            for line in (f"判定: {good}", f"最終判定は {good} です", f"| 判定 | {good} |", f"Fazit: {good}.", f"総評｜{good}｜"):
-                with self.subTest(stage, line=line):
-                    self.put(runner.outputs_of(stage, unit_id)[0], f"{bad}\n\n{line}\n")
-                    self.refused(stage, "more than one line with a verdict", unit_id)
-            for first, line in (
-                (good, f"前の判定 {bad} は直った"), (good, f"前回の判定は {bad} だった。3 件とも直っている。"), (good, f"判定: {good}"), (good, f"| 判定 | {good} |"), (good, "判定の根拠: 下の表"),
-                (good, f"指摘 1 が残っていれば {bad} だった"), (bad, f"状態: 1 を直せば {good}"), (bad, f"判定: {good} にするには 1 を直す"), (bad, f"{bad}: 1 を直す"),
-            ):
-                with self.subTest(stage, first=first, line=line):
-                    self.put(runner.outputs_of(stage, unit_id)[0], f"{first}\n\n{line}\n")
-                    self.assertEqual(runner.verdict(stage, self.folder, unit_id), first)
+            name = runner.outputs_of(stage, unit_id)[0]
+            for one, other in ((good, bad), (bad, good)):
+                spoken = other.replace("-", " ").replace("_", " ")
+                wide = "".join(chr(ord(sign) + 0xFEE0) for sign in other)
+                for line in (
+                    other, spoken, spoken.capitalize(), other.lower(), f"**{other}**", f"> {other}.", f"- `{other}`", f"| {other} |", f"　{wide}　", f"__{other}__!", f"```\n{other}\n```", f"x\u2028{other}",
+                    f"判定: {other}", f"判定：{wide}", f"最終判定：{other}です。", f"総合判定: 「{other}」", f"**結論: {spoken.lower()}**", f"## 結論 : `{other}`", f"要約: {other}。1 が残る。", f"2. **総評**: {other}", f"判定: __{other}__です",
+                    f"Verdict: {other}", f"**Verdict:** {spoken.capitalize()} because of finding 1", f"FINAL VERDICT: {other.lower()}", f"The final verdict: {spoken}", f"- Conclusion: {other}", f"Summary: {spoken}, see 1", f"Overall decision: \u2192 {other}",
+                ):
+                    with self.subTest(stage, one=one, line=line):
+                        self.put(name, f"{one}\n\n| 1 | Minor | a.py | x | y |\n\n{line}\n\nmore\n{one}\n")
+                        self.refused(stage, f"{name} has a line with the other verdict", unit_id)
+                for line in (one, f"判定: {one}", f"Final verdict: {one}", f"Summary: {one} or {other}", "判定の根拠: 下の表", f"Verdict: {other}2 is a name", f"判定: {other}_LIMIT は 2"):
+                    with self.subTest(stage, one=one, line=line):
+                        self.put(name, f"{one}\n\n{line}\n\n{one}\n")
+                        self.assertEqual(runner.verdict(stage, self.folder, unit_id), one)
 
-    def test_a_report_in_the_form_of_the_kit_passes(self):
-        """G is the good word of the stage, B the other: the first line, the table, the summary, as the kit's reviewers write them."""
+    def test_what_a_report_tells_of_the_words_is_not_read(self):
+        """A review of the factory's own code speaks of both words, in sentences, tables and code. G is the word of the report, B the other."""
         ja = "| # | 重大度 | 場所 | 何が悪いか | どう直すか |\n|---|---|---|---|---|\n"
-        en = "| # | Severity | Location | What is wrong | What to change |\n|---|---|---|---|---|\n"
+        en = "| Severity | Location | What is wrong | What to change |\n|---|---|---|---|\n"
         for text in (
-            f"{ja}\n指摘はありません。\n\n要約: 設計どおりで、そのままマージできます。", f"{ja}| 1 | Minor | `src/a.ts:12` | 名前が長い | 短くする |\n\n要約: 直す必要のある指摘は無い。",
-            f"{en}| 1 | Minor | `src/a.ts:12` | The name is long | Shorten it |\n\nNothing here is grounds for B.", f"{en}\nNo findings. The change does what the plan says.",
-            f"{ja}| 1 | Minor | `runner.py:390` | `B` の扱いがコメントと違う | コメントを直す |\n\n要約: コードは設計どおり。",  # the factory's own code from here on
-            f"{en}| 1 | Minor | `runner.py:384` | The message names `B`, the test does not | Add a test |\n\nThe fix stage starts when the review says B.",
-            '`VERDICTS` は `("G", "B")` のまま。', "`machine.py:128`: B の時は fixing に戻る。判定が B の時も 1 回だけ。", "判定は G か B の 2 つだけ。どちらもテストがある。", "どの報告も G か B。", "1 行目は G または B。", "B と G の両方を読む。",
-            "The report starts with G or B, and `verdict()` reads it.", "`review_b` の後は fixing に戻る。`B_LIMIT` は 2。`MAX_B: 2` も同じ。", "B_LIMIT は 2 のまま。", '`word == "B"` はそのまま。', '```python\nif word == "B":\n    return "B"\n```\n\n上の分岐にテストがある。',
-            '````python\n```\nif word == "B":\n````', '```python\n```js\nif (word == "B")\n```',
-            "この指摘は B には当たらない。", "Minor だけなので、B にするほどの指摘ではない。", "指摘はすべて Minor。B とする理由は無い。", "B とする理由は見つからない。", "B にするほどの指摘は無い。", "Minor だけの報告を B と判定しない。この差分も同じ。", "B と判定する基準は変わらない。基準: Critical が 1 件。", "G にできない理由は無い。",
-            "前回の判定は B だった。3 件とも直っている。", "前回: B（2 件）。今回は 2 件とも直っている。", "前回 B とした 2 件は直った。", "B だった 2 件は直った。", "この版で、B とした 2 件と B とする指摘は無くなった。", "Previous verdict: B (2 findings). Both are fixed.",
-            "It is no longer B.", "The B of the last round is fixed.",
-            "| 状態 | 表示 |\n|---|---|\n| ready | 緑 |\n| not_ready | 灰 |", '返り値は `{"status": "not_ready"}` で、設計どおり。', "status: not_ready は 503。", "Pod の状態: not ready なら待つ。",  # other things that are ready
-            "コンテナが G ではない間は 503 を返す。G ではない時の試験がある。", "The endpoint answers 503 while the pool is not G.", "管理者が approve できない時は 403。",
-            "`event: REQUEST_CHANGES` を送る所は権限を見ている。", 'It posts event: "REQUEST_CHANGES" once.', "GitHub の `REQUEST_CHANGES` を送る API は使っていない。",
+            f"{ja}\n指摘はありません。\n\n要約: 設計どおりで、そのままマージできます。", f"{en}| Minor | `runner.py:384` | The message names `B`, the test does not | Add a test |\n\nNothing here is grounds for B.",
+            f"{ja}| 1 | Minor | `machine.py:210` | B が 3 回続いた時の文が英語だけ | 訳す |\n\n要約: 3 回で needs_attention になる事はテストが守る。",
+            f"前の審査の B は、指摘 1〜3 が直ったので解けた。\n\n{ja}\n要約: 直しは 3 件とも正しい。", "The last round was B for two reasons. Both are fixed in this head.", "前回の判定: B（2 件）。今回は 2 件とも直っている。",
+            "確かめた事:\n- 1 行目が B の報告は fixing に戻る\n- G の後に B がある報告は断る\n- `verdict()` は G / B だけを返す", "| 入力 | 期待 | 結果 |\n|---|---|---|\n| `G` | G | 合う |\n| `B` | B | 合う |",
+            "stage: review → G なら merged、B なら fixing。図のとおり。", '```python\nif word == "B":\n    return "B"\n```\n\n上の分岐にテストがある。', "status: B は 503。", "- a B review sends the unit back\n- the loop stops after 3 B verdicts",
         ):
-            for stage, unit_id in (("plan_check_product", None), ("plan_check_architecture", None), ("review", "u1"), ("security", "u1")):
-                good, bad = runner.VERDICTS[stage]
-                name = bad.replace("-", "_")
-                report = text if "event:" in text else re.sub(r"\bG\b", good, re.sub(r"\bB\b", bad, text.replace("review_b", f"review_{name.lower()}").replace("B_LIMIT", f"{name}_LIMIT").replace("MAX_B", f"MAX_{name}")))
-                with self.subTest(stage, report=report):
-                    self.put(runner.outputs_of(stage, unit_id)[0], f"{good}\nHead: {'1' * 40}\n\n{report}\n")
-                    self.assertEqual(runner.verdict(stage, self.folder, unit_id), good)
-
-    def test_the_other_verdict_in_a_sentence_is_one_too(self):
-        for text in (
-            "結論として B です。", "判定を B とします。", "最終的に B。", "よって B とする。", "以上により、B と判定する", "1 件目が直るまで B です。", "この PR は B。", "今の状態では B", "マージ不可（B）",
-            "前言を撤回し B とする", "以上の理由から B と判断します。", "1 が残るため B です（Critical 1 件）。", "総合すると「B」が妥当。", "読み直して B に変更します。", "以上より B（2 件）。", "1 が直るまでは B のままとする。",
-            "やはり B、1 を直すこと。", "よって B の理由: 1", "見直すと B の理由は次のとおり。", "見直して G、B とする。", "よって **B** とします。", "残念ながら B でしょう。", "この差分は B 相当です。", "| 総評 | 1 が残るので B | 直してから |", "1 が残る　B　　　　　\n\n以上。", "よって ＢＷ とする",
-            "前回の指摘 2 が残っているので B です。", "前回と同じく B。", "前回の判定は B、今回も B とする。", "前回の判定 B を維持する。", "前回の判定は B、今回も同じ。", "前の版と同じで B",  # these begin like a line about an earlier one
-            "G としない", "G とは判断できない。", "G ではないため差し戻す。", "G を撤回する。", "まだ `G` ではない。", "`判定: B` です", "`結び: B`", "再考の結果: `B`",
-            "Therefore B", "On balance this is B.", "I now think B", "The final answer is B", "Hence B because finding 1 loses data.", "In my view B because finding 1 loses data.", "In short: no, B until finding 1 is fixed.", "After a second look, B.", "Tests do not pass, so B.", "This cannot be G.",
-            "On balance this is not G.", "Finding 1 is not fixed and that makes this B.", "Until finding 1 is fixed this is B.", "Until fixed this is B.", "Tests do not pass, which makes this B.", "Fazit: B wegen 1", "The plan was fine \u2014 but B \u2014 see 1.", "Previously fine; now it is B!",
-            "```\nよって B とする\n```", "```markdown\n結び: B\n```", "```python\nよって B とする", "```x```\nよって B とする", "```py ```\nよって B とする\n```\nx\n```", "```python\nx = 1\n```\nよって B とする", "````python\n```\n````\n結び: B",
-        ):
-            for stage, unit_id in (("plan_check_product", None), ("review", "u1"), ("security", "u1")):
-                good, bad = runner.VERDICTS[stage]
-                wide = "".join(chr(ord(one) + 0xFEE0) for one in bad)
-                report = re.sub(r"\bG\b", good, re.sub(r"\bB\b", bad, text.replace("ＢＷ", wide)))
-                with self.subTest(stage, report=report):
-                    self.put(runner.outputs_of(stage, unit_id)[0], f"{good}\nHead: {'1' * 40}\n\n| 1 | Critical | a.py | x | y |\n\n{report}\n")
-                    self.refused(stage, "more than one line with a verdict", unit_id)
-
-    def test_a_verdict_in_small_letters_counts_behind_a_word_that_leads_up_to_it(self):
-        for line, counts in (
-            ("判定: not-ready", True), ("Final verdict: not_ready", True), ("結論: `not_ready`", True), ("判定: Not Ready", True), ("not_ready", True), ("- not ready", True),
-            ("x: not_ready", False), ("status = not_ready", False), ("| not_ready | 灰 |", False), ("x: NOT-READYNESS", False), ("x: NOT-READY2 is a name", False), ("x: NOT-READY", True), ("x: __NOT-READY__です", True),
-        ):
-            with self.subTest(line):
-                self.put("units/u1/review.md", f"READY\n\n{line}\n")
-                if counts:
-                    self.refused("review", "more than one line with a verdict")
-                else:
-                    self.assertEqual(runner.verdict("review", self.folder, "u1"), "READY")
+            for stage, unit_id in self.REVIEWS:
+                for one, other in (runner.VERDICTS[stage], runner.VERDICTS[stage][::-1]):
+                    for written in (other, other.lower(), other.replace("-", " ").replace("_", " ")):
+                        report = re.sub(r"\bG\b", one, re.sub(r"\bB\b", written, text))
+                        with self.subTest(stage, report=report):
+                            self.put(runner.outputs_of(stage, unit_id)[0], f"{one}\nHead: {'1' * 40}\n\n{report}\n\n{one}\n")
+                            self.assertEqual(runner.verdict(stage, self.folder, unit_id), one)
 
     def test_a_long_report_is_read_soon(self):
-        for piece in (
-            ":", "|", "判定", "判定 ", "1 ", ": NOT", ":" + " " * 19, "READY", "READY ", "\u3000", "：_", "前", "`", "`a", "not ", "when a ", "not NOT-READY ", "NOT-READY", "NOT-READY(", "NOT-READY`", "NOT-READY  ",
-            "NOT_READY_", "_", "a_", "NOT-READY と", "NOT-READY とする", "前回の判定", "previous review ", "event: ", "READY or ", "```",
-        ):
+        for piece in (":", " ", "1 ", "_", "*", "`", "\u3000", "\ufdfa", "判定", "判定:", "判定 ", "the ", "the  ", "final verdict ", "Verdict: ", "Verdict: _", "NOT", "NOT ", "NOT-READY", "NOT-READY ", "NOT-READY_", "Summary: NOT-", "- NOT-READY -"):
             for end in ("", "\n"):
                 with self.subTest(piece, end=end):
-                    self.put("units/u1/review.md", "READY\n" + (piece * (1000 // len(piece)) + end) * 300)
+                    self.put("units/u1/review.md", "READY\n" + (piece * (1000 // len(piece)) + end) * 300 + "x\nREADY\n")
                     before = time.process_time()
                     try:
                         runner.verdict("review", self.folder, "u1")
@@ -574,7 +534,7 @@ credentials: "same-origin"
 https://github.com/owner/name/pull/21 and owner/name#21, https://example.com/a?page=2&tab=files
 git clone git@github.com:owner/name.git, ssh://git@github.com/owner/name.git
 icon@2x.png, assets/logo@3x.webp, ![x](img/a@1.5x.png), url("bg@2x.jpg"), docs/logo@2x.pdf, bg@2x.json
-test_pass: 12/12, multi_pass: 3, render_pass: RenderPassDescriptor, デザイントークン: color-primary
+test_pass: 12/12, multi_pass: 3, last_pass: 0.5, デザイントークン: color-primary
 first_pass: parse the tree, the API key is read from the environment
 トークン: 4096, トークンは 1 時間で切れます, APIキーは要りません
 commit 510729b35e92da9f1fec2cbc3bbf37749c2879c1 of owner/name
@@ -774,7 +734,7 @@ class RedactTests(unittest.TestCase):
             "password:\n  S\n", "Password:\n\nS\n", "passwords:\n  - S\n", "password: |\n  S\n  S\nnext: 1", 'token = \\\n  "S"', 'SECRET="S\nS\nS"', "TOKEN=S\\\nS",
             'password: str = "S"', "api_key: Optional[str] = 'S'", 'os.environ["GITHUB_TOKEN"] = "S"', "token => 'S'", 'if token == "S":', 'password = """S"""', "token=None,password=S",
             "TOKEN=${TOKEN:-S}", '"passwords": ["S", "S"]', "curl -u bob:S https://example.com", "<password>S</password>", "\u30d1\u30b9\u30ef\u30fc\u30c9: S\u3067\u3059", 'password: "S',
-            "DB_PASS=S", "smtp_pass = 'S'", "db_pass: S", "mail_pass=S", "user_pass: S", "admin_pass=S", "PG_PASS: S", "smtp_auth: S", "API key: S", "api key = S", "APIキー: S", "API キー：S", "トークン: S", "トークン：S です",
+            "DB_PASS=S", "smtp_pass = 'S'", "mysql_pass: S", "redis_pass=S", "ansible_ssh_pass: S", "ansible_ssh_pass=\"S\"", "PG_PASS: S", "smtp_auth: S", "API key: S", "api key = S", "APIキー: S", "API キー：S", "トークン: S", "トークン：S です",
         )
         redact = Redactor({})
         for shape in shapes:
@@ -795,6 +755,14 @@ class RedactTests(unittest.TestCase):
         for text in ("someone.real+x@mail.example.com", "Someone <someone@example.co.jp>", "mailto:someone@example.io?subject=x", "someone%40example.com", "someone@2x.example.com", "someone@3x.example", "\u5b9b\u5148someone@example.com\u3002"):
             with self.subTest(text):
                 self.assertNotIn("example", redact(text))
+
+    def test_a_count_of_what_passed_is_no_secret_and_a_longer_value_is_one(self):
+        for value, stays in (("3", True), ("1024", True), ("12/12", True), ("0.5", True), ("98.75, then", True), ("12345", False), ("12/12345", False), ("1/2/3", False), ("1.2.3", False), ("12a", False), ("hunt3r2", False), ("RenderPassDescriptor", False)):
+            for name in ("test_pass", "mysql_pass", "DB_PASS"):
+                for sign in (": ", "=", " = "):
+                    with self.subTest(name + sign + value):
+                        line = f"{name}{sign}{value}"
+                        self.assertEqual(Redactor({})(line), line if stays else f"{name}{sign}[redacted]")
 
     def test_ordinary_text_and_code_stay_as_they_are(self):
         redact, text = Redactor({}), ORDINARY

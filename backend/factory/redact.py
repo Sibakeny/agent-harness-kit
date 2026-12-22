@@ -52,7 +52,7 @@ _EMAIL = re.compile(r"(?<![\w.%+-])(?!git@)[\w.%+-]+(?:@|%40)(?!v?\d+\.\d+\.\d|(
 _WORD = (
     r"(?:(?i:token|password|passwd|passphrase|secret|credential|authorization"
     r"|(?:api[ _-]?|(?:access|private|secret|session|signing|encryption|master|account|storage|deploy|auth)[_-]?)key"
-    r"|(?<=[\"'_-])pwd|(?<=_)auth|(?:(?<=db_)|(?<=smtp_)|(?<=mail_)|(?<=user_)|(?<=admin_))pass|(?<=_)(?-i:PASS))[sS]?(?![a-z]|I[SZ])"
+    r"|(?<=[\"'_-])pwd|(?<=_)(?:auth|pass))[sS]?(?![a-z]|I[SZ])"
     r"|パスワード|(?<!デザイン)トークン|(?i:api) ?キー)"
 )
 _QUOTE = r"(?:\\{0,3}[\"'`])"
@@ -191,6 +191,8 @@ def _is_no_secret(found: re.Match, kind: str) -> bool:
         return True
     if bare and re.fullmatch(r"(?i)tokens|トークン", found["word"]) and re.fullmatch(r"\d[\d.,_]*[kKmM]?", first):
         return True  # `max_tokens: 4096`
+    if found["word"].lower() == "pass" and re.fullmatch(r"\d{1,4}(?:[./]\d{1,4})?", first):
+        return True  # `test_pass: 12/12`
     if _ABOUT.search(found["rest"]) and not (len(first) >= 12 and re.search(r"\d", first) and re.search(r"[A-Za-z]", first)):
         return True  # `token_source: environment`
     if _IDENTIFIER.fullmatch(first) and _SAME_THING.search(first) and not (bare and _as_in_a_shell(found)):

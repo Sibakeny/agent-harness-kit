@@ -127,7 +127,7 @@ BRIEFS: dict[str, Brief] = {
         ("{u}/unit.json", "{u}/diff.patch", "{u}/verification.md", "{u}/ci.txt", "{plan}/design.md", "{plan}/plan.md"),
         "Review the pull request of the unit in unit.json: the change is diff.patch, the results are verification.md and ci.txt. Your "
         "verdict merges it: no person looks at it after you.\n"
-        "The second line of the report is `Head: {head}`, the commit you were handed. No other line begins with Head.",
+        "The second line of the report is `Head: {head}`, the commit you were handed; the last line is still the verdict alone. No other line begins with Head.",
     ),
 }
 
@@ -165,9 +165,9 @@ def task(
     if stage in VERDICTS:
         good, bad = VERDICTS[stage]
         lines += [
-            f"The first line of the report is {good} or {bad} and nothing else. {bad} needs a finding that has to be fixed; a wish is not one. "
-            "Give one report and say the verdict once: with a second one, or another verdict further down (also in a sentence, behind a colon or in a table), the whole report is thrown away.",
+            f"The first line of the report is {good} or {bad} and nothing else. {bad} needs a finding that has to be fixed; a wish is not one.",
             "After it, a table of the findings: number, how serious, where, what is wrong, what to do.",
+            "The last line is the word of the first line once more, and nothing else. Write nothing after it: a report that ends in another way is thrown away.",
             "",
         ]
     if can_write:
