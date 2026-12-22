@@ -383,6 +383,11 @@ nothing below happens.
 
 ### Before you start it
 
+- **It has not been used for real yet.** It was tried from the label to the
+  merge with a made-up `gh`, made-up roles and a local git repository. Nobody
+  has taken a request through a repository on GitHub with the real roles, and
+  nobody has loaded the launchd job or the systemd service below. Begin with a
+  repository where a wrong merge does no harm.
 - **It merges without asking you.** You approve one thing, the plan. After
   that, pull requests are merged into your default branch when the checks are
   green and the reviewer role says READY. No person looks at them in between.
@@ -513,12 +518,18 @@ To cancel the request:
 gh issue edit 12 --repo owner/name --add-label factory:stop
 ```
 
-To ask again for the same issue, once the request is cancelled, take both
-labels off with this, and set `factory` again:
+To ask again for the same issue, wait until it has the label
+`factory:cancelled` or `factory:done`. Before that the old request may just go
+on. Then take off the labels that you set, and set `factory` again:
 
 ```bash
-gh issue edit 12 --repo owner/name --remove-label factory --remove-label factory:stop
+for label in factory factory:stop factory:approved; do
+  gh issue edit 12 --repo owner/name --remove-label "$label"
+done
 ```
+
+Each label goes by itself, so an error about one that is not on the issue does
+no harm.
 
 When the issue's text changes before the approval, the plan is made again. A
 change after the approval is not followed.
@@ -610,8 +621,19 @@ systemctl --user enable --now agent-harness-kit-factory
 ```
 
 What it says is in `~/Library/Logs/agent-harness-kit-factory.log`, or in
-`journalctl --user -u agent-harness-kit-factory`. After an update of the app,
-stop the factory and start it again.
+`journalctl --user -u agent-harness-kit-factory`.
+
+After an update of the app, start the factory anew, or the old program runs on.
+In a terminal, stop it and start it again. For systemd it is
+`systemctl --user restart agent-harness-kit-factory`. For launchd:
+
+```bash
+launchctl bootout gui/$(id -u)/agent-harness-kit.factory
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/agent-harness-kit.factory.plist
+```
+
+If the second line fails, the old one may still be finishing its round. Wait a
+moment and run that line again.
 
 ### Stop it
 
@@ -650,7 +672,10 @@ never turn green with such a token. If any of this is yours, stay with the `gh`
 login. Nor can such a token read whether an older branch protection rule blocks
 force pushes, so the warning about the default branch stays until a ruleset
 blocks them.
-Nobody has run the factory with a real fine-grained token yet.
+
+Nobody has run the factory with a real fine-grained token yet. GitHub's list of
+permissions does not name Workflows for a merge, and nobody has tried it with a
+pull request that changes `.github/workflows`.
 
 ### What it does not do
 
