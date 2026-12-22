@@ -67,6 +67,8 @@ describe('the two factory word tables', () => {
     expect(FACTORY_TABLES.en.time.duration(45)).toBe('45 s')
     expect(FACTORY_TABLES.en.time.duration(1800)).toBe('30 min')
     expect(FACTORY_TABLES.ja.time.duration(5400)).toBe('1 時間 30 分')
+    expect(FACTORY_TABLES.en.time.duration(7190)).toBe('2 h 0 min') // 59.8 minutes round up into the hour, never to "1 h 60 min"
+    expect(FACTORY_TABLES.ja.time.duration(0)).toBe('0 秒')
     expect(FACTORY_TABLES.en.cost.pending(1)).toBe('1 run still going (amount so far)')
     expect(FACTORY_TABLES.en.cost.pending(2)).toContain('2 runs')
   })

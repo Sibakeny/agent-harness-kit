@@ -115,7 +115,10 @@ export function FactoryDetail({ client, words, base, id, shown, onBack }: Factor
     ] as const
     return counts.filter(([, count]) => count > 0)
   }
-  const seconds = (started: number, ended: number | null) => (ended ?? Date.parse(detail.now) / 1000) - started
+  const nowSeconds = Date.parse(detail.now) / 1000
+  const seconds = (started: number, ended: number | null) => (ended ?? nowSeconds) - started
+  // How long something has been in its state; nothing for a backend that does not say.
+  const inState = (since: unknown) => (typeof since === 'number' && Number.isFinite(nowSeconds) ? words.detail.inState(words.time.duration(Math.max(0, nowSeconds - since))) : '')
 
   return (
     <div className="ahk-f-stack" data-testid="factory-detail">
@@ -146,6 +149,7 @@ export function FactoryDetail({ client, words, base, id, shown, onBack }: Factor
         <RequestSteps request={request} words={words} size="large" showNames testId="factory-detail-steps" />
         <p className="ahk-muted" data-testid="factory-detail-now">
           {words.list.now}: {nowOf(request, current.stages, current.unit_id, words)}
+          {inState(request.state_since) ? ` · ${inState(request.state_since)}` : ''}
         </p>
 
         {attention ? (
@@ -352,8 +356,9 @@ export function FactoryDetail({ client, words, base, id, shown, onBack }: Factor
                   </p>
                 ) : null}
               </div>
-              <span className="ahk-f-sub ahk-nowrap">
+              <span className="ahk-f-sub ahk-nowrap" data-testid={`factory-unit-since-${unit.spec.id}`}>
                 {unit.started_at ? at(unit.started_at, base) : words.time.notYet}
+                {inState(unit.state_since) ? <><br />{inState(unit.state_since)}</> : null}
               </span>
             </div>
           ))

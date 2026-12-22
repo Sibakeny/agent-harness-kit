@@ -184,6 +184,8 @@ export interface FactoryWords {
     attentionResumeTo: (state: string) => string
     attentionBefore: string
     attentionDetail: string
+    /** How long the request or a unit has been in its state. */
+    inState: (duration: string) => string
     resume: string
     cancel: string
     cancelConfirm: string
@@ -437,7 +439,10 @@ const JA: FactoryWords = {
     fixing: '修正してやり直し',
   },
   time: {
-    duration: (seconds) => (seconds < 60 ? `${Math.round(seconds)} 秒` : seconds < 3600 ? `${Math.round(seconds / 60)} 分` : `${Math.floor(seconds / 3600)} 時間 ${Math.round((seconds % 3600) / 60)} 分`),
+    duration: (seconds) => {
+      const minutes = Math.round(seconds / 60)
+      return seconds < 60 ? `${Math.round(seconds)} 秒` : minutes < 60 ? `${minutes} 分` : `${Math.floor(minutes / 60)} 時間 ${minutes % 60} 分`
+    },
     running: '動作中',
     notYet: 'まだ',
   },
@@ -554,6 +559,7 @@ const JA: FactoryWords = {
     attentionResumeTo: (state) => `再開すると「${state}」に戻ります`,
     attentionBefore: '再開の前にすること',
     attentionDetail: '詳細',
+    inState: (duration) => `この状態になって ${duration}`,
     resume: '再開',
     cancel: '取り消し',
     cancelConfirm: 'この依頼を取り消しますか。開いた PR はそのまま残り、工場はこの依頼に何もしなくなります。',
@@ -801,7 +807,10 @@ const EN: FactoryWords = {
     fixing: 'Fixing and retrying',
   },
   time: {
-    duration: (seconds) => (seconds < 60 ? `${Math.round(seconds)} s` : seconds < 3600 ? `${Math.round(seconds / 60)} min` : `${Math.floor(seconds / 3600)} h ${Math.round((seconds % 3600) / 60)} min`),
+    duration: (seconds) => {
+      const minutes = Math.round(seconds / 60)
+      return seconds < 60 ? `${Math.round(seconds)} s` : minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`
+    },
     running: 'running',
     notYet: 'not yet',
   },
@@ -918,6 +927,7 @@ const EN: FactoryWords = {
     attentionResumeTo: (state) => `Resuming goes back to "${state}"`,
     attentionBefore: 'Before resuming',
     attentionDetail: 'Detail',
+    inState: (duration) => `In this state for ${duration}`,
     resume: 'Resume',
     cancel: 'Cancel the request',
     cancelConfirm: 'Cancel this request? Open pull requests stay as they are, and the factory does nothing more for it.',

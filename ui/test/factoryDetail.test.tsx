@@ -45,7 +45,12 @@ describe('FactoryDetail', () => {
     expect(text('factory-detail-state')).toBe('製作中')
     expect(screen.getByTestId('factory-detail-steps').getAttribute('aria-label')).toBe('工程: 7 段のうち 6 段目: 製作中')
     expect([...screen.getByTestId('factory-detail-steps').querySelectorAll('li')].map((li) => li.getAttribute('data-done') ?? '-')).toEqual(['true', 'true', 'true', 'true', 'true', '-', '-'])
-    expect(text('factory-detail-now')).toBe('いま: u1: CI 待ち')
+    const detail = detailOf(BUILDING)
+    // The example's `now` is a little before one unit's state_since: the page never says a negative time.
+    const since = (epoch: number) => ja.time.duration(Math.max(0, Date.parse(detail.now) / 1000 - epoch))
+    expect(text('factory-detail-now')).toBe(`いま: u1: CI 待ち · この状態になって ${since(detail.request.state_since)}`)
+    expect(text('factory-unit-since-u1')).toContain(`この状態になって ${since(detail.request.units[0].state_since)}`)
+    expect(text('factory-unit-since-u2')).toContain('まだ')
     expect(text('factory-detail-approval')).toMatch(/^maintainer が issue のラベルから、.+ に承認$/)
     expect(text('factory-detail-input')).toContain('requests/req-0123456789ab/frozen/input.md')
     expect(text('factory-detail-input')).toContain('aaaaaaa')
@@ -227,7 +232,7 @@ describe('FactoryDetail', () => {
     expect(screen.getByTestId('factory-detail-events').querySelectorAll('li')).toHaveLength(1)
     expect(text('factory-detail-outcomes')).toBe('まだ操作していません。')
     expect(text('factory-detail-cost')).toBe('–')
-    expect(text('factory-detail-now')).toBe('いま: 工場の取り込みを待っています')
+    expect(text('factory-detail-now')).toContain('いま: 工場の取り込みを待っています · この状態になって ')
   })
 
   it('offers neither approve nor cancel on a finished request', async () => {
@@ -259,11 +264,13 @@ describe('FactoryDetail', () => {
     expect(onBack).toHaveBeenCalled()
   })
 
-  it('draws a run status and a unit state a newer backend sends by their names', async () => {
+  it('draws a run status and a unit state a newer backend sends by their names, and does without state_since from an older one', async () => {
     await show(detailOf(BUILDING, (one) => {
       one.request.runs[0].status = 'paused' as never
       one.request.units[1].state = 'polishing' as never
+      delete (one.request as { state_since?: number }).state_since
     }))
+    expect(text('factory-detail-now')).toBe('いま: u1: CI 待ち')
     expect(text('factory-run--:intake:1')).toContain('paused')
     expect(text('factory-unit-state-u2')).toBe('polishing')
     expect(screen.getByTestId('factory-unit-steps-u2').querySelector('li[data-current="true"]')).toBeNull()
