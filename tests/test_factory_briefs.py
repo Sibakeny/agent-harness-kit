@@ -101,7 +101,10 @@ class BriefTests(unittest.TestCase):
     def test_the_default_branch_is_merged_in_and_a_red_check_is_pushed(self):
         text = text_of("prepare_pr")
         self.assertIn("then merge origin/main", text)
-        self.assertIn("When the rebase or a merge has conflicts, resolve them so that both changes stay", text)
+        self.assertIn(
+            "When the rebase or a merge has conflicts, resolve them so that both changes stay. "
+            "Say in pr-body.md that there were conflicts, in which files, and how you resolved them.\n", text,
+        )
         self.assertIn("When a check fails, push all the same and say in pr-body.md which one fails", text)
 
     def test_the_reviewer_is_handed_the_note_on_a_red_check_and_told_what_it_means(self):
