@@ -2,6 +2,7 @@
 
 `SameAsTheFake` runs the tests of `ports.FakeGitHub` on the real class, so the two cannot drift apart.
 """
+import itertools
 import json
 import os
 import re
@@ -45,6 +46,7 @@ class Gh:
         self.repo_labels = []
         self.pulls, self.runs, self.statuses, self.suites = {}, {}, {}, {}
         self.rules, self.protection = [], Refusal(404, "Branch not protected")
+        self.may_administer = True  # or what GitHub says to a token that may not read the protection
         self.merge_queue = False
         self.fine_grained = False  # a fine-grained token: GitHub does not let it call the Checks API
         self.refuse_merge = None  # what `gh pr merge` prints instead of merging
@@ -198,6 +200,7 @@ class Gh:
             ("PATCH", r"pulls/(\d+)", lambda n: self.known(self.pulls, n) | {"title": sent["title"], "body": sent["body"]}),
             ("GET", r"rules/branches/([^/]+)", lambda branch: self.rules if unquote(branch) == self.default_branch else []),
             ("GET", r"branches/([^/]+)/protection", self.own_protection),
+            ("GET", r"branches/([^/]+)", self.branch),
         ):
             match = re.fullmatch(pattern, path)
             if verb == method and match and serve:
@@ -266,8 +269,19 @@ class Gh:
             return comment
         raise Refusal(404, "Not Found")
 
+    def branch(self, branch):
+        """What GitHub shows of a branch to everyone, as read from public repositories without any rights on them."""
+        assert unquote(branch) == self.default_branch
+        own = None if isinstance(self.protection, Refusal) else self.protection
+        required = (own or {}).get("required_status_checks") or {}
+        return {"name": self.default_branch, "protected": own is not None or bool(self.rules), "protection": {
+            "enabled": own is not None,
+            "required_status_checks": {"enforcement_level": "everyone" if required else "off", "contexts": [], "checks": [], **required}}}
+
     def own_protection(self, branch):
         assert unquote(branch) == self.default_branch
+        if self.may_administer is not True:
+            raise self.may_administer
         if isinstance(self.protection, Refusal):
             raise self.protection
         return self.protection
@@ -539,6 +553,11 @@ NO_RULESETS = (
 )
 
 
+# What GitHub says about a branch's protection to a token without administration rights: to a fine-grained one by its documents,
+# and to an account that has no rights on a public repository, as read from four of them.
+MAY_NOT_ADMINISTER = (Refusal(403, "Resource not accessible by personal access token"), Refusal(404, "Not Found"))
+
+
 class ChecksTest(Case):
     def result(self):
         found = self.api.checks(HEAD_1)
@@ -607,9 +626,12 @@ class ChecksTest(Case):
         self.gh.add_run(HEAD_1, "lint")
         ruleset = {"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "test (3.12)"}]}}
         own = {"required_status_checks": {"contexts": ["deploy"]}, "allow_force_pushes": {"enabled": False}}
-        for name, rules, protection in (("a ruleset", [ruleset], Refusal(404, "Branch not protected")), ("its own", [], own), ("both", [ruleset], own)):
-            with self.subTest(name):
-                self.gh.rules, self.gh.protection = rules, protection
+        none = Refusal(404, "Branch not protected")
+        for (name, rules, protection), may_administer in itertools.product(
+            (("a ruleset", [ruleset], none), ("its own", [], own), ("both", [ruleset], own)), (True, *MAY_NOT_ADMINISTER),
+        ):
+            with self.subTest(name, may_administer=may_administer):
+                self.gh.rules, self.gh.protection, self.gh.may_administer = rules, protection, may_administer
                 self.gh.runs[HEAD_1], self.gh.statuses[HEAD_1] = self.gh.runs[HEAD_1][:1], []
                 self.assertEqual(self.result(), ("pending", 1, ()))
                 self.gh.add_run(HEAD_1, "Test (3.12)", "success", suite=2)  # not that name
@@ -617,6 +639,76 @@ class ChecksTest(Case):
                 self.gh.add_run(HEAD_1, "test (3.12)", "skipped", suite=3)  # there, and GitHub lets a skipped one through too
                 self.gh.statuses[HEAD_1] = [{"context": "deploy", "state": "success"}]
                 self.assertEqual(self.result()[0], "green")
+
+    def test_a_refused_protection_is_not_read_as_no_protection(self):
+        self.gh.add_run(HEAD_1, "check")
+        for said in (
+            "Rate Limit Exceeded (HTTP 403)", "API rate limit exceeded for user ID 1. (HTTP 403)", "Forbidden (HTTP 403)",
+            "You have triggered an abuse detection mechanism. (HTTP 403)", "Resource protected by organization SAML enforcement. (HTTP 403)",
+            "Upgrade to GitHub Team or make this repository public to enable this feature. (HTTP 403)",
+            "Resource not accessible by personal access token (HTTP 401)", "Too Many Requests (HTTP 429)", "Bad Gateway (HTTP 502)", "no route to host",
+        ):
+            for read in (lambda: self.api.checks(HEAD_1), self.api.default_branch_protection):
+                self.gh.broken = [("/protection", (1, b"{}", f"gh: {said}".encode()), False)]
+                with self.subTest(said), self.assertRaises(ports.GitHubError):
+                    read()
+
+    def test_an_empty_protection_is_an_error(self):
+        self.gh.add_run(HEAD_1, "check")
+        for out in (b"", b"\n", b"null", b"[]", b"{}", b"false", b'"none"', b"{"):
+            for read in (lambda: self.api.checks(HEAD_1), self.api.default_branch_protection):
+                self.gh.broken = [("/protection", (0, out, b""), False)]
+                with self.subTest(out), self.assertRaises(ports.GitHubError):
+                    read()
+
+    def test_a_branch_that_does_not_tell_is_an_error(self):
+        """The second way to the branch's own protection, for a token without administration rights."""
+        self.gh.add_run(HEAD_1, "check")
+        off = {"enabled": True, "required_status_checks": {"enforcement_level": "off", "contexts": [], "checks": []}}
+        odd = [b"", b"null", b"[]", b"{}", b"{", *(json.dumps(one).encode() for one in (
+            {"protection": off}, {"protected": None, "protection": off}, {"protected": "false", "protection": off}, {"protected": 0, "protection": off},
+            {"protected": True}, {"protected": True, "protection": None}, {"protected": True, "protection": []},
+            *({"protected": True, "protection": {"enabled": True, "required_status_checks": required}}
+              for required in ({}, [], "", {"enforcement_level": "everyone"}, {"contexts": None, "checks": None}, {"checks": [{}]}, {"contexts": [7]})),
+        ))]
+        refused = [(1, b"{}", f"gh: {said}".encode()) for said in (
+            "Not Found (HTTP 404)", "Resource not accessible by personal access token (HTTP 403)", "API rate limit exceeded (HTTP 403)",
+            "Branch not protected (HTTP 404)", "Bad Gateway (HTTP 502)", "no route to host")]
+        for may_not, answer in itertools.product(MAY_NOT_ADMINISTER, [*((0, out, b"") for out in odd), *refused]):
+            for read in (lambda: self.api.checks(HEAD_1), self.api.default_branch_protection):
+                self.gh.may_administer = True
+                self.gh.broken = [
+                    ("/protection", (1, b"{}", f"gh: {may_not.args[1]} (HTTP {may_not.args[0]})".encode()), False), (f"{REPO}/branches/main", answer, False)]
+                with self.subTest(may_not.args, answer=answer), self.assertRaises(ports.GitHubError):
+                    read()
+                self.assertEqual(self.gh.broken, [])
+
+    def test_a_branch_that_is_not_protected_requires_nothing(self):
+        self.gh.add_run(HEAD_1, "check")
+        for shown in ({"protected": False}, {"protected": False, "protection": None}, {"protected": False, "protection": {"enabled": False}}):
+            for plan in (False, True):  # a plan without rulesets answers both reads with its one sentence
+                self.gh.broken = [("/rules/branches/", NO_RULESETS, False)] if plan else []
+                self.gh.broken += [
+                    ("/protection", NO_RULESETS if plan else (1, b"{}", b"gh: Not Found (HTTP 404)"), False),
+                    (f"{REPO}/branches/main", (0, json.dumps(shown).encode(), b""), False)]
+                with self.subTest(shown, plan=plan):
+                    self.assertEqual(self.result(), ("green", 1, ()))
+                self.assertEqual(self.gh.broken, [])
+
+    def test_a_protected_branch_that_does_not_show_its_checks_is_left_to_github(self):
+        self.gh.add_run(HEAD_1, "check")
+        self.gh.may_administer = MAY_NOT_ADMINISTER[1]
+        for protection in ({"enabled": True}, {"enabled": True, "required_status_checks": None}):
+            for read, expected in (
+                (lambda: self.result()[0], "green"),
+                (self.api.default_branch_protection, ports.BranchProtection("main", (), False, T0)),
+            ):
+                self.gh.broken = [
+                    ("/protection", (1, b"{}", b"gh: Not Found (HTTP 404)"), False),
+                    (f"{REPO}/branches/main", (0, json.dumps({"protected": True, "protection": protection}).encode(), b""), False)]
+                with self.subTest(protection):
+                    self.assertEqual(read(), expected)
+                self.assertEqual(self.gh.broken, [])
 
     def test_a_check_name_of_another_shape_is_an_error(self):
         self.gh.add_run(HEAD_1, "check")
@@ -626,7 +718,7 @@ class ChecksTest(Case):
 
     def test_a_token_that_may_not_read_the_branchs_own_protection_keeps_the_other_conditions(self):
         self.gh.rules = [{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "unseen"}]}}]
-        self.gh.protection = Refusal(403, "Resource not accessible by personal access token")
+        self.gh.may_administer = MAY_NOT_ADMINISTER[0]
         self.gh.add_run(HEAD_1, "check")
         self.assertEqual(self.result()[0], "pending")  # the ruleset can be read, and it names a check that is not there
         self.gh.rules = []
@@ -1243,12 +1335,35 @@ class ProtectionTest(Case):
             ("its own without checks", [], self.own([], False), (), True),
             ("both", [self.CHECKS], self.own(["build", "check (python 3.12)"], False), ("build", *both), True),
             ("its own, with no word on force pushes", [], {"required_status_checks": None, "allow_force_pushes": {"enabled": None}}, (), False),
-            ("a token that may not look at its own", [self.CHECKS, self.NO_FORCE], Refusal(403, "Resource not accessible by personal access token"), both, True),
         ):
             for branch in ("main", "release/next"):
                 with self.subTest(name, branch=branch):
                     self.gh.rules, self.gh.protection, self.gh.default_branch = rules, own, branch
                     self.assertEqual(self.api.default_branch_protection(), ports.BranchProtection(branch, checks, blocked, T0))
+
+    def test_a_token_without_administration_rights_sees_the_checks_and_not_the_force_pushes(self):
+        """The two real shapes: a branch with its own protection, and one that only a ruleset protects."""
+        for may_not in MAY_NOT_ADMINISTER:
+            for name, rules, own, checks, blocked in (
+                ("nothing", [], Refusal(404, "Branch not protected"), (), False),
+                ("its own", [], self.own(["build"], False), ("build",), False),
+                ("its own without checks", [], self.own([], False), (), False),
+                ("a ruleset", [self.CHECKS, self.NO_FORCE], Refusal(404, "Branch not protected"), ("check (python 3.12)", "check (python 3.14)"), True),
+                ("both", [self.NO_FORCE], self.own(["build"], False), ("build",), True),
+            ):
+                for branch in ("main", "release/next"):
+                    with self.subTest(name, may_not=may_not.args, branch=branch):
+                        self.gh.rules, self.gh.protection, self.gh.default_branch, self.gh.may_administer = rules, own, branch, may_not
+                        self.assertEqual(self.api.default_branch_protection(), ports.BranchProtection(branch, checks, blocked, T0))
+
+    def test_what_github_shows_of_a_protected_branch_to_anyone(self):
+        """As read from a public repository without any rights on it, cut short."""
+        shown = {"name": "main", "protected": True, "protection": {"enabled": True, "required_status_checks": {
+            "checks": [{"app_id": 15368, "context": "lint"}, {"app_id": None, "context": "build (ubuntu-latest)"}],
+            "contexts": ["lint", "build (ubuntu-latest)"], "enforcement_level": "non_admins"}}}
+        self.gh.broken = [
+            ("/protection", (1, b"{}", b"gh: Not Found (HTTP 404)"), False), (f"{REPO}/branches/main", (0, json.dumps(shown).encode(), b""), False)]
+        self.assertEqual(self.api.default_branch_protection().required_checks, ("build (ubuntu-latest)", "lint"))
 
     def test_a_plan_without_rulesets_reads_as_unprotected(self):
         self.gh.broken = [("/rules/branches/", NO_RULESETS, False), ("/protection", NO_RULESETS, False)]

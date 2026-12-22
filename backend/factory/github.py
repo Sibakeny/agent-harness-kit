@@ -63,6 +63,7 @@ NO_PERMISSION = "Resource not accessible by "  # GitHub's words when the token l
 # What `gh` prints for the rulesets, and for the protection, of a private repository of a person on the free plan. Read from GitHub in
 # December 2026. The answer for an organization's plan has not been seen.
 NO_RULESETS = "gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)"
+NOT_PROTECTED = "gh: Branch not protected (HTTP 404)"  # said to someone who may look; anyone else gets 403, or 404 "Not Found"
 NOT_SIGNED_IN = 4  # `gh help exit-codes`: the command needs a login
 _TOKENS = re.compile(r"\b(?:gh[a-z]_|github_pat_)[A-Za-z0-9_]+")
 _HTTP_STATUS = re.compile(r"\(HTTP (\d{3})\)")
@@ -79,6 +80,11 @@ class _Refused(GitHubError):
         self.said = said
         self.status = status
         self.code = code
+
+    @property
+    def no_permission(self) -> bool:
+        """The token may not do this at all. The rate limit is a 403 too, and says something else."""
+        return self.status == 403 and NO_PERMISSION in self.said
 
 
 class _NoGh(GitHubError):
@@ -251,7 +257,7 @@ class GitHub(GitHubApi):
         - when GitHub Actions has a suite here, one of its own jobs is a success, so that another app's green does not stand
           in for a workflow that was skipped whole. A job of its own without a suite is an answer that is not whole yet;
         - every check the default branch requires is there. Rulesets that cannot be read are an error, never "none required",
-          but for a plan that has none; only the branch's own protection may be out of this token's sight.
+          but for a plan that has none.
 
         A fine-grained token cannot call the Checks API at all, so for a token that may not read the check runs `_from_actions`
         gives GitHub Actions' part of them. The checks of other apps are out of sight there, and so are the ones a job makes
@@ -266,7 +272,7 @@ class GitHub(GitHubApi):
         try:
             runs = self._list(f"{commit}/check-runs?filter=latest", "check_runs")  # `latest`: a re-run replaces the run before it
         except _Refused as error:
-            if error.status != 403 or NO_PERMISSION not in str(error):  # the rate limit and the like: the next call tries again
+            if not error.no_permission:  # the rate limit and the like: the next call tries again
                 raise
             runs, found = self._from_actions(head)
         statuses = self._list(f"{commit}/status", "statuses")  # the newest of each context
@@ -339,8 +345,8 @@ class GitHub(GitHubApi):
     def default_branch_protection(self) -> BranchProtection:
         """What the rulesets and the branch's own protection say together.
 
-        shortcut: the branch's own protection needs a token that may read administration. Without one it does not count, so a
-        branch protected only that way reads as unprotected: a warning too many, never one too few.
+        shortcut: whether the branch's own protection blocks force pushes takes a token that may read administration. Without
+        one it is not known, so a branch protected only that way reads as unprotected: a warning too many, never one too few.
         """
         branch = self._default_branch()
         names, force_push_blocked = self._branch_rules(branch)
@@ -365,28 +371,41 @@ class GitHub(GitHubApi):
             if error.said != NO_RULESETS:
                 raise
             rules = []
-        try:
-            own = self._api("GET", f"repos/{self.repo}/branches/{_part(branch)}/protection")
-        except _Refused as error:
-            if error.status not in (403, 404) or "rate limit" in str(error):  # 404: it has none; 403: this token may not look
-                raise
-            own = None
         with _shape("rules"):
             for rule in rules:
                 if rule["type"] == "non_fast_forward":
                     force_push_blocked = True
                 elif rule["type"] == "required_status_checks":
                     names.update(_name(check["context"]) for check in rule["parameters"]["required_status_checks"])
-            if own is not None:
-                required = own.get("required_status_checks")
-                if required is not None:
-                    contexts, checks = required.get("contexts"), required.get("checks")  # GitHub fills both and is closing down the first
-                    if contexts is None and checks is None:
-                        raise KeyError
-                    names.update(_name(context) for context in contexts or ())
-                    names.update(_name(check["context"]) for check in checks or ())
-                force_push_blocked = force_push_blocked or own["allow_force_pushes"]["enabled"] is False
-        return names, force_push_blocked
+        own_names, own_block = self._own_protection(branch)
+        return names | own_names, force_push_blocked or own_block
+
+    def _own_protection(self, branch: str) -> tuple[set[str], bool]:
+        """The same two for the branch's own protection, the older kind.
+
+        The whole of it takes administration rights, which the factory's token should not have. Without them the branch itself
+        tells whether it is protected and which checks it requires, and nothing on force pushes, so those count as not blocked.
+
+        A protected branch that shows no `required_status_checks` counts as requiring none: GitHub's documents let it leave
+        them out. The head is then judged by the checks that are seen, and GitHub still refuses a merge that lacks one. An
+        answer that differs in any other way is an error.
+        """
+        path = f"repos/{self.repo}/branches/{_part(branch)}"
+        try:
+            own = self._api("GET", f"{path}/protection")
+        except _Refused as error:
+            if error.said == NOT_PROTECTED:
+                return set(), False
+            if not (error.no_permission or error.said == NO_RULESETS or error.status == 404):
+                raise
+        else:
+            with _shape("protection"):
+                return _required(own), own["allow_force_pushes"]["enabled"] is False
+        found = self._api("GET", path)
+        with _shape("branch"):
+            if not isinstance(found["protected"], bool):
+                raise TypeError
+            return _required(found["protection"]) if found["protected"] else set(), False
 
     def _default_branch(self) -> str:
         found = self._api("GET", f"repos/{self.repo}")
@@ -598,6 +617,17 @@ def _shape(what: str) -> Iterator[None]:
         yield
     except (KeyError, TypeError, AttributeError, IndexError, ValueError) as error:
         raise GitHubError(f"{what}: GitHub's answer has another shape ({type(error).__name__})") from None
+
+
+def _required(protection: dict[str, Any]) -> set[str]:
+    """The names of the checks a branch's own protection requires. Used inside `_shape`."""
+    required = protection.get("required_status_checks")
+    if required is None:
+        return set()
+    contexts, checks = required.get("contexts"), required.get("checks")  # GitHub fills both and is closing down the first
+    if contexts is None and checks is None:
+        raise KeyError
+    return {_name(context) for context in contexts or ()} | {_name(check["context"]) for check in checks or ()}
 
 
 def _of_actions(found: dict[str, Any]) -> bool:
