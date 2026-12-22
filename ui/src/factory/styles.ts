@@ -54,7 +54,7 @@ li[data-current="true"] > .ahk-f-stepname { color: var(--text-strong, var(--text
 .ahk-f-approve h3 { margin: 0 0 6px; font-size: 14px; color: var(--text-strong, var(--text)); font-weight: 600; }
 .ahk-f-approve:focus { outline: 2px solid var(--accent); outline-offset: 2px; }
 .ahk-f-planhead { margin: 18px 0 4px; padding-top: 14px; border-top: 1px solid var(--border); }
-.ahk-f-tab .ahk-pre.ahk-f-text { max-height: min(60vh, 460px); }
+.ahk-f-tab .ahk-pre.ahk-f-text { max-height: min(60vh, 460px); white-space: break-spaces; }
 .ahk-f-whole { margin-top: 12px; }
 .ahk-f-whole > summary { cursor: pointer; font-size: 13px; color: var(--text); }
 .ahk-f-whole > summary + * { margin-top: 8px; }
