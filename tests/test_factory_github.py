@@ -618,6 +618,12 @@ class ChecksTest(Case):
                 self.gh.statuses[HEAD_1] = [{"context": "deploy", "state": "success"}]
                 self.assertEqual(self.result()[0], "green")
 
+    def test_a_check_name_of_another_shape_is_an_error(self):
+        self.gh.add_run(HEAD_1, "check")
+        self.gh.statuses[HEAD_1] = [{"context": ["deploy"], "state": "success"}]
+        with self.assertRaises(ports.GitHubError):
+            self.api.checks(HEAD_1)
+
     def test_a_token_that_may_not_read_the_branchs_own_protection_keeps_the_other_conditions(self):
         self.gh.rules = [{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "unseen"}]}}]
         self.gh.protection = Refusal(403, "Resource not accessible by personal access token")

@@ -254,8 +254,8 @@ class GitHub(GitHubApi):
           but for a plan that has none; only the branch's own protection may be out of this token's sight.
 
         A fine-grained token cannot call the Checks API at all, so for a token that may not read the check runs `_from_actions`
-        gives GitHub Actions' part of them. The checks of other apps are out of sight there: one that fails does not make the
-        head red, and one that is required keeps it pending.
+        gives GitHub Actions' part of them. The checks of other apps are out of sight there, and so are the ones a job makes
+        itself through the Checks API: one that fails does not make the head red, and one that is required keeps it pending.
 
         shortcut: with no required checks and no suite of GitHub Actions yet, another app's green is all there is to see.
         A required check in the repository's ruleset closes that.
@@ -281,7 +281,7 @@ class GitHub(GitHubApi):
             by_actions = any(_of_actions(suite) for suite in suites)
             whole = by_actions or not any(ours for _, _, ours in seen)
             passed = any(result == "success" and (ours or not by_actions) for _, result, ours in seen)
-        names = {name for name, _, _ in seen}
+            names = {name for name, _, _ in seen}
         green = ended and whole and passed and self._branch_rules(self._default_branch())[0] <= names
         with _shape("checks"):
             return CheckResult(head, "red" if failed else "green" if green else "pending", len(seen), failed)
