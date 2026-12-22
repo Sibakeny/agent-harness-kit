@@ -276,8 +276,9 @@ class PlaceTests(WorktreeCase):
                     self.trees.refresh, lambda: self.trees.fresh(REQUEST, "u2", f"factory/{REQUEST}-u2-page"), lambda: self.trees.diff(REQUEST, "u1"),
                     lambda: self.trees.pushed_head(BRANCH), lambda: self.trees.remove(REQUEST, "u1"), lambda: self.trees.existing(REQUEST, "u1", BRANCH),
                 ):
-                    with self.assertRaisesRegex(WorktreeError, "a link stands in the place"):
+                    with self.assertRaisesRegex(WorktreeError, "a link stands in the place") as caught:
                         step()
+                    self.assertTrue(str(caught.exception).endswith(f": .git/{place}"), caught.exception)
                 self.assertEqual(self.all_of(theirs), {"keep.txt": b"keep"})
                 self.assertTrue((path / "work.txt").exists())
                 spot.unlink()
@@ -285,6 +286,50 @@ class PlaceTests(WorktreeCase):
                     aside.rename(spot)
                 shutil.rmtree(theirs)
         self.assertIn("+work.txt", self.trees.diff(REQUEST, "u1"))
+
+    def test_a_hook_that_is_a_link_stops_nothing(self):
+        """As a person's own template (`init.templateDir`) or a tool a role ran leaves them. A link in the place of the folder does."""
+        hook = self.folder / "hook.sh"
+        hook.write_text(f"#!/bin/sh\ntouch '{self.folder}/ran-hook'\nexit 1\n", encoding="utf-8")
+        hook.chmod(0o755)
+        template = self.folder / "template/hooks"
+        template.mkdir(parents=True)
+        for name in ("post-checkout", "reference-transaction", "pre-push"):
+            (template / name).symlink_to(hook)
+        self.git(self.folder, "config", "--global", "init.templateDir", str(template.parent))
+        self.trees.fresh(REQUEST, "u1", BRANCH)
+        git = self.trees.clone / ".git"
+        self.assertTrue((git / "hooks/post-checkout").is_symlink())
+        for inside in ("modules/sub", "worktrees/u1/modules/sub"):  # where a submodule a role fetched has its own
+            shutil.copytree(template, git / inside / "hooks", symlinks=True)
+        self.land("later.txt")
+        self.assertTrue((self.trees.refresh() / "later.txt").exists())
+        self.trees.diff(REQUEST, "u1")
+        self.assertFalse((self.folder / "ran-hook").exists())
+        for place in ("refs/heads/hooks", "refs/heads/modules/x/hooks", "modules/sub/refs", "hooks"):
+            with self.subTest(place):
+                spot = git / place / "x" if place != "hooks" else git / place
+                if place == "hooks":
+                    shutil.rmtree(spot)
+                spot.parent.mkdir(parents=True, exist_ok=True)
+                spot.symlink_to(template)
+                with self.assertRaisesRegex(WorktreeError, f": .git/{spot.relative_to(git)}\\Z"):
+                    self.trees.refresh()
+                spot.unlink()
+
+    def test_the_name_of_a_link_says_nothing_else(self):
+        """A role can name it, and the reason goes to GitHub and to the page."""
+        git = self.trees.refresh() / ".git"
+        for name, shown in (("a\u202e @someone\nREADY", "a???someone?READY"), ("gh" + "p_" + "a1B2" * 9, "?redacted?"), ("someone@example.com", "?redacted?"), ("x" * 200, "x" * 40)):
+            with self.subTest(name):
+                (git / "refs" / name).symlink_to(self.folder)
+                with self.assertRaises(WorktreeError) as caught:
+                    self.trees.refresh()
+                said = str(caught.exception)
+                self.assertIn(f": .git/refs/{shown}", said)
+                self.assertLess(len(said), 250)
+                self.assertNotIn(str(self.folder), said)
+                (git / "refs" / name).unlink()
 
     def test_a_part_of_the_clones_git_that_goes_away_or_cannot_be_read(self):
         """The git of a role works in the same folder: a file that is gone is no link. One that cannot be looked at may be one."""

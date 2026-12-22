@@ -45,14 +45,15 @@ _SHAPES = re.compile(
 )
 # `user:password@` in an address. A password can hold an `@` or a `/` that nobody wrote as %40 or %2F; digits and a `/` are a port.
 _USERINFO = re.compile(r"(?<=://)(?!git@)(?:[^/\s\"'`<>]+|[^/:\s\"'`<>@]{0,100}:(?!\d{1,5}/)[^\s\"'`<>]{1,300})(?=@)")
-_EMAIL = re.compile(r"(?<![\w.%+-])(?!git@)[\w.%+-]+(?:@|%40)(?!v?\d+\.\d+\.\d|(?:\d\.)?\dx\.(?:png|jpe?g|webp|gif|svg|avif|bmp|ico)\b)(?:[A-Za-z0-9-]{1,63}\.){1,8}[A-Za-z]{2,24}(?![A-Za-z0-9])")
+_EMAIL = re.compile(r"(?<![\w.%+-])(?!git@)[\w.%+-]+(?:@|%40)(?!v?\d+\.\d+\.\d|(?:\d\.)?\dx\.(?:png|jpe?g|webp|gif|svg|avif|bmp|ico|pdf|json)\b)(?:[A-Za-z0-9-]{1,63}\.){1,8}[A-Za-z]{2,24}(?![A-Za-z0-9])")
 
 # A word that says a value is secret, wherever it stands in a name (`AWS_SECRET_ACCESS_KEY`, `clientSecret`, `db_pwd`), and
 # not as the start of another word (`tokenizer`, `secretary`).
 _WORD = (
     r"(?:(?i:token|password|passwd|passphrase|secret|credential|authorization"
     r"|(?:api[ _-]?|(?:access|private|secret|session|signing|encryption|master|account|storage|deploy|auth)[_-]?)key"
-    r"|(?<=[\"'_-])pwd|(?<=_)(?:auth|pass))[sS]?(?![a-z]|I[SZ])|パスワード|トークン|(?i:api) ?キー)"
+    r"|(?<=[\"'_-])pwd|(?<=_)auth|(?:(?<=db_)|(?<=smtp_)|(?<=mail_)|(?<=user_)|(?<=admin_))pass|(?<=_)(?-i:PASS))[sS]?(?![a-z]|I[SZ])"
+    r"|パスワード|(?<!デザイン)トークン|(?i:api) ?キー)"
 )
 _QUOTE = r"(?:\\{0,3}[\"'`])"
 _SCHEME = r"(?:(?i:bearer|basic|token|digest|apikey|negotiate)[ \t]+)?"
