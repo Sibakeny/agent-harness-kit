@@ -114,6 +114,21 @@ describe('FactorySettings', () => {
     expect(field('cost_ceiling_usd').value).toBe('50')
   })
 
+  it('waits anew for a second save that is in the inbox when the first is settled', async () => {
+    vi.useFakeTimers()
+    const [first] = example<ActionList>('actions.json').pending.map((one) => ({ ...one, kind: 'settings' as const, request_id: null, data: {} }))
+    const second = { ...first, id: 'act-second', at: first.at + 1 }
+    let actions: ActionList = { pending: [first], settled: [] }
+    await show({ actions: async () => actions })
+    expect(text('factory-waiting')).toContain(first.id)
+    actions = { pending: [second], settled: settledAs(true, 'taken', null).settled }
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000)
+    })
+    expect(screen.queryByTestId('factory-settled')).toBeNull()
+    expect(text('factory-waiting')).toContain('act-second')
+  })
+
   it('shows the form when only another kind of action waits, or when the inbox cannot be read', async () => {
     await show()
     expect(example<ActionList>('actions.json').pending.map((one) => one.kind)).toEqual(['approve'])

@@ -21,6 +21,7 @@ export const STYLES = `
 .ahk-page input[type="text"]:focus-visible, .ahk-page input[type="number"]:focus-visible, .ahk-page input:not([type]):focus-visible, .ahk-page textarea:focus-visible, .ahk-page select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-color: var(--accent); }
 .ahk-page label > input[type="text"], .ahk-page label > input[type="number"], .ahk-page label > select { margin-left: 6px; }
 .ahk-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 12px; }
+.ahk-topbar { min-height: 46px; }
 .ahk-grow { flex: 1; min-width: 0; }
 .ahk-path { font-family: var(--mono, monospace); font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
 .ahk-muted { color: var(--muted); font-size: 13px; }
@@ -33,11 +34,12 @@ export const STYLES = `
 .ahk-notice { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; margin: 0 0 12px; font-size: 13px; background: var(--bg-elevated); color: var(--text); }
 .ahk-notice[data-tone="error"] { border-color: var(--danger); }
 .ahk-notice[data-tone="ok"] { border-color: var(--ok, var(--border-strong, var(--border))); }
-.ahk-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin: 8px 0 16px; }
-.ahk-tab { padding: 8px 14px; border: 1px solid transparent; border-bottom: 0; border-radius: 8px 8px 0 0; background: transparent; color: var(--muted); font: inherit; font-size: 14px; cursor: pointer; }
+.ahk-tabs { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--border); margin: 8px 0 16px; }
+.ahk-tab { padding: 8px 14px; border: 1px solid transparent; border-bottom: 0; border-radius: 8px 8px 0 0; background: transparent; color: var(--muted); font: inherit; font-size: 14px; white-space: nowrap; cursor: pointer; }
 .ahk-tab:hover { color: var(--text); background: var(--bg-hover); }
 .ahk-tab[aria-selected="true"] { color: var(--text-strong, var(--text)); border-color: var(--border); background: var(--card); font-weight: 600; }
 .ahk-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+@media (max-width: 440px) { .ahk-tabs { gap: 0; } .ahk-tab { padding: 8px 4px; } }
 .ahk-card { border: 1px solid var(--border-strong, var(--border)); border-radius: 12px; padding: 16px 18px; background: var(--card); color: var(--card-fg, var(--text)); box-shadow: var(--shadow-sm, none); min-width: 0; }
 .ahk-card h2, .ahk-card h3 { margin: 0 0 8px; font-size: 15px; color: var(--text-strong, var(--text)); }
 .ahk-card h3 { font-size: 13px; color: var(--muted); font-weight: 500; margin-top: 12px; }

@@ -1,4 +1,4 @@
-// The page: a project to narrow by, four tabs (the live picture, the agents, what they cost, the kit), and the dormant threshold.
+// The page: a project to narrow by, five tabs (the live picture, the factory, the agents, what they cost, the kit), and the dormant threshold.
 
 import * as sdk from '@kirocrew/app-sdk'
 import { Btn, PageHeader } from '@kirocrew/app-sdk/ui'
@@ -6,6 +6,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type
 import { AgentDetail } from './AgentDetail'
 import { AgentList } from './AgentList'
 import { client as makeClient, failure } from './api'
+import { factoryClient } from './factory/api'
+import { FactoryTab } from './factory/FactoryTab'
 import { KitPanel } from './KitPanel'
 import { LiveGraph } from './LiveGraph'
 import { hostPart } from './hostParts'
@@ -18,7 +20,7 @@ import { useWords } from './words'
 const REMEMBERED = 'agent-harness-kit:project'
 
 // The tabs by name only; what each is called comes from the words of the language in use.
-const TABS = ['live', 'agents', 'spend', 'kit'] as const
+const TABS = ['live', 'factory', 'agents', 'spend', 'kit'] as const
 type Tab = (typeof TABS)[number]
 
 function remembered(): string {
@@ -33,6 +35,7 @@ export default function AgentHarnessKit() {
   const words = useWords()
   const api = sdk.useAppApi()
   const client = useMemo(() => makeClient(api), [api])
+  const factory = useMemo(() => factoryClient(api), [api])
   const [project, setProject] = useState(remembered)
   const [picking, setPicking] = useState(false)
   const [typed, setTyped] = useState('')
@@ -142,46 +145,53 @@ export default function AgentHarnessKit() {
         }
       />
       <div className="ahk-page">
-        <div className="ahk-bar">
-          <span className="ahk-path ahk-grow" data-testid="project-path">
-            {project || words.project.none}
-          </span>
-          {Picker ? (
-            <>
-              <Btn ref={browse} onClick={() => setPicking(true)} data-testid="project-pick">
-                {words.project.pick}
+        {/* The factory works on the repository of its own settings, and has no dormant agents: neither control means anything there. */}
+        {tab === 'factory' ? (
+          <p className="ahk-bar ahk-note ahk-topbar" data-testid="factory-bar">
+            {words.factoryBar}
+          </p>
+        ) : (
+          <div className="ahk-bar ahk-topbar">
+            <span className="ahk-path ahk-grow" data-testid="project-path">
+              {project || words.project.none}
+            </span>
+            {Picker ? (
+              <>
+                <Btn ref={browse} onClick={() => setPicking(true)} data-testid="project-pick">
+                  {words.project.pick}
+                </Btn>
+                <Picker open={picking} onOpenChange={setPicking} anchorRef={browse} startPath={project} onSelect={open} />
+              </>
+            ) : (
+              <form className="ahk-bar" onSubmit={openTyped}>
+                <label className="ahk-note">
+                  {words.project.typed}
+                  <input type="text" value={typed} onChange={(event) => setTyped(event.target.value)} data-testid="project-input" />
+                </label>
+                <Btn type="submit">{words.project.open}</Btn>
+              </form>
+            )}
+            {project ? (
+              <Btn onClick={() => open('')} data-testid="project-clear">
+                {words.project.clear}
               </Btn>
-              <Picker open={picking} onOpenChange={setPicking} anchorRef={browse} startPath={project} onSelect={open} />
-            </>
-          ) : (
-            <form className="ahk-bar" onSubmit={openTyped}>
-              <label className="ahk-note">
-                {words.project.typed}
-                <input type="text" value={typed} onChange={(event) => setTyped(event.target.value)} data-testid="project-input" />
-              </label>
-              <Btn type="submit">{words.project.open}</Btn>
-            </form>
-          )}
-          {project ? (
-            <Btn onClick={() => open('')} data-testid="project-clear">
-              {words.project.clear}
-            </Btn>
-          ) : null}
-          <form className="ahk-bar" onSubmit={saveDays} data-testid="settings-form">
-            <label className="ahk-note" title={words.settings.hint}>
-              {words.settings.dormantDays}{' '}
-              <input type="number" min={1} max={3650} value={days} onChange={(event) => setDays(event.target.value)} style={{ width: 72 }} data-testid="settings-days" />
-            </label>
-            <Btn type="submit" data-testid="settings-save">
-              {words.settings.save}
-            </Btn>
-            {daysSaid ? (
-              <span className="ahk-note" role="status">
-                {'saved' in daysSaid ? words.settings.saved : failure(daysSaid.thrown, words).message}
-              </span>
             ) : null}
-          </form>
-        </div>
+            <form className="ahk-bar" onSubmit={saveDays} data-testid="settings-form">
+              <label className="ahk-note" title={words.settings.hint}>
+                {words.settings.dormantDays}{' '}
+                <input type="number" min={1} max={3650} value={days} onChange={(event) => setDays(event.target.value)} style={{ width: 72 }} data-testid="settings-days" />
+              </label>
+              <Btn type="submit" data-testid="settings-save">
+                {words.settings.save}
+              </Btn>
+              {daysSaid ? (
+                <span className="ahk-note" role="status">
+                  {'saved' in daysSaid ? words.settings.saved : failure(daysSaid.thrown, words).message}
+                </span>
+              ) : null}
+            </form>
+          </div>
+        )}
         <div className="ahk-tabs" role="tablist" aria-label={words.tabsLabel} ref={tabs} onKeyDown={move}>
           {TABS.map((name) => (
             <button
@@ -202,6 +212,9 @@ export default function AgentHarnessKit() {
         </div>
         <div role="tabpanel" id="ahk-panel-live" aria-labelledby="ahk-tab-live" hidden={tab !== 'live'}>
           <LiveGraph client={client} project={project} shown={tab === 'live'} />
+        </div>
+        <div role="tabpanel" id="ahk-panel-factory" aria-labelledby="ahk-tab-factory" hidden={tab !== 'factory'}>
+          <FactoryTab client={factory} useWords={useWords} shown={tab === 'factory'} />
         </div>
         <div role="tabpanel" id="ahk-panel-agents" aria-labelledby="ahk-tab-agents" hidden={tab !== 'agents'}>
           {listError ? (

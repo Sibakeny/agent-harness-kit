@@ -3,7 +3,7 @@
 // answers it needs.
 
 import type { FactoryClient } from '../src/factory/api'
-import type { ActionAccepted, ActionList, FactoryStatus, RequestDetail, RequestList, Settings } from '../src/factoryTypes'
+import type { ActionAccepted, ActionList, FactoryStatus, RequestDetail, RequestList, RequestText, Settings, TextOf } from '../src/factoryTypes'
 
 const EXAMPLES = import.meta.glob<unknown>('../../tests/fixtures/factory/api/*.json', { eager: true, import: 'default' })
 
@@ -31,6 +31,8 @@ export function fakeFactory(over: Partial<FactoryClient> = {}): { client: Factor
     const answer = example<ActionAccepted>('action-accepted.json')
     return { action: { ...answer.action, kind: kind as ActionAccepted['action']['kind'], request_id, data: { ...data } } }
   }
+  // The request last answered: its texts are the ones it records, as the backend gives them out.
+  let request: RequestDetail['request'] | null = null
   const defaults: FactoryClient = {
     async requests() {
       return example<RequestList>('requests.json')
@@ -42,6 +44,9 @@ export function fakeFactory(over: Partial<FactoryClient> = {}): { client: Factor
       const row = example<RequestList>('requests.json').requests.find((one) => one.request.id === id)
       if (!row) throw refusal(404, 'not_found', 'no such request')
       return { now: whole.now, request: row.request, cost: row.cost, current: row.current, outcomes: [] }
+    },
+    async text(id, of) {
+      return textOf(of, of === 'plan' ? (request?.plan_hash ?? null) : ((request?.frozen ?? request?.input)?.hash ?? null), id)
     },
     async create(body) {
       return accepted('create', null, body)
@@ -73,12 +78,20 @@ export function fakeFactory(over: Partial<FactoryClient> = {}): { client: Factor
       name,
       (...args: unknown[]) => {
         calls.push({ name, args })
-        const answer = (over[name] ?? defaults[name]) as (...given: unknown[]) => Promise<unknown>
-        return answer(...args)
+        const answer = ((over[name] ?? defaults[name]) as (...given: unknown[]) => Promise<unknown>)(...args)
+        if (name === 'detail') void answer.then((whole) => (request = (whole as RequestDetail).request), () => undefined)
+        return answer
       },
     ]),
   ) as unknown as FactoryClient
   return { client, calls }
+}
+
+/** A recorded text with this hash, or `none` without one. */
+export function textOf(of: TextOf, hash: string | null, id = 'req-0123456789ab'): RequestText {
+  if (hash === null) return { id, of, status: 'none', hash: null, parts: {} }
+  const plan = example<RequestText>('request-text.json')
+  return { ...plan, id, of, hash, parts: of === 'plan' ? plan.parts : { title: 'Show the cost', body: '## What and why\nI want to see it.\n' } }
 }
 
 /** An `actions()` answer with nothing in the inbox. The example one has an approval waiting, which the detail page of that request picks up. */

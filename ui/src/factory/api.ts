@@ -4,13 +4,21 @@
 // reads it.
 
 import type { AppApi } from '@kirocrew/app-sdk'
-import type { ActionAccepted, ActionList, ApproveBody, CreateBody, FactoryStatus, RequestDetail, RequestList, Settings, SettingsBody } from '../factoryTypes'
+import type { ActionAccepted, ActionList, ApproveBody, CreateBody, FactoryStatus, RequestDetail, RequestList, RequestText, Settings, SettingsBody, TextOf } from '../factoryTypes'
 
 const BASE = '/apps/agent-harness-kit/api/factory'
+
+/** The most the backend takes in one call (`MAX_BODY_BYTES` in backend/server.py). */
+export const MAX_SENT_BYTES = 64 * 1024
+
+/** How large a body is as the backend counts it: the bytes of the whole JSON that is sent, not letters. A Japanese letter is three, a line break two. */
+export const sentBytes = (body: object) => new TextEncoder().encode(JSON.stringify(body)).length
 
 export interface FactoryClient {
   requests(): Promise<RequestList>
   detail(id: string): Promise<RequestDetail>
+  /** The whole plan, or the request's title and body, checked by the backend against the hash the factory recorded. */
+  text(id: string, of: TextOf): Promise<RequestText>
   /** A request made on the page. The answer is the action as the inbox holds it; the outcome comes later, in `actions()`. */
   create(body: CreateBody): Promise<ActionAccepted>
   /** `planHash` is the `plan_hash` of the plan on screen when the button was pressed: the factory refuses the approval of another plan (`plan_changed`). */
@@ -24,17 +32,33 @@ export interface FactoryClient {
   actions(): Promise<ActionList>
 }
 
+/**
+ * These routes are there whatever the factory holds, so "not found" can only come from a backend that is older than this
+ * page: the app was updated and Kiro Crew still runs the one from before. Said under a name of its own, since the plain
+ * "not found" leaves the person with nothing to do. The routes that name a request keep it: there it can be the request.
+ */
+async function there<T>(answer: Promise<T>): Promise<T> {
+  try {
+    return await answer
+  } catch (error) {
+    if ((error as { status?: unknown } | null)?.status !== 404) throw error
+    throw Object.assign(new Error('no such route'), { status: 404, body: JSON.stringify({ error: 'backend_too_old' }) })
+  }
+}
+
 export function factoryClient(api: Pick<AppApi, 'get' | 'post'>): FactoryClient {
   return {
-    requests: () => api.get<RequestList>(`${BASE}/requests`),
+    requests: () => there(api.get<RequestList>(`${BASE}/requests`)),
     detail: (id) => api.get<RequestDetail>(`${BASE}/requests/detail?${new URLSearchParams({ id })}`),
-    create: (body) => api.post<ActionAccepted>(`${BASE}/requests`, body),
+    // Asked only for a request whose detail was just read, so it is the route that is missing.
+    text: (id, of) => there(api.get<RequestText>(`${BASE}/requests/text?${new URLSearchParams({ id, of })}`)),
+    create: (body) => there(api.post<ActionAccepted>(`${BASE}/requests`, body)),
     approve: (id, planHash) => api.post<ActionAccepted>(`${BASE}/requests/approve`, { id, plan_hash: planHash } satisfies ApproveBody),
     resume: (id) => api.post<ActionAccepted>(`${BASE}/requests/resume`, { id }),
     cancel: (id) => api.post<ActionAccepted>(`${BASE}/requests/cancel`, { id }),
-    settings: () => api.get<Settings>(`${BASE}/settings`),
-    saveSettings: (changes) => api.post<ActionAccepted>(`${BASE}/settings`, changes),
-    status: () => api.get<FactoryStatus>(`${BASE}/status`),
-    actions: () => api.get<ActionList>(`${BASE}/actions`),
+    settings: () => there(api.get<Settings>(`${BASE}/settings`)),
+    saveSettings: (changes) => there(api.post<ActionAccepted>(`${BASE}/settings`, changes)),
+    status: () => there(api.get<FactoryStatus>(`${BASE}/status`)),
+    actions: () => there(api.get<ActionList>(`${BASE}/actions`)),
   }
 }
