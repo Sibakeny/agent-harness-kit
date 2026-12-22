@@ -1,11 +1,11 @@
 // Factory status: alive or not, the start command, what the resident process saw, its warnings.
-import { act, render, screen } from '@testing-library/react'
+import { act, cleanup, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { FactoryStatus } from '../src/factory/FactoryStatus'
 import { FACTORY_TABLES, startCommand } from '../src/factory/words'
 import type { FactoryStatus as Status } from '../src/factoryTypes'
 import { TABLES } from '../src/words'
-import { example, fakeFactory, later, refusal } from './factorySample'
+import { example, fakeFactory, later, refusal, running } from './factorySample'
 
 async function show(over: Parameters<typeof fakeFactory>[0] = {}, lang: 'ja' | 'en' = 'ja') {
   const fake = fakeFactory(over)
@@ -42,24 +42,69 @@ describe('FactoryStatus', () => {
 
   it('makes "not running" and the start command plain when the process is down, and says the warnings in words', async () => {
     const status = example<Status>('status.json')
-    Object.assign(status, { alive: false, pid: null, last_tick: null, gateway_reachable: null, unattended_possible: false, token_source: 'gh', default_branch_protected: false, warnings: ['token_is_owner_login', 'default_branch_unprotected', 'timed_out_run_still_alive', 'solar_flare'], inbox_pending: 0 } satisfies Partial<Status>)
+    Object.assign(status, { alive: false, pid: null, gateway_reachable: null, unattended_possible: false, token_source: 'gh', default_branch_protected: false, warnings: ['token_is_owner_login', 'default_branch_unprotected', 'timed_out_run_still_alive', 'solar_flare'], inbox_pending: 0 } satisfies Partial<Status>)
     await show({ status: async () => status })
     expect(text('factory-status-alive')).toBe('動いていません')
     expect(screen.getByTestId('factory-status-alive').getAttribute('data-tone')).toBe('warn')
     expect(text('factory-status-dead')).toBe('常駐プロセスが動いていないので、依頼は進みません。下のコマンドで起動してください。')
     expect(screen.getByTestId('factory-status-dead').getAttribute('role')).toBe('alert')
     expect(text('factory-status-command')).toMatch(/^cd \S+\/backend && python3 -m factory\.resident --data \S+\/data --repo example-org\/example-app$/)
-    expect(text('factory-status-tick')).toBe('まだ一度も')
+    expect((screen.getByTestId('factory-status-before') as HTMLDetailsElement).open).toBe(false) // it ran before: there to read, not in the way
     expect(text('factory-status-gateway')).toBe('不明')
     expect(text('factory-status-unattended')).toBe('できません（シェルを持つ役は承認待ちで止まります）')
     expect(text('factory-status-token')).toBe('この機械の gh のログイン（持ち主の全権限）')
     expect(text('factory-status-protected')).toBe('ありません')
     expect(text('factory-status-inbox')).toBe('0 件')
     const warnings = [...screen.getByTestId('factory-status-warnings').querySelectorAll('li')].map((one) => one.textContent)
-    expect(warnings[0]).toContain('gh のログイン')
-    expect(warnings[1]).toContain('必須チェック')
-    expect(warnings[2]).toBe('時間切れにした実行がまだ動いています。ダッシュボードで止めてください。')
-    expect(warnings[3]).toBe('solar_flare')
+    // What asks for something now comes first, then a name the page does not know, then what is only to be known.
+    expect(warnings[0]).toBe('時間切れにした実行がまだ動いています。ダッシュボードで止めてください。')
+    expect(warnings[1]).toBe('solar_flare')
+    expect(warnings[2]).toContain('gh のログイン')
+    expect(warnings[3]).toContain('必須チェック')
+    expect([...screen.getByTestId('factory-status-warnings').querySelectorAll('li')].map((one) => one.className)).toEqual(['ahk-warn', 'ahk-warn', '', ''])
+  })
+
+  /** What the backend answers for a data folder nothing ever ran in. */
+  const never = { ...running(false), pid: null, version: '', last_tick: null, gateway_reachable: null, unattended_possible: null, approval_mode: '', token_source: 'none', github_writes_last_hour: 0, default_branch_protected: null, warnings: [], inbox_pending: 0 } satisfies Status
+
+  it('tells a person who never started it what it is, what it needs and what to look out for, before the command', async () => {
+    await show({ status: async () => never })
+    expect(text('factory-status-dead')).toBe('まだ一度も動かしていません。下の「始める前に」を読んでから、その下のコマンドで起動してください。')
+    const before = screen.getByTestId('factory-status-before') as HTMLDetailsElement
+    expect(before.open).toBe(true)
+    expect(before.compareDocumentPosition(screen.getByTestId('factory-status-command')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    for (const said of ['別のプログラム', 'Kiro Crew 0.16.1 以上', 'キット全部', 'gh のログイン', 'PR で動くチェック', 'まだ試していません', 'あなたの権限で', 'だれも見ないまま', '費用がかかります', '許可を聞きます', '工場は止まりません']) expect(before.textContent, said).toContain(said)
+    expect(before.querySelector('a')?.getAttribute('href')).toBe('https://github.com/Sibakeny/agent-harness-kit#run-the-factory')
+    expect(text('factory-status-tick')).toBe('まだ一度も')
+  })
+
+  it('never says of a factory that did not run that there is no warning or that GitHub is not touched', async () => {
+    for (const lang of ['ja', 'en'] as const) {
+      await show({ status: async () => never }, lang)
+      expect(text('factory-status-warnings')).toBe(lang === 'ja' ? 'まだ分かりません。工場を動かすと、ここに出ます。' : 'Not known yet. They appear here once the factory runs.')
+      expect(text('factory-status-token')).toContain(lang === 'ja' ? 'gh のログイン' : 'gh login')
+      expect(text('factory-status')).not.toMatch(/警告はありません|触れません|No warnings|not touched/)
+      cleanup()
+    }
+    // One that ran and stopped: what its last round saw, said as that. A trouble with the inbox is said of one that never ran too.
+    await show({ status: async () => ({ ...running(false), warnings: [] }) })
+    expect(text('factory-status-warnings')).toBe('最後の見回りでは、警告はありませんでした。いまの事は分かりません。')
+    cleanup()
+    await show({ status: async () => ({ ...never, warnings: ['inbox_unreadable'] }) })
+    expect(text('factory-status-warnings')).toContain('読めない操作のファイルがあります。')
+  })
+
+  it('says that the app does not stop the factory and how to stop it, running or not, and the Kiro Crew it needs', async () => {
+    for (const status of [running(true), running(false), never]) {
+      await show({ status: async () => status })
+      expect(text('factory-status-stop')).toContain('アプリを無効にしても、消しても、工場は止まりません。')
+      expect(text('factory-status-stop')).toContain('Ctrl-C')
+      expect(screen.getByTestId('factory-status-stop').querySelector('a')?.getAttribute('href')).toBe('https://github.com/Sibakeny/agent-harness-kit#stop-it')
+      expect(text('factory-status-command-python')).toContain('Kiro Crew 0.16.1 以上も要ります。')
+      cleanup()
+    }
+    await show()
+    expect(screen.queryByTestId('factory-status-before')).toBeNull()
   })
 
   it('shows the writes alone when the settings cannot be read, and a token source it does not know as it is', async () => {
@@ -91,13 +136,15 @@ describe('FactoryStatus', () => {
 
   it('has words for every warning of the design, and names no check that may not exist', async () => {
     const status = example<Status>('status.json')
-    status.warnings = ['default_branch_unprotected', 'gateway_unreachable', 'runs_waiting_for_start_approval']
+    status.warnings = ['default_branch_unprotected', 'kiro_crew_busy', 'default_branch_mismatch', 'gateway_unreachable', 'runs_waiting_for_start_approval']
     await show({ status: async () => status })
     const said = [...screen.getByTestId('factory-status-warnings').querySelectorAll('li')].map((one) => one.textContent)
-    expect(said[0]).toMatch(/^既定ブランチに、必須チェックか force push の禁止がありません。/)
-    expect(said[0]).not.toContain('「check」')
+    expect(said[0]).toBe('役の実行が、始める許可を待っています。Kiro Crew のダッシュボードの Approvals で答えてください。')
     expect(said[1]).toBe('Kiro Crew に届きません。Kiro Crew を起動してください。')
-    expect(said[2]).toBe('役の実行が、始める許可を待っています。Kiro Crew のダッシュボードの Approvals で答えてください。')
+    expect(said[2]).toContain('「設定」の「既定ブランチ」を直してください。')
+    expect(said[3]).toContain('待つだけでかまいません。')
+    expect(said[4]).toMatch(/^既定ブランチを守る決まりが足りません。GitHub のルールセットで/)
+    expect(said[4]).not.toContain('「check」')
   })
 
   it('keeps the newer answer when an older one arrives after it', async () => {

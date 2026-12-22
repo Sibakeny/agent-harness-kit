@@ -2,14 +2,14 @@
 // state and where it is on its path, what is running now and by which role,
 // each unit's state and pull request, what it cost, and why it stopped if it
 // did. Requests that need attention come first, then those waiting for the
-// person's approval, then the newest. Read again every five seconds.
+// person's approval or permission, then the newest. Read again every five seconds.
 
 import { Btn } from '@kirocrew/app-sdk/ui'
 import { useState } from 'react'
-import { REQUEST_STATES, type RequestList, type RequestRow } from '../factoryTypes'
+import { REQUEST_STATES, type FactoryStatus, type RequestList, type RequestRow } from '../factoryTypes'
 import { clock, type Words } from '../words'
 import type { FactoryClient } from './api'
-import { costNotes, costText, filled, NotRunning, nowOf, Outward, RequestSteps, requestTone, said, StateBadge, UnitSteps, useEvery, useInOrder, useSettings, useStatus } from './parts'
+import { asksToStart, costNotes, costText, Detail, filled, NotRunning, nowOf, Outward, RequestSteps, requestTone, said, saysMore, StateBadge, UnitSteps, useEvery, useInOrder, useSettings, useStatus, waitsForPerson } from './parts'
 import { nameOf, type FactoryWords } from './words'
 
 export interface FactoryListProps {
@@ -24,9 +24,9 @@ export interface FactoryListProps {
   onStatus: () => void
 }
 
-/** Needs attention first, then waiting for approval, then the newest first. */
-export function order(rows: RequestRow[]): RequestRow[] {
-  const rank = (row: RequestRow) => (row.request.state === 'needs_attention' ? 0 : row.request.state === 'awaiting_approval' ? 1 : 2)
+/** Needs attention first, then waiting for approval or for the permission to start a role, then the newest first. */
+export function order(rows: RequestRow[], status: FactoryStatus | null = null): RequestRow[] {
+  const rank = ({ request }: RequestRow) => (request.state === 'needs_attention' ? 0 : waitsForPerson(request, status) ? 1 : 2)
   return [...rows].sort((a, b) => rank(a) - rank(b) || b.request.updated_at - a.request.updated_at)
 }
 
@@ -56,7 +56,7 @@ export function FactoryList({ client, words, base, shown, onOpen, onCreate, onSt
   // For the name of the label that starts a request, said only where there is none yet.
   const settings = useSettings(client, shown && list?.requests.length === 0)
 
-  const rows = list ? order(list.requests) : []
+  const rows = list ? order(list.requests, status) : []
   // A state the page does not know is still offered in the filter, by its own name.
   const states = Array.from(new Set([...REQUEST_STATES, ...rows.map((row) => row.request.state)]))
   const shownRows = filter ? rows.filter((row) => row.request.state === filter) : rows
@@ -121,9 +121,10 @@ export function FactoryList({ client, words, base, shown, onOpen, onCreate, onSt
               {shownRows.map(({ request, cost, current }, index) => {
                 const attention = request.attention
                 const known = attention && Object.hasOwn(words.attention, attention.reason) ? words.attention[attention.reason] : null
+                const asks = asksToStart(request, status)
                 return (
                   // Keyed by place as well as id: the backend never repeats an id, but the example list shows one request at two moments.
-                  <tr key={`${request.id}-${index}`} className="ahk-f-row" data-attention={attention ? 'true' : undefined} data-approval={request.state === 'awaiting_approval' ? 'true' : undefined} data-testid={`factory-row-${request.id}`}>
+                  <tr key={`${request.id}-${index}`} className="ahk-f-row" data-attention={attention ? 'true' : undefined} data-approval={request.state === 'awaiting_approval' || asks ? 'true' : undefined} data-testid={`factory-row-${request.id}`}>
                     <td className="ahk-nowrap" data-testid={`factory-source-${request.id}`}>
                       {request.source.kind === 'issue' && request.source.issue_number !== null ? (
                         <Outward href={request.source.url} words={words}>
@@ -145,7 +146,12 @@ export function FactoryList({ client, words, base, shown, onOpen, onCreate, onSt
                       </div>
                     </td>
                     <td className="ahk-f-cell-now" data-testid={`factory-now-${request.id}`}>
-                      {nowOf(request, current.stages, current.unit_id, words)}
+                      {nowOf(request, current, words, list?.now ?? '', status)}
+                      {asks ? (
+                        <div className="ahk-f-ask" data-testid={`factory-ask-${request.id}`}>
+                          {words.now.askingHint}
+                        </div>
+                      ) : null}
                     </td>
                     <td data-testid={`factory-units-${request.id}`}>
                       {request.units.length === 0 ? <span className="ahk-f-sub">{request.plan_units.length ? words.list.planned(request.plan_units.length) : words.list.noUnits}</span> : null}
@@ -175,7 +181,11 @@ export function FactoryList({ client, words, base, shown, onOpen, onCreate, onSt
                         <>
                           <span className="ahk-warn">{known ? known.what : words.attentionUnknown.what}</span>
                           {!known ? <div className="ahk-mono">{attention.reason}</div> : null}
-                          {attention.detail ? <div className="ahk-note">{attention.detail}</div> : null}
+                          {saysMore(attention) ? (
+                            <div className="ahk-note">
+                              <Detail text={attention.detail} words={words} />
+                            </div>
+                          ) : null}
                         </>
                       ) : (
                         <span className="ahk-f-sub">{words.now.nothing}</span>

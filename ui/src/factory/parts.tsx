@@ -14,6 +14,8 @@ import { nameOf, type FactoryWords } from './words'
 
 /** How often the pages read again: looser than the live picture's two seconds, since the factory moves in rounds of sixty. */
 export const EVERY_MS = 5000
+/** How often the number on the tab is read, from every tab of the page. */
+export const COUNT_MS = 30_000
 
 export type Tone = 'ok' | 'warn' | 'aim' | 'muted' | 'unknown' | 'plain'
 
@@ -87,6 +89,10 @@ interface StepsProps {
   failed?: boolean
   /** Drawn in the muted colour at `at`: cancelled, or a step this page does not know. */
   off?: boolean
+  /** A role is at work on it: only then does the current step pulse. */
+  moving?: boolean
+  /** Nothing has begun yet: the current step is drawn empty, like the ones to come. */
+  idle?: boolean
   size?: 'small' | 'large'
   /** For a screen reader: what the row of dots is. */
   label: string
@@ -99,7 +105,7 @@ interface StepsProps {
 }
 
 /** A row of dots, one per stage, the ones passed filled and the current one marked. The whole row is one sentence to a screen reader. */
-export function Steps({ path, names, at, failed, off, size = 'small', label, words, atName, showNames, testId }: StepsProps) {
+export function Steps({ path, names, at, failed, off, moving, idle, size = 'small', label, words, atName, showNames, testId }: StepsProps) {
   const nameAt = (index: number) => (index === at && atName) || nameOf(names, path[index])
   const said = at < 0 ? label : `${label}: ${failed ? words.steps.stoppedAt(nameAt(at)) : off ? words.steps.cancelledAt(nameAt(at)) : words.steps.stepOf(at + 1, path.length, nameAt(at))}`
   return (
@@ -108,8 +114,9 @@ export function Steps({ path, names, at, failed, off, size = 'small', label, wor
         const current = index === at
         // The last step reached is the end: filled like the ones before it, with no pulse.
         const ended = current && index === path.length - 1 && !failed && !off
+        const plain = current && !failed && !off && !ended
         return (
-          <li key={step} data-done={index < at || ended || undefined} data-current={current && !failed && !off && !ended ? 'true' : undefined} data-failed={current && failed ? 'true' : undefined} data-off={current && off ? 'true' : undefined} aria-current={current ? 'step' : undefined} title={nameAt(index)}>
+          <li key={step} data-done={index < at || ended || undefined} data-current={plain ? 'true' : undefined} data-moving={(plain && moving) || undefined} data-idle={(plain && idle) || undefined} data-failed={current && failed ? 'true' : undefined} data-off={current && off ? 'true' : undefined} aria-current={current ? 'step' : undefined} title={nameAt(index)}>
             <span className="ahk-f-step" aria-hidden="true" />
             {showNames ? <span className="ahk-f-stepname" aria-hidden="true">{nameAt(index)}</span> : null}
           </li>
@@ -139,7 +146,7 @@ export function RequestSteps({ request, words, size, showNames, testId }: { requ
   const place = cancelled ? placeLeft(request) : !stopped ? state : attention?.reason === 'plan_not_ready_twice' ? 'plan_check' : (attention?.resume_to ?? request.resume_to ?? 'building')
   const at = REQUEST_PATH.indexOf(place)
   // A state this page does not know is drawn as a muted dot on no step, and named in the badge beside it.
-  return <Steps path={REQUEST_PATH} names={words.requestState} at={at} failed={stopped} off={cancelled || at < 0} size={size} label={words.steps.label} words={words} showNames={showNames} testId={testId} />
+  return <Steps path={REQUEST_PATH} names={words.requestState} at={at} failed={stopped} off={cancelled || at < 0} moving={request.runs.some(isRunning)} size={size} label={words.steps.label} words={words} showNames={showNames} testId={testId} />
 }
 
 /** The state a failed unit was in: from the reason of the stop, else its last event that is a stop, else where it goes back to. */
@@ -160,7 +167,7 @@ export function UnitSteps({ unit, request, words, size, showNames, testId }: { u
   const place = failed ? placeFailed(unit, request) : unit.state
   const path = unit.spec.kind === 'ui' || place === 'designing' ? UNIT_PATH : UNIT_PATH.filter((step) => step !== 'designing')
   const at = path.indexOf(place === 'fixing' ? 'implementing' : place)
-  return <Steps path={path} names={words.unitState} at={at} failed={failed} off={at < 0} size={size} label={`${unit.spec.id} ${words.steps.label}`} words={words} atName={place === 'fixing' ? words.unitState.fixing : undefined} showNames={showNames} testId={testId} />
+  return <Steps path={path} names={words.unitState} at={at} failed={failed} off={at < 0} moving={request.runs.some((run) => isRunning(run) && run.unit_id === unit.spec.id)} idle={place === 'queued'} size={size} label={`${unit.spec.id} ${words.steps.label}`} words={words} atName={place === 'fixing' ? words.unitState.fixing : undefined} showNames={showNames} testId={testId} />
 }
 
 /** The amount a request cost, as the spend tab says amounts: dollars to the cent, "about" when part is an estimate, credits as their own unit, a dash for nothing. */
@@ -174,7 +181,7 @@ export function costText(cost: Cost, base: Words): string {
 
 /** What the amount does not say by itself, one short sentence each: that it is so far, runs still going, runs and answers whose cost is not known, credits the ceiling does not see. */
 export function costNotes(request: Request, cost: Cost, words: FactoryWords): string[] {
-  const over = request.state === 'done' || request.state === 'cancelled'
+  const over = isOver(request)
   // A run is over and counted, still going, or over with no usage row found (docs/factory.md, the cost section).
   const unknown = request.runs.length - cost.runs_counted - cost.runs_pending
   return [
@@ -219,6 +226,15 @@ export function Each({ texts, by }: { texts: string[]; by: string }) {
 
 /** A run that is not over: `starting` may be waiting for the person to allow the start, on the dashboard. */
 export const isLive = (run: StageRun) => run.status === 'running' || run.status === 'starting'
+const isRunning = (run: StageRun) => run.status === 'running'
+
+const isOver = (request: Request) => request.state === 'done' || request.state === 'cancelled'
+
+/** Whether a role of this request may only start once the person allows it. The warning is the whole factory's: it is about a request only while a run of it has yet to start. */
+export const asksToStart = (request: Request, status: FactoryStatus | null) => !isOver(request) && !!status?.warnings?.includes('runs_waiting_for_start_approval') && request.runs.some((run) => run.status === 'starting')
+
+/** Whether nothing goes on before the person does something: it is stopped, its plan waits for approval, or a role for the permission to start. */
+export const waitsForPerson = (request: Request, status: FactoryStatus | null) => request.state === 'needs_attention' || request.state === 'awaiting_approval' || asksToStart(request, status)
 
 /**
  * An answer as a page may show it: every text in it with its marks (`marked.ts`), and the lists a broken one left out put
@@ -235,19 +251,50 @@ export function filled<T extends { request: Request; cost: Cost; current: Curren
   }
 }
 
-/** What a request is doing now: the running run's stage and role, else the stage due and the role that will run it, else the unit's own state, else the state's word. */
-export function nowOf(request: Request, stages: string[], unitId: string | null, words: FactoryWords): string {
+/**
+ * What a request is doing now: the running run's unit, stage, role and time so far, else the stage due and the role that
+ * will run it, else the unit's own state, else the state's word. `now` is the answer's own time, `status` says whether a
+ * start waits for the person.
+ */
+export function nowOf(request: Request, { stages, unit_id }: Current, words: FactoryWords, now: string, status: FactoryStatus | null): string {
   const live = request.runs.filter(isLive)
-  if (live.length) return live.map((run) => (run.status === 'starting' ? words.now.starting : words.now.running)(nameOf(words.stage, run.stage), run.role)).join(' / ')
+  if (live.length) {
+    const asks = asksToStart(request, status)
+    return live
+      .map((run) => {
+        const stage = nameOf(words.stage, run.stage)
+        const went = Date.parse(now) / 1000 - run.started_at
+        const doing = run.status === 'running' ? words.now.running(stage, run.role, Number.isFinite(went) ? words.time.duration(Math.max(0, went)) : '') : asks ? words.now.asking(stage, run.role) : words.now.starting(stage, run.role)
+        return run.unit_id ? words.now.unit(run.unit_id, doing) : doing
+      })
+      .join(' / ')
+  }
   if (request.state === 'needs_attention') return words.now.stopped
   // A stage the factory says is due is more exact than the state's own sentence.
   if (stages.length) return stages.map((stage) => words.now.due(nameOf(words.stage, stage), Object.hasOwn(STAGE_ROLE, stage) ? STAGE_ROLE[stage as Stage] : '')).join(' / ')
   if (request.state === 'awaiting_approval') return words.now.awaitingApproval
   if (request.state === 'received') return words.now.received
-  const unit = request.units.find((one) => one.spec.id === unitId) ?? request.units.find((one) => one.state !== 'queued' && one.state !== 'merged' && one.state !== 'failed')
+  const unit = request.units.find((one) => one.spec.id === unit_id) ?? request.units.find((one) => one.state !== 'queued' && one.state !== 'merged' && one.state !== 'failed')
   if (unit) return words.now.unit(unit.spec.id, nameOf(words.unitState, unit.state))
   return words.now.nothing
 }
+
+/** The words for one of the factory's own short phrases in a detail or a note, or nothing for a text without one. */
+export function meaning(text: string, words: FactoryWords): string {
+  return Object.keys(words.phrases).filter((phrase) => text.includes(phrase)).map((phrase) => words.phrases[phrase]).join(words.hidden.and)
+}
+
+/** What the factory wrote about a stop, as it is and in words. Not shown at all where it only says the reason again. */
+export function Detail({ text, words }: { text: string; words: FactoryWords }) {
+  const means = meaning(text, words)
+  return (
+    <>
+      <span className="ahk-mono">{text}</span>
+      {means ? <> · {means}</> : null}
+    </>
+  )
+}
+export const saysMore = ({ reason, detail }: { reason: string; detail: string }) => !!detail && !(reason === 'ci_red_repeatedly' && detail === 'a check is red')
 
 /** The sentence for what was thrown: the factory's own codes first, then the page's. */
 export function said(thrown: unknown, words: FactoryWords, base: Words): string {
@@ -255,12 +302,12 @@ export function said(thrown: unknown, words: FactoryWords, base: Words): string 
   return Object.hasOwn(words.errors, read.code) ? words.errors[read.code] : marked(read.message).value
 }
 
-/** Run `tick` now and every `EVERY_MS` while `on`, and stop when the page is left. */
-export function useEvery(on: boolean, tick: () => Promise<void>, deps: unknown[]): void {
+/** Run `tick` now and every `EVERY_MS` (or `every`) while `on`, and stop when the page is left. */
+export function useEvery(on: boolean, tick: () => Promise<void>, deps: unknown[], every = EVERY_MS): void {
   useEffect(() => {
     if (!on) return
     void tick()
-    const timer = window.setInterval(() => void tick(), EVERY_MS)
+    const timer = window.setInterval(() => void tick(), every)
     return () => window.clearInterval(timer)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [on, ...deps])
@@ -299,6 +346,29 @@ export function useStatus(client: FactoryClient, on: boolean): FactoryStatus | n
     [client],
   )
   return status
+}
+
+/**
+ * How many requests wait for the person, for the number on the factory's tab; 0 while it is not known. The one thing of the
+ * factory that is read while another tab is shown, so it is read seldom, and not at all while nobody sees the page.
+ * `shown` is whether the factory's tab is: moving to it or away reads at once.
+ */
+export function useWaitingCount(client: FactoryClient, shown: boolean): number {
+  const [count, setCount] = useState(0)
+  const begin = useInOrder()
+  useEvery(
+    true,
+    async () => {
+      if (document.visibilityState === 'hidden') return
+      const lands = begin()
+      const rows = (await client.requests().catch(() => null))?.requests ?? []
+      const status = rows.length ? await client.status().catch(() => null) : null
+      if (lands()) setCount(rows.filter(({ request }) => waitsForPerson({ ...request, runs: request.runs ?? [] }, status)).length)
+    },
+    [client, shown],
+    COUNT_MS,
+  )
+  return count
 }
 
 /** The factory's settings, read while `on`: undefined until read, null while they cannot be. */

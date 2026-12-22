@@ -21,6 +21,9 @@ export interface Attention {
   beforeFromPage?: string
 }
 
+/** Reasons the page has words for before `factoryTypes.ts` lists them: that list is held to the backend's own, name for name. */
+type ComingReason = 'model_unavailable' | 'pr_closed_by_person' | 'branch_behind_repeatedly'
+
 export interface FactoryWords {
   intro: string
   pages: { list: string; create: string; detail: string; settings: string; status: string }
@@ -35,17 +38,24 @@ export interface FactoryWords {
   via: { label: string; page: string }
   tokenSource: Record<TokenSource, string>
   mergeMethod: Record<MergeMethod, string>
-  attention: Record<AttentionReason, Attention>
+  attention: Record<AttentionReason | ComingReason, Attention>
   /** For a reason this table has no words for: the backend's name is shown beside these. */
   attentionUnknown: Attention
+  /** What the factory's own short English phrases mean, by the phrase: said beside the detail of a stop and the note of a run. */
+  phrases: Record<string, string>
   warnings: Record<string, string>
   /** What the factory answered to a button, by the short code in the outcome. */
   outcomes: Record<string, string>
   /** The factory routes' own refusals, by code; the page's own table has the rest. */
   errors: Record<string, string>
   now: {
-    running: (stage: string, role: string) => string
+    /** `took`: how long the run has been going, empty while it is not known. */
+    running: (stage: string, role: string, took: string) => string
     starting: (stage: string, role: string) => string
+    /** A run whose start waits for the person's permission. */
+    asking: (stage: string, role: string) => string
+    /** Under it on the list: where to give the permission. */
+    askingHint: string
     startHint: string
     due: (stage: string, role: string) => string
     unit: (unit: string, state: string) => string
@@ -73,7 +83,8 @@ export interface FactoryWords {
   }
   time: {
     duration: (seconds: number) => string
-    running: string
+    /** Of a run that is still going. */
+    soFar: (duration: string) => string
     notYet: string
   }
   list: {
@@ -113,13 +124,17 @@ export interface FactoryWords {
     /** The headings the factory's intake reads, as the text area starts. Fixed tokens: the same in both languages. */
     template: string
     repo: string
+    /** Beside the factory's own repository, which is not asked for. */
     repoHint: string
+    /** Under the field, while the factory has no repository yet. */
+    repoForm: string
     send: string
     sending: string
     needTitle: string
     needBody: string
     needWords: string
     needRepo: string
+    needRepoForm: string
     /** How much of what can be sent at once is used, in KB. */
     size: (used: number, limit: number) => string
     tooBig: (over: number) => string
@@ -203,8 +218,14 @@ export interface FactoryWords {
     attentionBefore: string
     attentionDetail: string
     attentionPr: string
-    /** How long the request or a unit has been in its state. */
-    inState: (duration: string) => string
+    /** Before the whole paths of the files a stop tells the person to read. */
+    attentionFiles: string
+    /** How long the request or a unit has been in its state, by the state's name. */
+    inState: (state: string, duration: string) => string
+    /** What a finished request came to, one short sentence each. */
+    donePulls: (count: number) => string
+    doneCost: (amount: string) => string
+    doneTook: (duration: string) => string
     resume: string
     cancel: string
     cancelConfirm: string
@@ -272,10 +293,18 @@ export interface FactoryWords {
     alive: string
     dead: string
     deadNote: string
+    /** In its place for a factory that was never started. */
+    neverNote: string
+    /** What to know before the first start: what it is, what it needs, what to look out for. */
+    before: { heading: string; what: string; needsLabel: string; needs: string[]; careLabel: string; care: string[]; readme: string }
     startCommand: string
-    /** The version the command needs: the `python3` that comes with macOS is older. */
+    /** The versions it needs: the `python3` that comes with macOS is older. */
     startPython: string
     startNote: string
+    stop: string
+    /** Kiro Crew did not start the factory, so nothing done to the app stops it. */
+    stopNote: string
+    stopReadme: string
     /** Beside a command that still has `owner/name` in it. */
     startRepo: string
     pid: string
@@ -290,6 +319,8 @@ export interface FactoryWords {
     unattendedYes: string
     unattendedNo: string
     tokenSource: string
+    /** Before the first start: nothing has looked yet. */
+    tokenNever: string
     writes: string
     writesOf: (used: number, limit: number) => string
     writesUsed: (used: number) => string
@@ -298,22 +329,32 @@ export interface FactoryWords {
     protectedNo: string
     warnings: string
     warningsNone: string
+    /** Of a factory that does not run any more: what its last round saw. */
+    warningsLast: string
+    /** Before the first start: nothing has looked yet. */
+    warningsNever: string
     inbox: string
     inboxCount: (count: number) => string
   }
 }
 
 const APP = '~/.kiro/crew/apps/agent-harness-kit'
+/** The part of the README on the factory. */
+export const README = 'https://github.com/Sibakeny/agent-harness-kit#run-the-factory'
+export const README_STOP = 'https://github.com/Sibakeny/agent-harness-kit#stop-it'
 /** Stands in the start command until the factory's repository is known. */
 export const ANY_REPO = 'owner/name'
+
+/** Whether a repository has the form the backend takes (`_REPO` in backend/factory/model.py). */
+export const isRepo = (name: string) => /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}\/[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(name)
 
 /**
  * The command that starts the resident process of the installed app (docs/factory.md, the tick section), with the
  * factory's repository in it. Not a sentence: the same in both languages. It is made to be pasted into a shell, so a
- * repository that has not the form the backend takes (`_REPO` in backend/factory/model.py) is left out of it.
+ * repository that has not the form the backend takes is left out of it.
  */
 export function startCommand(repo?: string): string {
-  const named = repo && /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}\/[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(repo) ? repo : ANY_REPO
+  const named = repo && isRepo(repo) ? repo : ANY_REPO
   return `cd ${APP}/backend && python3 -m factory.resident --data ${APP}/data --repo ${named}`
 }
 
@@ -426,7 +467,7 @@ const JA: FactoryWords = {
     },
     run_failed_repeatedly: {
       what: '役の実行が、結果を出さずに何度も終わりました。',
-      before: '「工場の状態」で警告が無いことを確かめてから、再開します。',
+      before: '理由は、上の「詳細」と、下の「実行」の表の「メモ」にあります。時間が足りない時は、「設定」の「工程 1 回の上限（秒）」を上げます。Kiro Crew に届かない時は、Kiro Crew を起動します。それから再開します。',
     },
     awaiting_tool_approval: {
       what: '役が人の許可を待ったまま終わりました。',
@@ -434,7 +475,7 @@ const JA: FactoryWords = {
     },
     unattended_not_possible: {
       what: 'いまの Kiro Crew の設定では、人がいないと役が動けません。',
-      before: 'どう動かすかは README の「Run the factory」を読んで決めてください。工場はこの設定を変えません。',
+      before: '設定が今のままだと、「再開」を押しても、また同じ所で止まります。この依頼をやめるなら、取り消します。工場はこの設定を変えません。',
     },
     cost_ceiling: {
       what: '費用が上限に達しました。',
@@ -444,21 +485,49 @@ const JA: FactoryWords = {
       what: 'main に入れられませんでした。',
       before: 'ほかの変更とぶつかったか、必須のチェックが通っていません。下の PR で理由を確かめ、直してから再開します。',
     },
+    model_unavailable: {
+      what: '役のモデルの名前を、この機械の Kiro Crew が断りました。',
+      before: '「設定」の「役ごとのモデル」で、その役を、使えるモデルの名前に変えます。それから再開します。',
+    },
+    pr_closed_by_person: {
+      what: '人が PR を閉じたので、止まりました。',
+      before: '続けるなら「再開」を押します。工場が新しい PR を作ります。もう要らないなら、取り消します。',
+    },
+    branch_behind_repeatedly: {
+      what: 'main が何度も先に進み、取り込み直しが上限に達しました。',
+      before: 'main への変更が落ち着いてから「再開」を押すと、工場がもう一度取り込みます。',
+    },
   },
   attentionUnknown: {
     what: 'この版の画面が知らない理由で止まりました。',
     before: '理由の名前と詳細を読み、「工場の状態」と PR を確かめてから再開するか、取り消します。',
   },
+  phrases: {
+    'it did not end in time': '時間内に終わりませんでした',
+    'it waited too long for a free place in Kiro Crew': 'Kiro Crew が空くのを待つうちに、時間が切れました',
+    'Kiro Crew does not say whether the run started': '始まったかどうかを、Kiro Crew から聞けませんでした',
+    'the run ended with an error': '実行がエラーで終わりました',
+    "the model's usage limit was reached": 'モデルの利用の上限に達しました。上限が戻るのを待つか、「設定」で別のモデルにします',
+    'a person stopped the run': '人が実行を止めました',
+    'the review says NOT-READY': 'レビュー役が、まだ入れられないと判断しました',
+    'the plan was judged NOT-READY': '審査の役が、計画に直す所があると判断しました',
+    'the checks did not pass': '検査に通りませんでした',
+    'the security review asks for changes': 'セキュリティの役が、直しを求めました',
+    'no check ran': 'PR で動くチェックが、1 つも始まりませんでした',
+    'the checks did not end': 'PR のチェックが、時間内に終わりませんでした',
+  },
   warnings: {
-    token_is_owner_login: '専用の GitHub トークンが無いので、この機械の gh のログイン（持ち主の全権限）で動いています。',
-    default_branch_unprotected: '既定ブランチに、必須チェックか force push の禁止がありません。工場自身の門（同じ head で CI 緑 + READY）は別に掛かります。',
-    github_writes_waiting: '1 時間の GitHub への書き込みが上限に達したので、issue のコメントとラベルの更新を次の見回りに回しています。状態は先に進んでいます。',
+    token_is_owner_login: '専用の GitHub トークンが無いので、この機械の gh のログイン（持ち主の全権限）で動いています。このままでも動きます。権限をせばめるなら、README の「A token of its own」を見てください。',
+    default_branch_unprotected: '既定ブランチを守る決まりが足りません。GitHub のルールセットで、必須チェックと force push の禁止を付けると安全です。無くても、工場はテストとレビューが通った物だけを入れます。',
+    github_writes_waiting: '1 時間の GitHub への書き込みが上限に達したので、issue のコメントとラベルの更新を次の見回りに回しています。依頼は先に進みます。待つだけでかまいません。',
     gateway_unreachable: 'Kiro Crew に届きません。Kiro Crew を起動してください。',
     timed_out_run_still_alive: '時間切れにした実行がまだ動いています。ダッシュボードで止めてください。',
     runs_waiting_for_start_approval: '役の実行が、始める許可を待っています。Kiro Crew のダッシュボードの Approvals で答えてください。',
     inbox_unreadable: '読めない操作のファイルがあります。直すまで、画面からの操作は進みません。アプリのデータの factory/inbox フォルダで、ファイルの権限と中身を確かめてください。',
     github_unreachable: 'GitHub に届かないか、断られました。次の見回りでやり直します。続く時は、ネットと、この機械の gh のログインを確かめてください。',
     request_step_failed: 'ある依頼の手順が、思わぬ形で失敗しました。次の見回りでやり直します。続く時は、常駐プロセスのログ（起動した端末か、launchd や systemd のログ）を見てください。',
+    default_branch_mismatch: '工場の設定の既定ブランチが、GitHub の既定ブランチと違います。合うまで、役を始めません。「設定」の「既定ブランチ」を直してください。',
+    kiro_crew_busy: 'Kiro Crew が混んでいるので、役の開始を待っています。空くと、自分で始めます。待つだけでかまいません。',
   },
   outcomes: {
     taken: '工場が受け取りました。',
@@ -485,8 +554,10 @@ const JA: FactoryWords = {
     state_unreadable: '工場の記録を読めません。工場とアプリの版が同じか確かめてください。',
   },
   now: {
-    running: (stage, role) => `${stage}（${role} が動作中）`,
+    running: (stage, role, took) => (took ? `${stage}（${role}、始めてから ${took}）` : `${stage}（${role} が動作中）`),
     starting: (stage, role) => `${stage}（${role} が始まるのを待っています）`,
+    asking: (stage, role) => `${stage}（${role}、あなたの許可待ち）`,
+    askingHint: 'Kiro Crew のダッシュボードの Approvals で許可してください。',
     startHint: 'なかなか始まらない時は、Kiro Crew のダッシュボードの Approvals に、始める許可が来ていないか見てください。',
     due: (stage, role) => `${stage}（${role} の起動待ち）`,
     unit: (unit, state) => `${unit}: ${state}`,
@@ -517,12 +588,12 @@ const JA: FactoryWords = {
       const minutes = Math.round(seconds / 60)
       return seconds < 60 ? `${Math.round(seconds)} 秒` : minutes < 60 ? `${minutes} 分` : `${Math.floor(minutes / 60)} 時間 ${minutes % 60} 分`
     },
-    running: '動作中',
+    soFar: (duration) => `${duration}経過`,
     notYet: 'まだ',
   },
   list: {
     heading: '依頼の一覧',
-    intro: '要注意の依頼が上、次にあなたの承認を待つ依頼、あとは新しい順です。5 秒ごとに読み直します。',
+    intro: '要注意の依頼が上、次にあなたの承認か許可を待つ依頼、あとは新しい順です。5 秒ごとに読み直します。',
     empty: (label) => `依頼はまだありません。${label ? `「${label}」ラベル` : '設定にある、始めるラベル'}を issue に付けるか、「依頼を作る」で出せます。`,
     emptyFiltered: 'この状態の依頼はありません。',
     filterState: '状態で絞る',
@@ -551,16 +622,18 @@ const JA: FactoryWords = {
     title: '題名',
     titleHint: 'PR と報告に使う 1 行',
     body: '本文',
-    bodyHint: '見出しは工場の取り込み役が読む形です。見出しの下に、どの言語で書いてもかまいません。',
+    bodyHint: 'What and why = 何を、なぜ。Acceptance criteria = できたと言える条件。Pointers = 手がかりのファイルや URL。Out of scope = やらない事。見出しは残し、その下に、どの言語で書いてもかまいません。',
     template: TEMPLATE,
     repo: '対象のリポジトリ',
-    repoHint: 'owner/name の形。設定の既定が入っています。',
+    repoHint: '工場が受け持つリポジトリです。ここでは変えられません。',
+    repoForm: 'owner/name の形で書きます。工場を起動する時も、同じ名前にします。違う名前だと、工場は受け付けません。',
     send: '工場に送る',
     sending: '送っています',
     needTitle: '題名を書いてください。',
     needBody: '本文を書いてください。',
     needWords: '見出しの下に、作りたい物を書いてください。',
     needRepo: '対象のリポジトリを書いてください。',
+    needRepoForm: 'リポジトリは owner/name の形で書いてください。URL や、名前だけでは送れません。',
     size: (used, limit) => `大きさ: ${used} / ${limit} KB`,
     tooBig: (over) => `一度に送れる大きさを約 ${over} KB 越えているので、送れません。本文を短くしてください。上限は 64 KB で、日本語だと約 21,000 字です。`,
     openNew: 'この依頼を開く',
@@ -638,12 +711,16 @@ const JA: FactoryWords = {
     attentionBefore: '次にすること',
     attentionDetail: '詳細',
     attentionPr: '関わる PR',
-    inState: (duration) => `この状態になって ${duration}`,
+    attentionFiles: '読むファイル',
+    inState: (state, duration) => `「${state}」になって ${duration}`,
+    donePulls: (count) => `${count} 本の PR が main に入りました。`,
+    doneCost: (amount) => `費用は ${amount} です。`,
+    doneTook: (duration) => `始めから ${duration}かかりました。`,
     resume: '再開',
     cancel: '取り消し',
-    cancelConfirm: 'この依頼を取り消しますか。開いた PR はそのまま残り、工場はこの依頼に何もしなくなります。',
+    cancelConfirm: 'この依頼を取り消しますか。開いた PR はそのまま残り、工場はこの依頼に何もしなくなります。動いている役は止まりません。止める時は、Kiro Crew のダッシュボードで止めます。',
     cancelYes: '取り消す',
-    cancelNo: 'やめる',
+    cancelNo: '取り消さない',
     working: '送っています',
   },
   hidden: {
@@ -711,9 +788,29 @@ const JA: FactoryWords = {
     alive: '動いています',
     dead: '動いていません',
     deadNote: '常駐プロセスが動いていないので、依頼は進みません。下のコマンドで起動してください。',
+    neverNote: 'まだ一度も動かしていません。下の「始める前に」を読んでから、その下のコマンドで起動してください。',
+    before: {
+      heading: '始める前に',
+      what: '工場は、issue か画面からの依頼を、キットの役に計画させ、作らせ、PR にして main に入れる、別のプログラムです。始めるのも、止めるのも、あなたです。',
+      needsLabel: '要る物',
+      needs: ['動いている Kiro Crew 0.16.1 以上と、Python 3.12 以上', 'キット全部（「キット」のタブで入れます）', 'gh のログイン（リポジトリに書ける人）と、聞かれずに push できる git', 'PR で動くチェック（GitHub Actions など）。無いと、何も main に入りません'],
+      careLabel: '気を付ける事',
+      care: [
+        '本物のリポジトリでは、まだ試していません。まちがって入っても困らないリポジトリで始めてください。',
+        '人が承認するのは、計画の 1 回だけです。そのあとは、だれも見ないまま main に入ります。',
+        '役は、あなたの権限でこの機械の上で動き、あなたの git で push します。シェルを持つ役は、ほかのファイルにも届きます。',
+        '費用がかかります。上限は「設定」で、依頼ごとの額を決めます。',
+        '初めの設定では、役が始まるたびに、Kiro Crew があなたに許可を聞きます。',
+        'アプリを無効にしても、消しても、工場は止まりません。止め方は下にあります。',
+      ],
+      readme: 'くわしくは README の「Run the factory」',
+    },
     startCommand: '起動コマンド',
-    startPython: 'Python 3.12 以上が要ります。版は python3 --version で分かります。',
+    startPython: 'Python 3.12 以上が要ります。版は python3 --version で分かります。Kiro Crew 0.16.1 以上も要ります。',
     startNote: 'Kiro Crew のエージェントの子としては起動しないでください。常駐させるには launchd か systemd の user unit を使います。',
+    stop: '止め方',
+    stopNote: 'アプリを無効にしても、消しても、工場は止まりません。先に、工場を始めた所で止めてください。端末なら Ctrl-C です。launchd か systemd なら、README の「Stop it」にある命令です。始めてある役は、そのあとも動きます。',
+    stopReadme: 'README の「Stop it」',
     startRepo: 'owner/name は、工場に任せるリポジトリの名前に書き換えてください。',
     pid: 'プロセス id',
     version: '版',
@@ -727,6 +824,7 @@ const JA: FactoryWords = {
     unattendedYes: 'できます',
     unattendedNo: 'できません（シェルを持つ役は承認待ちで止まります）',
     tokenSource: 'GitHub のトークン',
+    tokenNever: 'まだ分かりません。何も用意しなければ、この機械の gh のログイン（持ち主の全権限）で動きます。',
     writes: 'この 1 時間の GitHub への書き込み',
     writesOf: (used, limit) => `${used} / ${limit}`,
     writesUsed: (used) => `${used}`,
@@ -735,6 +833,8 @@ const JA: FactoryWords = {
     protectedNo: 'ありません',
     warnings: '警告',
     warningsNone: '警告はありません。',
+    warningsLast: '最後の見回りでは、警告はありませんでした。いまの事は分かりません。',
+    warningsNever: 'まだ分かりません。工場を動かすと、ここに出ます。',
     inbox: '待っている操作',
     inboxCount: (count) => `${count} 件`,
   },
@@ -846,7 +946,7 @@ const EN: FactoryWords = {
     },
     run_failed_repeatedly: {
       what: 'Runs kept ending with no result.',
-      before: 'Check Factory status for warnings, then resume.',
+      before: 'The reason is in the detail above, and in the Note column under Runs. If it took too long, raise "Time limit of one stage run (seconds)" in Settings. If Kiro Crew cannot be reached, start Kiro Crew. Then resume.',
     },
     awaiting_tool_approval: {
       what: "A role ended while it waited for a person's permission.",
@@ -854,7 +954,7 @@ const EN: FactoryWords = {
     },
     unattended_not_possible: {
       what: 'With the current Kiro Crew setting, roles cannot run without a person.',
-      before: 'Read "Run the factory" in the README and decide how to run it. The factory never changes this setting.',
+      before: 'While the setting stays as it is, pressing Resume stops at the same place again. To give this request up, cancel it. The factory never changes this setting.',
     },
     cost_ceiling: {
       what: 'The cost reached the ceiling.',
@@ -864,21 +964,49 @@ const EN: FactoryWords = {
       what: 'The pull request could not be merged.',
       before: 'It conflicts with other changes, or a required check has not passed. Open it below, fix the cause, then resume.',
     },
+    model_unavailable: {
+      what: "Kiro Crew on this machine refused the name of a role's model.",
+      before: 'Under "Model per role" in Settings, give that role the name of a model you can use. Then resume.',
+    },
+    pr_closed_by_person: {
+      what: 'A person closed the pull request, so the factory stopped.',
+      before: 'To go on, press Resume: the factory opens a new pull request. If you do not need this any more, cancel.',
+    },
+    branch_behind_repeatedly: {
+      what: 'main kept moving ahead, and the limit for taking it in again was reached.',
+      before: 'Wait until fewer changes go into main, then press Resume: the factory takes main in once more.',
+    },
   },
   attentionUnknown: {
     what: 'The factory stopped for a reason this version of the page does not know.',
     before: 'Read the reason and the detail, check Factory status and the pull request, then resume or cancel.',
   },
+  phrases: {
+    'it did not end in time': 'The run took longer than one stage may take',
+    'it waited too long for a free place in Kiro Crew': 'Kiro Crew was full until the time ran out',
+    'Kiro Crew does not say whether the run started': 'Kiro Crew gave no answer about the start',
+    'the run ended with an error': 'The role stopped on an error of its own',
+    "the model's usage limit was reached": 'Wait until the limit is reset, or set another model in Settings',
+    'a person stopped the run': 'Somebody stopped the role before it was done',
+    'the review says NOT-READY': 'The reviewer role wants changes before the merge',
+    'the plan was judged NOT-READY': 'A checking role wants changes in the plan',
+    'the checks did not pass': 'The quality role found something that does not work',
+    'the security review asks for changes': 'The security role found something to fix',
+    'no check ran': 'No check started on the pull request',
+    'the checks did not end': 'The checks of the pull request took too long',
+  },
   warnings: {
-    token_is_owner_login: "No dedicated GitHub token is set, so the factory runs on this machine's gh login, with the owner's full rights.",
-    default_branch_unprotected: "The default branch has no required check or no force-push ban. The factory's own gate (CI green and READY on the same head) still applies.",
-    github_writes_waiting: 'GitHub writes reached the hourly limit, so issue comments and labels wait for the next round. The state itself moves on.',
+    token_is_owner_login: "No dedicated GitHub token is set, so the factory runs on this machine's gh login, with the owner's full rights. It works like this. To give it fewer rights, see 'A token of its own' in the README.",
+    default_branch_unprotected: "The default branch is not fully guarded. A GitHub ruleset with a required check and a ban on force pushes makes it safer. Without one, the factory still merges only what passed the checks and the review.",
+    github_writes_waiting: 'GitHub writes reached the hourly limit, so issue comments and labels wait for the next round. The requests themselves move on. Nothing to do but wait.',
     gateway_unreachable: 'Kiro Crew cannot be reached. Start Kiro Crew.',
     timed_out_run_still_alive: 'A run that timed out is still alive. Stop it from the dashboard.',
     runs_waiting_for_start_approval: 'A run is waiting for permission to start. Answer it under Approvals in the Kiro Crew dashboard.',
     inbox_unreadable: "An action file cannot be read, so no button pressed on this page takes effect until it is fixed. Check the permissions and contents of the files in the factory/inbox folder of the app's data.",
     github_unreachable: "GitHub could not be reached, or refused. The factory tries again on its next round. If this stays, check the network and this machine's gh login.",
     request_step_failed: 'A step of a request failed in an unexpected way. The factory tries again on its next round. If this stays, read the log of the factory process (the terminal it was started in, or the launchd or systemd log).',
+    default_branch_mismatch: 'The default branch in the factory settings is not the one on GitHub. No role starts until they are the same. Correct "Default branch" in Settings.',
+    kiro_crew_busy: 'Kiro Crew is busy, so a role waits to start. It starts by itself when there is room. Nothing to do but wait.',
   },
   outcomes: {
     taken: 'The factory accepted it.',
@@ -905,8 +1033,10 @@ const EN: FactoryWords = {
     state_unreadable: "The factory's record cannot be read. Check that the factory and the app are the same version.",
   },
   now: {
-    running: (stage, role) => `${stage} (${role} running)`,
+    running: (stage, role, took) => (took ? `${stage} (${role}, started ${took} ago)` : `${stage} (${role} running)`),
     starting: (stage, role) => `${stage} (waiting for ${role} to start)`,
+    asking: (stage, role) => `${stage} (${role}, waiting for your permission)`,
+    askingHint: 'Allow it under Approvals in the Kiro Crew dashboard.',
     startHint: 'If it does not start, look under Approvals in the Kiro Crew dashboard: it may be waiting for your permission.',
     due: (stage, role) => `${stage} (waiting to start ${role})`,
     unit: (unit, state) => `${unit}: ${state}`,
@@ -937,12 +1067,12 @@ const EN: FactoryWords = {
       const minutes = Math.round(seconds / 60)
       return seconds < 60 ? `${Math.round(seconds)} s` : minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`
     },
-    running: 'running',
+    soFar: (duration) => `${duration} so far`,
     notYet: 'not yet',
   },
   list: {
     heading: 'Requests',
-    intro: 'Requests that need attention come first, then those waiting for your approval, then the newest. Read again every 5 seconds.',
+    intro: 'Requests that need attention come first, then those waiting for your approval or permission, then the newest. Read again every 5 seconds.',
     empty: (label) => `No requests yet. Put ${label ? `the label "${label}"` : 'the label that starts a request (see Settings)'} on an issue, or use New request.`,
     emptyFiltered: 'No request is in this state.',
     filterState: 'Filter by state',
@@ -971,16 +1101,18 @@ const EN: FactoryWords = {
     title: 'Title',
     titleHint: 'One line, used in the pull requests and the report',
     body: 'Body',
-    bodyHint: 'The headings are the form the intake role reads. Write under them in any language.',
+    bodyHint: 'What and why: what you want, and the reason. Acceptance criteria: how to tell that it is done. Pointers: files or links that help. Out of scope: what not to do. Keep the headings, and write under them in any language.',
     template: TEMPLATE,
     repo: 'Target repository',
-    repoHint: 'owner/name. The default from Settings is filled in.',
+    repoHint: 'The repository the factory works on. It cannot be changed here.',
+    repoForm: 'Write it as owner/name, and start the factory with the same name. It does not accept another one.',
     send: 'Send to the factory',
     sending: 'Sending',
     needTitle: 'Write a title.',
     needBody: 'Write a body.',
     needWords: 'Write what you want under the headings.',
     needRepo: 'Name the target repository.',
+    needRepoForm: 'Write the repository as owner/name. A URL, or the name alone, cannot be sent.',
     size: (used, limit) => `Size: ${used} of ${limit} KB`,
     tooBig: (over) => `This is about ${over} KB over what can be sent at once, so it cannot be sent. Shorten the body. The limit is 64 KB, about 65,000 English letters.`,
     openNew: 'Open this request',
@@ -1058,10 +1190,14 @@ const EN: FactoryWords = {
     attentionBefore: 'What to do next',
     attentionDetail: 'Detail',
     attentionPr: 'Pull request',
-    inState: (duration) => `In this state for ${duration}`,
+    attentionFiles: 'Files to read',
+    inState: (state, duration) => `"${state}" for ${duration}`,
+    donePulls: (count) => `${count} pull request${count === 1 ? ' was' : 's were'} merged.`,
+    doneCost: (amount) => `It cost ${amount}.`,
+    doneTook: (duration) => `It took ${duration} from the start.`,
     resume: 'Resume',
     cancel: 'Cancel the request',
-    cancelConfirm: 'Cancel this request? Open pull requests stay as they are, and the factory does nothing more for it.',
+    cancelConfirm: 'Cancel this request? Open pull requests stay as they are, and the factory does nothing more for it. A role that is running does not stop: stop it in the Kiro Crew dashboard.',
     cancelYes: 'Yes, cancel it',
     cancelNo: 'Keep it',
     working: 'Sending',
@@ -1131,9 +1267,29 @@ const EN: FactoryWords = {
     alive: 'Running',
     dead: 'Not running',
     deadNote: 'The factory process is not running, so no request moves. Start it with the command below.',
+    neverNote: 'The factory was never started. Read "Before you start it" below, then start it with the command under it.',
+    before: {
+      heading: 'Before you start it',
+      what: "The factory is a separate program. It has the kit's roles plan and build a request from an issue or from this page, opens pull requests and merges them. You start it, and you stop it.",
+      needsLabel: 'What it needs',
+      needs: ['Kiro Crew 0.16.1 or later, running, and Python 3.12 or later', 'The whole kit (install it from the Kit tab)', 'gh signed in as someone who can write to the repository, and a git that can push without asking', 'Checks that run on pull requests, such as GitHub Actions. Without any, nothing is merged'],
+      careLabel: 'What to look out for',
+      care: [
+        'It has not been tried on a real repository yet. Begin with one where a wrong merge does no harm.',
+        'A person approves one thing, the plan. After that, pull requests are merged and nobody looks at them.',
+        'The roles run on this machine with your rights and push with your git login. Those with a shell can reach other files too.',
+        'It costs money. Settings has the ceiling for each request.',
+        'Unless you changed it, Kiro Crew asks for your permission each time a role starts.',
+        'Disabling or uninstalling the app does not stop the factory. How to stop it is below.',
+      ],
+      readme: 'More in "Run the factory" in the README',
+    },
     startCommand: 'Start command',
-    startPython: 'Needs Python 3.12 or later. python3 --version tells which one you have.',
+    startPython: 'Needs Python 3.12 or later. python3 --version tells which one you have. It also needs Kiro Crew 0.16.1 or later.',
     startNote: "Do not start it as a child of a Kiro Crew agent. To keep it running, use launchd or a systemd user unit.",
+    stop: 'How to stop it',
+    stopNote: 'Disabling or uninstalling the app does not stop the factory. Stop the factory first, where you started it: Ctrl-C in a terminal, or for launchd and systemd the commands under "Stop it" in the README. Roles that were started already run on.',
+    stopReadme: '"Stop it" in the README',
     startRepo: 'Replace owner/name with the repository the factory is to work on.',
     pid: 'Process id',
     version: 'Version',
@@ -1147,6 +1303,7 @@ const EN: FactoryWords = {
     unattendedYes: 'Possible',
     unattendedNo: 'Not possible (roles with a shell stop on approvals)',
     tokenSource: 'GitHub token',
+    tokenNever: "Not known yet. Unless you set one up, it runs on this machine's gh login, with the owner's full rights.",
     writes: 'GitHub writes in the last hour',
     writesOf: (used, limit) => `${used} of ${limit}`,
     writesUsed: (used) => `${used}`,
@@ -1155,6 +1312,8 @@ const EN: FactoryWords = {
     protectedNo: 'Not set',
     warnings: 'Warnings',
     warningsNone: 'No warnings.',
+    warningsLast: 'The last round had no warnings. How things are now is not known.',
+    warningsNever: 'Not known yet. They appear here once the factory runs.',
     inbox: 'Actions waiting',
     inboxCount: (count) => `${count}`,
   },

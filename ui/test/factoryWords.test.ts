@@ -51,8 +51,11 @@ describe('the two factory word tables', () => {
       for (const name of WARNINGS) expect(table.warnings[name], name).toBeTruthy()
       for (const code of OUTCOME_CODES) expect(table.outcomes[code], code).toBeTruthy()
       // Every reason has what happened and what to do before resuming, and the two differ.
-      expect(Object.keys(table.attention).sort()).toEqual([...ATTENTION_REASONS].sort())
-      for (const reason of ATTENTION_REASONS) {
+      // The last three may come from a newer backend than the list of the types.
+      const reasons = [...new Set([...ATTENTION_REASONS, 'model_unavailable', 'pr_closed_by_person', 'branch_behind_repeatedly'] as const)]
+      expect(Object.keys(table.attention).sort()).toEqual([...reasons].sort())
+      for (const name of ['default_branch_mismatch', 'kiro_crew_busy']) expect(table.warnings[name], name).toBeTruthy()
+      for (const reason of reasons) {
         expect(table.attention[reason].what.length).toBeGreaterThan(5)
         expect(table.attention[reason].before.length).toBeGreaterThan(5)
         expect(table.attention[reason].before).not.toBe(table.attention[reason].what)
@@ -74,11 +77,33 @@ describe('the two factory word tables', () => {
     for (const table of [ja, en]) for (const [where, text] of table) if (/^(attention|warnings|detail|now)\b/.test(where)) expect(text, where).not.toMatch(/\bauto\b/)
   })
 
+  it('names no setting to change where a role cannot run alone, and never sends a person to look for "no warnings"', () => {
+    for (const table of [ja, en]) {
+      expect(table.get('attention.unattended_not_possible.before')).not.toMatch(/approval_mode|承認モード|approval mode/i)
+      for (const [where, text] of table) if (where.startsWith('attention.')) expect(text, where).not.toMatch(/警告が無い|for warnings/)
+    }
+  })
+
+  it('say that the app does not stop the factory, how to stop it, and the Kiro Crew it needs', () => {
+    for (const name of ['status.stopNote', 'status.before.care.5']) {
+      expect(ja.get(name)).toContain('アプリを無効にしても、消しても、工場は止まりません。')
+      expect(en.get(name)).toContain('Disabling or uninstalling the app does not stop the factory.')
+    }
+    for (const table of [ja, en]) {
+      expect(table.get('status.stopNote')).toContain('Ctrl-C')
+      expect(table.get('status.startPython')).toContain('Kiro Crew 0.16.1')
+    }
+  })
+
   it('put the values a sentence is asked with into the sentence', () => {
     expect(FACTORY_TABLES.ja.list.issue(42)).toBe('#42')
     expect(FACTORY_TABLES.en.list.pr(101)).toBe('PR #101')
-    expect(FACTORY_TABLES.en.now.running('Implement', 'ahk-developer')).toBe('Implement (ahk-developer running)')
-    expect(FACTORY_TABLES.ja.now.running('実装', 'ahk-developer')).toBe('実装（ahk-developer が動作中）')
+    expect(FACTORY_TABLES.en.now.running('Implement', 'ahk-developer', '6 min')).toBe('Implement (ahk-developer, started 6 min ago)')
+    expect(FACTORY_TABLES.ja.now.running('実装', 'ahk-developer', '6 分')).toBe('実装（ahk-developer、始めてから 6 分）')
+    expect(FACTORY_TABLES.en.now.running('Implement', 'ahk-developer', '')).toBe('Implement (ahk-developer running)')
+    expect(FACTORY_TABLES.ja.now.running('実装', 'ahk-developer', '')).toBe('実装（ahk-developer が動作中）')
+    expect(FACTORY_TABLES.en.detail.donePulls(1)).toBe('1 pull request was merged.')
+    expect(FACTORY_TABLES.en.detail.donePulls(3)).toBe('3 pull requests were merged.')
     expect(FACTORY_TABLES.en.steps.stepOf(2, 7, 'Intake')).toBe('Step 2 of 7: Intake')
     expect(FACTORY_TABLES.en.time.duration(45)).toBe('45 s')
     expect(FACTORY_TABLES.en.time.duration(1800)).toBe('30 min')

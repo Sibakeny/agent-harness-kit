@@ -1,16 +1,16 @@
 // Whether the resident process is alive and what it saw on its last round:
 // the gateway, the approval mode, the GitHub token, the writes in the last
 // hour against the limit, the default branch's protection, its warnings, and
-// how many requests wait in the inbox. When it is not running, that and the
-// command to start it come first.
+// how many requests wait in the inbox. When it is not running, that, what to
+// know before starting it and the command to start it come first.
 
 import { Btn } from '@kirocrew/app-sdk/ui'
 import { useState } from 'react'
 import type { FactoryStatus as Status, Settings } from '../factoryTypes'
 import type { Words } from '../words'
 import type { FactoryClient } from './api'
-import { at, said, useEvery, useInOrder } from './parts'
-import { ANY_REPO, nameOf, startCommand, type FactoryWords } from './words'
+import { at, Outward, said, useEvery, useInOrder } from './parts'
+import { ANY_REPO, nameOf, README, README_STOP, startCommand, type FactoryWords } from './words'
 
 export interface FactoryStatusProps {
   client: FactoryClient
@@ -18,6 +18,12 @@ export interface FactoryStatusProps {
   base: Words
   shown: boolean
 }
+
+/** The warnings that ask for something now, the most pressing first. One this page does not know comes after them. */
+const PRESSING = ['runs_waiting_for_start_approval', 'gateway_unreachable', 'default_branch_mismatch', 'inbox_unreadable', 'timed_out_run_still_alive', 'github_unreachable', 'request_step_failed']
+/** The ones to know of: they pass by themselves, or stay for as long as the person leaves things so. Last, and not in the danger colour. */
+const CALM = ['kiro_crew_busy', 'github_writes_waiting', 'token_is_owner_login', 'default_branch_unprotected']
+const rank = (warning: string) => (CALM.includes(warning) ? PRESSING.length + 1 + CALM.indexOf(warning) : PRESSING.includes(warning) ? PRESSING.indexOf(warning) : PRESSING.length)
 
 export function FactoryStatus({ client, words, base, shown }: FactoryStatusProps) {
   const [status, setStatus] = useState<Status | null>(null)
@@ -46,6 +52,8 @@ export function FactoryStatus({ client, words, base, shown }: FactoryStatusProps
   useEvery(shown, read, [client])
 
   const command = startCommand(settings?.repo)
+  // Nothing has looked at anything yet: what the answer holds then are blanks, not findings.
+  const never = !!status && !status.alive && status.last_tick === null
   const yesNo = (value: boolean | null, yes: string, no: string) => (value === null ? words.status.unknown : value ? yes : no)
 
   return (
@@ -72,8 +80,32 @@ export function FactoryStatus({ client, words, base, shown }: FactoryStatusProps
           </p>
           {!status.alive ? (
             <div className="ahk-notice" data-tone="error" role="alert" data-testid="factory-status-dead">
-              <p>{words.status.deadNote}</p>
+              <p>{never ? words.status.neverNote : words.status.deadNote}</p>
             </div>
+          ) : null}
+          {/* Open before the first start; a factory that ran before is started again without reading it all. */}
+          {!status.alive ? (
+            <details className="ahk-f-before" open={never || undefined} data-testid="factory-status-before">
+              <summary>{words.status.before.heading}</summary>
+              <p>{words.status.before.what}</p>
+              <h3>{words.status.before.needsLabel}</h3>
+              <ul className="ahk-f-points">
+                {words.status.before.needs.map((one) => (
+                  <li key={one}>{one}</li>
+                ))}
+              </ul>
+              <h3>{words.status.before.careLabel}</h3>
+              <ul className="ahk-f-points">
+                {words.status.before.care.map((one) => (
+                  <li key={one}>{one}</li>
+                ))}
+              </ul>
+              <p>
+                <Outward href={README} words={words}>
+                  {words.status.before.readme}
+                </Outward>
+              </p>
+            </details>
           ) : null}
           <h3>{words.status.startCommand}</h3>
           <pre className="ahk-pre" data-testid="factory-status-command">
@@ -88,6 +120,13 @@ export function FactoryStatus({ client, words, base, shown }: FactoryStatusProps
             </p>
           ) : null}
           <p className="ahk-note">{words.status.startNote}</p>
+          <h3>{words.status.stop}</h3>
+          <p data-testid="factory-status-stop">
+            {words.status.stopNote}{' '}
+            <Outward href={README_STOP} words={words}>
+              {words.status.stopReadme}
+            </Outward>
+          </p>
           <dl className="ahk-f-facts" data-testid="factory-status-facts">
             <dt>{words.status.pid}</dt>
             <dd className="ahk-mono">{status.pid ?? words.now.nothing}</dd>
@@ -102,7 +141,7 @@ export function FactoryStatus({ client, words, base, shown }: FactoryStatusProps
             <dt>{words.status.unattended}</dt>
             <dd data-testid="factory-status-unattended">{yesNo(status.unattended_possible, words.status.unattendedYes, words.status.unattendedNo)}</dd>
             <dt>{words.status.tokenSource}</dt>
-            <dd data-testid="factory-status-token">{nameOf(words.tokenSource, status.token_source)}</dd>
+            <dd data-testid="factory-status-token">{never ? words.status.tokenNever : nameOf(words.tokenSource, status.token_source)}</dd>
             <dt>{words.status.writes}</dt>
             <dd data-testid="factory-status-writes">{settings ? words.status.writesOf(status.github_writes_last_hour, settings.github_writes_per_hour) : words.status.writesUsed(status.github_writes_last_hour)}</dd>
             <dt>{words.status.protectedBranch}</dt>
@@ -112,16 +151,16 @@ export function FactoryStatus({ client, words, base, shown }: FactoryStatusProps
           </dl>
           <h3>{words.status.warnings}</h3>
           {status.warnings.length ? (
-            <ul data-testid="factory-status-warnings">
-              {status.warnings.map((warning) => (
-                <li key={warning} className="ahk-warn">
+            <ul className="ahk-f-points" data-testid="factory-status-warnings">
+              {[...status.warnings].sort((a, b) => rank(a) - rank(b)).map((warning) => (
+                <li key={warning} className={CALM.includes(warning) ? undefined : 'ahk-warn'}>
                   {Object.hasOwn(words.warnings, warning) ? words.warnings[warning] : <span className="ahk-mono">{warning}</span>}
                 </li>
               ))}
             </ul>
           ) : (
             <p className="ahk-muted" data-testid="factory-status-warnings">
-              {words.status.warningsNone}
+              {never ? words.status.warningsNever : status.alive ? words.status.warningsNone : words.status.warningsLast}
             </p>
           )}
         </>

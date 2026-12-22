@@ -4,12 +4,12 @@
 // buttons pressed here. Read again every five seconds.
 
 import { Btn } from '@kirocrew/app-sdk/ui'
-import { useEffect, useRef, useState } from 'react'
-import type { Action, Event as FactoryEvent, Outcome, Request, RequestDetail, TextOf, Unit, UnitSpec } from '../factoryTypes'
+import { Fragment, useEffect, useRef, useState } from 'react'
+import type { Action, Event as FactoryEvent, Outcome, Request, RequestDetail, Stage, TextOf, Unit, UnitSpec } from '../factoryTypes'
 import { dollars, type Words } from '../words'
 import type { FactoryClient } from './api'
 import { marked } from './marked'
-import { at, costNotes, costText, Each, filled, isLive, NotRunning, nowOf, Outward, RequestSteps, requestTone, said, short, StateBadge, UnitSteps, unitTone, useEvery, useInOrder, useSettings, useStatus, Waiting } from './parts'
+import { asksToStart, at, costNotes, costText, Detail, Each, filled, isLive, NotRunning, nowOf, Outward, RequestSteps, requestTone, said, saysMore, short, StateBadge, UnitSteps, unitTone, useEvery, useInOrder, useSettings, useStatus, Waiting } from './parts'
 import { useText, WholeText, type TextRead } from './FactoryText'
 import { nameOf, type FactoryWords } from './words'
 
@@ -24,6 +24,9 @@ export interface FactoryDetailProps {
   onStatus: () => void
 }
 
+/** What the factory notes of every run that went well: the badge beside it says so already. */
+const IN_FORM = 'ended with its outputs in form'
+
 /** Failed reads in a row after which the plan on screen is too old to approve. */
 const UNREAD = 2
 
@@ -37,6 +40,22 @@ function eventTone(kind: string): 'warn' | 'ok' | undefined {
 /** The plan's units as the person approved them, or as they were planned before approval. */
 const specsOf = ({ units, plan_units }: Request): UnitSpec[] => (units?.length ? units.map((unit) => unit.spec) : (plan_units ?? []))
 
+/** Which stages left the findings that a stop of this name tells the person to read. */
+const FINDINGS: Record<string, readonly Stage[]> = {
+  review_not_ready_twice: ['review'],
+  plan_not_ready_twice: ['plan_check_product', 'plan_check_architecture'],
+  verify_failed_repeatedly: ['verify', 'security'],
+}
+
+/** The files with the reason of a stop, from the last run of each stage that wrote some. */
+function findingsOf({ attention, runs }: Request): string[] {
+  const stages = attention && Object.hasOwn(FINDINGS, attention.reason) ? FINDINGS[attention.reason] : []
+  return stages.flatMap((stage) => runs.filter((run) => run.stage === stage && run.unit_id === attention!.unit_id && run.outputs?.length).at(-1)?.outputs ?? [])
+}
+
+/** A path as a shell takes it: in quotes when it has a blank or another letter that means something there. */
+const pasted = (path: string) => (/^[\w@%+=:,./-]+$/.test(path) ? path : `'${path.replaceAll("'", "'\\''")}'`)
+
 /** Who did a thing, in words: `person:<login>`, `person:page`, `factory`, `role:<name>`, `github` or `clock`. */
 function whoSaid(who: string, words: FactoryWords): string {
   if (who === 'person:page') return words.detail.who.page
@@ -48,7 +67,7 @@ function whoSaid(who: string, words: FactoryWords): string {
 
 export function FactoryDetail({ client, words, base, id, shown, onBack, onStatus }: FactoryDetailProps) {
   /** The answer as it may be shown, with how many marks the table of the plan has (`marked.ts`). */
-  const [detail, setDetail] = useState<(RequestDetail & { hidden: number }) | null>(null)
+  const [detail, setDetail] = useState<(RequestDetail & { hidden: number; folder_path?: string }) | null>(null)
   const [thrown, setThrown] = useState<unknown>(null)
   const [failures, setFailures] = useState(0)
   // The button the factory has yet to answer, as the inbox holds it, and what the factory then said of it.
@@ -165,8 +184,11 @@ export function FactoryDetail({ client, words, base, id, shown, onBack, onStatus
   // approval, the answer would have a person cancel for nothing.
   const refused = held?.outcome?.code === 'plan_files_changed'
   const cannotApprove = refused && awaiting && held.action.data.plan_hash === request.plan_hash
-  // The warning is the whole factory's: it is about this request only while a run of it has yet to start.
   const starting = request.runs.some((run) => run.status === 'starting')
+  // The whole path of the request's folder on this machine. A backend that does not say it leaves the one inside the app's data.
+  const wholePath = typeof detail.folder_path === 'string' ? detail.folder_path : ''
+  const folder = wholePath || request.folder
+  const findings = wholePath ? findingsOf(request) : []
   const specs = specsOf(request)
   const taken = request.frozen ?? request.input
   // What the approval is of, place by place: a person who has to look for the marks is told where they are.
@@ -188,7 +210,8 @@ export function FactoryDetail({ client, words, base, id, shown, onBack, onStatus
   // `state_since` is the clock of the work, and a stop does not have to restart it: a stop is counted from the stop.
   const requestSince = request.state === 'needs_attention' ? (request.attention?.since ?? request.state_since) : request.state_since
   const unitSince = (unit: Unit) => (unit.state === 'failed' ? (unit.finished_at ?? unit.state_since) : unit.state_since)
-  const inState = (since: unknown) => (typeof since === 'number' && Number.isFinite(nowSeconds) ? words.detail.inState(words.time.duration(Math.max(0, nowSeconds - since))) : '')
+  const inState = (state: string, since: unknown) => (typeof since === 'number' && Number.isFinite(nowSeconds) ? words.detail.inState(state, words.time.duration(Math.max(0, nowSeconds - since))) : '')
+  const merged = request.units.filter((unit) => unit.state === 'merged')
 
   return (
     <div className="ahk-f-stack" data-testid="factory-detail">
@@ -219,11 +242,37 @@ export function FactoryDetail({ client, words, base, id, shown, onBack, onStatus
           <StateBadge name={request.state} table={words.requestState} tone={requestTone(request.state)} testId="factory-detail-state" />
         </div>
         <RequestSteps request={request} words={words} size="large" showNames testId="factory-detail-steps" />
-        <p className="ahk-muted" data-testid="factory-detail-now">
-          {words.list.now}: {nowOf(request, current.stages, current.unit_id, words)}
-          {inState(requestSince) ? ` · ${inState(requestSince)}` : ''}
-        </p>
-        {starting && status?.warnings?.includes('runs_waiting_for_start_approval') ? (
+        {request.state === 'done' ? (
+          <p data-testid="factory-detail-summary">
+            {merged.length ? words.detail.donePulls(merged.length) : ''}
+            {costText(cost, base) === base.spend.noAmount ? '' : ` ${words.detail.doneCost(costText(cost, base))}`}
+            {typeof request.state_since === 'number' ? ` ${words.detail.doneTook(words.time.duration(Math.max(0, request.state_since - request.created_at)))}` : ''}
+            {merged.map(({ spec, pr }) =>
+              pr ? (
+                <Fragment key={spec.id}>
+                  {' · '}
+                  <Outward href={pr.url} words={words} testId={`factory-summary-pr-${spec.id}`}>
+                    {words.list.pr(pr.number)}
+                  </Outward>
+                </Fragment>
+              ) : null,
+            )}
+          </p>
+        ) : (
+          <>
+            {request.state === 'cancelled' ? null : (
+              <p className="ahk-muted" data-testid="factory-detail-now">
+                {words.list.now}: {nowOf(request, current, words, detail.now, status)}
+              </p>
+            )}
+            {inState('', requestSince) ? (
+              <p className="ahk-muted" data-testid="factory-detail-since">
+                {inState(nameOf(words.requestState, request.state), requestSince)}
+              </p>
+            ) : null}
+          </>
+        )}
+        {asksToStart(request, status) ? (
           <p className="ahk-f-wait" role="status" data-testid="factory-detail-start">
             {words.warnings.runs_waiting_for_start_approval}
           </p>
@@ -243,14 +292,24 @@ export function FactoryDetail({ client, words, base, id, shown, onBack, onStatus
               {words.detail.attentionSince(at(attention.since, base))}
               {attention.unit_id ? ` · ${words.detail.attentionUnit(attention.unit_id)}` : ''} · {words.detail.attentionResumeTo(nameOf(words.requestState, attention.resume_to))}
             </p>
-            {attention.detail ? (
-              <p>
-                <strong>{words.detail.attentionDetail}:</strong> <span className="ahk-mono">{attention.detail}</span>
+            {saysMore(attention) ? (
+              <p data-testid="factory-detail-why">
+                <strong>{words.detail.attentionDetail}:</strong> <Detail text={attention.detail} words={words} />
               </p>
             ) : null}
             <p data-testid="factory-detail-before">
               <strong>{words.detail.attentionBefore}:</strong> {(request.source.kind === 'page' && known.beforeFromPage) || known.before}
             </p>
+            {findings.length ? (
+              <div data-testid="factory-detail-files">
+                <strong>{words.detail.attentionFiles}:</strong>
+                {findings.map((file) => (
+                  <div key={file} className="ahk-mono">
+                    {pasted(`${folder}/${file}`)}
+                  </div>
+                ))}
+              </div>
+            ) : null}
             {stoppedPr ? (
               <p>
                 <strong>{words.detail.attentionPr}:</strong>{' '}
@@ -400,7 +459,7 @@ export function FactoryDetail({ client, words, base, id, shown, onBack, onStatus
             <dl className="ahk-f-facts" data-testid="factory-detail-input">
               <dt>{words.detail.folder}</dt>
               <dd className="ahk-mono">
-                {request.folder}/{taken.body_path}
+                {folder}/{taken.body_path}
               </dd>
               <dt>{words.detail.hash}</dt>
               <dd className="ahk-mono" title={taken.hash}>
@@ -463,7 +522,7 @@ export function FactoryDetail({ client, words, base, id, shown, onBack, onStatus
               </div>
               <span className="ahk-f-sub ahk-nowrap ahk-f-since" data-testid={`factory-unit-since-${unit.spec.id}`}>
                 {unit.started_at ? at(unit.started_at, base) : words.time.notYet}
-                {inState(unitSince(unit)) ? <><br />{inState(unitSince(unit))}</> : null}
+                {inState('', unitSince(unit)) ? <><br />{inState(nameOf(words.unitState, unit.state), unitSince(unit))}</> : null}
               </span>
             </div>
           ))
@@ -477,7 +536,7 @@ export function FactoryDetail({ client, words, base, id, shown, onBack, onStatus
       <div className="ahk-card">
         <h2>{words.detail.runs}</h2>
         <p className="ahk-note" data-testid="factory-detail-runs-folder">
-          {words.detail.folder}: <span className="ahk-mono">{request.folder}</span>
+          {words.detail.folder}: <span className="ahk-mono">{folder}</span>
         </p>
         {request.runs.length ? (
           <div className="ahk-scroll" role="region" aria-label={words.detail.runs} tabIndex={0}>
@@ -509,9 +568,9 @@ export function FactoryDetail({ client, words, base, id, shown, onBack, onStatus
                       <StateBadge name={run.status} table={words.runStatus} tone={isLive(run) ? 'aim' : run.status === 'finished' ? 'ok' : (['failed', 'timed_out', 'blocked_on_approval', 'lost'] as string[]).includes(run.status) ? 'warn' : 'unknown'} />
                     </td>
                     <td className="ahk-nowrap">{at(run.started_at, base)}</td>
-                    <td className="ahk-num">{run.ended_at === null && isLive(run) ? (run.status === 'starting' ? words.time.notYet : words.time.running) : words.time.duration(Math.max(0, seconds(run.started_at, run.ended_at)))}</td>
+                    <td className="ahk-num">{run.ended_at === null && isLive(run) ? run.status === 'starting' ? words.time.notYet : words.time.soFar(words.time.duration(Math.max(0, seconds(run.started_at, null)))) : words.time.duration(Math.max(0, seconds(run.started_at, run.ended_at)))}</td>
                     <td className="ahk-mono ahk-f-cell-files"><Each texts={run.outputs} by=", " /></td>
-                    <td className="ahk-mono ahk-f-cell-text">{run.note}</td>
+                    <td className="ahk-f-cell-text">{run.note && run.note !== IN_FORM ? <Detail text={run.note} words={words} /> : null}</td>
                   </tr>
                 ))}
               </tbody>
@@ -585,7 +644,7 @@ export function FactoryDetail({ client, words, base, id, shown, onBack, onStatus
     return specs.length ? (
       <>
         <p className="ahk-note">
-          {words.detail.folder}: <span className="ahk-mono">{request.folder}</span>
+          {words.detail.folder}: <span className="ahk-mono">{folder}</span>
         </p>
         <div className="ahk-scroll" role="region" aria-label={words.detail.plan} tabIndex={0}>
           <table className="ahk-table ahk-f-plan" data-testid="factory-detail-plan">

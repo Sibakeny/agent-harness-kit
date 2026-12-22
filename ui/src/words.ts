@@ -18,6 +18,8 @@ export interface Words {
   /** The link to the request form on GitHub; `newWindow` is for a screen reader only. */
   request: { label: string; newWindow: string }
   tabs: { live: string; factory: string; agents: string; spend: string; kit: string }
+  /** For a screen reader, after the number on the factory tab: what is counted. */
+  tabWaiting: string
   /** In place of the project and the dormant days while the factory tab is open. */
   factoryBar: string
   tabsLabel: string
@@ -131,6 +133,8 @@ export interface Words {
     unfinished: string
     installed: string
     changed: string
+    /** Over the list while one shows as changed: an update of the app does it too, not only the person. */
+    changedWhy: string
     select: string
     selectMissing: string
     /** The same button when the list holds an unfinished one: it selects those too. */
@@ -211,6 +215,7 @@ const JA: Words = {
     spend: '費用',
     kit: 'キット',
   },
+  tabWaiting: '件の依頼があなたを待っています',
   tabsLabel: '見るもの',
   project: {
     none: 'プロジェクトは選んでいません（この機械の全部を見ています）',
@@ -357,6 +362,7 @@ const JA: Words = {
     unfinished: '作りかけ（中身が空）',
     installed: '導入済み',
     changed: '導入済み（中身が変わっている）',
+    changedWhy: '「中身が変わっている」は、このアプリのキットと違うという意味です。あなたが変えたか、アプリの更新でキットが新しくなったかのどちらかです。今のキットに揃えるには、選んで「上書きする」にチェックし、導入します。元のファイルは退避します。',
     select: '選ぶ',
     selectMissing: '未導入のものを全部選ぶ',
     selectToInstall: '未導入と作りかけを全部選ぶ',
@@ -456,6 +462,7 @@ const EN: Words = {
     spend: 'Spend',
     kit: 'Kit',
   },
+  tabWaiting: 'waiting for you',
   tabsLabel: 'Views',
   project: {
     none: 'No project chosen (showing everything on this machine)',
@@ -602,6 +609,7 @@ const EN: Words = {
     unfinished: 'Unfinished (still empty)',
     installed: 'Installed',
     changed: 'Installed (contents changed)',
+    changedWhy: '"Contents changed" means that the file differs from the kit in this version of the app: you changed it, or an update brought a newer kit. To bring it in line, select it, tick Overwrite and install. The old file is backed up first.',
     select: 'Select',
     selectMissing: 'Select everything not installed',
     selectToInstall: 'Select everything not installed or unfinished',

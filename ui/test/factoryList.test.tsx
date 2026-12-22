@@ -55,12 +55,12 @@ describe('FactoryList', () => {
   it('says what each request is doing now and by which role', async () => {
     const answer = list()
     // One request with a run going: the running stage and its role.
-    const going: StageRun = { id: 'u1:implement:1', stage: 'implement', role: 'ahk-developer', model: 'opus', unit_id: 'u1', attempt: 1, status: 'running', ref: { kind: 'subagent', id: 'abc' }, started_at: 1798007600, ended_at: null, outputs: [], note: '' }
+    const going: StageRun = { id: 'u1:implement:1', stage: 'implement', role: 'ahk-developer', model: 'opus', unit_id: 'u1', attempt: 1, status: 'running', ref: { kind: 'subagent', id: 'abc' }, started_at: Date.parse(answer.now) / 1000 - 360, ended_at: null, outputs: [], note: '' }
     rowOf(answer, 'done').request.runs = [going]
     // One whose stage is due and not started: the role that will run it.
     rowOf(answer, 'received').current.stages = ['intake']
     await show({ requests: async () => answer })
-    expect(cell('req-000000000d0e', 'now')[0].textContent).toBe('実装（ahk-developer が動作中）')
+    expect(cell('req-000000000d0e', 'now')[0].textContent).toBe('u1: 実装（ahk-developer、始めてから 6 分）')
     expect(cell('req-ba9876543210', 'now')[0].textContent).toBe('取り込み（ahk-product の起動待ち）')
     expect(cell('req-00000000cafe', 'now')[0].textContent).toBe('止まっています')
     const [awaiting, building] = ['req-0123456789ac', 'req-0123456789ab'].map((id) => cell(id, 'now')[0].textContent)
@@ -261,7 +261,66 @@ describe('FactoryList', () => {
     const answer = list()
     rowOf(answer, 'building').request.runs = [{ id: 'u1:implement:1', stage: 'implement', role: 'ahk-developer', model: 'opus', unit_id: 'u1', attempt: 1, status: 'starting', ref: null, started_at: 1798007600, ended_at: null, outputs: [], note: '' }]
     await show({ requests: async () => answer })
-    expect(cell('req-0123456789ab', 'now').at(-1)!.textContent).toBe('実装（ahk-developer が始まるのを待っています）')
+    expect(cell('req-0123456789ab', 'now').at(-1)!.textContent).toBe('u1: 実装（ahk-developer が始まるのを待っています）')
+  })
+
+  it('puts a request whose role waits for the person’s permission up with those that wait for approval, and says where to give it', async () => {
+    const answer = list()
+    const run: StageRun = { id: '-:intake:1', stage: 'intake', role: 'ahk-product', model: 'sonnet', unit_id: null, attempt: 1, status: 'starting', ref: null, started_at: 1798007600, ended_at: null, outputs: [], note: '' }
+    const asking = rowOf(answer, 'received').request
+    asking.runs = [run]
+    asking.updated_at = 1 // the oldest of all
+    rowOf(answer, 'done').request.runs = [run] // over: nobody has to allow anything for it
+    const status = { ...running(true), warnings: ['runs_waiting_for_start_approval'] }
+    await show({ requests: async () => answer, status: async () => status })
+    expect(cell(asking.id, 'now')[0].textContent).toBe('取り込み（ahk-product、あなたの許可待ち）Kiro Crew のダッシュボードの Approvals で許可してください。')
+    const rows = [...screen.getByTestId('factory-table').querySelectorAll('tbody tr')]
+    const place = rows.findIndex((row) => row.getAttribute('data-testid') === `factory-row-${asking.id}`)
+    expect(rows[place].getAttribute('data-approval')).toBe('true')
+    expect(rows.slice(place + 1).some((row) => row.hasAttribute('data-approval') || row.hasAttribute('data-attention'))).toBe(false)
+    expect(place).toBeLessThan(rows.length - 1)
+    expect(screen.queryByTestId('factory-ask-req-000000000d0e')).toBeNull()
+    cleanup()
+    // Without the factory's word for it, it is a start like any other.
+    await show({ requests: async () => answer })
+    expect(cell(asking.id, 'now')[0].textContent).toBe('取り込み（ahk-product が始まるのを待っています）')
+    expect(screen.queryByTestId(`factory-ask-${asking.id}`)).toBeNull()
+  })
+
+  it('moves only the dots a role is at work on, and draws a unit in the queue as an empty one', async () => {
+    const answer = list()
+    const building = rowOf(answer, 'building').request
+    building.units = [building.units[0], { ...structuredClone(building.units[0]), spec: { ...building.units[0].spec, id: 'u2' }, state: 'queued', pr: null }]
+    building.units[0].state = 'implementing'
+    const run = (status: StageRun['status']): StageRun => ({ id: 'u1:implement:1', stage: 'implement', role: 'ahk-developer', model: 'opus', unit_id: 'u1', attempt: 1, status, ref: null, started_at: 1798007600, ended_at: null, outputs: [], note: '' })
+    const moving = () => screen.getByTestId('factory-table').querySelectorAll('li[data-moving="true"]').length
+    building.runs = [run('running')]
+    await show({ requests: async () => answer })
+    expect(moving()).toBe(2) // the request's own dot and u1's
+    const [u1, u2] = [...cell(building.id, 'units').at(-1)!.querySelectorAll('ol')]
+    expect([u1.querySelectorAll('li[data-moving]').length, u2.querySelectorAll('li[data-moving]').length]).toEqual([1, 0])
+    expect(u2.querySelector('li[data-current="true"]')!.getAttribute('data-idle')).toBe('true')
+    expect(u1.querySelector('li[data-idle]')).toBeNull()
+    cleanup()
+    building.runs = [run('starting')]
+    await show({ requests: async () => answer })
+    expect(moving()).toBe(0)
+  })
+
+  it('says what a detail means beside it, and leaves out one that only says the reason again', async () => {
+    const answer = list()
+    const attention = rowOf(answer, 'needs_attention').request.attention!
+    attention.detail = 'a check is red'
+    await show({ requests: async () => answer })
+    expect(cell('req-00000000cafe', 'attention')[0].textContent).toBe('自動テストが何度も失敗しました。')
+    cleanup()
+    Object.assign(attention, { reason: 'run_failed_repeatedly', detail: 'implement, attempt 3: it did not end in time' })
+    await show({ requests: async () => answer })
+    expect(cell('req-00000000cafe', 'attention')[0].textContent).toContain('implement, attempt 3: it did not end in time · 時間内に終わりませんでした')
+    cleanup()
+    attention.detail = 'a sentence of a newer factory'
+    await show({ requests: async () => answer })
+    expect(cell('req-00000000cafe', 'attention')[0].textContent).toMatch(/a sentence of a newer factory$/)
   })
 
   it('counts the runs whose cost is not known', async () => {
