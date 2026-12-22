@@ -57,6 +57,12 @@ class FakeGitHubTest(unittest.TestCase):
         self.assertIsNone(self.gh.approval_event(42, came_up))
         fresh = self.gh.label(42, "factory:approved", "maintainer", at=came_up + 50)
         self.assertEqual(self.gh.approval_event(42, came_up), fresh)
+        # Whole seconds: GitHub stamps the label to the second, the resident's clock has fractions.
+        same_second = self.gh.label(43, "factory:approved", "maintainer", at=sample.T0 + 300)
+        self.assertEqual(self.gh.approval_event(43, sample.T0 + 300.7), same_second)
+        self.assertEqual(self.gh.approval_event(43, sample.T0 + 300), same_second)
+        self.assertIsNone(self.gh.approval_event(43, sample.T0 + 301))
+        self.assertIsNone(self.gh.approval_event(43, sample.T0 + 301.2))
         self.gh.remove_label(42, "factory:approved")  # what the resident does when a request leaves awaiting_approval unapproved
         self.assertNotIn("factory:approved", self.gh.issue_labels[42])
         self.assertEqual(self.gh.writes[-1], ("remove_label", 42, "factory:approved"))
@@ -101,6 +107,19 @@ class FakeGitHubTest(unittest.TestCase):
         self.gh.now = sample.T0 + 3601
         self.assertEqual(self.gh.writes_last_hour(self.gh.now), 0)
         self.assertEqual(self.gh.upsert_status_comment(42, "status.md", None), 1)
+
+    def test_the_status_comment_is_found_by_its_mark_and_the_factory_login_only(self):
+        self.assertIsNone(self.gh.find_status_comment(42))
+        self.gh.add_comment(42, "passer-by", f"{ports.STATUS_COMMENT_MARK}\nlooks like the factory but is not")
+        self.assertIsNone(self.gh.find_status_comment(42))  # another login: not ours, whatever it starts with
+        self.gh.add_comment(42, self.gh.login, "a plain remark without the mark")
+        self.assertIsNone(self.gh.find_status_comment(42))
+        comment_id = self.gh.upsert_status_comment(42, "status.md", None)
+        self.assertEqual(self.gh.find_status_comment(42), comment_id)
+        self.assertTrue(self.gh.comment_heads[comment_id].startswith(ports.STATUS_COMMENT_MARK))  # upsert always writes the mark
+        self.assertEqual(self.gh.upsert_status_comment(42, "status.md", comment_id), comment_id)  # replaced, not added
+        self.assertEqual(self.gh.find_status_comment(42), comment_id)
+        self.assertIsNone(self.gh.find_status_comment(43))
 
     def test_the_state_label_replaces_the_other_state_labels_and_leaves_the_rest(self):
         self.gh.label(42, "factory", "maintainer")
