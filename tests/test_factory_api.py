@@ -1,0 +1,254 @@
+"""What the page gets from the factory: the examples under tests/fixtures/factory/api/, answered from a store.
+
+Each example is taken apart into a state, outcomes and costs, and the functions have to put it together again.
+"""
+import dataclasses
+import json
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+
+import backend_path
+import factory_sample as sample
+
+from factory import api, disk_store, machine, model
+from factory import store as factory_store
+from factory.model import from_json, to_json
+from factory.ports import zero_cost
+
+EXAMPLES = backend_path.ROOT / "tests" / "fixtures" / "factory" / "api"
+NOW = sample.T0 + 7200  # the `now` of the examples
+PLAN_B = "d" * 64
+
+
+def example(name: str):
+    return json.loads((EXAMPLES / name).read_text(encoding="utf-8"))
+
+
+def store_with(*requests: model.Request, settings: model.Settings = sample.SETTINGS) -> factory_store.MemoryStore:
+    return factory_store.MemoryStore(dataclasses.replace(model.empty_state(settings), revision=1, requests=requests))
+
+
+class Refusals(unittest.TestCase):
+    def refused(self, status: int, code: str, call, *given) -> api.Refused:
+        with self.assertRaises(api.Refused) as caught:
+            call(*given)
+        self.assertEqual((caught.exception.status, caught.exception.code), (status, code), caught.exception.message)
+        from_json(model.FactoryError, to_json(caught.exception.answer))
+        return caught.exception
+
+
+class ReadingTest(Refusals):
+    def test_every_row_of_the_example_list_comes_out_of_a_store_as_it_is(self):
+        rows = example("requests.json")["requests"]
+        self.assertEqual(len(rows), 5)
+        for row in rows:  # one at a time: two of them are one request at two moments
+            with self.subTest(row["request"]["state"]):
+                store = store_with(from_json(model.Request, row["request"]))
+                answer = api.list_requests(store, lambda request, now, row=row: from_json(model.Cost, row["cost"]), NOW)
+                self.assertEqual(to_json(answer), {"now": example("requests.json")["now"], "requests": [row]})
+
+    def test_the_list_holds_every_request_and_asks_the_cost_of_each(self):
+        requests = (sample.to_building(sample.issue_request()), sample.page_request())
+        asked = []
+        answer = api.list_requests(store_with(*requests), lambda request, now: asked.append((request.id, now)) or zero_cost(request, now), NOW)
+        self.assertEqual(tuple(row.request for row in answer.requests), requests)
+        self.assertEqual(asked, [(request.id, NOW) for request in requests])
+
+    def test_current_names_the_stages_and_the_unit_at_work(self):
+        building = machine.apply(sample.to_building(sample.issue_request()), sample.event("unit_started", "factory", NOW, "u1"), sample.SETTINGS)
+        verifying = machine.apply(building, sample.event("implement_done", "role:ahk-developer", NOW, "u1"), sample.SETTINGS)
+        renamed = dataclasses.replace(sample.SETTINGS, labels=model.Labels(state_prefix="robot:"))
+        for request, expected in ((building, model.Current(("implement",), "u1", "robot:building")), (verifying, model.Current(("verify", "security"), "u1", "robot:building")), (sample.page_request(), model.Current((), None, "robot:received"))):
+            self.assertEqual(api.detail(store_with(request, settings=renamed), request.id, zero_cost, NOW).current, expected)
+
+    def test_the_example_detail_comes_out_of_a_store_as_it_is(self):
+        expected = example("request-detail.json")
+        store = store_with(from_json(model.Request, expected["request"]))
+        mine = from_json(model.Outcome, expected["outcomes"][0])
+        for outcome in (mine, model.Outcome("act-0000000000f1", NOW, True, "req-ba9876543210", "taken"), model.Outcome("act-0000000000f2", NOW, True, None, "taken")):
+            kind = "settings" if outcome.request_id is None else "cancel"
+            store.post(model.Action(outcome.action_id, kind, outcome.at, "owner-1", outcome.request_id, {}))
+            store.settle(outcome)
+        self.assertEqual(to_json(api.detail(store, expected["request"]["id"], lambda request, now: from_json(model.Cost, expected["cost"]), NOW)), expected)
+
+    def test_a_request_that_is_not_there(self):
+        for request_id in ("req-ffffffffffff", "", "../state", None, ["req-0123456789ab"], {}):
+            with self.subTest(request_id):
+                self.refused(404, "not_found", api.detail, store_with(sample.issue_request()), request_id, zero_cost, NOW)
+
+    def test_settings_status_and_actions_are_the_examples(self):
+        store = factory_store.MemoryStore(sample.sample_state())
+        pending, settled = sample.sample_actions()
+        for outcome in settled:
+            store.post(model.Action(outcome.action_id, "cancel", outcome.at, "owner-1", outcome.request_id, {}))
+            store.settle(outcome)
+        for action in pending:
+            store.post(from_json(model.Action, to_json(action)))
+        self.assertEqual(to_json(api.settings(store)), example("settings.json"))
+        self.assertEqual(to_json(api.status(store, sample.T0 + 1330)), example("status.json"))
+        self.assertEqual(to_json(api.actions(store)), {"pending": [to_json(action) for action in pending], "settled": example("actions.json")["settled"]})
+
+    def test_the_status_says_when_the_resident_process_went_silent(self):
+        store = factory_store.MemoryStore(sample.sample_state())  # it wrote alive=True, last ticked at T0 + 1300, and died
+        self.assertTrue(api.status(store, sample.T0 + 1300 + api.SILENT_SECONDS).alive)
+        self.assertFalse(api.status(store, sample.T0 + 1301 + api.SILENT_SECONDS).alive)
+        slow = dataclasses.replace(sample.sample_state(), settings=dataclasses.replace(sample.SETTINGS, poll_seconds=600))
+        self.assertTrue(api.status(factory_store.MemoryStore(slow), sample.T0 + 1300 + 1700).alive)
+
+    def test_an_action_settled_between_the_two_reads_is_shown_once_as_settled(self):
+        store = store_with(sample.issue_request())
+        action = api.post_action(store, "cancel", "owner-1", {"id": "req-0123456789ab"}).action
+        waiting = store.inbox()
+        store.settle(model.Outcome(action.id, NOW, True, action.request_id, "taken"))
+        store.inbox = lambda: waiting  # as it was read a moment before
+        answer = api.actions(store)
+        self.assertEqual((answer.pending, [outcome.action_id for outcome in answer.settled]), ((), [action.id]))
+
+
+class NoFactoryTest(Refusals):
+    """A factory that never ran, and one whose state cannot be read, are two answers."""
+
+    def setUp(self):
+        made = tempfile.TemporaryDirectory(prefix="ahk-test-")
+        self.addCleanup(made.cleanup)
+        self.folder = Path(made.name).resolve() / "factory"
+        self.store = disk_store.DiskStore(self.folder)
+
+    def test_a_factory_that_never_ran_answers_every_page(self):
+        self.assertEqual(api.list_requests(self.store, zero_cost, NOW).requests, ())
+        status = api.status(self.store)
+        self.assertEqual((status.alive, status.pid, status.last_tick, status.inbox_pending), (False, None, None, 0))
+        self.assertEqual(api.settings(self.store), model.Settings())
+        self.assertEqual(api.actions(self.store), model.ActionList((), ()))
+        self.refused(404, "not_found", api.post_action, self.store, "cancel", "owner-1", {"id": "req-0123456789ab"})
+        self.assertFalse(self.folder.exists())
+        api.post_action(self.store, "create", "owner-1", example("create.body.json"))  # it waits for the first start
+        self.assertEqual(api.status(self.store).inbox_pending, 1)
+
+    def test_a_state_that_cannot_be_read_says_so_and_a_new_request_still_gets_in(self):
+        self.folder.mkdir()
+        (self.folder / "state.json").write_text('{"version": 1, "rev')
+        for call in (lambda: api.list_requests(self.store, zero_cost, NOW), lambda: api.detail(self.store, "req-0123456789ab", zero_cost, NOW), lambda: api.settings(self.store), lambda: api.status(self.store)):
+            self.refused(500, "state_unreadable", call)
+        api.post_action(self.store, "create", "owner-1", example("create.body.json"))
+        self.assertEqual(len(api.actions(self.store).pending), 1)
+
+
+class PostingTest(Refusals):
+    def setUp(self):
+        self.request = sample.to_approval(sample.issue_request())
+        self.store = store_with(self.request, sample.page_request())
+
+    def post(self, kind: str, body, by: str = "owner-1") -> model.Action:
+        answer = api.post_action(self.store, kind, by, body)
+        self.assertEqual(from_json(model.ActionAccepted, to_json(answer)), answer)
+        return answer.action
+
+    def test_each_button_puts_its_action_in_the_inbox_with_who_pressed_it_and_when(self):
+        before = time.time()
+        approve = {**example("approve.body.json"), "plan_hash": sample.PLAN_HASH}
+        for kind, body, request_id, data in (
+            ("create", example("create.body.json"), None, example("create.body.json")),
+            ("approve", approve, self.request.id, {"plan_hash": sample.PLAN_HASH}),
+            ("resume", example("resume.body.json"), self.request.id, {}),
+            ("cancel", example("cancel.body.json"), self.request.id, {}),
+            ("settings", example("settings.body.json"), None, example("settings.body.json")),
+        ):
+            with self.subTest(kind):
+                action = self.post(kind, body, "owner-7")
+                self.assertEqual((action.kind, action.by, action.request_id, action.data), (kind, "owner-7", request_id, data))
+                self.assertTrue(before <= action.at <= time.time())
+                self.assertIn(action, self.store.inbox())
+        self.assertEqual(set(to_json(api.ActionAccepted(action))["action"]), set(example("action-accepted.json")["action"]))
+
+    def test_an_approval_carries_the_plan_the_page_showed_and_counts_for_no_other(self):
+        t = self.request.updated_at
+        now = self.request  # the page shows this one; meanwhile the issue is edited and another plan comes up
+        for step in (sample.event("input_changed", "github", t + 1), sample.event("intake_done", "role:ahk-product", t + 2), sample.event("plan_done", "role:ahk-delivery", t + 3, units=sample.UNITS[:1], plan_hash=PLAN_B), sample.event("plan_check_ready", "factory", t + 4)):
+            now = machine.apply(now, step, sample.SETTINGS)
+        self.store = store_with(now)
+
+        def outcome_of(shown: str) -> str:
+            action = self.post("approve", {"id": now.id, "plan_hash": shown})
+            self.assertEqual(action.data, {"plan_hash": shown})
+            data = sample.approval_data(t + 5, by=action.by, via="page", event_id=None)
+            data["approval"]["plan_hash"] = action.data["plan_hash"]
+            return machine.apply(now, sample.event("approved", "person:page", t + 5, **data), sample.SETTINGS).state
+
+        with self.assertRaises(machine.IllegalTransition):
+            outcome_of(sample.PLAN_HASH)
+        self.assertEqual(outcome_of(PLAN_B), "building")
+
+    def test_an_approval_that_names_no_plan_is_refused_and_not_filled_in(self):
+        for body in ({}, {"plan_hash": None}, {"plan_hash": ""}, {"plan_hash": "C" * 64}, {"plan_hash": "c" * 63}, {"plan_hash": "c" * 64 + "\n"}, {"plan_hash": 5}, {"plan_hash": [sample.PLAN_HASH]}):
+            with self.subTest(body):
+                self.refused(400, "bad_request", api.post_action, self.store, "approve", "owner-1", {"id": self.request.id, **body})
+        self.assertEqual(self.store.inbox(), [])
+
+    def test_a_body_of_another_form_is_refused_and_nothing_is_posted(self):
+        create = example("create.body.json")
+        for kind, body in (
+            ("create", {**create, "title": "  "}), ("create", {**create, "title": 1}), ("create", {**create, "title": "t" * 513}), ("create", {**create, "body": "b" * 65537}),
+            ("create", {**create, "repo": "../x"}), ("create", {**create, "by": "someone"}), ("create", {"title": "t"}), ("create", {**create, "body": "half \ud800"}), ("create", None), ("create", []),
+            ("resume", {"id": self.request.id, "plan_hash": sample.PLAN_HASH}), ("cancel", {}), ("cancel", self.request.id),
+            ("settings", {"repo": "someone/else"}), ("settings", {"unknown": 1}), ("settings", {"stage_retries": 99}), ("settings", {"cost_ceiling_usd": float("nan")}), ("settings", {"cost_ceiling_usd": "20"}),
+            ("settings", {"labels": {"trigger": "x"}}), ("settings", {"labels": {**to_json(model.Labels()), "state_prefix": "p" * 49}}), ("settings", {"role_models": {"nobody": "opus"}}),
+            ("merge", {"id": self.request.id}), ("", {}), (None, {}),
+        ):
+            with self.subTest(kind=kind, body=str(body)[:60]):
+                self.refused(400, "bad_request", api.post_action, self.store, kind, "owner-1", body)
+        for by in ("", None, 7, "o" * 129):
+            with self.subTest(by=str(by)[:5]):
+                self.refused(400, "bad_request", api.post_action, self.store, "cancel", by, {"id": self.request.id})
+        self.assertEqual(self.store.inbox(), [])
+
+    def test_a_request_that_does_not_exist_is_refused(self):
+        for request_id in ("req-ffffffffffff", "../x", None, [], 5):
+            with self.subTest(request_id):
+                self.refused(404, "not_found", api.post_action, self.store, "cancel", "owner-1", {"id": request_id})
+        self.assertEqual(self.store.inbox(), [])
+
+    def test_whether_the_state_allows_it_is_left_to_the_resident_process(self):
+        self.assertEqual(self.post("approve", {"id": "req-ba9876543210", "plan_hash": PLAN_B}).kind, "approve")  # `received`: no plan yet
+        self.assertEqual(self.post("resume", {"id": self.request.id}).kind, "resume")  # it is not stopped
+
+    def test_the_same_press_twice_waits_once(self):
+        body = {"id": self.request.id, "plan_hash": sample.PLAN_HASH}
+        first = self.post("approve", body)
+        self.assertEqual(self.post("approve", body), first)
+        self.assertNotEqual(self.post("approve", {**body, "plan_hash": PLAN_B}), first)
+        self.store.settle(model.Outcome(first.id, NOW, False, first.request_id, "not_awaiting_approval"))
+        self.assertNotEqual(self.post("approve", body), first)  # once answered, asking again is a new press
+
+    def test_a_double_click_that_arrives_as_two_requests_at_once_waits_once(self):
+        read = self.store.inbox
+
+        def slow_inbox():
+            found = read()
+            time.sleep(0.02)  # long enough for the other request to look as well, were it let in
+            return found
+
+        self.store.inbox = slow_inbox
+        presses = [threading.Thread(target=self.post, args=("create", example("create.body.json"))) for _ in range(4)]
+        for press in presses:
+            press.start()
+        for press in presses:
+            press.join()
+        self.assertEqual([action.kind for action in read()], ["create"])
+
+    def test_of_settings_set_back_and_forth_the_last_stays_the_last(self):
+        for value in (30, 20, 30):
+            self.post("settings", {"cost_ceiling_usd": value})
+        self.assertEqual([action.data["cost_ceiling_usd"] for action in sorted(self.store.inbox(), key=lambda action: action.at)], [30, 20, 30])
+
+    def test_the_inbox_of_a_factory_that_does_not_run_does_not_grow_for_ever(self):
+        for number in range(api.MAX_WAITING):
+            self.store.post(model.Action(f"act-{number:012x}", "settings", sample.T0 + number, "owner-1", None, {}))
+        self.refused(409, "inbox_full", api.post_action, self.store, "cancel", "owner-1", {"id": self.request.id})
+
+
+if __name__ == "__main__":
+    unittest.main()

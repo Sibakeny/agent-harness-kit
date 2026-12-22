@@ -1,23 +1,32 @@
 version: 2
+# These pull requests are merged without a person once a day by .github/workflows/merge-dependabot.yml
+# when they are green, conflict-free and small (scripts/merge_dependabot.py says exactly when).
+# A release is proposed only a week after it came out (cooldown), so one that is pulled or fixed
+# within days is never merged; security updates are not held back.
 updates:
   # The pinned actions in .github/workflows: one grouped pull request a week.
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     groups:
       actions:
         patterns: ["*"]
 
   # The page's npm packages: one grouped pull request a week for minor and patch
-  # updates; a major update of anything else comes as its own pull request.
-  # A bump that changes the built page also needs ui/dist rebuilt and committed on that branch.
+  # updates; a major update of anything else comes as its own pull request and waits for a person.
+  # A bump that changes the built page also needs ui/dist rebuilt and committed on that branch,
+  # so it stays open until someone does that.
   # React stays on the major the dashboard provides at run time (see README, "Page"),
   # so its major updates are not proposed.
   - package-ecosystem: npm
     directory: /ui
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     groups:
       npm:
         patterns: ["*"]
