@@ -1,4 +1,5 @@
 """The eleven kit definitions, and how their installed state is judged (FR1.1, FR1.2, FR1.5, FR1.6)."""
+import dataclasses
 import json
 import unittest
 
@@ -6,7 +7,7 @@ import backend_path  # noqa: F401
 from kiro_home import fixture_home
 
 import kit
-from factory.model import REQUEST_STATES
+from factory.model import REQUEST_STATES, WARNINGS, FactoryState, FactoryStatus, Request, Unit
 
 EXPECTED = [
     "ahk-architect",
@@ -141,6 +142,17 @@ class KitSpecsTest(unittest.TestCase):
             self.assertIn(sentence, prompt)
         for state in REQUEST_STATES:
             self.assertIn(state, prompt)
+        # What it is told to look for is what the state file has.
+        told = prompt[prompt.index("## The factory") : prompt.index("## Rules that hold on every harness")]
+        for kind, names in (
+            (FactoryState, ("requests", "status")), (Request, ("id", "title", "state", "units", "attention", "plan_units", "folder")),
+            (Unit, ("state", "pr")), (FactoryStatus, ("alive", "last_tick", "warnings")),
+        ):
+            for name in names:
+                self.assertIn(name, {field.name for field in dataclasses.fields(kind)})
+                self.assertRegex(told, rf"\b{name}\b")
+        self.assertIn("runs_waiting_for_start_approval", WARNINGS)
+        self.assertIn("runs_waiting_for_start_approval", told)
         self.assertIn("one agent to talk to", crew["description"])
         for said in ("the shell", "file writing", "web reading", "core and cron servers"):  # what it holds is said where the row shows it
             self.assertIn(said, crew["description"])

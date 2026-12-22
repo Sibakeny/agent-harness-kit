@@ -11,13 +11,32 @@ The factory is two programs that share one folder under the app's data folder
   (approve, create a request, resume, cancel, settings) as action files the
   resident process picks up.
 
-This package holds what both programs and the page agree on, and nothing that
-runs: no GitHub call, no spawn, no file of the real store.
+What both programs and the page agree on, with no GitHub call, no spawn and no
+file of the real store in it:
 
     model.py    the types (request, unit, stage run, approval, event, action, settings, status, the API answers) and their strict JSON
     machine.py  the state and stage names, the transition tables as data, and `apply(request, event, settings)`
     store.py    the `Store` interface and `MemoryStore`, the in-memory fake every real store must match
     ports.py    the `GitHubApi` interface and `FakeGitHub`, the write budget, and `CostOf`, the cost reader's signature
+    texts.py    the whole texts a person reads before approving, and `plan_hash`
+
+Both programs:
+
+    disk_store.py  the store on disk
+    cost.py        what a request cost, from the usage lines
+
+The backend alone:
+
+    api.py  the answers under `/api/factory/`, and the action a press leaves in the inbox
+
+The resident process alone:
+
+    resident.py  the tick, the recovery after a restart, and the start command
+    runner.py    starting a role, looking at the runs, and the form of what a role hands back
+    briefs.py    the task text of every stage
+    worktree.py  the factory's clone and one worktree per unit
+    github.py    the real `GitHubApi`, over `gh`
+    redact.py    secrets out of a text, and marks for what a person would not see
 
 The same shapes are `ui/src/factoryTypes.ts` for the page, and
 `tests/fixtures/factory/api/*.json` are examples of every answer and request

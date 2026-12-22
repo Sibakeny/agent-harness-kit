@@ -521,9 +521,10 @@ has "Approve the plan" and "Cancel the request".
 
 Read the plan on that page before you approve it, by the button or by the
 label: it shows all five files of it, whole. The comment on the issue holds
-only the list of units and the beginning of one file, `plan.md`. In both, a
-character that would be invisible is written out as a mark such as `[U+202E]`,
-apart from line ends and the parts of an emoji.
+only the list of units and the beginning of one file, `plan.md`. In both,
+what you would not see is written out as a mark: an invisible character as
+`[U+202E]`, a long run of blanks as `[blank x448]`. Line ends and the parts of
+an emoji get no mark.
 
 Cancelling leaves the open pull requests and the branches as they are, and does
 not stop a role that is running: stop that one in the dashboard. Closing a pull
