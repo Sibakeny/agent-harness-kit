@@ -100,8 +100,8 @@ def project_dir(project: str) -> Path:
     path = Path(project)
     if not path.is_absolute() or ".." in path.parts:
         raise BadRequest("project is an absolute path without '..'")
-    home = Path.home().resolve()
-    resolved = path.resolve()
+    home = _real(Path.home())
+    resolved = _real(path)
     # Compared as folders too, not only as texts: `/USERS/me` on a disk that does not tell capitals
     # from small letters, or the same disk under a second mount point, is the home folder all the same.
     if resolved == home or resolved in home.parents or any(same_folder(path, above) for above in (home, *home.parents)):
@@ -132,6 +132,12 @@ def project_agents_dir(project: str) -> Path:
     return folder
 
 
+def _real(path: Path) -> Path:
+    """The path with its links followed. `Path.resolve` of Python 3.12 raises a RuntimeError for a link that leads to
+    itself; this leaves such a link in the path, as later versions do, for the checks here to find."""
+    return Path(os.path.realpath(path))
+
+
 def _writable_text(text: str) -> bool:
     """Whether the text has UTF-8 bytes. Half of a surrogate pair has none, and no folder is called by it."""
     try:
@@ -151,9 +157,9 @@ def inside(root: Path, path: str | Path) -> Path:
         raise BadRequest("path may not contain '..'")
     if not candidate.is_absolute():
         candidate = root / candidate
-    root_resolved = root.resolve()
+    root_resolved = _real(root)
     try:
-        relative = candidate.resolve(strict=False).relative_to(root_resolved)
+        relative = _real(candidate).relative_to(root_resolved)
     except ValueError:
         raise BadRequest("path is outside the folder this app may use") from None
     # Nothing under the root may be a link: a link could point anywhere.

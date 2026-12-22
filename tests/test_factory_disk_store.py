@@ -305,6 +305,14 @@ class CannotOpenTest(Folder):
             self.assertEqual(self.store.outcomes(skip_unreadable=True), [])
 
     @unittest.skipIf(not hasattr(os, "geteuid") or os.geteuid() == 0, "root reads everywhere")
+    def test_nothing_is_settled_while_the_age_of_an_outcome_cannot_be_read(self):
+        """The new outcome's place in the order and the ones to drop come from those ages: none is passed over here."""
+        self.store.post(approve(3))
+        with self.failing("lstat", f"settled/{approve(2).id}.json", errno.EIO), self.assertRaisesRegex(OSError, f"settled/{approve(2).id}.json"):
+            self.store.settle(taken(approve(3)))
+        store = self.again()
+        self.assertEqual((store.inbox(), store.outcomes()), ([approve(1), approve(3)], [taken(approve(2))]))
+
     def test_one_action_nobody_may_read_does_not_vanish_from_the_count(self):
         path = self.folder / "inbox" / "act-000000000001.json"
         path.chmod(0o000)

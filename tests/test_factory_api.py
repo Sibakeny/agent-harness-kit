@@ -61,11 +61,9 @@ class ReadingTest(Refusals):
     def test_every_row_of_the_example_list_comes_out_of_a_store_as_it_is(self):
         rows = example("requests.json")["requests"]
         self.assertEqual(len(rows), 5)
-        for row in rows:  # one at a time: two of them are one request at two moments
-            with self.subTest(row["request"]["state"]):
-                store = store_with(from_json(model.Request, row["request"]))
-                answer = api.list_requests(store, lambda request, now, row=row: from_json(model.Cost, row["cost"]), NOW)
-                self.assertEqual(to_json(answer), {"now": example("requests.json")["now"], "requests": [row]})
+        costs = {row["request"]["id"]: from_json(model.Cost, row["cost"]) for row in rows}
+        answer = api.list_requests(store_with(*(from_json(model.Request, row["request"]) for row in rows)), lambda request, now: costs[request.id], NOW)
+        self.assertEqual(to_json(answer), example("requests.json"))
 
     def test_the_list_holds_every_request_and_asks_the_cost_of_each(self):
         requests = (sample.to_building(sample.issue_request()), sample.page_request())
@@ -243,15 +241,16 @@ class PostingTest(Refusals):
 
     def test_an_approval_carries_the_plan_the_page_showed_and_counts_for_no_other(self):
         t = self.request.updated_at
-        now = self.request  # the page shows this one; meanwhile the issue is edited and another plan comes up
-        for step in (sample.event("input_changed", "github", t + 1), sample.event("intake_done", "role:ahk-product", t + 2), sample.event("plan_done", "role:ahk-delivery", t + 3, units=sample.UNITS[:1], plan_hash=PLAN_B), sample.event("plan_check_ready", "factory", t + 4)):
+        # The page shows `self.request`; meanwhile the issue is edited and another plan comes up.
+        now = sample.with_new_text(self.request, t + 1)
+        for step in (sample.event("intake_done", "role:ahk-product", t + 2), sample.event("plan_done", "role:ahk-delivery", t + 3, units=sample.UNITS[:1], plan_hash=PLAN_B), sample.event("plan_check_ready", "factory", t + 4)):
             now = machine.apply(now, step, sample.SETTINGS)
         self.store = store_with(now)
 
         def outcome_of(shown: str) -> str:
             action = self.post("approve", {"id": now.id, "plan_hash": shown})
             self.assertEqual(action.data, {"plan_hash": shown})
-            data = sample.approval_data(t + 5, by=action.by, via="page", event_id=None)
+            data = sample.approval_data(t + 5, by=action.by, via="page", event_id=None, input_hash=now.input.hash)
             data["approval"]["plan_hash"] = action.data["plan_hash"]
             return machine.apply(now, sample.event("approved", "person:page", t + 5, **data), sample.SETTINGS).state
 
@@ -262,8 +261,8 @@ class PostingTest(Refusals):
     def test_an_approval_counts_after_the_clock_was_set_back_and_still_only_for_its_plan(self):
         shown = self.request
         t = shown.updated_at
-        changed = shown  # the same request with another plan by now
-        for step in (sample.event("input_changed", "github", t + 1), sample.event("intake_done", "role:ahk-product", t + 2), sample.event("plan_done", "role:ahk-delivery", t + 3, units=sample.UNITS[:1], plan_hash=PLAN_B), sample.event("plan_check_ready", "factory", t + 4)):
+        changed = sample.with_new_text(shown, t + 1)  # the same request with another plan by now
+        for step in (sample.event("intake_done", "role:ahk-product", t + 2), sample.event("plan_done", "role:ahk-delivery", t + 3, units=sample.UNITS[:1], plan_hash=PLAN_B), sample.event("plan_check_ready", "factory", t + 4)):
             changed = machine.apply(changed, step, sample.SETTINGS)
 
         def approve(holds: model.Request, plan_hash: str, now: float) -> tuple[model.Action, model.Request]:
@@ -272,7 +271,7 @@ class PostingTest(Refusals):
                 self.post("create", example("create.body.json"))  # one that waits already
                 action = self.post("approve", {"id": holds.id, "plan_hash": plan_hash})
             self.assertEqual([one.kind for one in self.store.inbox()], ["create", "approve"])
-            data = sample.approval_data(action.at, by=action.by, via="page", event_id=None)
+            data = sample.approval_data(action.at, by=action.by, via="page", event_id=None, input_hash=holds.input.hash)
             data["approval"]["plan_hash"] = action.data["plan_hash"]
             return action, machine.apply(holds, sample.event("approved", "person:page", now, **data), sample.SETTINGS)
 
@@ -285,6 +284,14 @@ class PostingTest(Refusals):
                     with self.assertRaisesRegex(machine.IllegalTransition, "another plan than this request holds"):
                         approve(holds, plan_hash, holds.state_since - back)
         self.assertAlmostEqual(approve(shown, sample.PLAN_HASH, shown.state_since + 30)[0].at, shown.state_since + 30, places=3)  # a clock that is right is kept
+
+    def test_only_an_approval_is_moved_to_the_time_its_request_came_up(self):
+        early = self.request.state_since - 600
+        for kind in ("resume", "cancel", "settings", "create", "approve"):
+            with self.subTest(kind), mock.patch.object(api.time, "time", return_value=early):
+                self.store = store_with(self.request)
+                body = {**example(f"{kind}.body.json"), "plan_hash": sample.PLAN_HASH} if kind == "approve" else example(f"{kind}.body.json")
+                self.assertEqual(self.post(kind, body).at, self.request.state_since if kind == "approve" else early)
 
     def test_an_approval_that_names_no_plan_is_refused_and_not_filled_in(self):
         for body in ({}, {"plan_hash": None}, {"plan_hash": ""}, {"plan_hash": "C" * 64}, {"plan_hash": "c" * 63}, {"plan_hash": "c" * 64 + "\n"}, {"plan_hash": 5}, {"plan_hash": [sample.PLAN_HASH]}):
@@ -351,6 +358,17 @@ class PostingTest(Refusals):
                     press.join()
                 self.assertEqual([action.kind for action in read()], ["create"])
 
+    def test_settings_a_factory_has_already_are_saved_as_they_are(self):
+        """The page sends what it was given, whole or in part, also when no label was renamed."""
+        renamed = model.Labels(trigger="ai", approve="ai-ok", stop="ai-stop", state_prefix="ai:")
+        for name, labels in (("the shipped ones", model.Labels()), ("renamed ones", renamed)):
+            for settings in (dataclasses.replace(sample.SETTINGS, labels=labels), model.Settings(labels=labels)):
+                with self.subTest(name, repo=settings.repo):
+                    self.store = store_with(settings=settings)
+                    whole = {key: value for key, value in to_json(api.settings(self.store)).items() if key != "repo"}
+                    for changes in (whole, {"labels": whole["labels"]}, {"cost_ceiling_usd": 30}, example("settings.body.json")):
+                        self.assertEqual(self.post("settings", changes).data, changes)
+
     def test_of_settings_set_back_and_forth_the_last_stays_the_last(self):
         for value in (30, 20, 30):
             self.post("settings", {"cost_ceiling_usd": value})
@@ -391,6 +409,8 @@ class PostingTest(Refusals):
             with self.subTest(name):
                 self.refused(400, "bad_request", api.post_action, self.store, "create", "owner-1", {**create, "title": title})
         self.assertEqual(self.store.inbox(), [])
+        # A pasted title can carry a mark nobody sees: the refusal says what helps.
+        self.assertIn("type it again if it was pasted", self.refused(400, "bad_request", api.post_action, self.store, "create", "owner-1", {**create, "title": no["mark"]}).message)
         yes = (
             "承認の画面を直す", "全角　スペースと「かぎ」", "が\u3099", "🏭", "👩\u200d💻 の名前", "❤\ufe0f", "👍🏽", "🏴\U000e0067\U000e0062\U000e0065\U000e006e\U000e0067\U000e007f", "1\ufe0f\u20e3", "🇯🇵",
             "\U0001fae9", "\U0001faea",  # emoji of 2024 and 2025: one or both are unknown to Python 3.12

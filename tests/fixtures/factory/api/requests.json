@@ -462,7 +462,7 @@
     },
     {
       "request": {
-        "id": "req-0123456789ab",
+        "id": "req-0123456789ac",
         "source": {
           "kind": "issue",
           "repo": "example-org/example-app",
@@ -475,8 +475,13 @@
         "state": "awaiting_approval",
         "created_at": 1798000000.0,
         "updated_at": 1798001200.0,
-        "folder": "requests/req-0123456789ab",
-        "input": null,
+        "folder": "requests/req-0123456789ac",
+        "input": {
+          "title": "Show each request's cost on the list",
+          "body_path": "input/input.md",
+          "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "taken_at": 1798000000.0
+        },
         "plan_units": [
           {
             "id": "u1",
@@ -622,7 +627,12 @@
         "created_at": 1797913600.0,
         "updated_at": 1797923600.0,
         "folder": "requests/req-00000000cafe",
-        "input": null,
+        "input": {
+          "title": "Add a dark theme to the spend table",
+          "body_path": "input/input.md",
+          "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "taken_at": 1797913600.0
+        },
         "plan_units": [
           {
             "id": "u1",
@@ -1044,7 +1054,12 @@
         "created_at": 1797740800.0,
         "updated_at": 1797752400.0,
         "folder": "requests/req-000000000d0e",
-        "input": null,
+        "input": {
+          "title": "Say when the run ledger was last written",
+          "body_path": "input/input.md",
+          "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "taken_at": 1797740800.0
+        },
         "plan_units": [
           {
             "id": "u1",

@@ -45,6 +45,15 @@ class InsideTest(unittest.TestCase):
         with self.assertRaises(paths.BadRequest):
             paths.inside(self.root, "sub/secret.json")
 
+    def test_a_link_that_leads_to_itself_is_refused(self):
+        """Python 3.12 fails to follow one with a RuntimeError, which is no refusal."""
+        (self.root / "loop.json").symlink_to("loop.json")
+        (self.root / "there").symlink_to("back")
+        (self.root / "back").symlink_to("there")
+        for name in ("loop.json", "there/one.json", str(self.root / "loop.json")):
+            with self.subTest(name), self.assertRaises(paths.BadRequest):
+                paths.inside(self.root, name)
+
     def test_an_empty_or_overlong_path_is_refused(self):
         with self.assertRaises(paths.BadRequest):
             paths.inside(self.root, "")
@@ -105,6 +114,15 @@ class ProjectTest(unittest.TestCase):
     def test_a_project_named_with_half_a_character_is_refused(self):
         with self.assertRaises(paths.BadRequest):
             paths.project_dir("/tmp/\ud800")
+
+    def test_a_project_that_is_a_link_to_itself_is_a_folder_that_is_not_there(self):
+        with tempfile.TemporaryDirectory(prefix="ahk-paths-") as made:
+            loop = Path(made).resolve() / "loop"
+            loop.symlink_to("loop")
+            for project in (loop, loop / "inner", loop.with_name("missing")):
+                with self.subTest(project.name):
+                    folder = paths.project_agents_dir(str(project))
+                    self.assertEqual((folder, folder.exists()), (project / ".kiro" / "agents", False))
 
     def test_a_project_folder_passes_and_names_its_agents_folder(self):
         self.assertEqual(paths.project_agents_dir("/tmp/project-a"), Path("/tmp/project-a/.kiro/agents"))

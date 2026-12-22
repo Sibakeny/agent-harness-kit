@@ -195,7 +195,7 @@ def _check_title(title: Any) -> None:
     if not isinstance(title, str):
         raise Malformed("create.title is text")
     if any(unicodedata.category(letter) in ("Cc", "Zl", "Zp") or letter in _TURNS_TEXT for letter in title):
-        raise Malformed("create.title is one line, without control characters or marks that turn the direction of text")
+        raise Malformed("create.title is one line, without control characters or marks that turn the direction of text; type it again if it was pasted")
     if not any(_is_seen(letter) for letter in title):
         raise Malformed("create.title has text a person can see")
 

@@ -78,12 +78,21 @@ class JsonTest(unittest.TestCase):
         for same in ({"approve": "Factory"}, {"stop": "FACTORY"}, {"approve": "a b", "stop": "A  B"}, {"trigger": "go", "stop": "go "}, {"trigger": "Factory:Stop"}, {"state_prefix": "FACTORY:", "trigger": "factory:done"}):
             with self.subTest(same), self.assertRaisesRegex(model.Malformed, "the labels differ"):
                 model.Labels(**same)
-        for fine in ({}, {"trigger": "factory:go"}, {"trigger": "done"}, {"trigger": "factory:done", "state_prefix": "robot:"}, {"approve": "factory:awaiting_approval"}, {"trigger": "factory:done2"}):
+        for fine in ({}, {"trigger": "factory:go"}, {"trigger": "done"}, {"trigger": "Done", "state_prefix": "robot:"}, {"approve": "factory:awaiting_approval"}, {"trigger": "factory:done2"}):
             with self.subTest(fine):
                 labels = model.Labels(**fine)
                 mirrored = {labels.of_state(state) for state in model.REQUEST_STATES}
                 self.assertEqual(len(mirrored), len(model.REQUEST_STATES))
                 self.assertFalse(mirrored & {labels.trigger, labels.approve, labels.stop})
+
+    def test_no_label_a_maintainer_sets_is_one_the_factory_may_have_set_under_an_earlier_prefix(self):
+        """The issues keep the state labels of before a new `state_prefix`, set by the factory after a plan came up. One
+        of them renamed to be the approve label would be an approval nobody gave."""
+        for name in ("trigger", "approve", "stop"):
+            for state in model.REQUEST_STATES:
+                for label in (f"factory:{state.replace('_', '-')}", f"FACTORY {state.replace('_', '-')} "):
+                    with self.subTest(name, label=label), self.assertRaisesRegex(model.Malformed, "name of a state"):
+                        model.Labels(**{name: label, "state_prefix": "robot:"})
 
     def test_settings_are_bounded(self):
         defaults = model.to_json(model.Settings())
@@ -163,6 +172,11 @@ class ExamplesTest(unittest.TestCase):
         self.assertGreaterEqual(len(answer.requests), 2)
         for row in answer.requests:
             self.check_current(row.request, row.current)
+        self.assertEqual(len({row.request.id for row in answer.requests}), len(answer.requests))  # as in a state file
+        for row in answer.requests:  # a plan is made from a text that was taken, and approved with that text
+            if row.request.plan_hash is not None:
+                self.assertEqual(row.request.input.title, row.request.title)
+                self.assertEqual((row.request.frozen or row.request.input).hash, row.request.input.hash)
         states = {row.request.state for row in answer.requests}
         self.assertEqual(states, {"received", "awaiting_approval", "building", "needs_attention", "done"})
 
