@@ -1291,6 +1291,29 @@ class TwoWaysToReadTests(unittest.TestCase):
         world.until_state("needs_attention")
         self.assertIn("does not name the pull request's head, once", world.request.attention.detail)
 
+    def test_a_review_that_speaks_of_a_private_key_is_read_to_its_end(self):
+        """The head of a key without its end is masked up to the end of the text. The verdict stands there."""
+        head, key = "-----BEGIN RSA PRIVATE" + " KEY-----", "MIIEpAIBAAKCAQEA7bq1"
+        for found in (f"a.pem:1: a private key (`{head}`). Remove it.", f"a.pem:1:\n{head}\n{key}", "The page asks for a password:", "**Secrets:**"):
+            for step, word, fixes in (("u1/security", "REQUEST_CHANGES", 1), ("u1/security", "APPROVE", 0), ("u1/review", "NOT-READY", 1), ("u1/review", "READY", 0)):
+                with self.subTest(step, word=word, found=found):
+                    world = World(self, stage_retries=0)
+
+                    def act(run_id: str, world=world, step=step, word=word, found=found) -> None:
+                        good = runner.VERDICTS[step.split("/")[1]][0]
+                        world.host.complete(run_id, world.play(run_id).replace(f"\n{good}\n", f"\n{word}\n").replace("| 1 | none |", found))
+
+                    world.ask()
+                    world.host.scripts[step] = [act]
+                    world.until_state("awaiting_approval")
+                    world.approve()
+                    world.until(lambda world=world, step=step: any(run.status == "finished" for run in world.runs(step.split("/")[1])))
+                    kept = world.home / f"units/{step}.md"
+                    self.assertTrue(kept.read_text(encoding="utf-8").endswith(f"\n{word}\n"))
+                    self.assertNotIn(key, kept.read_text(encoding="utf-8"))
+                    world.until_state("done")
+                    self.assertEqual(len([run for run in world.runs("fix") if run.unit_id == "u1"]), fixes)
+
     def test_a_file_in_the_place_of_the_answer_is_not_the_answer(self):
         world = World(self)
         world.ask()
