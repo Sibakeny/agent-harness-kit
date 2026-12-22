@@ -236,6 +236,17 @@ It type-checks, tests and builds the page, runs the Python tests
 On CI it also fails when the committed `ui/dist` differs from what the build
 produces, so a change to the page must come with a rebuilt `ui/dist`.
 
+Dependabot's pull requests are merged without a person once a day, at 04:00
+Japan time, by `.github/workflows/merge-dependabot.yml`: only one that
+Dependabot alone wrote, whose checks are all green, that has no conflict with
+`main`, and that is a minor or patch update or a pinned-action bump. A major
+update, a red or missing check, a conflict, or a branch with anyone else's
+commit keeps it open, and the run's log says why. The rules are in
+`scripts/merge_dependabot.py`, tested by `tests/test_merge_dependabot.py`;
+from the Actions tab you can run it by hand with dry run on to see what it
+would do. Dependabot proposes a release a week after it came out (`cooldown`
+in `.github/dependabot.yml`), security updates excepted.
+
 `dev-agents/` holds the specs of the three review agents used while this app is
 worked on: code, the page as a person meets it, and a new version as the App
 Store's maintainers meet it. They have the shell, to run the checks, and no

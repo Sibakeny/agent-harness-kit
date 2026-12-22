@@ -1,0 +1,37 @@
+name: merge-dependabot
+
+# Once a day, merge the Dependabot pull requests that need no person: Dependabot's own green,
+# conflict-free minor or patch updates and pinned-action bumps. Everything else stays open and the
+# log says why. scripts/merge_dependabot.py holds the rules; tests/test_merge_dependabot.py tests them.
+on:
+  schedule:
+    - cron: "0 19 * * *" # 04:00 in Japan
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Only say what would be merged"
+        type: boolean
+        default: true
+
+# contents and pull-requests to merge; actions to start check.yml on main afterwards, because a
+# merge made with this token does not start the push run by itself.
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+
+concurrency:
+  group: merge-dependabot
+  cancel-in-progress: false
+
+jobs:
+  merge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 scripts/merge_dependabot.py ${{ inputs.dry_run && '--dry-run' || '' }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
