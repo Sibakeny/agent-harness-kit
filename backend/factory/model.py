@@ -53,7 +53,7 @@ UNIT_STATES = (
     "reviewing",  # ahk-architecture-reviewer, handed the diff and the test results as files
     "merging",  # code merges, pinned to the head that was green and READY
     "merged",
-    "failed",  # the unit stopped; the request is in needs_attention
+    "failed",  # the unit stopped; the request is in needs_attention, or was cancelled there
 )
 TERMINAL_UNIT_STATES = ("merged", "failed")
 
@@ -574,7 +574,9 @@ class Request:
     plan_not_ready_count: int
     stage_failures: int  # like a unit's, for the request-level states
     resume_to: str | None  # the state `needs_attention` came from
-    state_since: float  # when the request entered its state: `apply` sets it on every change of state
+    # When the request entered its state; a stage run counts only from then on. `apply` sets it on a change of state (not
+    # on a stop and a resume to the same state) and when the text changes before the approval, whatever the state.
+    state_since: float
 
     def __post_init__(self):
         _matches(self.id, _REQUEST_ID, "request.id")

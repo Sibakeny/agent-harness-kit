@@ -82,6 +82,8 @@ _REQUEST_STAGE_STATES = ("intake", "planning", "plan_check")
 _UNIT_STAGE_STATES = ("designing", "implementing", "fixing", "verifying", "preparing_pr", "reviewing")
 # A stage run that ended without a result: the factory saw it fail, or the clock ran out on it.
 _RUN_ENDINGS = (("run_failed", WHO_FACTORY), ("run_timed_out", WHO_CLOCK))
+# The results of the request-level stages, each read from what every stage of the state wrote.
+_STAGE_RESULTS = ("intake_done", "plan_done", "plan_check_ready", "plan_check_not_ready")
 
 REQUEST_TRANSITIONS: tuple[Transition, ...] = (
     Transition("received", "intake_started", "intake", WHO_FACTORY),
@@ -326,14 +328,20 @@ def _apply_request(request: Request, row: Transition, event: Event) -> Request:
     if event.kind == "input_changed":
         if request.approval is not None:
             changes["edited_after_approval"] = True
-        else:
-            changes.update(input=None, plan_units=(), plan_hash=None, plan_not_ready_count=0)
-            if request.state == "needs_attention":
-                # Stopped before the approval: `resume` starts over from intake with the new text, and no run made from
-                # the old text counts there.
-                changes.update(resume_to="intake", state_since=event.at)
+        elif request.state != "cancelled":
+            # A fresh start on the new text, also when the state stays the same (a change during intake): the clock
+            # starts now, so no run made from the old text counts, and neither do its failures.
+            changes.update(input=None, plan_units=(), plan_hash=None, plan_not_ready_count=0, stage_failures=0, state_since=event.at)
+            if request.state == "needs_attention":  # stopped before the approval: `resume` starts over from intake
+                changes["resume_to"] = "intake"
                 if request.attention is not None:
                     changes["attention"] = dataclasses.replace(request.attention, resume_to="intake")
+    if event.kind in _STAGE_RESULTS:
+        for stage, unit_id in stages_of(request):
+            started = [run.started_at for run in request.runs if run.stage == stage and run.unit_id == unit_id]
+            if started and max(started) < request.state_since:
+                # The text changed while the run worked: its answer is about the old text.
+                raise IllegalTransition(f"{event.kind} from a run of {stage} that started before the request entered {request.state}")
     if event.kind == "plan_done":
         try:
             changes["plan_units"] = tuple(from_json(UnitSpec, spec, "plan_done.units[]") for spec in event.data.get("units", []))
@@ -367,6 +375,9 @@ def _apply_request(request: Request, row: Transition, event: Event) -> Request:
                 for spec in request.plan_units
             ),
         )
+    if to == "cancelled":
+        # Nothing to resume to any more. The units stay as they were last seen: the one that stopped is still `failed`.
+        changes.update(attention=None, resume_to=None, units=tuple(dataclasses.replace(unit, resume_to=None) for unit in request.units))
     if to == "needs_attention" and request.state != "needs_attention":  # a text changed while stopped is not a new stop
         changes["attention"] = Attention(row.reason or "run_failed_repeatedly", _detail(event), event.at, None, row.resume or request.state, ATTENTION_ACTIONS)
         changes["resume_to"] = row.resume or request.state
