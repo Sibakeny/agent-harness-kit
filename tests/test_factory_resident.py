@@ -360,7 +360,7 @@ class World:
         if stage in runner.VERDICTS:
             good = runner.VERDICTS[stage][0]
             head = f"\nHead: {self.trees.pushed_head(self._branch(request_id, unit_id))}" if stage == "review" else ""
-            return f"I read the files first.\n{runner.report_line('Factory run: ' + request_id + '/' + label)}\n{good}{head}\n\n| 1 | none |\n"
+            return f"I read the files first.\n{runner.report_line('Factory run: ' + request_id + '/' + label)}\n{good}{head}\n\n| 1 | none |\n\n{good}\n"
         files = {
             "intake": {"requirements.md": "## Summary\nx\n## Requirements\nFR-1 x\n## Acceptance criteria\nx\n## Open questions\nNone\n", "intake.json": {"summary": "x", "requirements": [], "acceptance": [], "has_ui": True, "risks": []}},
             "design_plan": {"design.md": "The design\n", "design.json": {"components": [], "decisions": [], "files_touched": []}},
@@ -391,7 +391,7 @@ class World:
         """A script step: a reviewer answers `word` instead of the good verdict."""
         def act(run_id: str) -> None:
             stage = self.host.label(run_id).split("/")[1]
-            self.host.complete(run_id, self.play(run_id).replace(f"\n{runner.VERDICTS[stage][0]}\n", f"\n{word}\n", 1))
+            self.host.complete(run_id, self.play(run_id).replace(f"\n{runner.VERDICTS[stage][0]}\n", f"\n{word}\n"))
         return act
 
 
@@ -1256,8 +1256,9 @@ class TwoWaysToReadTests(unittest.TestCase):
                 "the other word on the next line": lambda report, line: report.replace(f"\n{good}\n", f"\n{good}\n{bad}\n", 1),
                 "the other word at the end": lambda report, line: f"{report}\n{bad}\n",
                 "a draft and then the report": lambda report, line: f"{report}\nI read it again.\n{line}\n{bad}\n\n| 1 | broken |\n",
-                "the word twice": lambda report, line: report.replace(f"\n{good}\n", f"\n{good}\n{good}\n", 1),
-                "a last line in other words": lambda report, line: f"{report}\nFinal verdict: {bad}\n",
+                "cut off before its last line": lambda report, line: report.removesuffix(f"{good}\n"),
+                "a remark after it": lambda report, line: f"{report}\nWait, I missed something.\n",
+                "the other word behind its name": lambda report, line: report.replace("| 1 | none |", f"Final verdict: {bad}"),
             }
 
         for step in ("u1/review", "u1/security", "-/plan_check_product", "-/plan_check_architecture"):
@@ -1277,7 +1278,7 @@ class TwoWaysToReadTests(unittest.TestCase):
                         world.approve()
                     world.until_state("needs_attention")
                     self.assertEqual(world.request.attention.reason, "run_failed_repeatedly")
-                    self.assertIn("more than one line with a verdict", world.request.attention.detail)
+                    self.assertRegex(world.request.attention.detail, "does not end in a line with the verdict of its first line|has a line with the other verdict")
                     self.assertNotIn("merge", {what for what, _target, _detail in world.hub.writes})
                     self.assertNotIn(bad_of(stage), world.request.attention.detail)
 
@@ -1286,7 +1287,7 @@ class TwoWaysToReadTests(unittest.TestCase):
         world.ask()
         world.until_state("awaiting_approval")
         world.approve()
-        world.host.scripts["u1/review"] = [lambda run_id: world.host.complete(run_id, world.play(run_id) + f"\nHead: {'e' * 40}\n")]
+        world.host.scripts["u1/review"] = [lambda run_id: world.host.complete(run_id, world.play(run_id).replace("| 1 | none |", f"Head: {'e' * 40}"))]
         world.until_state("needs_attention")
         self.assertIn("does not name the pull request's head, once", world.request.attention.detail)
 
@@ -1316,7 +1317,7 @@ class FolderTests(unittest.TestCase):
     def outside(self, world: World) -> tuple[Path, dict]:
         folder = world.folder / "outside"
         folder.mkdir()
-        for name, content in (("security.md", "APPROVE\n"), ("implementation.md", "mine\n"), ("unit.json", "{}"), ("diff.patch", "mine"), ("review.md", "mine"), ("keep.txt", "mine"), ("plan.md", "mine")):
+        for name, content in (("security.md", "APPROVE\n\nnone\n\nAPPROVE\n"), ("implementation.md", "mine\n"), ("unit.json", "{}"), ("diff.patch", "mine"), ("review.md", "mine"), ("keep.txt", "mine"), ("plan.md", "mine")):
             (folder / name).write_text(content, encoding="utf-8")
         (folder / "findings").mkdir()
         (folder / "findings/keep.txt").write_text("mine", encoding="utf-8")
@@ -2640,7 +2641,7 @@ class DataIsNotAnInstructionTests(unittest.TestCase):
     def test_no_text_of_a_person_or_a_role_reaches_a_command_line_or_a_task(self):
         world = World(self)
         world.ask()
-        said = lambda run_id: world.host.complete(run_id, f"SPOKEN-BY-A-ROLE\n{world.play(run_id)}".replace("\nREADY\n", "\nNOT-READY\nSPOKEN-BY-A-ROLE\n"))  # noqa: E731
+        said = lambda run_id: world.host.complete(run_id, f"SPOKEN-BY-A-ROLE\n{world.play(run_id)}".replace("\nREADY\n", "\nNOT-READY\n").replace("| none |", "| SPOKEN-BY-A-ROLE |"))  # noqa: E731
         world.host.scripts["-/plan_check_product"] = [said]
         world.host.scripts["u1/review"] = [said, said]
         world.until_state("awaiting_approval")
