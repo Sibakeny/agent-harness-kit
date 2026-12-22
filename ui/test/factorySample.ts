@@ -81,6 +81,18 @@ export function fakeFactory(over: Partial<FactoryClient> = {}): { client: Factor
   return { client, calls }
 }
 
+/** An `actions()` answer with nothing in the inbox. The example one has an approval waiting, which the detail page of that request picks up. */
+export const NO_ACTIONS: ActionList = { pending: [], settled: [] }
+
+/** A promise to settle by hand, for answers that arrive late or out of order. */
+export function later<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((done) => {
+    resolve = done
+  })
+  return { promise, resolve }
+}
+
 /** An `actions()` answer in which the example action has been taken (or refused) with `code`. */
 export function settledAs(ok: boolean, code: string, request_id: string | null = 'req-ba9876543210'): ActionList {
   const list = example<ActionList>('actions.json')

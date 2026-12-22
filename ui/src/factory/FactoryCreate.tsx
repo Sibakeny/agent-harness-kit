@@ -15,17 +15,24 @@ export interface FactoryCreateProps {
   client: FactoryClient
   words: FactoryWords
   base: Words
+  /** Read while the page is the one on screen: the tab keeps this page, and what was typed, while another is shown. */
+  shown: boolean
   /** Open the request the factory made, once it says which. */
   onOpen: (id: string) => void
+  /** Open the factory status page. */
+  onStatus: () => void
 }
 
-export function FactoryCreate({ client, words, base, onOpen }: FactoryCreateProps) {
+/** Whether nothing was written under the headings the body starts with. */
+const onlyHeadings = (body: string, template: string) => body.replace(/\s+/g, '') === template.replace(/\s+/g, '')
+
+export function FactoryCreate({ client, words, base, shown, onOpen, onStatus }: FactoryCreateProps) {
   const [title, setTitle] = useState('')
   const [body, setBody] = useState(words.create.template)
   const [repo, setRepo] = useState('')
   const [repoFromSettings, setRepoFromSettings] = useState(false)
   // What is wrong with the form, as the key of the sentence; what was thrown by the backend.
-  const [missing, setMissing] = useState<'needTitle' | 'needBody' | 'needRepo' | null>(null)
+  const [missing, setMissing] = useState<'needTitle' | 'needBody' | 'needWords' | 'needRepo' | null>(null)
   const [thrown, setThrown] = useState<unknown>(null)
   const [busy, setBusy] = useState(false)
   const [action, setAction] = useState<Action | null>(null)
@@ -54,6 +61,7 @@ export function FactoryCreate({ client, words, base, onOpen }: FactoryCreateProp
     setThrown(null)
     if (!title.trim()) return setMissing('needTitle')
     if (!body.trim()) return setMissing('needBody')
+    if (onlyHeadings(body, words.create.template)) return setMissing('needWords')
     if (!repo.trim()) return setMissing('needRepo')
     setMissing(null)
     setBusy(true)
@@ -80,7 +88,7 @@ export function FactoryCreate({ client, words, base, onOpen }: FactoryCreateProp
       <h2>{words.create.heading}</h2>
       <p className="ahk-muted">{words.create.intro}</p>
       {action ? (
-        <Waiting client={client} action={action} words={words} base={base} onSettled={setOutcome}>
+        <Waiting client={client} action={action} words={words} base={base} shown={shown} onStatus={onStatus} onSettled={setOutcome}>
           {outcome !== undefined ? (
             <div className="ahk-foot">
               {outcome?.ok && outcome.request_id ? (

@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { FactoryCreate } from '../src/factory/FactoryCreate'
 import { FACTORY_TABLES } from '../src/factory/words'
-import type { ActionList } from '../src/factoryTypes'
+import type { ActionList, FactoryStatus } from '../src/factoryTypes'
 import { TABLES } from '../src/words'
 import { example, fakeFactory, refusal, settledAs } from './factorySample'
 
@@ -12,10 +12,11 @@ const ja = FACTORY_TABLES.ja
 async function show(over: Parameters<typeof fakeFactory>[0] = {}) {
   const fake = fakeFactory(over)
   const onOpen = vi.fn()
+  const onStatus = vi.fn()
   await act(async () => {
-    render(<FactoryCreate client={fake.client} words={ja} base={TABLES.ja} onOpen={onOpen} />)
+    render(<FactoryCreate client={fake.client} words={ja} base={TABLES.ja} shown onOpen={onOpen} onStatus={onStatus} />)
   })
-  return { ...fake, onOpen }
+  return { ...fake, onOpen, onStatus }
 }
 const field = (name: string) => screen.getByTestId(`factory-create-${name}`) as HTMLInputElement
 const type = (name: string, value: string) => fireEvent.change(field(name), { target: { value } })
@@ -67,7 +68,7 @@ describe('FactoryCreate', () => {
     expect(calls.find((call) => call.name === 'create')?.args).toEqual([body])
     expect(screen.queryByTestId('factory-create-form')).toBeNull()
     expect(text('factory-waiting')).toContain('工場が受け取るまで待っています')
-    expect(text('factory-waiting')).toContain('要求 act-0000000000bb')
+    expect(text('factory-waiting')).toContain('操作 act-0000000000bb')
     expect(text('factory-waiting')).toContain('60 秒ごと')
     expect(screen.getByTestId('factory-waiting').getAttribute('role')).toBe('status')
     // Still pending on the first look.
@@ -91,6 +92,7 @@ describe('FactoryCreate', () => {
     vi.useFakeTimers()
     await show({ actions: async () => settledAs(false, 'duplicate', null) })
     type('title', 'A')
+    type('body', 'A dark theme')
     await act(async () => {
       fireEvent.click(screen.getByTestId('factory-create-send'))
     })
@@ -98,7 +100,7 @@ describe('FactoryCreate', () => {
       await vi.advanceTimersByTimeAsync(5000)
     })
     expect(screen.getByTestId('factory-settled').getAttribute('data-ok')).toBe('false')
-    expect(screen.getByTestId('factory-settled').querySelector('p')!.textContent).toBe('受け付けられませんでした。 同じ要求を前に受け取っています。')
+    expect(screen.getByTestId('factory-settled').querySelector('p')!.textContent).toBe('受け付けられませんでした。 同じ操作を前に受け取っています。')
     expect(screen.getByTestId('factory-settled').getAttribute('role')).toBe('alert')
     expect(screen.queryByTestId('factory-create-open')).toBeNull()
     expect(screen.getByTestId('factory-create-another')).toBeTruthy()
@@ -108,19 +110,21 @@ describe('FactoryCreate', () => {
     vi.useFakeTimers()
     const gone = await show({ actions: async () => ({ pending: [], settled: [] }) })
     type('title', 'A')
+    type('body', 'A dark theme')
     await act(async () => {
       fireEvent.click(screen.getByTestId('factory-create-send'))
     })
     await act(async () => {
       await vi.advanceTimersByTimeAsync(5000)
     })
-    expect(screen.getByTestId('factory-settled').querySelector('p')!.textContent).toBe('要求は処理されましたが、結果の記録が見つかりませんでした。一覧を読み直してください。')
+    expect(screen.getByTestId('factory-settled').querySelector('p')!.textContent).toBe('操作は処理されましたが、結果の記録が見つかりませんでした。一覧を読み直してください。')
     expect(gone.calls.filter((call) => call.name === 'actions').length).toBeGreaterThanOrEqual(1)
   })
 
   it('shows the backend’s refusal of the send, and leaves the form as typed', async () => {
     await show({ create: async () => Promise.reject(refusal(413, 'too_large', 'body too large')) })
     type('title', 'A')
+    type('body', 'A dark theme')
     await act(async () => {
       fireEvent.click(screen.getByTestId('factory-create-send'))
     })
@@ -132,10 +136,68 @@ describe('FactoryCreate', () => {
     const { calls } = await show({ settings: async () => Promise.reject(refusal(500, 'server_error', 'x')) })
     expect(field('repo').value).toBe('')
     type('title', 'A')
+    type('body', 'A dark theme')
     type('repo', 'me/app')
     await act(async () => {
       fireEvent.click(screen.getByTestId('factory-create-send'))
     })
-    expect(calls.find((call) => call.name === 'create')?.args).toEqual([{ title: 'A', body: ja.create.template, repo: 'me/app' }])
+    expect(calls.find((call) => call.name === 'create')?.args).toEqual([{ title: 'A', body: 'A dark theme', repo: 'me/app' }])
+  })
+
+  it('refuses the headings alone, however they are spaced, and says what to write', async () => {
+    const { calls } = await show()
+    type('title', 'A')
+    for (const body of [ja.create.template, `\n${ja.create.template.replace(/\n/g, '\n\n')}  `]) {
+      type('body', body)
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('factory-create-send'))
+      })
+      expect(text('factory-create-missing')).toBe('見出しの下に、作りたい物を書いてください。')
+    }
+    expect(calls.some((call) => call.name === 'create')).toBe(false)
+    type('body', ja.create.template.replace('## What and why\n', '## What and why\nA dark theme\n'))
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('factory-create-send'))
+    })
+    expect(calls.filter((call) => call.name === 'create')).toHaveLength(1)
+  })
+
+  it('says what sending starts: a plan, its cost, and where to approve it', async () => {
+    await show()
+    expect(text('factory-create')).toContain('送ると工場が計画を作ります（ここから費用がかかります）。')
+    expect(text('factory-create')).toContain('読んで承認してください。')
+  })
+
+  it('says the factory is not running instead of waiting on, with the way to its status, and goes back to waiting once it runs', async () => {
+    vi.useFakeTimers()
+    const status = example<FactoryStatus>('status.json')
+    status.alive = false
+    const { onStatus } = await show({ actions: async () => example<ActionList>('actions.json'), status: async () => ({ ...status }) })
+    type('title', 'A')
+    type('body', 'A dark theme')
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('factory-create-send'))
+    })
+    expect(text('factory-waiting')).toContain('工場が動いていません')
+    expect(text('factory-waiting')).toContain('送った内容は預かっています。工場を起動すると続きが進みます。')
+    expect(text('factory-waiting')).not.toContain('60 秒ごと')
+    fireEvent.click(screen.getByTestId('factory-waiting-status'))
+    expect(onStatus).toHaveBeenCalled()
+    status.alive = true
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000)
+    })
+    expect(text('factory-waiting')).toContain('工場が受け取るまで待っています')
+    expect(screen.queryByTestId('factory-waiting-status')).toBeNull()
+  })
+
+  it('waits as before when whether the factory runs cannot be read', async () => {
+    await show({ actions: async () => example<ActionList>('actions.json'), status: async () => Promise.reject(refusal(500, 'server_error', 'x')) })
+    type('title', 'A')
+    type('body', 'A dark theme')
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('factory-create-send'))
+    })
+    expect(text('factory-waiting')).toContain('工場が受け取るまで待っています')
   })
 })

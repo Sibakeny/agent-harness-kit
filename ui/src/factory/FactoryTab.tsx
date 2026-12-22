@@ -4,7 +4,7 @@
 //
 //   <FactoryTab client={factoryClient(api)} useWords={useWords} shown={tab === 'factory'} />
 
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { Words } from '../words'
 import type { FactoryClient } from './api'
 import { FactoryCreate } from './FactoryCreate'
@@ -31,14 +31,29 @@ export function FactoryTab({ client, useWords, shown = true }: FactoryTabProps) 
   const words = factoryWordsFor(base)
   const [page, setPage] = useState<Page>('list')
   const [opened, setOpened] = useState<string | null>(null)
+  // Once opened, the create page is kept while another is shown, so a half-written request is not lost.
+  const [created, setCreated] = useState(false)
+  if (page === 'create' && !created) setCreated(true)
 
+  // A button inside a page leads to another and goes away with its page: the focus moves to the new one.
+  // The row of buttons stays, so a press there keeps the focus where it is.
+  const panel = useRef<HTMLDivElement>(null)
+  const [jumps, setJumps] = useState(0)
+  useEffect(() => {
+    if (jumps) panel.current?.focus()
+  }, [jumps])
+  const jump = (to: Page) => {
+    setPage(to)
+    setJumps((count) => count + 1)
+  }
   const open = (id: string) => {
     setOpened(id)
-    setPage('detail')
+    jump('detail')
   }
+  const status = () => jump('status')
 
   return (
-    <div data-testid="factory-tab">
+    <div className="ahk-f-tab" data-testid="factory-tab">
       <style>{FACTORY_STYLES}</style>
       <div className="ahk-bar">
         <div className="ahk-seg" role="group" aria-label={words.pagesLabel}>
@@ -50,11 +65,17 @@ export function FactoryTab({ client, useWords, shown = true }: FactoryTabProps) 
         </div>
         <span className="ahk-note ahk-grow">{words.intro}</span>
       </div>
-      {page === 'list' ? <FactoryList client={client} words={words} base={base} shown={shown} onOpen={open} onCreate={() => setPage('create')} /> : null}
-      {page === 'detail' && opened ? <FactoryDetail key={opened} client={client} words={words} base={base} id={opened} shown={shown} onBack={() => setPage('list')} /> : null}
-      {page === 'create' ? <FactoryCreate client={client} words={words} base={base} onOpen={open} /> : null}
-      {page === 'settings' ? <FactorySettings client={client} words={words} base={base} /> : null}
-      {page === 'status' ? <FactoryStatus client={client} words={words} base={base} shown={shown} /> : null}
+      <div ref={panel} tabIndex={-1} className="ahk-f-panel" role="region" aria-label={words.pages[page]} data-testid="factory-panel">
+        {page === 'list' ? <FactoryList client={client} words={words} base={base} shown={shown} onOpen={open} onCreate={() => jump('create')} /> : null}
+        {page === 'detail' && opened ? <FactoryDetail key={opened} client={client} words={words} base={base} id={opened} shown={shown} onBack={() => jump('list')} onStatus={status} /> : null}
+        {created ? (
+          <div hidden={page !== 'create'}>
+            <FactoryCreate client={client} words={words} base={base} shown={shown && page === 'create'} onOpen={open} onStatus={status} />
+          </div>
+        ) : null}
+        {page === 'settings' ? <FactorySettings client={client} words={words} base={base} onStatus={status} /> : null}
+        {page === 'status' ? <FactoryStatus client={client} words={words} base={base} shown={shown} /> : null}
+      </div>
     </div>
   )
 }

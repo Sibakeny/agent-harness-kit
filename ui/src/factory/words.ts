@@ -15,12 +15,13 @@ import { languageOf, type Language, type Words } from '../words'
 export interface Attention {
   /** What happened, one sentence. */
   what: string
-  /** What to do before pressing "resume", one or two sentences. */
+  /** Where to look and what to do next, in a few short sentences. */
   before: string
+  /** The same for a request made on the page, when the advice names the issue. */
+  beforeFromPage?: string
 }
 
 export interface FactoryWords {
-  heading: string
   intro: string
   pages: { list: string; create: string; detail: string; settings: string; status: string }
   pagesLabel: string
@@ -44,6 +45,8 @@ export interface FactoryWords {
   errors: Record<string, string>
   now: {
     running: (stage: string, role: string) => string
+    starting: (stage: string, role: string) => string
+    startHint: string
     due: (stage: string, role: string) => string
     unit: (unit: string, state: string) => string
     awaitingApproval: string
@@ -53,7 +56,10 @@ export interface FactoryWords {
   }
   cost: {
     heading: string
+    soFar: string
     pending: (count: number) => string
+    unknownRuns: (count: number) => string
+    unpriced: (count: number) => string
     turns: (count: number) => string
     runs: (count: number) => string
     ceilingNote: string
@@ -63,7 +69,6 @@ export interface FactoryWords {
     stepOf: (at: number, of: number, name: string) => string
     stoppedAt: (name: string) => string
     cancelledAt: (name: string) => string
-    fixing: string
   }
   time: {
     duration: (seconds: number) => string
@@ -87,7 +92,6 @@ export interface FactoryWords {
     noUnits: string
     cost: string
     attention: string
-    open: string
     openTitle: (title: string) => string
     pr: (number: number) => string
     newWindow: string
@@ -110,14 +114,17 @@ export interface FactoryWords {
     sending: string
     needTitle: string
     needBody: string
+    needWords: string
     needRepo: string
-    accepted: string
     openNew: string
     another: string
   }
   waiting: {
     heading: string
     text: string
+    /** The same box when the factory is not running, so nothing would come. */
+    deadHeading: string
+    dead: string
     actionId: (id: string) => string
     ok: string
     refused: string
@@ -125,9 +132,7 @@ export interface FactoryWords {
     noLonger: string
   }
   detail: {
-    heading: string
     loading: string
-    source: string
     folder: string
     input: string
     inputNone: string
@@ -148,11 +153,14 @@ export interface FactoryWords {
     approvedBy: (who: string, via: string, time: string) => string
     approvePlan: string
     approving: string
-    approveNote: string
+    approveNote: (pulls: number) => string
+    approveCeiling: (amount: string) => string
+    approveCeilingUnread: string
+    planChanged: string
+    planUnread: string
     editedAfterApproval: string
     units: string
     unitsNone: string
-    unitPr: string
     unitNoPr: string
     draft: string
     mergedAs: (sha: string) => string
@@ -171,9 +179,6 @@ export interface FactoryWords {
     runAttempt: (attempt: number) => string
     events: string
     eventsNone: string
-    eventTime: string
-    eventWhat: string
-    eventWho: string
     eventUnit: string
     who: { factory: string; github: string; clock: string; page: string; person: (login: string) => string; role: (name: string) => string }
     outcomes: string
@@ -184,6 +189,7 @@ export interface FactoryWords {
     attentionResumeTo: (state: string) => string
     attentionBefore: string
     attentionDetail: string
+    attentionPr: string
     /** How long the request or a unit has been in its state. */
     inState: (duration: string) => string
     resume: string
@@ -192,7 +198,6 @@ export interface FactoryWords {
     cancelYes: string
     cancelNo: string
     working: string
-    notFound: string
   }
   settings: {
     heading: string
@@ -223,7 +228,8 @@ export interface FactoryWords {
     save: string
     saving: string
     nothingChanged: string
-    badNumber: (field: string) => string
+    badNumber: (field: string, low: number, high: number) => string
+    badAmount: (field: string, high: number) => string
     saved: string
   }
   status: {
@@ -266,8 +272,7 @@ export const START_COMMAND = 'python3 -I ~/.kiro/crew/apps/agent-harness-kit/bac
 const TEMPLATE = '## What and why\n\n\n## Acceptance criteria\n- \n\n## Pointers\n- \n\n## Out of scope\n- \n'
 
 const JA: FactoryWords = {
-  heading: '工場',
-  intro: 'issue か、この画面から出した依頼を、11 の役が計画し、人の承認のあとに unit ごとの PR にして、CI が緑でレビューが READY ならマージします。',
+  intro: 'issue か、この画面から出した依頼を、10 の役が計画から作成、確認まで進めます。あなたが承認するのは計画の 1 回だけで、PR のマージに人の承認はありません。PR は unit ごとに分かれ、テストとレビューが通ると main に入ります。',
   pages: { list: '依頼の一覧', create: '依頼を作る', detail: '依頼の詳細', settings: '設定', status: '工場の状態' },
   pagesLabel: '工場のページ',
   back: '一覧へ戻る',
@@ -310,7 +315,7 @@ const JA: FactoryWords = {
     review: 'レビュー',
   },
   runStatus: {
-    starting: '起動中',
+    starting: '開始待ち',
     running: '動作中',
     finished: '終了',
     failed: '失敗',
@@ -354,40 +359,41 @@ const JA: FactoryWords = {
   mergeMethod: { merge: 'マージコミット', squash: 'スカッシュ' },
   attention: {
     ci_red_repeatedly: {
-      what: '同じ unit で CI が何度も赤になりました。',
-      before: 'PR の CI ログを読んでください。直せるなら自分で branch に commit を足してから再開します（再開は「修正」からです）。',
+      what: '自動テストが何度も失敗しました。',
+      before: '下の PR で失敗したテストを確かめてください。「再開」を押すと、工場がもう一度直します。自分で直す時は、PR の branch に commit を足してから再開します。',
     },
     review_not_ready_twice: {
-      what: 'レビュー役が何度も NOT-READY を出しました。',
-      before: '所見ファイルを読んでください。方針の問題なら、計画を直すか取り消します。',
+      what: 'レビュー役が、このままでは入れられないと何度も判断しました。',
+      before: '指摘は下の「実行」の表の出力ファイルにあります。「再開」でもう一度直します。作り方から変えたい時は取り消して、依頼を出し直します。',
     },
     plan_not_ready_twice: {
-      what: '計画の審査が何度も NOT-READY でした。',
-      before: '審査の所見を読み、issue の本文を直してください。直すと本文の変更として、取り込みからやり直します。',
+      what: '計画が審査に何度も通りませんでした。',
+      before: '指摘は下の「実行」の表の出力ファイルにあります。issue の文を直してから「再開」を押すと、新しい文で計画を作り直します。',
+      beforeFromPage: '指摘は下の「実行」の表の出力ファイルにあります。「再開」で計画を作り直します。依頼の文を変えたい時は、取り消して、出し直します。',
     },
     verify_failed_repeatedly: {
-      what: '検査が何度も不合格でした。',
-      before: '検査の報告を読んでください。',
+      what: 'できた物が、完了の条件を何度も満たせませんでした。',
+      before: '理由は下の「実行」の表の、検査の出力ファイルにあります。「再開」でもう一度直します。',
     },
     run_failed_repeatedly: {
-      what: '実行が結果を返さずに何度も失敗しました（gateway の停止、例外、タイムアウト）。',
-      before: '「工場の状態」で gateway に届くかと、役の導入を確かめてください。',
+      what: '役の実行が、結果を出さずに何度も終わりました。',
+      before: '「工場の状態」で警告が無いことを確かめてから、再開します。',
     },
     awaiting_tool_approval: {
-      what: '実行がツールの承認待ちで終わりました（Kiro Crew が 600 秒で止めました）。',
-      before: '承認モードを auto にするか、ダッシュボードの Approvals で承認してから再開します。',
+      what: '役が人の許可を待ったまま終わりました。',
+      before: 'Kiro Crew のダッシュボードの Approvals を開いておき、「再開」を押してから、出てきた許可に答えてください。',
     },
     unattended_not_possible: {
-      what: '起動の前に、承認モードが無人運転を許していないと分かりました。',
-      before: '承認モードを auto にするか、Approvals で承認してから再開します。工場は設定を変えません。',
+      what: 'いまの Kiro Crew の設定では、人がいないと役が動けません。',
+      before: 'どう動かすかは README の「工場を動かす」を読んで決めてください。工場はこの設定を変えません。',
     },
     cost_ceiling: {
-      what: '依頼の費用が上限に達しました。',
-      before: '設定で上限を上げるか、取り消します。',
+      what: '費用が上限に達しました。',
+      before: '続けるなら、「設定」で上限を上げてから再開します。やめるなら取り消します。',
     },
     merge_failed_repeatedly: {
-      what: 'マージが何度も失敗しました（main が進んで衝突、必須チェックが未達）。',
-      before: 'PR を見てください。',
+      what: 'main に入れられませんでした。',
+      before: 'ほかの変更とぶつかったか、必須のチェックが通っていません。下の PR で理由を確かめ、直してから再開します。',
     },
   },
   attentionUnknown: {
@@ -396,28 +402,37 @@ const JA: FactoryWords = {
   },
   warnings: {
     token_is_owner_login: '専用の GitHub トークンが無いので、この機械の gh のログイン（持ち主の全権限）で動いています。',
-    default_branch_unprotected: '既定ブランチに必須チェック「check」か force push の禁止がありません。工場自身の門（同じ head で CI 緑 + READY）は別に掛かります。',
+    default_branch_unprotected: '既定ブランチに、必須チェックか force push の禁止がありません。工場自身の門（同じ head で CI 緑 + READY）は別に掛かります。',
     github_writes_waiting: '1 時間の GitHub への書き込みが上限に達したので、issue のコメントとラベルの更新を次の見回りに回しています。状態は先に進んでいます。',
+    gateway_unreachable: 'Kiro Crew に届きません。Kiro Crew を起動してください。',
     timed_out_run_still_alive: '時間切れにした実行がまだ動いています。ダッシュボードで止めてください。',
+    runs_waiting_for_start_approval: '役の実行が、始める許可を待っています。Kiro Crew のダッシュボードの Approvals で答えてください。',
   },
   outcomes: {
     taken: '工場が受け取りました。',
     not_awaiting_approval: 'この依頼は承認待ちではありません。',
     not_the_text_that_was_planned: '計画したときの本文と違うので、承認を受け付けませんでした。取り込みからやり直します。',
+    plan_changed: '計画が変わりました。新しい計画を読んでから、もう一度承認してください。',
     not_needs_attention: 'この依頼は止まっていません。',
     not_found: '依頼が見つかりません。',
+    unknown_request: '依頼が見つかりません。',
     terminal: '終わった依頼には何もできません。',
-    duplicate: '同じ要求を前に受け取っています。',
+    duplicate: '同じ操作を前に受け取っています。',
+    other_repo: '設定の対象リポジトリと違うので、依頼を受け付けませんでした。',
+    not_valid: '設定が受け取れない値があったので、保存しませんでした。',
   },
   errors: {
+    plan_changed: '計画が変わりました。新しい計画を読んでから、もう一度承認してください。',
     not_awaiting_approval: 'この依頼は承認待ちではありません。',
     not_needs_attention: 'この依頼は止まっていません。',
     terminal: '終わった依頼には何もできません。',
-    factory_not_running: '常駐プロセスが動いていません。「工場の状態」を見てください。',
-    inbox_full: '工場への要求が溜まりすぎています。常駐プロセスが動いているか確かめてください。',
+    factory_not_running: '工場が動いていません。「工場の状態」を見てください。',
+    inbox_full: '工場への操作が溜まりすぎています。工場が動いているか「工場の状態」で確かめてください。',
   },
   now: {
     running: (stage, role) => `${stage}（${role} が動作中）`,
+    starting: (stage, role) => `${stage}（${role} が始まるのを待っています）`,
+    startHint: 'なかなか始まらない時は、Kiro Crew のダッシュボードの Approvals に、始める許可が来ていないか見てください。',
     due: (stage, role) => `${stage}（${role} の起動待ち）`,
     unit: (unit, state) => `${unit}: ${state}`,
     awaitingApproval: 'あなたの承認を待っています',
@@ -427,7 +442,10 @@ const JA: FactoryWords = {
   },
   cost: {
     heading: '費用',
-    pending: (count) => `動いている実行が ${count} 件（ここまでの額）`,
+    soFar: 'ここまでの額',
+    pending: (count) => `動いている実行 ${count} 件`,
+    unknownRuns: (count) => `${count} 件の実行の費用は分かりません`,
+    unpriced: (count) => `額の分からない応答 ${count} 回`,
     turns: (count) => `応答 ${count} 回`,
     runs: (count) => `実行 ${count} 件`,
     ceilingNote: '上限は工程の起動の前に見ます。1 回の実行の途中では見ないので、少し越えることがあります。',
@@ -437,7 +455,6 @@ const JA: FactoryWords = {
     stepOf: (at, of, name) => `${of} 段のうち ${at} 段目: ${name}`,
     stoppedAt: (name) => `${name} で止まっています`,
     cancelledAt: (name) => `${name} で取り消されました`,
-    fixing: '修正してやり直し',
   },
   time: {
     duration: (seconds) => {
@@ -464,7 +481,6 @@ const JA: FactoryWords = {
     noUnits: '計画前',
     cost: '費用',
     attention: '要注意',
-    open: '開く',
     openTitle: (title) => `「${title}」の詳細を開く`,
     pr: (number) => `PR #${number}`,
     newWindow: '（新しいウィンドウで開きます）',
@@ -474,7 +490,7 @@ const JA: FactoryWords = {
   },
   create: {
     heading: '依頼を作る',
-    intro: 'issue を作らずに、この画面から工場に依頼を出します。承認もこの画面のボタンだけで行います。',
+    intro: 'issue を作らずに、この画面から工場に依頼を出します。送ると工場が計画を作ります（ここから費用がかかります）。計画ができたら、依頼の詳細のページで読んで承認してください。',
     title: '題名',
     titleHint: 'PR と報告に使う 1 行',
     body: '本文',
@@ -486,24 +502,24 @@ const JA: FactoryWords = {
     sending: '送っています',
     needTitle: '題名を書いてください。',
     needBody: '本文を書いてください。',
+    needWords: '見出しの下に、作りたい物を書いてください。',
     needRepo: '対象のリポジトリを書いてください。',
-    accepted: '工場が依頼を受け取りました。',
     openNew: 'この依頼を開く',
     another: 'もう 1 件作る',
   },
   waiting: {
     heading: '工場が受け取るまで待っています',
-    text: '要求は書き込みました。常駐プロセスが次の回（既定で 60 秒ごと）に読んで、結果をここに出します。',
-    actionId: (id) => `要求 ${id}`,
+    text: '操作は書き込みました。工場が次の回（既定で 60 秒ごと）に読んで、結果をここに出します。',
+    deadHeading: '工場が動いていません',
+    dead: '送った内容は預かっています。工場を起動すると続きが進みます。',
+    actionId: (id) => `操作 ${id}`,
     ok: '受け取りました。',
     refused: '受け付けられませんでした。',
     checking: '結果を確かめています',
-    noLonger: '要求は処理されましたが、結果の記録が見つかりませんでした。一覧を読み直してください。',
+    noLonger: '操作は処理されましたが、結果の記録が見つかりませんでした。一覧を読み直してください。',
   },
   detail: {
-    heading: '依頼の詳細',
     loading: '依頼を読んでいます',
-    source: '出どころ',
     folder: '記録のフォルダ',
     input: '取り込んだ入力',
     inputNone: 'まだ取り込んでいません。',
@@ -524,11 +540,14 @@ const JA: FactoryWords = {
     approvedBy: (who, via, time) => `${who} が ${via}から、${time} に承認`,
     approvePlan: '計画を承認',
     approving: '承認を送っています',
-    approveNote: '承認すると、上の unit を順に製作し、PR を開き、CI が緑でレビューが READY ならマージします。承認は人の唯一の停止点です。',
+    approveNote: (pulls) => `承認すると、上の計画のとおりに ${pulls} 本の PR を順に作り、テストとレビューが通れば自動で main に入れます。このあと、PR のマージに人の承認はありません。`,
+    approveCeiling: (amount) => `費用の上限は ${amount} です（少し越えることがあります）。`,
+    approveCeilingUnread: '費用の上限をいま読めません。「設定」で確かめてください。',
+    planChanged: '見ている間に計画が変わりました。上の新しい計画を読んでから承認してください。',
+    planUnread: 'いま計画を読み直せないので、承認を止めています。読めるようになると、ボタンが戻ります。',
     editedAfterApproval: '承認のあとに issue の本文が変わりました。工場は承認時の写しで進めています。変えた内容を入れるには、取り消してから issue にラベルを付け直してください。',
     units: 'unit と PR',
     unitsNone: '承認のあとに unit ができます。',
-    unitPr: 'PR',
     unitNoPr: 'PR はまだありません',
     draft: 'ドラフト',
     mergedAs: (sha) => `マージ済み ${sha}`,
@@ -547,9 +566,6 @@ const JA: FactoryWords = {
     runAttempt: (attempt) => `${attempt} 回目`,
     events: '出来事',
     eventsNone: '出来事はまだありません。',
-    eventTime: '時刻',
-    eventWhat: '何が',
-    eventWho: '誰が',
     eventUnit: 'unit',
     who: { factory: '工場', github: 'GitHub', clock: '時計', page: 'この画面の人', person: (login) => login, role: (name) => `役 ${name}` },
     outcomes: 'この画面からの操作の結果',
@@ -558,8 +574,9 @@ const JA: FactoryWords = {
     attentionSince: (time) => `${time} から`,
     attentionUnit: (unit) => `関わる unit: ${unit}`,
     attentionResumeTo: (state) => `再開すると「${state}」に戻ります`,
-    attentionBefore: '再開の前にすること',
+    attentionBefore: '次にすること',
     attentionDetail: '詳細',
+    attentionPr: '関わる PR',
     inState: (duration) => `この状態になって ${duration}`,
     resume: '再開',
     cancel: '取り消し',
@@ -567,11 +584,10 @@ const JA: FactoryWords = {
     cancelYes: '取り消す',
     cancelNo: 'やめる',
     working: '送っています',
-    notFound: 'この依頼は見つかりませんでした。一覧に戻ってください。',
   },
   settings: {
     heading: '設定',
-    intro: '保存は工場への要求として届きます。常駐プロセスが受け取ると反映されます。',
+    intro: '保存は工場への操作として届きます。工場が受け取ると反映されます。',
     repo: '対象のリポジトリ',
     repoNote: 'ここでは変えられません。',
     default_branch: '既定ブランチ',
@@ -598,7 +614,8 @@ const JA: FactoryWords = {
     save: '保存',
     saving: '送っています',
     nothingChanged: '変わった項目がありません。',
-    badNumber: (field) => `「${field}」は 0 以上の整数か数で書いてください。`,
+    badNumber: (field, low, high) => `「${field}」は ${low} から ${high} の整数で書いてください。`,
+    badAmount: (field, high) => `「${field}」は 0 より大きく ${high} 以下の数で書いてください。`,
     saved: '工場が設定を受け取りました。',
   },
   status: {
@@ -629,14 +646,13 @@ const JA: FactoryWords = {
     protectedNo: 'ありません',
     warnings: '警告',
     warningsNone: '警告はありません。',
-    inbox: '待っている要求',
+    inbox: '待っている操作',
     inboxCount: (count) => `${count} 件`,
   },
 }
 
 const EN: FactoryWords = {
-  heading: 'Factory',
-  intro: 'Requests from issues or from this page are planned by the eleven roles, approved by you, built as one pull request per unit, and merged when CI is green and the review says READY.',
+  intro: 'Ten roles plan, build and check each request from an issue or from this page. You approve the plan once; merging a pull request needs no approval. Each unit gets its own pull request, merged when CI is green and the review says READY.',
   pages: { list: 'Requests', create: 'New request', detail: 'Request', settings: 'Settings', status: 'Factory status' },
   pagesLabel: 'Factory pages',
   back: 'Back to the list',
@@ -679,7 +695,7 @@ const EN: FactoryWords = {
     review: 'Review',
   },
   runStatus: {
-    starting: 'Starting',
+    starting: 'Waiting to start',
     running: 'Running',
     finished: 'Finished',
     failed: 'Failed',
@@ -723,40 +739,41 @@ const EN: FactoryWords = {
   mergeMethod: { merge: 'merge commit', squash: 'squash' },
   attention: {
     ci_red_repeatedly: {
-      what: 'CI went red on the same unit again and again.',
-      before: "Read the pull request's CI log. If you can fix it, add a commit to the branch yourself, then resume (it resumes at Fix).",
+      what: 'The automatic tests kept failing.',
+      before: 'Open the pull request below to see which. Press Resume to let the factory try again, or push your own fix to the branch first.',
     },
     review_not_ready_twice: {
-      what: 'The reviewer said NOT-READY again and again.',
-      before: 'Read the findings file. If the approach is the problem, change the plan or cancel.',
+      what: 'The reviewer kept saying this is not ready to merge.',
+      before: 'The findings are in the output files under Runs. Press Resume to try again. To change the approach, cancel and send a new request.',
     },
     plan_not_ready_twice: {
-      what: 'The plan check said NOT-READY again and again.',
-      before: 'Read the findings and change the issue text. A change counts as new input, and intake starts over.',
+      what: 'The plan kept failing its check.',
+      before: 'The findings are in the output files under Runs. Change the issue text, then press Resume: the factory plans again from the new text.',
+      beforeFromPage: 'The findings are in the output files under Runs. Press Resume to plan again. To change the request text, cancel and send a new one.',
     },
     verify_failed_repeatedly: {
-      what: 'Verification failed again and again.',
-      before: 'Read the verification report.',
+      what: 'The work kept missing its "done when" conditions.',
+      before: 'The reason is in the Verify output files under Runs. Press Resume to try again.',
     },
     run_failed_repeatedly: {
-      what: 'Runs failed without a result again and again (gateway down, an exception, a timeout).',
-      before: 'On Factory status, check that the gateway is reachable and the roles are installed.',
+      what: 'Runs kept ending with no result.',
+      before: 'Check Factory status for warnings, then resume.',
     },
     awaiting_tool_approval: {
-      what: 'A run ended waiting for a tool approval (Kiro Crew stopped it after 600 seconds).',
-      before: 'Set the approval mode to auto, or approve it under Approvals in the dashboard, then resume.',
+      what: "A role ended while it waited for a person's permission.",
+      before: 'Keep Approvals open in the Kiro Crew dashboard, press Resume, then answer the permission that appears there.',
     },
     unattended_not_possible: {
-      what: 'Before starting, the factory found that the approval mode does not allow unattended runs.',
-      before: 'Set the approval mode to auto, or approve under Approvals, then resume. The factory never changes that setting.',
+      what: 'With the current Kiro Crew setting, roles cannot run without a person.',
+      before: 'Read "Running the factory" in the README and decide how to run it. The factory never changes this setting.',
     },
     cost_ceiling: {
-      what: "The request's cost reached the ceiling.",
-      before: 'Raise the ceiling in Settings, or cancel.',
+      what: 'The cost reached the ceiling.',
+      before: 'To go on, raise it in Settings, then resume. To stop here, cancel.',
     },
     merge_failed_repeatedly: {
-      what: 'Merging failed again and again (main moved on and conflicts, or a required check is missing).',
-      before: 'Look at the pull request.',
+      what: 'The pull request could not be merged.',
+      before: 'It conflicts with other changes, or a required check has not passed. Open it below, fix the cause, then resume.',
     },
   },
   attentionUnknown: {
@@ -765,38 +782,50 @@ const EN: FactoryWords = {
   },
   warnings: {
     token_is_owner_login: "No dedicated GitHub token is set, so the factory runs on this machine's gh login, with the owner's full rights.",
-    default_branch_unprotected: "The default branch has no required check named 'check' or no force-push ban. The factory's own gate (CI green and READY on the same head) still applies.",
+    default_branch_unprotected: "The default branch has no required check or no force-push ban. The factory's own gate (CI green and READY on the same head) still applies.",
     github_writes_waiting: 'GitHub writes reached the hourly limit, so issue comments and labels wait for the next round. The state itself moves on.',
+    gateway_unreachable: 'Kiro Crew cannot be reached. Start Kiro Crew.',
     timed_out_run_still_alive: 'A run that timed out is still alive. Stop it from the dashboard.',
+    runs_waiting_for_start_approval: 'A run is waiting for permission to start. Answer it under Approvals in the Kiro Crew dashboard.',
   },
   outcomes: {
-    taken: 'The factory took it.',
+    taken: 'The factory accepted it.',
     not_awaiting_approval: 'The request is not awaiting approval.',
-    not_the_text_that_was_planned: 'The text is not the one that was planned, so the approval was not taken. Intake starts over.',
+    not_the_text_that_was_planned: 'The text is not the one that was planned, so the approval was not accepted. Intake starts over.',
+    plan_changed: 'The plan has changed. Read the new plan, then approve again.',
     not_needs_attention: 'The request is not stopped.',
     not_found: 'The request was not found.',
+    unknown_request: 'The request was not found.',
     terminal: 'A finished request cannot be changed.',
-    duplicate: 'The same request was taken before.',
+    duplicate: 'The same action was accepted before.',
+    other_repo: 'The repository is not the one in the settings, so the request was not accepted.',
+    not_valid: 'A value is not one the settings take, so nothing was saved.',
   },
   errors: {
+    plan_changed: 'The plan has changed. Read the new plan, then approve again.',
     not_awaiting_approval: 'The request is not awaiting approval.',
     not_needs_attention: 'The request is not stopped.',
     terminal: 'A finished request cannot be changed.',
-    factory_not_running: 'The resident process is not running. See Factory status.',
-    inbox_full: 'Too many requests are waiting for the factory. Check that the resident process is running.',
+    factory_not_running: 'The factory process is not running. See Factory status.',
+    inbox_full: 'Too many actions are waiting for the factory. Check on Factory status that it is running.',
   },
   now: {
     running: (stage, role) => `${stage} (${role} running)`,
+    starting: (stage, role) => `${stage} (waiting for ${role} to start)`,
+    startHint: 'If it does not start, look under Approvals in the Kiro Crew dashboard: it may be waiting for your permission.',
     due: (stage, role) => `${stage} (waiting to start ${role})`,
     unit: (unit, state) => `${unit}: ${state}`,
     awaitingApproval: 'Waiting for your approval',
-    received: 'Waiting for the factory to take it',
+    received: 'Waiting for the factory to accept it',
     stopped: 'Stopped',
     nothing: '—',
   },
   cost: {
     heading: 'Cost',
-    pending: (count) => `${count} run${count === 1 ? '' : 's'} still going (amount so far)`,
+    soFar: 'Amount so far',
+    pending: (count) => `${count} run${count === 1 ? '' : 's'} still going`,
+    unknownRuns: (count) => `The cost of ${count} run${count === 1 ? '' : 's'} is not known`,
+    unpriced: (count) => `${count} answer${count === 1 ? '' : 's'} with no known amount`,
     turns: (count) => `${count} turn${count === 1 ? '' : 's'}`,
     runs: (count) => `${count} run${count === 1 ? '' : 's'}`,
     ceilingNote: 'The ceiling is checked before a stage starts, not during a run, so it can be passed by a little.',
@@ -806,7 +835,6 @@ const EN: FactoryWords = {
     stepOf: (at, of, name) => `Step ${at} of ${of}: ${name}`,
     stoppedAt: (name) => `Stopped at ${name}`,
     cancelledAt: (name) => `Cancelled at ${name}`,
-    fixing: 'Fixing and retrying',
   },
   time: {
     duration: (seconds) => {
@@ -833,7 +861,6 @@ const EN: FactoryWords = {
     noUnits: 'Not planned yet',
     cost: 'Cost',
     attention: 'Attention',
-    open: 'Open',
     openTitle: (title) => `Open the details of "${title}"`,
     pr: (number) => `PR #${number}`,
     newWindow: '(opens in a new window)',
@@ -843,7 +870,7 @@ const EN: FactoryWords = {
   },
   create: {
     heading: 'New request',
-    intro: 'Send a request to the factory from this page, with no issue. Approval then happens only with the button on this page.',
+    intro: "Send a request to the factory from this page, with no issue. The factory then writes a plan (costs start here). When it is ready, read it on the request's page and approve it there.",
     title: 'Title',
     titleHint: 'One line, used in the pull requests and the report',
     body: 'Body',
@@ -855,24 +882,24 @@ const EN: FactoryWords = {
     sending: 'Sending',
     needTitle: 'Write a title.',
     needBody: 'Write a body.',
+    needWords: 'Write what you want under the headings.',
     needRepo: 'Name the target repository.',
-    accepted: 'The factory took the request.',
     openNew: 'Open this request',
     another: 'Make another',
   },
   waiting: {
-    heading: 'Waiting for the factory to take it',
-    text: 'The request is written. The resident process reads it on its next round (every 60 seconds by default) and the result is shown here.',
-    actionId: (id) => `Request ${id}`,
-    ok: 'Taken.',
-    refused: 'Not taken.',
+    heading: 'Waiting for the factory to accept it',
+    text: 'The action is written. The factory reads it on its next round (every 60 seconds by default) and the result is shown here.',
+    deadHeading: 'The factory is not running',
+    dead: 'What you sent is saved. It will be handled once you start the factory.',
+    actionId: (id) => `Action ${id}`,
+    ok: 'Accepted.',
+    refused: 'Not accepted.',
     checking: 'Checking the result',
-    noLonger: 'The request was handled, but no record of the result was found. Read the list again.',
+    noLonger: 'The action was handled, but no record of the result was found. Read the list again.',
   },
   detail: {
-    heading: 'Request',
     loading: 'Reading the request',
-    source: 'Source',
     folder: 'Record folder',
     input: 'Input taken',
     inputNone: 'Not taken in yet.',
@@ -893,11 +920,14 @@ const EN: FactoryWords = {
     approvedBy: (who, via, time) => `Approved by ${who} via ${via} at ${time}`,
     approvePlan: 'Approve the plan',
     approving: 'Sending the approval',
-    approveNote: 'Approving builds the units above in order, opens their pull requests, and merges each when CI is green and the review says READY. Approval is the one human stop.',
+    approveNote: (pulls) => `Approving builds the plan above as ${pulls} pull request${pulls === 1 ? '' : 's, in order'}, and merges each one automatically when CI is green and the review says READY. No merge waits for your approval.`,
+    approveCeiling: (amount) => `The cost ceiling is ${amount} (it can be passed by a little).`,
+    approveCeilingUnread: 'The cost ceiling cannot be read right now. Check it in Settings.',
+    planChanged: 'The plan changed while you were looking. Read the new plan above, then approve.',
+    planUnread: 'The plan cannot be read again right now, so approval is held. The button comes back when it can.',
     editedAfterApproval: 'The issue text changed after approval. The factory goes on with the copy frozen at approval. To take the new text in, cancel and put the trigger label on the issue again.',
     units: 'Units and pull requests',
     unitsNone: 'Units appear after approval.',
-    unitPr: 'PR',
     unitNoPr: 'No pull request yet',
     draft: 'draft',
     mergedAs: (sha) => `merged as ${sha}`,
@@ -916,9 +946,6 @@ const EN: FactoryWords = {
     runAttempt: (attempt) => `attempt ${attempt}`,
     events: 'Events',
     eventsNone: 'No events yet.',
-    eventTime: 'Time',
-    eventWhat: 'What',
-    eventWho: 'Who',
     eventUnit: 'Unit',
     who: { factory: 'factory', github: 'GitHub', clock: 'clock', page: 'the person on this page', person: (login) => login, role: (name) => `role ${name}` },
     outcomes: 'Results of the buttons on this page',
@@ -927,8 +954,9 @@ const EN: FactoryWords = {
     attentionSince: (time) => `Since ${time}`,
     attentionUnit: (unit) => `Unit: ${unit}`,
     attentionResumeTo: (state) => `Resuming goes back to "${state}"`,
-    attentionBefore: 'Before resuming',
+    attentionBefore: 'What to do next',
     attentionDetail: 'Detail',
+    attentionPr: 'Pull request',
     inState: (duration) => `In this state for ${duration}`,
     resume: 'Resume',
     cancel: 'Cancel the request',
@@ -936,11 +964,10 @@ const EN: FactoryWords = {
     cancelYes: 'Yes, cancel it',
     cancelNo: 'Keep it',
     working: 'Sending',
-    notFound: 'This request was not found. Go back to the list.',
   },
   settings: {
     heading: 'Settings',
-    intro: 'Saving sends a request to the factory. It takes effect when the resident process takes it.',
+    intro: 'Saving sends an action to the factory. It takes effect when the factory accepts it.',
     repo: 'Target repository',
     repoNote: 'Cannot be changed here.',
     default_branch: 'Default branch',
@@ -967,15 +994,16 @@ const EN: FactoryWords = {
     save: 'Save',
     saving: 'Sending',
     nothingChanged: 'Nothing changed.',
-    badNumber: (field) => `"${field}" must be a number of 0 or more.`,
-    saved: 'The factory took the settings.',
+    badNumber: (field, low, high) => `"${field}" must be a whole number from ${low} to ${high}.`,
+    badAmount: (field, high) => `"${field}" must be more than 0 and at most ${high}.`,
+    saved: 'The factory accepted the settings.',
   },
   status: {
     heading: 'Factory status',
-    intro: 'What the resident process writes on each round. Read again every 5 seconds.',
+    intro: 'What the factory process writes on each round. Read again every 5 seconds.',
     alive: 'Running',
     dead: 'Not running',
-    deadNote: 'The resident process is not running, so no request moves. Start it with the command below.',
+    deadNote: 'The factory process is not running, so no request moves. Start it with the command below.',
     startCommand: 'Start command',
     startNote: "Do not start it as a child of a Kiro Crew agent. To keep it running, use launchd or a systemd user unit.",
     pid: 'Process id',
@@ -998,7 +1026,7 @@ const EN: FactoryWords = {
     protectedNo: 'Not set',
     warnings: 'Warnings',
     warningsNone: 'No warnings.',
-    inbox: 'Requests waiting',
+    inbox: 'Actions waiting',
     inboxCount: (count) => `${count}`,
   },
 }

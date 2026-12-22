@@ -3,9 +3,10 @@
 // take an action, and the small helpers that turn the backend's names and
 // times into words.
 
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { Btn } from '@kirocrew/app-sdk/ui'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { failure } from '../api'
-import { REQUEST_STATES, UNIT_STATES, type Action, type Cost, type Outcome, type Request, type RequestState, type Stage, type Unit, type UnitState } from '../factoryTypes'
+import { REQUEST_STATES, UNIT_STATES, type Action, type Cost, type Current, type Outcome, type Request, type RequestState, type Stage, type StageRun, type Unit, type UnitState } from '../factoryTypes'
 import { dollars, credits, when, type Words } from '../words'
 import type { FactoryClient } from './api'
 import { nameOf, type FactoryWords } from './words'
@@ -19,6 +20,20 @@ export type Tone = 'ok' | 'warn' | 'aim' | 'muted' | 'unknown' | 'plain'
 export const REQUEST_PATH: readonly RequestState[] = ['received', 'intake', 'planning', 'plan_check', 'awaiting_approval', 'building', 'done']
 /** The stages of a unit in order; `fixing` is drawn at the step it goes back to, `failed` where it stopped. */
 export const UNIT_PATH: readonly UnitState[] = ['queued', 'designing', 'implementing', 'verifying', 'preparing_pr', 'awaiting_ci', 'reviewing', 'merging', 'merged']
+
+/** The state a request is in after each event that moves it (docs/factory.md, the transitions of a request). */
+const REACHED: Record<string, RequestState> = { intake_started: 'intake', intake_done: 'planning', plan_done: 'plan_check', plan_check_ready: 'awaiting_approval', plan_check_not_ready: 'planning', approved: 'building' }
+/** Where a unit was when a stop of this name came: `resume_to` says where it goes back to, which is an earlier step. */
+const STOPPED_AT: Record<string, UnitState> = {
+  ci_red_repeatedly: 'awaiting_ci',
+  review_not_ready_twice: 'reviewing',
+  verify_failed_repeatedly: 'verifying',
+  merge_failed_repeatedly: 'merging',
+  ci_red: 'awaiting_ci',
+  review_not_ready: 'reviewing',
+  verify_failed: 'verifying',
+  merge_failed: 'merging',
+}
 
 /** Which role runs each stage when none is running yet (docs/factory.md, the roles table). */
 export const STAGE_ROLE: Record<Stage, string> = {
@@ -76,14 +91,16 @@ interface StepsProps {
   label: string
   /** The words that say "step n of m" and the stop. */
   words: FactoryWords
-  stopName?: string
+  /** The name of the step at `at` when it is not the path's own: `fixing` is drawn on `implementing`. */
+  atName?: string
   showNames?: boolean
   testId?: string
 }
 
 /** A row of dots, one per stage, the ones passed filled and the current one marked. The whole row is one sentence to a screen reader. */
-export function Steps({ path, names, at, failed, off, size = 'small', label, words, stopName, showNames, testId }: StepsProps) {
-  const said = at < 0 ? label : failed ? `${label}: ${words.steps.stoppedAt(stopName ?? nameOf(names, path[at]))}` : off ? `${label}: ${words.steps.cancelledAt(stopName ?? nameOf(names, path[at]))}` : `${label}: ${words.steps.stepOf(at + 1, path.length, nameOf(names, path[at]))}`
+export function Steps({ path, names, at, failed, off, size = 'small', label, words, atName, showNames, testId }: StepsProps) {
+  const nameAt = (index: number) => (index === at && atName) || nameOf(names, path[index])
+  const said = at < 0 ? label : `${label}: ${failed ? words.steps.stoppedAt(nameAt(at)) : off ? words.steps.cancelledAt(nameAt(at)) : words.steps.stepOf(at + 1, path.length, nameAt(at))}`
   return (
     <ol className="ahk-f-steps" data-size={size} aria-label={said} data-testid={testId}>
       {path.map((step, index) => {
@@ -91,9 +108,9 @@ export function Steps({ path, names, at, failed, off, size = 'small', label, wor
         // The last step reached is the end: filled like the ones before it, with no pulse.
         const ended = current && index === path.length - 1 && !failed && !off
         return (
-          <li key={step} data-done={index < at || ended || undefined} data-current={current && !failed && !off && !ended ? 'true' : undefined} data-failed={current && failed ? 'true' : undefined} data-off={current && off ? 'true' : undefined} aria-current={current ? 'step' : undefined} title={nameOf(names, step)}>
+          <li key={step} data-done={index < at || ended || undefined} data-current={current && !failed && !off && !ended ? 'true' : undefined} data-failed={current && failed ? 'true' : undefined} data-off={current && off ? 'true' : undefined} aria-current={current ? 'step' : undefined} title={nameAt(index)}>
             <span className="ahk-f-step" aria-hidden="true" />
-            {showNames ? <span className="ahk-f-stepname" aria-hidden="true">{nameOf(names, step)}</span> : null}
+            {showNames ? <span className="ahk-f-stepname" aria-hidden="true">{nameAt(index)}</span> : null}
           </li>
         )
       })}
@@ -101,33 +118,48 @@ export function Steps({ path, names, at, failed, off, size = 'small', label, wor
   )
 }
 
-/** Where a request is on its path. Stopped: at the state it resumes to, in red. Cancelled: at the last state its events say, muted. */
-export function RequestSteps({ request, words, size, showNames, testId }: { request: Request; words: FactoryWords; size?: 'small' | 'large'; showNames?: boolean; testId?: string }) {
-  const { state } = request
-  if (state === 'needs_attention') {
-    const back = request.attention?.resume_to ?? request.resume_to ?? 'building'
-    return <Steps path={REQUEST_PATH} names={words.requestState} at={REQUEST_PATH.indexOf(back)} failed size={size} label={words.steps.label} words={words} showNames={showNames} testId={testId} />
+/** The state a cancelled request was in, read back from its events. */
+function placeLeft(request: Request): RequestState {
+  let place: RequestState = 'received'
+  for (const { kind } of request.events) {
+    // A changed text starts intake over, until the approval freezes it.
+    if (kind === 'input_changed') place = place === 'received' || place === 'building' ? place : 'intake'
+    else if (Object.hasOwn(REACHED, kind)) place = REACHED[kind]
   }
-  if (state === 'cancelled') {
-    // The place it left: where approval or the units stood when the person stopped it.
-    const left = request.units.length ? 'building' : request.plan_units.length ? 'awaiting_approval' : request.input ? 'intake' : 'received'
-    return <Steps path={REQUEST_PATH} names={words.requestState} at={REQUEST_PATH.indexOf(left)} off size={size} label={words.steps.label} words={words} stopName={words.requestState.cancelled} showNames={showNames} testId={testId} />
-  }
-  const at = REQUEST_PATH.indexOf(state)
-  // A state this page does not know is drawn as a muted dot on no step, and named in the badge beside it.
-  return <Steps path={REQUEST_PATH} names={words.requestState} at={at} off={at < 0} size={size} label={words.steps.label} words={words} showNames={showNames} testId={testId} />
+  return place
 }
 
-/** Where a unit is. `fixing` is drawn at the step it goes back to (implementing), named as fixing. */
-export function UnitSteps({ unit, words, size, showNames, testId }: { unit: Unit; words: FactoryWords; size?: 'small' | 'large'; showNames?: boolean; testId?: string }) {
-  const { state } = unit
-  if (state === 'failed') {
-    const back = unit.resume_to && UNIT_PATH.includes(unit.resume_to) ? unit.resume_to : unit.pr ? 'awaiting_ci' : 'implementing'
-    return <Steps path={UNIT_PATH} names={words.unitState} at={UNIT_PATH.indexOf(back)} failed size={size} label={`${unit.spec.id} ${words.steps.label}`} words={words} stopName={words.unitState.failed} showNames={showNames} testId={testId} />
+/** Where a request is on its path. Stopped: at the state it stopped in, in red. Cancelled: at the state its events say it was in, muted. */
+export function RequestSteps({ request, words, size, showNames, testId }: { request: Request; words: FactoryWords; size?: 'small' | 'large'; showNames?: boolean; testId?: string }) {
+  const { state, attention } = request
+  const stopped = state === 'needs_attention'
+  const cancelled = state === 'cancelled'
+  // A plan that failed its check goes back to planning, but the check is where it stopped.
+  const place = cancelled ? placeLeft(request) : !stopped ? state : attention?.reason === 'plan_not_ready_twice' ? 'plan_check' : (attention?.resume_to ?? request.resume_to ?? 'building')
+  const at = REQUEST_PATH.indexOf(place)
+  // A state this page does not know is drawn as a muted dot on no step, and named in the badge beside it.
+  return <Steps path={REQUEST_PATH} names={words.requestState} at={at} failed={stopped} off={cancelled || at < 0} size={size} label={words.steps.label} words={words} showNames={showNames} testId={testId} />
+}
+
+/** The state a failed unit was in: from the reason of the stop, else its last event that is a stop, else where it goes back to. */
+function placeFailed(unit: Unit, request: Request): UnitState {
+  const { attention, events } = request
+  if (attention?.unit_id === unit.spec.id && Object.hasOwn(STOPPED_AT, attention.reason)) return STOPPED_AT[attention.reason]
+  // Any other reason stopped the stage the unit goes back to; without a reason (the request was cancelled since) the events say.
+  if (attention?.unit_id !== unit.spec.id) {
+    const last = events.filter((one) => one.unit_id === unit.spec.id && Object.hasOwn(STOPPED_AT, one.kind)).at(-1)
+    if (last) return STOPPED_AT[last.kind]
   }
-  if (state === 'fixing') return <Steps path={UNIT_PATH} names={words.unitState} at={UNIT_PATH.indexOf('implementing')} size={size} label={`${unit.spec.id} ${words.steps.label}`} words={words} showNames={showNames} testId={testId} />
-  const at = UNIT_PATH.indexOf(state)
-  return <Steps path={UNIT_PATH} names={words.unitState} at={at} off={at < 0} size={size} label={`${unit.spec.id} ${words.steps.label}`} words={words} showNames={showNames} testId={testId} />
+  return unit.resume_to ?? (unit.pr ? 'awaiting_ci' : 'implementing')
+}
+
+/** Where a unit is. `fixing` is drawn at the step it goes back to (implementing), named as fixing. Only a unit with a screen has the screen design step. */
+export function UnitSteps({ unit, request, words, size, showNames, testId }: { unit: Unit; request: Request; words: FactoryWords; size?: 'small' | 'large'; showNames?: boolean; testId?: string }) {
+  const failed = unit.state === 'failed'
+  const place = failed ? placeFailed(unit, request) : unit.state
+  const path = unit.spec.kind === 'ui' || place === 'designing' ? UNIT_PATH : UNIT_PATH.filter((step) => step !== 'designing')
+  const at = path.indexOf(place === 'fixing' ? 'implementing' : place)
+  return <Steps path={path} names={words.unitState} at={at} failed={failed} off={at < 0} size={size} label={`${unit.spec.id} ${words.steps.label}`} words={words} atName={place === 'fixing' ? words.unitState.fixing : undefined} showNames={showNames} testId={testId} />
 }
 
 /** The amount a request cost, as the spend tab says amounts: dollars to the cent, "about" when part is an estimate, credits as their own unit, a dash for nothing. */
@@ -139,6 +171,19 @@ export function costText(cost: Cost, base: Words): string {
   return inDollars || inCredits || base.spend.noAmount
 }
 
+/** What the amount does not say by itself, one short sentence each: that it is so far, runs still going, runs and answers whose cost is not known. */
+export function costNotes(request: Request, cost: Cost, words: FactoryWords): string[] {
+  const over = request.state === 'done' || request.state === 'cancelled'
+  // A run is over and counted, still going, or over with no usage row found (docs/factory.md, the cost section).
+  const unknown = request.runs.length - cost.runs_counted - cost.runs_pending
+  return [
+    !over && (cost.turns > 0 || cost.runs_counted > 0 || cost.runs_pending > 0) ? words.cost.soFar : '',
+    cost.runs_pending > 0 ? words.cost.pending(cost.runs_pending) : '',
+    unknown > 0 ? words.cost.unknownRuns(unknown) : '',
+    cost.unpriced > 0 ? words.cost.unpriced(cost.unpriced) : '',
+  ].filter(Boolean)
+}
+
 /** Epoch seconds from the state file as the person's own date and time. */
 export function at(epoch: number | null | undefined, base: Words): string {
   if (epoch === null || epoch === undefined) return base.list.never
@@ -148,8 +193,9 @@ export function at(epoch: number | null | undefined, base: Words): string {
 /** The short form of a commit id. */
 export const short = (sha: string) => sha.slice(0, 7)
 
-/** A link that opens outside the dashboard, said so to a screen reader. */
+/** A link that opens outside the dashboard, said so to a screen reader. An address that is not https is shown as its text alone. */
 export function Outward({ href, children, words, testId }: { href: string; children: ReactNode; words: FactoryWords; testId?: string }) {
+  if (!/^https:\/\//i.test(href)) return <span data-testid={testId}>{children}</span>
   return (
     <a className="ahk-f-link" href={href} target="_blank" rel="noopener noreferrer" data-testid={testId}>
       {children}
@@ -158,10 +204,24 @@ export function Outward({ href, children, words, testId }: { href: string; child
   )
 }
 
+/** A run that is not over: `starting` may be waiting for the person to allow the start, on the dashboard. */
+export const isLive = (run: StageRun) => run.status === 'running' || run.status === 'starting'
+
+/** An answer with the lists a broken one left out put back empty, so a page shows the rest instead of going blank. */
+export function filled<T extends { request: Request; cost: Cost; current: Current }>(answer: T): T {
+  const { request, cost, current } = answer
+  return {
+    ...answer,
+    request: { ...request, plan_units: request.plan_units ?? [], units: request.units ?? [], runs: request.runs ?? [], events: request.events ?? [] },
+    cost: cost ?? { cost: 0, estimated: 0, credits: 0, turns: 0, unpriced: 0, runs_counted: 0, runs_pending: 0 },
+    current: { ...current, stages: current?.stages ?? [], unit_id: current?.unit_id ?? null },
+  }
+}
+
 /** What a request is doing now: the running run's stage and role, else the stage due and the role that will run it, else the unit's own state, else the state's word. */
 export function nowOf(request: Request, stages: string[], unitId: string | null, words: FactoryWords): string {
-  const running = request.runs.filter((run) => run.status === 'running' || run.status === 'starting')
-  if (running.length) return running.map((run) => words.now.running(nameOf(words.stage, run.stage), run.role)).join(' / ')
+  const live = request.runs.filter(isLive)
+  if (live.length) return live.map((run) => (run.status === 'starting' ? words.now.starting : words.now.running)(nameOf(words.stage, run.stage), run.role)).join(' / ')
   if (request.state === 'needs_attention') return words.now.stopped
   // A stage the factory says is due is more exact than the state's own sentence.
   if (stages.length) return stages.map((stage) => words.now.due(nameOf(words.stage, stage), Object.hasOwn(STAGE_ROLE, stage) ? STAGE_ROLE[stage as Stage] : '')).join(' / ')
@@ -178,22 +238,34 @@ export function said(thrown: unknown, words: FactoryWords, base: Words): string 
   return Object.hasOwn(words.errors, read.code) ? words.errors[read.code] : read.message
 }
 
-/** Run `tick` now and every `EVERY_MS` while `on`; the last call wins, a stale answer never lands. */
+/** Run `tick` now and every `EVERY_MS` while `on`, and stop when the page is left. */
 export function useEvery(on: boolean, tick: () => Promise<void>, deps: unknown[]): void {
   useEffect(() => {
     if (!on) return
-    let stopped = false
-    const run = () => {
-      if (!stopped) void tick()
-    }
-    run()
-    const timer = window.setInterval(run, EVERY_MS)
-    return () => {
-      stopped = true
-      window.clearInterval(timer)
-    }
+    void tick()
+    const timer = window.setInterval(() => void tick(), EVERY_MS)
+    return () => window.clearInterval(timer)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [on, ...deps])
+}
+
+/**
+ * Numbers a page's reads so an old answer never replaces a newer one. Call it
+ * before the read; the function it gives back says whether the answer may be
+ * shown. Only the order counts, not being the last one asked: a backend slower
+ * than `EVERY_MS` would otherwise never be shown.
+ */
+export function useInOrder(): () => () => boolean {
+  const asked = useRef(0)
+  const landed = useRef(0)
+  return useCallback(() => {
+    const mine = ++asked.current
+    return () => {
+      if (mine < landed.current) return false
+      landed.current = mine
+      return true
+    }
+  }, [])
 }
 
 export interface WaitingProps {
@@ -201,9 +273,12 @@ export interface WaitingProps {
   action: Action
   words: FactoryWords
   base: Words
+  /** Read while the page is the one on screen; defaults to always. */
+  shown?: boolean
+  /** Open the factory status page, where the start command is. */
+  onStatus: () => void
   /** Said once, when the factory has taken or refused the action. */
   onSettled?: (outcome: Outcome | null) => void
-  /** Outcomes the caller already has (the detail page carries them); the list is still read. */
   children?: ReactNode
 }
 
@@ -211,15 +286,18 @@ export interface WaitingProps {
  * The box shown after a button: the action is in the inbox, and the factory
  * takes it on its next round. The outcome is looked for every few seconds in
  * `actions()`; when it is there the box says it, and when the action is gone
- * from `pending` with no outcome, that the record was not found.
+ * from `pending` with no outcome, that the record was not found. The factory
+ * is started by hand, so the box also looks whether it runs and says so when
+ * it does not: nothing would ever come.
  */
-export function Waiting({ client, action, words, base, onSettled, children }: WaitingProps) {
+export function Waiting({ client, action, words, base, shown = true, onStatus, onSettled, children }: WaitingProps) {
   const [outcome, setOutcome] = useState<Outcome | null | undefined>(undefined)
   const [thrown, setThrown] = useState<unknown>(null)
+  const [dead, setDead] = useState(false)
   const settled = outcome !== undefined
   const told = useRef(false)
   useEvery(
-    !settled,
+    shown && !settled,
     async () => {
       try {
         const list = await client.actions()
@@ -233,6 +311,18 @@ export function Waiting({ client, action, words, base, onSettled, children }: Wa
     },
     [client, action.id],
   )
+  useEvery(
+    shown && !settled,
+    async () => {
+      try {
+        setDead(!(await client.status()).alive)
+      } catch {
+        // Whether it runs is not known: the box says no more than that it waits.
+        setDead(false)
+      }
+    },
+    [client, action.id],
+  )
   useEffect(() => {
     if (settled && !told.current) {
       told.current = true
@@ -241,9 +331,16 @@ export function Waiting({ client, action, words, base, onSettled, children }: Wa
   }, [settled, outcome, onSettled])
   if (!settled) {
     return (
-      <div className="ahk-f-wait" role="status" aria-live="polite" data-testid="factory-waiting">
-        <h3>{words.waiting.heading}</h3>
-        <p className="ahk-muted">{words.waiting.text}</p>
+      <div className="ahk-f-wait" role="status" aria-live="polite" data-dead={dead ? 'true' : undefined} data-testid="factory-waiting">
+        <h3>{dead ? words.waiting.deadHeading : words.waiting.heading}</h3>
+        <p className={dead ? undefined : 'ahk-muted'}>{dead ? words.waiting.dead : words.waiting.text}</p>
+        {dead ? (
+          <div className="ahk-foot">
+            <Btn onClick={onStatus} data-testid="factory-waiting-status">
+              {words.pages.status}
+            </Btn>
+          </div>
+        ) : null}
         <p className="ahk-note">
           <span className="ahk-mono">{words.waiting.actionId(action.id)}</span> · {words.waiting.checking}
         </p>

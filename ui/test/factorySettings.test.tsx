@@ -12,7 +12,7 @@ const ja = FACTORY_TABLES.ja
 async function show(over: Parameters<typeof fakeFactory>[0] = {}) {
   const fake = fakeFactory(over)
   await act(async () => {
-    render(<FactorySettings client={fake.client} words={ja} base={TABLES.ja} />)
+    render(<FactorySettings client={fake.client} words={ja} base={TABLES.ja} onStatus={() => undefined} />)
   })
   return fake
 }
@@ -55,7 +55,7 @@ describe('FactorySettings', () => {
     const { calls } = await show()
     type('max_ci_red', '-1')
     await save()
-    expect(text('factory-settings-told')).toBe('「unit ごとの赤い CI の回数」は 0 以上の整数か数で書いてください。')
+    expect(text('factory-settings-told')).toBe('「unit ごとの赤い CI の回数」は 1 から 20 の整数で書いてください。')
     type('max_ci_red', '2.5')
     await save()
     expect(text('factory-settings-told')).toContain('unit ごとの赤い CI の回数')
@@ -119,5 +119,44 @@ describe('FactorySettings', () => {
     await save()
     expect(calls.some((call) => call.name === 'saveSettings')).toBe(true)
     expect(screen.getAllByTestId('factory-settings-error').at(-1)!.textContent).toBe('受け付けられない内容でした。入力を確かめてください。')
+  })
+
+  it('refuses a number the factory would refuse, with the range of that field, and takes both ends of it', async () => {
+    const { calls } = await show()
+    const outside: [string, string, string][] = [
+      ['cost_ceiling_usd', '0', '「依頼ごとの費用の上限（ドル）」は 0 より大きく 100000 以下の数で書いてください。'],
+      ['cost_ceiling_usd', '100001', '「依頼ごとの費用の上限（ドル）」は 0 より大きく 100000 以下の数で書いてください。'],
+      ['poll_seconds', '0', '「見回りの間隔（秒）」は 5 から 3600 の整数で書いてください。'],
+      ['poll_seconds', '3601', '「見回りの間隔（秒）」は 5 から 3600 の整数で書いてください。'],
+      ['max_parallel_runs', '0', '「同時に動かす実行の数」は 1 から 8 の整数で書いてください。'],
+      ['max_parallel_runs', '9', '「同時に動かす実行の数」は 1 から 8 の整数で書いてください。'],
+    ]
+    for (const [name, value, told] of outside) {
+      const before = field(name).value
+      type(name, value)
+      await save()
+      expect(text('factory-settings-told'), `${name} ${value}`).toBe(told)
+      type(name, before)
+    }
+    expect(calls.some((call) => call.name === 'saveSettings')).toBe(false)
+    type('poll_seconds', '3600')
+    type('max_parallel_runs', '8')
+    type('stage_retries', '0') // no retry at all is allowed
+    type('cost_ceiling_usd', '0.5')
+    await save()
+    expect(calls.find((call) => call.name === 'saveSettings')?.args).toEqual([{ cost_ceiling_usd: 0.5, stage_retries: 0, poll_seconds: 3600, max_parallel_runs: 8 }])
+  })
+
+  it('offers a model for the ten roles the factory runs, not for ahk-crew, and keeps a model already set for another', async () => {
+    const settings = { ...example<Settings>('settings.json'), role_models: { 'ahk-crew': 'opus' } }
+    const { calls } = await show({ settings: async () => structuredClone(settings) })
+    const shown = [...screen.getByTestId('factory-settings-form').querySelectorAll('[data-testid^="factory-settings-model-"]')].map((one) => one.getAttribute('data-testid')!.replace('factory-settings-model-', ''))
+    expect(shown).toHaveLength(10)
+    expect(shown).not.toContain('ahk-crew')
+    await save()
+    expect(text('factory-settings-told')).toBe('変わった項目がありません。')
+    type('model-ahk-quality', 'sonnet')
+    await save()
+    expect(calls.find((call) => call.name === 'saveSettings')?.args).toEqual([{ role_models: { 'ahk-crew': 'opus', 'ahk-quality': 'sonnet' } }])
   })
 })

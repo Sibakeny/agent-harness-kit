@@ -3,9 +3,9 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { FactoryDetail } from '../src/factory/FactoryDetail'
 import { FACTORY_TABLES } from '../src/factory/words'
-import { ATTENTION_REASONS, REQUEST_STATES, type ActionList, type RequestDetail, type RequestList } from '../src/factoryTypes'
+import { ATTENTION_REASONS, REQUEST_STATES, type ActionList, type FactoryStatus, type RequestDetail, type RequestList, type Settings } from '../src/factoryTypes'
 import { TABLES } from '../src/words'
-import { example, fakeFactory, refusal, settledAs } from './factorySample'
+import { example, fakeFactory, later, NO_ACTIONS, refusal, settledAs } from './factorySample'
 
 const ja = FACTORY_TABLES.ja
 const BUILDING = 'req-0123456789ab'
@@ -23,14 +23,30 @@ function detailOf(id: string, change: (detail: RequestDetail) => void = () => un
 }
 
 async function show(detail: RequestDetail, over: Parameters<typeof fakeFactory>[0] = {}, lang: 'ja' | 'en' = 'ja') {
-  const fake = fakeFactory({ detail: async () => detail, ...over })
+  const fake = fakeFactory({ detail: async () => detail, actions: async () => NO_ACTIONS, ...over })
   const onBack = vi.fn()
+  const onStatus = vi.fn()
   await act(async () => {
-    render(<FactoryDetail client={fake.client} words={FACTORY_TABLES[lang]} base={TABLES[lang]} id={detail.request.id} shown onBack={onBack} />)
+    render(<FactoryDetail client={fake.client} words={FACTORY_TABLES[lang]} base={TABLES[lang]} id={detail.request.id} shown onBack={onBack} onStatus={onStatus} />)
   })
-  return { ...fake, onBack }
+  return { ...fake, onBack, onStatus }
 }
 const text = (id: string) => screen.getByTestId(id).textContent ?? ''
+const press = (id: string) =>
+  act(async () => {
+    fireEvent.click(screen.getByTestId(id))
+  })
+const pass = (ms: number) =>
+  act(async () => {
+    await vi.advanceTimersByTimeAsync(ms)
+  })
+const PLAN = 'c'.repeat(64)
+/** The example request at the moment its plan waits for approval. */
+const awaiting = (change: (detail: RequestDetail) => void = () => undefined) =>
+  detailOf(BUILDING, (one) => {
+    Object.assign(one.request, { state: 'awaiting_approval', units: [], runs: [], approval: null, frozen: null })
+    change(one)
+  })
 
 describe('FactoryDetail', () => {
   afterEach(() => vi.useRealTimers())
@@ -83,7 +99,7 @@ describe('FactoryDetail', () => {
       detail.request.units[0].ci_red_count = 2
     }))
     expect(text('factory-unit-state-u1')).toBe('CI 待ち')
-    expect(screen.getByTestId('factory-unit-steps-u1').getAttribute('aria-label')).toBe('u1 工程: 9 段のうち 6 段目: CI 待ち')
+    expect(screen.getByTestId('factory-unit-steps-u1').getAttribute('aria-label')).toBe('u1 工程: 8 段のうち 5 段目: CI 待ち')
     const link = screen.getByTestId('factory-unit-pr-link-u1')
     expect(link.textContent).toContain('PR #101')
     expect(link.getAttribute('href')).toBe('https://github.com/example-org/example-app/pull/101')
@@ -118,15 +134,20 @@ describe('FactoryDetail', () => {
       one.request.units = []
       one.request.approval = null
     })
-    let actions: ActionList = example<ActionList>('actions.json')
-    const { calls } = await show(detail, { actions: async () => actions })
-    expect(text('factory-detail-approve-box')).toContain('承認は人の唯一の停止点です')
+    let actions: ActionList = NO_ACTIONS
+    const { calls } = await show(detail, {
+      actions: async () => actions,
+      approve: async () => {
+        actions = example<ActionList>('actions.json')
+        return { action: actions.pending[0] }
+      },
+    })
     expect(text('factory-detail-approval')).toBe('まだ承認されていません。')
     expect(text('factory-detail-units-none')).toBe('承認のあとに unit ができます。')
     await act(async () => {
       fireEvent.click(screen.getByTestId('factory-detail-approve'))
     })
-    expect(calls.find((call) => call.name === 'approve')?.args).toEqual([BUILDING])
+    expect(calls.find((call) => call.name === 'approve')?.args).toEqual([BUILDING, PLAN])
     expect(text('factory-waiting')).toContain('工場が受け取るまで待っています')
     expect(text('factory-waiting')).toContain('act-0000000000bb')
     expect(screen.queryByTestId('factory-detail-approve')).toBeNull() // not twice while it waits
@@ -163,16 +184,16 @@ describe('FactoryDetail', () => {
   })
 
   it('shows the stop: the reason, the detail, what to do before resuming, and the resume and cancel buttons', async () => {
-    const { calls } = await show(detailOf(STOPPED))
+    const { calls } = await show(detailOf(STOPPED), { actions: async () => example<ActionList>('actions.json') })
     const box = screen.getByTestId('factory-detail-attention')
     expect(box.getAttribute('role')).toBe('alert')
-    expect(box.textContent).toContain('止まっています: 同じ unit で CI が何度も赤になりました。')
+    expect(box.textContent).toContain('止まっています: 自動テストが何度も失敗しました。')
     expect(box.textContent).toContain('check: 3 tests failed on the same assertion')
     expect(box.textContent).toContain('関わる unit: u1')
     expect(box.textContent).toContain('再開すると「製作中」に戻ります')
-    expect(text('factory-detail-before')).toBe(`再開の前にすること: ${ja.attention.ci_red_repeatedly.before}`)
+    expect(text('factory-detail-before')).toBe(`次にすること: ${ja.attention.ci_red_repeatedly.before}`)
     expect(screen.getByTestId('factory-detail-steps').getAttribute('aria-label')).toBe('工程: 製作中 で止まっています')
-    expect(screen.getByTestId('factory-unit-steps-u1').getAttribute('aria-label')).toBe('u1 工程: 失敗 で止まっています')
+    expect(screen.getByTestId('factory-unit-steps-u1').getAttribute('aria-label')).toBe('u1 工程: CI 待ち で止まっています')
     expect(screen.queryByTestId('factory-detail-approve')).toBeNull()
     await act(async () => {
       fireEvent.click(screen.getByTestId('factory-detail-resume'))
@@ -181,7 +202,19 @@ describe('FactoryDetail', () => {
     expect(screen.getByTestId('factory-waiting')).toBeTruthy()
   })
 
-  it('has "before resuming" words of its own for each of the nine reasons, and a fallback for a tenth', async () => {
+  it('counts the time of a stop from the stop, whatever the clock of the state it goes back to says', async () => {
+    const detail = detailOf(STOPPED, (one) => {
+      const now = Date.parse(one.now) / 1000
+      one.request.state_since = now - 9 * 3600
+      one.request.attention!.since = now - 1200
+      Object.assign(one.request.units[0], { state: 'failed', state_since: now - 8 * 3600, finished_at: now - 1800 })
+    })
+    await show(detail)
+    expect(text('factory-detail-now')).toBe(`いま: 止まっています · この状態になって ${ja.time.duration(1200)}`)
+    expect(text('factory-unit-since-u1')).toContain(`この状態になって ${ja.time.duration(1800)}`)
+  })
+
+  it('has "what to do next" words of its own for each of the nine reasons, and a fallback for a tenth', async () => {
     const befores = new Set<string>()
     for (const reason of [...ATTENTION_REASONS, 'moon_phase']) {
       const detail = detailOf(STOPPED, (one) => {
@@ -189,14 +222,14 @@ describe('FactoryDetail', () => {
       })
       const { unmount } = render(<Shown detail={detail} />)
       await act(async () => undefined)
-      const before = text('factory-detail-before').replace('再開の前にすること: ', '')
+      const before = text('factory-detail-before').replace('次にすること: ', '')
       const known = Object.hasOwn(ja.attention, reason) ? ja.attention[reason as (typeof ATTENTION_REASONS)[number]] : null
       expect(before, reason).toBe(known ? known.before : ja.attentionUnknown.before)
       if (known) befores.add(before)
       else expect(text('factory-detail-attention')).toContain('moon_phase')
       unmount()
     }
-    expect(befores.size).toBeGreaterThanOrEqual(8) // the two approval-mode reasons may share advice; the rest differ
+    expect(befores.size).toBe(ATTENTION_REASONS.length)
   })
 
   it('asks before cancelling, and sends the cancel only on yes', async () => {
@@ -248,7 +281,7 @@ describe('FactoryDetail', () => {
       one.cost = { ...one.cost, cost: 1.2, estimated: 0.3, runs_pending: 1 }
     }))
     expect(text('factory-detail-cost')).toBe('約 $1.50')
-    expect(screen.getByText(/動いている実行が 1 件/)).toBeTruthy()
+    expect(screen.getByText('動いている実行 1 件')).toBeTruthy()
     expect(screen.getByText(/見積もりの合計 \$0\.30/)).toBeTruthy()
     expect(screen.getByText(ja.cost.ceilingNote)).toBeTruthy()
   })
@@ -257,7 +290,7 @@ describe('FactoryDetail', () => {
     const fake = fakeFactory({ detail: async () => Promise.reject(refusal(404, 'not_found', 'no such request')) })
     const onBack = vi.fn()
     await act(async () => {
-      render(<FactoryDetail client={fake.client} words={ja} base={TABLES.ja} id="req-missing" shown onBack={onBack} />)
+      render(<FactoryDetail client={fake.client} words={ja} base={TABLES.ja} id="req-missing" shown onBack={onBack} onStatus={() => undefined} />)
     })
     expect(text('factory-detail-error')).toBe('見つかりませんでした。')
     fireEvent.click(screen.getByTestId('factory-detail-back'))
@@ -289,12 +322,210 @@ describe('FactoryDetail', () => {
   it('speaks English when given the English tables', async () => {
     await show(detailOf(STOPPED), {}, 'en')
     expect(text('factory-detail-state')).toBe('Needs attention')
-    expect(text('factory-detail-before')).toBe(`Before resuming: ${FACTORY_TABLES.en.attention.ci_red_repeatedly.before}`)
+    expect(text('factory-detail-before')).toBe(`What to do next: ${FACTORY_TABLES.en.attention.ci_red_repeatedly.before}`)
     expect(screen.getByTestId('factory-detail-resume').textContent).toBe('Resume')
+  })
+
+  it('says what an approval starts, how many pull requests, that no merge waits, and the ceiling from the settings, under the plan', async () => {
+    await show(awaiting(), { settings: async () => ({ ...example<Settings>('settings.json'), cost_ceiling_usd: 35 }) })
+    const box = screen.getByTestId('factory-detail-approve-box')
+    expect(box.textContent).toContain('承認すると、上の計画のとおりに 2 本の PR を順に作り、テストとレビューが通れば自動で main に入れます。')
+    expect(box.textContent).toContain('PR のマージに人の承認はありません。')
+    expect(box.textContent).toContain('費用の上限は $35.00 です（少し越えることがあります）。')
+    // The plan is read before the button is reached, and is on the page once.
+    expect(screen.getAllByTestId('factory-detail-plan')).toHaveLength(1)
+    expect(screen.getByTestId('factory-detail-plan').compareDocumentPosition(box) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('says so when the ceiling cannot be read, and still lets the plan be approved', async () => {
+    await show(awaiting(), { settings: async () => Promise.reject(refusal(500, 'server_error', 'x')) })
+    expect(text('factory-detail-approve-box')).toContain('費用の上限をいま読めません。')
+    expect(screen.getByTestId('factory-detail-approve')).toBeTruthy()
+  })
+
+  it('says so when the plan on screen was replaced, and approves the one shown', async () => {
+    vi.useFakeTimers()
+    let plan_hash = PLAN
+    const { calls } = await show(awaiting(), { detail: async () => awaiting((one) => Object.assign(one.request, { plan_hash })) })
+    expect(screen.queryByTestId('factory-detail-plan-changed')).toBeNull()
+    plan_hash = 'd'.repeat(64)
+    await pass(5000)
+    expect(text('factory-detail-plan-changed')).toBe('見ている間に計画が変わりました。上の新しい計画を読んでから承認してください。')
+    expect(screen.getByTestId('factory-detail-plan-changed').getAttribute('role')).toBe('alert')
+    await pass(5000)
+    expect(screen.getByTestId('factory-detail-plan-changed')).toBeTruthy() // stays until the person acts
+    await press('factory-detail-approve')
+    expect(calls.find((call) => call.name === 'approve')?.args).toEqual([BUILDING, plan_hash])
+  })
+
+  it('says the factory’s refusal of a plan that changed in words, and offers the button again', async () => {
+    vi.useFakeTimers()
+    let actions: ActionList = NO_ACTIONS
+    await show(awaiting(), {
+      actions: async () => actions,
+      approve: async () => {
+        actions = settledAs(false, 'plan_changed', BUILDING)
+        return { action: example<ActionList>('actions.json').pending[0] }
+      },
+    })
+    await press('factory-detail-approve')
+    await pass(5000)
+    expect(text('factory-settled')).toContain('計画が変わりました。新しい計画を読んでから、もう一度承認してください。')
+    expect(screen.getByTestId('factory-detail-approve')).toBeTruthy()
+  })
+
+  it('holds the approval while the plan cannot be read again, and gives it back when it can', async () => {
+    vi.useFakeTimers()
+    let broken = false
+    await show(awaiting(), { detail: async () => (broken ? Promise.reject(refusal(500, 'server_error', 'x')) : awaiting()) })
+    broken = true
+    await pass(5000)
+    expect(screen.getByTestId('factory-detail-approve')).toBeTruthy() // one miss is not a trend
+    await pass(5000)
+    expect(screen.queryByTestId('factory-detail-approve')).toBeNull()
+    expect(text('factory-detail-plan-unread')).toBe('いま計画を読み直せないので、承認を止めています。読めるようになると、ボタンが戻ります。')
+    expect(screen.getByTestId('factory-detail-cancel')).toBeTruthy()
+    broken = false
+    await pass(5000)
+    expect(screen.getByTestId('factory-detail-approve')).toBeTruthy()
+    expect(screen.queryByTestId('factory-detail-plan-unread')).toBeNull()
+  })
+
+  it('shows a press made before the page was opened as waiting, and never offers it twice', async () => {
+    // The example inbox holds an approval of this request.
+    const { calls } = await show(awaiting(), { actions: async () => example<ActionList>('actions.json') })
+    expect(text('factory-waiting')).toContain('act-0000000000bb')
+    expect(screen.queryByTestId('factory-detail-approve')).toBeNull()
+    expect(screen.queryByTestId('factory-detail-cancel')).toBeNull()
+    expect(calls.some((call) => call.name === 'approve')).toBe(false)
+    cleanup()
+    // Another request's action is not this one's.
+    await show(detailOf(STOPPED), { actions: async () => example<ActionList>('actions.json') })
+    expect(screen.queryByTestId('factory-waiting')).toBeNull()
+    expect(screen.getByTestId('factory-detail-resume')).toBeTruthy()
+  })
+
+  it('does not offer the button again between the factory taking it and the page reading the new state', async () => {
+    vi.useFakeTimers()
+    let actions: ActionList = NO_ACTIONS
+    let answer = Promise.resolve(awaiting())
+    await show(awaiting(), {
+      detail: () => answer,
+      actions: async () => actions,
+      approve: async () => ({ action: example<ActionList>('actions.json').pending[0] }),
+    })
+    actions = example<ActionList>('actions.json')
+    await press('factory-detail-approve')
+    const next = later<RequestDetail>()
+    answer = next.promise
+    actions = settledAs(true, 'taken', BUILDING)
+    await pass(5000)
+    expect(screen.getByTestId('factory-settled').getAttribute('data-ok')).toBe('true')
+    expect(screen.queryByTestId('factory-detail-approve')).toBeNull()
+    await act(async () => next.resolve(detailOf(BUILDING)))
+    expect(text('factory-detail-state')).toBe('製作中')
+    expect(screen.queryByTestId('factory-detail-approve')).toBeNull()
+  })
+
+  it('keeps the newer answer when an older one arrives after it', async () => {
+    vi.useFakeTimers()
+    const old = later<RequestDetail>()
+    const answers = [Promise.resolve(awaiting()), old.promise, Promise.resolve(detailOf(BUILDING))]
+    await show(awaiting(), { detail: () => answers.shift()! })
+    await pass(10000)
+    expect(text('factory-detail-state')).toBe('製作中')
+    await act(async () => old.resolve(awaiting()))
+    expect(text('factory-detail-state')).toBe('製作中')
+    expect(screen.queryByTestId('factory-detail-approve')).toBeNull()
+  })
+
+  it('reads no more once the page is left, whatever it was reading', async () => {
+    vi.useFakeTimers()
+    const { calls } = await show(awaiting(), { actions: async () => example<ActionList>('actions.json') })
+    expect(new Set(calls.map((call) => call.name))).toEqual(new Set(['detail', 'actions', 'settings', 'status']))
+    cleanup()
+    const before = calls.length
+    await vi.advanceTimersByTimeAsync(20000)
+    expect(calls).toHaveLength(before)
+  })
+
+  it('links the pull request of the stopped unit in the box that says to look at it', async () => {
+    await show(detailOf(STOPPED))
+    const link = within(screen.getByTestId('factory-detail-attention')).getByTestId('factory-detail-attention-pr')
+    expect(link.textContent).toContain('PR #95')
+    expect(link.getAttribute('href')).toBe('https://github.com/example-org/example-app/pull/95')
+    expect(link.getAttribute('rel')).toBe('noopener noreferrer')
+    expect(text('factory-detail-runs-folder')).toContain('requests/req-00000000cafe') // where the output files named below are
+  })
+
+  it('tells a request from the page to be sent again, where one from an issue has its text changed', async () => {
+    const stopped = (kind: 'issue' | 'page') =>
+      detailOf(STOPPED, (one) => {
+        one.request.source.kind = kind
+        Object.assign(one.request.attention!, { reason: 'plan_not_ready_twice', unit_id: null, resume_to: 'planning' })
+      })
+    await show(stopped('issue'))
+    expect(text('factory-detail-before')).toContain('issue の文を直してから「再開」を押すと、新しい文で計画を作り直します。')
+    cleanup()
+    await show(stopped('page'))
+    expect(text('factory-detail-before')).toContain('依頼の文を変えたい時は、取り消して、出し直します。')
+    expect(text('factory-detail-before')).not.toContain('issue')
+  })
+
+  it('says a run waits for the person’s permission to start, when the factory says so, and where to look when it does not', async () => {
+    const starting = detailOf(BUILDING, (one) => {
+      one.request.runs[5].status = 'starting'
+      one.request.runs[5].ended_at = null
+    })
+    const status = example<FactoryStatus>('status.json')
+    status.warnings = ['runs_waiting_for_start_approval']
+    await show(starting, { status: async () => status })
+    expect(text('factory-detail-now')).toContain('実装（ahk-developer が始まるのを待っています）')
+    expect(text('factory-detail-start')).toBe('役の実行が、始める許可を待っています。Kiro Crew のダッシュボードの Approvals で答えてください。')
+    expect(text('factory-run-u1:implement:1')).toContain('開始待ち')
+    expect(text('factory-run-u1:implement:1')).not.toContain('動作中')
+    cleanup()
+    await show(starting)
+    expect(text('factory-detail-start')).toContain('Approvals に、始める許可が来ていないか見てください。')
+    cleanup()
+    // Nothing going: the factory's warning is about another request.
+    const { calls } = await show(detailOf(BUILDING), { status: async () => status })
+    expect(screen.queryByTestId('factory-detail-start')).toBeNull()
+    expect(calls.some((call) => call.name === 'status')).toBe(false)
+  })
+
+  it('says what the amount leaves out: so far, runs with no record, answers with no amount', async () => {
+    await show(detailOf(BUILDING, (one) => {
+      Object.assign(one.cost, { runs_counted: 5, runs_pending: 1, unpriced: 2 })
+    }))
+    const notes = () => screen.queryAllByTestId('factory-detail-cost-note').map((one) => one.textContent)
+    expect(notes()).toEqual(['ここまでの額', '動いている実行 1 件', '3 件の実行の費用は分かりません', '額の分からない応答 2 回'])
+    cleanup()
+    await show(detailOf(DONE))
+    expect(notes()).toEqual([])
+  })
+
+  it('gives the cancel question the focus, and gives it back when the request is kept', async () => {
+    await show(detailOf(BUILDING))
+    await press('factory-detail-cancel')
+    expect(document.activeElement).toBe(screen.getByTestId('factory-detail-cancel-ask'))
+    await press('factory-detail-cancel-no')
+    expect(document.activeElement).toBe(screen.getByTestId('factory-detail-cancel'))
+  })
+
+  it('shows the rest when a broken answer leaves the required lists out', async () => {
+    const broken = detailOf(STOPPED) as unknown as { request: Record<string, unknown>; outcomes?: unknown; current?: unknown }
+    delete broken.outcomes
+    delete broken.current
+    delete broken.request.events
+    await show(broken as unknown as RequestDetail)
+    expect(text('factory-detail-state')).toBe('要注意')
+    expect(text('factory-detail-events')).toBe('出来事はまだありません。')
+    expect(text('factory-detail-outcomes')).toBe('まだ操作していません。')
   })
 })
 
 function Shown({ detail }: { detail: RequestDetail }) {
-  const { client } = fakeFactory({ detail: async () => detail })
-  return <FactoryDetail client={client} words={ja} base={TABLES.ja} id={detail.request.id} shown onBack={() => undefined} />
+  const { client } = fakeFactory({ detail: async () => detail, actions: async () => NO_ACTIONS })
+  return <FactoryDetail client={client} words={ja} base={TABLES.ja} id={detail.request.id} shown onBack={() => undefined} onStatus={() => undefined} />
 }

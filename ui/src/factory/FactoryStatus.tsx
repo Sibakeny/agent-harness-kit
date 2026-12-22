@@ -9,7 +9,7 @@ import { useState } from 'react'
 import type { FactoryStatus as Status, Settings } from '../factoryTypes'
 import type { Words } from '../words'
 import type { FactoryClient } from './api'
-import { at, said, useEvery } from './parts'
+import { at, said, useEvery, useInOrder } from './parts'
 import { nameOf, START_COMMAND, type FactoryWords } from './words'
 
 export interface FactoryStatusProps {
@@ -24,23 +24,24 @@ export function FactoryStatus({ client, words, base, shown }: FactoryStatusProps
   const [settings, setSettings] = useState<Settings | null>(null)
   const [thrown, setThrown] = useState<unknown>(null)
   const [busy, setBusy] = useState(false)
+  const begin = useInOrder()
 
   const read = async () => {
+    const lands = begin()
     setBusy(true)
     try {
-      setStatus(await client.status())
+      const next = await client.status()
+      if (!lands()) return
+      setStatus({ ...next, warnings: next.warnings ?? [] })
       setThrown(null)
     } catch (error) {
-      setThrown(error ?? new Error('unknown'))
+      if (lands()) setThrown(error ?? new Error('unknown'))
     } finally {
       setBusy(false)
     }
     // The limit the writes are counted against; the page does without it when the settings cannot be read.
-    try {
-      setSettings(await client.settings())
-    } catch {
-      setSettings(null)
-    }
+    const limits = await client.settings().catch(() => null)
+    if (lands()) setSettings(limits)
   }
   useEvery(shown, read, [client])
 

@@ -8,12 +8,19 @@ import type { ActionAccepted, ActionList, CreateBody, FactoryStatus, RequestDeta
 
 const BASE = '/apps/agent-harness-kit/api/factory'
 
+/** POST /api/factory/requests/approve: which plan the person read, so the factory refuses the approval of another one (`plan_changed`). */
+interface ApproveBody {
+  id: string
+  plan_hash: string
+}
+
 export interface FactoryClient {
   requests(): Promise<RequestList>
   detail(id: string): Promise<RequestDetail>
   /** A request made on the page. The answer is the action as the inbox holds it; the outcome comes later, in `actions()`. */
   create(body: CreateBody): Promise<ActionAccepted>
-  approve(id: string): Promise<ActionAccepted>
+  /** `planHash` is the `plan_hash` of the plan on screen when the button was pressed. */
+  approve(id: string, planHash: string): Promise<ActionAccepted>
   resume(id: string): Promise<ActionAccepted>
   cancel(id: string): Promise<ActionAccepted>
   settings(): Promise<Settings>
@@ -28,7 +35,7 @@ export function factoryClient(api: Pick<AppApi, 'get' | 'post'>): FactoryClient 
     requests: () => api.get<RequestList>(`${BASE}/requests`),
     detail: (id) => api.get<RequestDetail>(`${BASE}/requests/detail?${new URLSearchParams({ id })}`),
     create: (body) => api.post<ActionAccepted>(`${BASE}/requests`, body),
-    approve: (id) => api.post<ActionAccepted>(`${BASE}/requests/approve`, { id }),
+    approve: (id, planHash) => api.post<ActionAccepted>(`${BASE}/requests/approve`, { id, plan_hash: planHash } satisfies ApproveBody),
     resume: (id) => api.post<ActionAccepted>(`${BASE}/requests/resume`, { id }),
     cancel: (id) => api.post<ActionAccepted>(`${BASE}/requests/cancel`, { id }),
     settings: () => api.get<Settings>(`${BASE}/settings`),

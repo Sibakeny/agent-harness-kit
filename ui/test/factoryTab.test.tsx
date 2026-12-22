@@ -3,12 +3,14 @@ import { act, fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { FactoryTab } from '../src/factory/FactoryTab'
 import { FACTORY_STYLES } from '../src/factory/styles'
+import { STYLES } from '../src/styles'
 import { useWords } from '../src/words'
-import { fakeFactory } from './factorySample'
+import type { FactoryStatus } from '../src/factoryTypes'
+import { example, fakeFactory } from './factorySample'
 import { setLocale } from './sdk-stub'
 
-async function show() {
-  const fake = fakeFactory()
+async function show(over: Parameters<typeof fakeFactory>[0] = {}) {
+  const fake = fakeFactory(over)
   await act(async () => {
     render(<FactoryTab client={fake.client} useWords={useWords} />)
   })
@@ -76,5 +78,81 @@ describe('FactoryTab', () => {
     for (const rule of FACTORY_STYLES.split('\n').filter((line) => /{[^}]*background:/.test(line) && !line.startsWith('@') && !line.includes('ahk-f-step') && !line.includes('::before'))) {
       expect(rule, rule).toMatch(/color:/)
     }
+  })
+
+  const press = (id: string) =>
+    act(async () => {
+      fireEvent.click(screen.getByTestId(id))
+    })
+
+  it('keeps a half-written request while another page is shown', async () => {
+    const { calls } = await show()
+    expect(screen.queryByTestId('factory-create')).toBeNull() // nothing is read for it before it is opened
+    await press('factory-page-create')
+    fireEvent.change(screen.getByTestId('factory-create-title'), { target: { value: 'A dark theme' } })
+    fireEvent.change(screen.getByTestId('factory-create-body'), { target: { value: 'half a sentence' } })
+    await press('factory-page-status')
+    expect(screen.getByTestId('factory-create').closest('[hidden]')).toBeTruthy()
+    await press('factory-page-create')
+    expect(screen.getByTestId('factory-create').closest('[hidden]')).toBeNull()
+    expect((screen.getByTestId('factory-create-title') as HTMLInputElement).value).toBe('A dark theme')
+    expect((screen.getByTestId('factory-create-body') as HTMLTextAreaElement).value).toBe('half a sentence')
+    expect(calls.filter((call) => call.name === 'create')).toHaveLength(0)
+  })
+
+  it('moves the focus to the page a button inside a page leads to, and leaves it on the row of buttons', async () => {
+    await show()
+    const panel = screen.getByTestId('factory-panel')
+    await press('factory-open-req-00000000cafe')
+    expect(document.activeElement).toBe(panel)
+    expect(panel.getAttribute('aria-label')).toBe('依頼の詳細')
+    screen.getByTestId('factory-detail-back').focus()
+    await press('factory-detail-back')
+    expect(document.activeElement).toBe(panel)
+    expect(panel.getAttribute('aria-label')).toBe('依頼の一覧')
+    const button = screen.getByTestId('factory-page-settings')
+    button.focus()
+    await press('factory-page-settings')
+    expect(document.activeElement).toBe(button)
+  })
+
+  it('goes from the waiting box to the status page when the factory is not running', async () => {
+    const status = example<FactoryStatus>('status.json')
+    status.alive = false
+    await show({ status: async () => status })
+    await press('factory-page-create')
+    fireEvent.change(screen.getByTestId('factory-create-title'), { target: { value: 'A' } })
+    fireEvent.change(screen.getByTestId('factory-create-body'), { target: { value: 'B' } })
+    await press('factory-create-send')
+    await press('factory-waiting-status')
+    expect(screen.getByTestId('factory-status-dead')).toBeTruthy()
+  })
+
+  it('wins over the page’s own rules where it means to: big amounts, inputs in line, large steps that wrap', async () => {
+    const page = document.createElement('div')
+    page.className = 'ahk-page'
+    document.body.append(page)
+    const { client } = fakeFactory()
+    await act(async () => {
+      render(
+        <>
+          <style>{STYLES}</style>
+          <FactoryTab client={client} useWords={useWords} />
+        </>,
+        { container: page },
+      )
+    })
+    const style = (id: string) => getComputedStyle(screen.getByTestId(id))
+    await press('factory-open-req-00000000cafe')
+    expect(style('factory-detail-cost').fontSize).toBe('22px')
+    expect(style('factory-detail-steps').flexWrap).toBe('wrap')
+    expect(style('factory-unit-steps-u1').flexWrap).toBe('wrap')
+    await press('factory-page-status')
+    expect(style('factory-status-alive').fontSize).toBe('22px')
+    await press('factory-page-create')
+    expect(style('factory-create-title').marginLeft).toBe('0px')
+    await press('factory-page-settings')
+    expect(style('factory-settings-poll_seconds').marginLeft).toBe('0px')
+    page.remove()
   })
 })

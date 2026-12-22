@@ -9,7 +9,7 @@ import { useState } from 'react'
 import { REQUEST_STATES, type RequestList, type RequestRow } from '../factoryTypes'
 import { clock, type Words } from '../words'
 import type { FactoryClient } from './api'
-import { costText, nowOf, Outward, RequestSteps, requestTone, said, StateBadge, UnitSteps, useEvery } from './parts'
+import { costNotes, costText, filled, nowOf, Outward, RequestSteps, requestTone, said, StateBadge, UnitSteps, useEvery, useInOrder } from './parts'
 import { nameOf, type FactoryWords } from './words'
 
 export interface FactoryListProps {
@@ -33,14 +33,18 @@ export function FactoryList({ client, words, base, shown, onOpen, onCreate }: Fa
   const [thrown, setThrown] = useState<unknown>(null)
   const [filter, setFilter] = useState('')
   const [busy, setBusy] = useState(false)
+  const begin = useInOrder()
 
   const read = async () => {
+    const lands = begin()
     setBusy(true)
     try {
-      setList(await client.requests())
+      const next = await client.requests()
+      if (!lands()) return
+      setList({ ...next, requests: (next.requests ?? []).map(filled) })
       setThrown(null)
     } catch (error) {
-      setThrown(error ?? new Error('unknown'))
+      if (lands()) setThrown(error ?? new Error('unknown'))
     } finally {
       setBusy(false)
     }
@@ -95,7 +99,7 @@ export function FactoryList({ client, words, base, shown, onOpen, onCreate }: Fa
       ) : null}
       {shownRows.length > 0 ? (
         <div className="ahk-scroll" role="region" aria-label={words.list.heading} tabIndex={0}>
-          <table className="ahk-table" data-testid="factory-table">
+          <table className="ahk-table ahk-f-list" data-testid="factory-table">
             <thead>
               <tr>
                 <th scope="col">{words.list.source}</th>
@@ -142,20 +146,23 @@ export function FactoryList({ client, words, base, shown, onOpen, onCreate }: Fa
                       {request.units.map((unit) => (
                         <div key={unit.spec.id} className="ahk-f-unit" title={`${unit.spec.id}: ${nameOf(words.unitState, unit.state)}`}>
                           <span className="ahk-mono">{unit.spec.id}</span>
-                          <UnitSteps unit={unit} words={words} />
+                          <UnitSteps unit={unit} request={request} words={words} />
                           {unit.pr ? (
                             <Outward href={unit.pr.url} words={words} testId={`factory-pr-${request.id}-${unit.spec.id}`}>
                               {words.list.pr(unit.pr.number)}
                             </Outward>
-                          ) : (
-                            <span className="ahk-f-sub">{nameOf(words.unitState, unit.state)}</span>
-                          )}
+                          ) : null}
+                          <span className="ahk-f-sub">{nameOf(words.unitState, unit.state)}</span>
                         </div>
                       ))}
                     </td>
                     <td className="ahk-num ahk-f-cell-cost" data-testid={`factory-cost-${request.id}`}>
                       {costText(cost, base)}
-                      {cost.runs_pending > 0 ? <div className="ahk-note">{words.cost.pending(cost.runs_pending)}</div> : null}
+                      {costNotes(request, cost, words).map((note) => (
+                        <div key={note} className="ahk-note">
+                          {note}
+                        </div>
+                      ))}
                     </td>
                     <td className="ahk-f-cell-text" data-testid={`factory-attention-${request.id}`}>
                       {attention ? (

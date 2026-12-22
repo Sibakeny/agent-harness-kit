@@ -5,7 +5,7 @@ import { FactoryStatus } from '../src/factory/FactoryStatus'
 import { FACTORY_TABLES, START_COMMAND } from '../src/factory/words'
 import type { FactoryStatus as Status } from '../src/factoryTypes'
 import { TABLES } from '../src/words'
-import { example, fakeFactory, refusal } from './factorySample'
+import { example, fakeFactory, later, refusal } from './factorySample'
 
 async function show(over: Parameters<typeof fakeFactory>[0] = {}, lang: 'ja' | 'en' = 'ja') {
   const fake = fakeFactory(over)
@@ -83,5 +83,35 @@ describe('FactoryStatus', () => {
       await vi.advanceTimersByTimeAsync(5000)
     })
     expect(calls.filter((call) => call.name === 'status')).toHaveLength(2)
+  })
+
+  it('has words for every warning of the design, and names no check that may not exist', async () => {
+    const status = example<Status>('status.json')
+    status.warnings = ['default_branch_unprotected', 'gateway_unreachable', 'runs_waiting_for_start_approval']
+    await show({ status: async () => status })
+    const said = [...screen.getByTestId('factory-status-warnings').querySelectorAll('li')].map((one) => one.textContent)
+    expect(said[0]).toMatch(/^既定ブランチに、必須チェックか force push の禁止がありません。/)
+    expect(said[0]).not.toContain('「check」')
+    expect(said[1]).toBe('Kiro Crew に届きません。Kiro Crew を起動してください。')
+    expect(said[2]).toBe('役の実行が、始める許可を待っています。Kiro Crew のダッシュボードの Approvals で答えてください。')
+  })
+
+  it('keeps the newer answer when an older one arrives after it', async () => {
+    vi.useFakeTimers()
+    const first = later<Status>()
+    const answers = [first.promise, Promise.resolve({ ...example<Status>('status.json'), alive: false })]
+    await show({ status: () => answers.shift()! })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000)
+    })
+    expect(text('factory-status-alive')).toBe('動いていません')
+    await act(async () => first.resolve(example<Status>('status.json')))
+    expect(text('factory-status-alive')).toBe('動いていません')
+  })
+
+  it('shows the rest when a broken answer has no warnings', async () => {
+    const { warnings: _, ...rest } = example<Status>('status.json')
+    await show({ status: async () => rest as Status })
+    expect(text('factory-status-warnings')).toBe('警告はありません。')
   })
 })

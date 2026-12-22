@@ -8,18 +8,38 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { MERGE_METHODS, ROLES, type Action, type Labels, type Outcome, type Settings, type SettingsBody } from '../factoryTypes'
 import type { Words } from '../words'
 import type { FactoryClient } from './api'
-import { said, Waiting } from './parts'
+import { said, STAGE_ROLE, Waiting } from './parts'
 import type { FactoryWords } from './words'
 
 export interface FactorySettingsProps {
   client: FactoryClient
   words: FactoryWords
   base: Words
+  /** Open the factory status page. */
+  onStatus: () => void
 }
 
-/** The numbers, in the order the form shows them; `cost_ceiling_usd` may have a fraction, the rest are counts. */
-const NUMBERS = ['cost_ceiling_usd', 'stage_timeout_seconds', 'stage_retries', 'github_writes_per_hour', 'max_ci_red', 'max_not_ready', 'max_verify_failed', 'max_merge_failed', 'poll_seconds', 'max_parallel_runs'] as const
-type NumberField = (typeof NUMBERS)[number]
+/**
+ * The numbers in the order the form shows them, each with the least and the most the factory takes
+ * (`Settings` in backend/factory/model.py). `cost_ceiling_usd` may have a fraction and must be above
+ * its least; the rest are whole numbers.
+ */
+const RANGES = {
+  cost_ceiling_usd: [0, 100000],
+  stage_timeout_seconds: [60, 86400],
+  stage_retries: [0, 10],
+  github_writes_per_hour: [1, 1000],
+  max_ci_red: [1, 20],
+  max_not_ready: [1, 20],
+  max_verify_failed: [1, 20],
+  max_merge_failed: [1, 20],
+  poll_seconds: [5, 3600],
+  max_parallel_runs: [1, 8],
+} as const satisfies Partial<Record<keyof Settings, readonly [number, number]>>
+type NumberField = keyof typeof RANGES
+const NUMBERS = Object.keys(RANGES) as NumberField[]
+/** The roles the factory runs, which is not every role of the kit: `ahk-crew` runs no stage. */
+const RUN_ROLES = ROLES.filter((role) => Object.values(STAGE_ROLE).includes(role))
 const LABEL_KEYS: { key: keyof Labels; word: 'labelTrigger' | 'labelApprove' | 'labelStop' | 'labelStatePrefix' }[] = [
   { key: 'trigger', word: 'labelTrigger' },
   { key: 'approve', word: 'labelApprove' },
@@ -42,11 +62,11 @@ function draftOf(settings: Settings): Draft {
     merge_method: settings.merge_method,
     labels: { trigger: settings.labels.trigger, approve: settings.labels.approve, stop: settings.labels.stop, state_prefix: settings.labels.state_prefix },
     numbers: Object.fromEntries(NUMBERS.map((key) => [key, String(settings[key])])) as Record<NumberField, string>,
-    role_models: Object.fromEntries(ROLES.map((role) => [role, settings.role_models[role] ?? ''])),
+    role_models: Object.fromEntries(RUN_ROLES.map((role) => [role, settings.role_models[role] ?? ''])),
   }
 }
 
-/** What changed between the settings read and the form, as the body to send; `bad` names the first number that is not one. */
+/** What changed between the settings read and the form, as the body to send; `bad` names the first number the factory would refuse. */
 export function changes(settings: Settings, draft: Draft): { body: SettingsBody; bad: NumberField | null } {
   const body: SettingsBody = {}
   if (draft.default_branch.trim() && draft.default_branch.trim() !== settings.default_branch) body.default_branch = draft.default_branch.trim()
@@ -57,16 +77,19 @@ export function changes(settings: Settings, draft: Draft): { body: SettingsBody;
   for (const key of NUMBERS) {
     const text = draft.numbers[key].trim()
     const value = Number(text)
-    if (!text || !Number.isFinite(value) || value < 0 || (key !== 'cost_ceiling_usd' && !Number.isInteger(value))) return { body, bad: key }
+    const [low, high] = RANGES[key]
+    const fits = key === 'cost_ceiling_usd' ? value > low && value <= high : Number.isInteger(value) && value >= low && value <= high
+    if (!text || !fits) return { body, bad: key }
     if (value !== settings[key]) body[key] = value
   }
-  const models = Object.fromEntries(Object.entries(draft.role_models).map(([role, model]) => [role, model.trim()]).filter(([, model]) => model))
   const before = settings.role_models
+  // A model set for a role the form does not show is kept as it is.
+  const models = Object.fromEntries(Object.entries({ ...before, ...draft.role_models }).map(([role, model]) => [role, model.trim()]).filter(([, model]) => model))
   if (Object.keys(models).length !== Object.keys(before).length || Object.entries(models).some(([role, model]) => before[role] !== model)) body.role_models = models
   return { body, bad: null }
 }
 
-export function FactorySettings({ client, words, base }: FactorySettingsProps) {
+export function FactorySettings({ client, words, base, onStatus }: FactorySettingsProps) {
   const [settings, setSettings] = useState<Settings | null>(null)
   const [draft, setDraft] = useState<Draft | null>(null)
   const [thrown, setThrown] = useState<unknown>(null)
@@ -116,6 +139,10 @@ export function FactorySettings({ client, words, base }: FactorySettingsProps) {
     if (result?.ok) void read()
   }
 
+  const badText = (field: NumberField) => {
+    const [low, high] = RANGES[field]
+    return field === 'cost_ceiling_usd' ? words.settings.badAmount(words.settings[field], high) : words.settings.badNumber(words.settings[field], low, high)
+  }
   const set = (change: (before: Draft) => Draft) => setDraft((before) => (before ? change(before) : before))
 
   return (
@@ -129,7 +156,7 @@ export function FactorySettings({ client, words, base }: FactorySettingsProps) {
       ) : null}
       {!settings && !thrown ? <p className="ahk-muted">{base.loading}</p> : null}
       {action ? (
-        <Waiting client={client} action={action} words={words} base={base} onSettled={settled}>
+        <Waiting client={client} action={action} words={words} base={base} onStatus={onStatus} onSettled={settled}>
           {outcome !== undefined ? (
             <div className="ahk-foot">
               {outcome?.ok ? <span data-testid="factory-settings-saved">{words.settings.saved}</span> : null}
@@ -180,7 +207,7 @@ export function FactorySettings({ client, words, base }: FactorySettingsProps) {
             {NUMBERS.map((key) => (
               <label key={key} className="ahk-field">
                 {words.settings[key]}
-                <input type="number" min={0} step={key === 'cost_ceiling_usd' ? 0.5 : 1} value={draft.numbers[key]} onChange={(event) => set((before) => ({ ...before, numbers: { ...before.numbers, [key]: event.target.value } }))} data-testid={`factory-settings-${key}`} />
+                <input type="number" min={RANGES[key][0]} max={RANGES[key][1]} step={key === 'cost_ceiling_usd' ? 0.5 : 1} value={draft.numbers[key]} onChange={(event) => set((before) => ({ ...before, numbers: { ...before.numbers, [key]: event.target.value } }))} data-testid={`factory-settings-${key}`} />
                 {key === 'cost_ceiling_usd' ? <span className="ahk-note">{words.cost.ceilingNote}</span> : null}
               </label>
             ))}
@@ -188,7 +215,7 @@ export function FactorySettings({ client, words, base }: FactorySettingsProps) {
           <h3>{words.settings.roleModels}</h3>
           <p className="ahk-note">{words.settings.roleModelsNote}</p>
           <div className="ahk-f-form">
-            {ROLES.map((role) => (
+            {RUN_ROLES.map((role) => (
               <label key={role} className="ahk-field">
                 <span className="ahk-mono">{role}</span>
                 <input type="text" value={draft.role_models[role] ?? ''} placeholder={words.settings.roleModelDefault} onChange={(event) => set((before) => ({ ...before, role_models: { ...before.role_models, [role]: event.target.value } }))} data-testid={`factory-settings-model-${role}`} />
@@ -197,7 +224,7 @@ export function FactorySettings({ client, words, base }: FactorySettingsProps) {
           </div>
           {told ? (
             <p className="ahk-notice" data-tone="error" role="alert" data-testid="factory-settings-told">
-              {told === 'nothingChanged' ? words.settings.nothingChanged : words.settings.badNumber(words.settings[told.badNumber])}
+              {told === 'nothingChanged' ? words.settings.nothingChanged : badText(told.badNumber)}
             </p>
           ) : null}
           <div className="ahk-foot">

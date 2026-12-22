@@ -58,6 +58,17 @@ describe('the two factory word tables', () => {
     }
   })
 
+  it('say ten roles, and that what the person approves is the plan', () => {
+    expect(FACTORY_TABLES.ja.intro).toContain('10 の役')
+    expect(FACTORY_TABLES.ja.intro).toContain('あなたが承認するのは計画の 1 回だけで、PR のマージに人の承認はありません。')
+    expect(FACTORY_TABLES.en.intro).toMatch(/^Ten roles /)
+    expect(FACTORY_TABLES.en.intro).toContain('You approve the plan once')
+  })
+
+  it('never advise changing the approval setting: that is the owner’s choice', () => {
+    for (const table of [ja, en]) for (const [where, text] of table) if (/^(attention|warnings|detail|now)\b/.test(where)) expect(text, where).not.toMatch(/\bauto\b/)
+  })
+
   it('put the values a sentence is asked with into the sentence', () => {
     expect(FACTORY_TABLES.ja.list.issue(42)).toBe('#42')
     expect(FACTORY_TABLES.en.list.pr(101)).toBe('PR #101')
@@ -69,8 +80,10 @@ describe('the two factory word tables', () => {
     expect(FACTORY_TABLES.ja.time.duration(5400)).toBe('1 時間 30 分')
     expect(FACTORY_TABLES.en.time.duration(7190)).toBe('2 h 0 min') // 59.8 minutes round up into the hour, never to "1 h 60 min"
     expect(FACTORY_TABLES.ja.time.duration(0)).toBe('0 秒')
-    expect(FACTORY_TABLES.en.cost.pending(1)).toBe('1 run still going (amount so far)')
+    expect(FACTORY_TABLES.en.cost.pending(1)).toBe('1 run still going')
     expect(FACTORY_TABLES.en.cost.pending(2)).toContain('2 runs')
+    expect(FACTORY_TABLES.en.detail.approveNote(1)).toContain('as 1 pull request, and merges')
+    expect(FACTORY_TABLES.en.detail.approveNote(2)).toContain('as 2 pull requests, in order, and merges')
   })
 
   it('keep the body template and the start command the same in both languages', () => {
