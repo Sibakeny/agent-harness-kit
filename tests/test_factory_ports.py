@@ -54,6 +54,12 @@ class FakeGitHubTest(unittest.TestCase):
         self.assertEqual([event.authorized for event in events], [True, False, False, True])  # the rule says which count
         self.assertEqual(self.gh.trigger_events(sample.T0 + 3), [events[3]])  # `since` is exclusive
 
+    def test_the_oldest_trigger_comes_first_whatever_its_issue(self):
+        self.gh.add_issue(43, "Another", "issue")
+        later = self.gh.label(42, "factory", "maintainer", at=sample.T0 + 5)
+        earlier = self.gh.label(43, "factory", "maintainer", at=sample.T0 + 3)
+        self.assertEqual(self.gh.trigger_events(sample.T0), [earlier, later])
+
     def test_a_trigger_is_of_who_set_the_label_as_it_is_now(self):
         self.gh.label(42, "factory", "maintainer", at=sample.T0 + 1)
         self.gh.unlabel(42, "factory")
@@ -65,6 +71,33 @@ class FakeGitHubTest(unittest.TestCase):
         back = self.gh.label(42, "factory", "maintainer", at=sample.T0 + 5)
         self.assertEqual(self.gh.trigger_events(sample.T0 + 1), [back])
         self.assertEqual(self.gh.trigger_events(sample.T0 + 5), [])
+
+    def test_an_approval_and_a_stop_are_of_who_set_the_label_as_it_is_now(self):
+        for issue, label, read in ((43, "factory:approved", self.gh.approval_event), (44, "factory:stop", self.gh.stop_event)):
+            for step in (0, 1):  # all in one second, and a second apart
+                with self.subTest(label, step=step):
+                    self.gh.add_issue(issue + 10 * step, "Another", "issue")
+                    first = self.gh.label(issue + 10 * step, label, "maintainer", at=sample.T0 + 1)
+                    self.assertEqual(read(issue + 10 * step, sample.T0), first)
+                    self.gh.unlabel(issue + 10 * step, label)
+                    self.assertIsNone(read(issue + 10 * step, sample.T0))  # taken back
+                    helper = self.gh.label(issue + 10 * step, label, "helper", permission="triage", at=sample.T0 + 1 + step)
+                    self.assertEqual(read(issue + 10 * step, sample.T0), helper)  # not the maintainer's any more
+                    self.assertFalse(helper.authorized)
+                    self.gh.unlabel(issue + 10 * step, label)
+                    again = self.gh.label(issue + 10 * step, label, "maintainer", at=sample.T0 + 1 + 2 * step)
+                    self.assertEqual(read(issue + 10 * step, sample.T0), again)  # and the helper does not stand in the way
+                    self.assertTrue(again.authorized)
+                    self.gh.label(issue + 10 * step, "a label of another use", "helper", at=sample.T0 + 5)
+                    self.assertEqual(read(issue + 10 * step, sample.T0), again)
+                    self.assertIsNone(read(issue + 10 * step, sample.T0 + 9))
+                    # `since` itself counts for an approval, and not for a stop.
+                    self.assertEqual(read(issue + 10 * step, again.at), again if label == "factory:approved" else None)
+
+    def test_a_label_the_factory_took_off_says_nothing_any_more(self):
+        self.gh.label(42, "factory:approved", "maintainer", at=sample.T0 + 1)
+        self.gh.remove_label(42, "factory:approved")
+        self.assertIsNone(self.gh.approval_event(42, sample.T0))
 
     def test_an_approval_counts_only_after_the_plan_came_up_for_approval(self):
         self.gh.label(42, "factory:approved", "maintainer", at=sample.T0 + 100)  # on the earlier plan
@@ -109,6 +142,32 @@ class FakeGitHubTest(unittest.TestCase):
         self.assertEqual(self.gh.pr(opened.number).merged_sha, merged.sha)
         self.assertIn(f"--match-head-commit {sample.HEAD_1}", self.gh.writes[-1][2])
         self.assertIsNone(self.gh.find_pr(branch))  # merged: no longer the open one
+
+    def test_one_that_is_merged_already_is_merged_without_a_write(self):
+        opened = self.gh.create_pr("factory/req-0123456789ab-u1-request-store", "pr-title.txt", "pr-body.md", draft=False)
+        self.gh.push(opened.number, sample.HEAD_1)
+        merged = self.gh.merge(opened.number, sample.HEAD_1, "merge")
+        writes = list(self.gh.writes)
+        self.assertEqual(self.gh.merge(opened.number, sample.HEAD_1, "merge"), merged)  # a restart after the merge asks again
+        self.assertEqual(self.gh.merge(opened.number, sample.HEAD_2, "merge").result, "other_head")
+        self.assertEqual((self.gh.writes, self.gh.writes_last_hour(sample.T0)), (writes, 2))
+        self.assertTrue(self.gh.budget.take(sample.T0))
+        self.assertEqual(self.gh.merge(opened.number, sample.HEAD_1, "squash"), merged)  # also with the budget spent
+
+    def into_another_branch(self, number):
+        self.gh.merge_answers[number] = "not_mergeable"
+
+    def test_one_that_goes_or_went_into_another_branch_is_not_merged(self):
+        for merged_before in (False, True):
+            with self.subTest(merged_before=merged_before):
+                opened = self.gh.create_pr(f"factory/req-0123456789ab-u{int(merged_before)}-request-store", "pr-title.txt", "pr-body.md", draft=False)
+                self.gh.push(opened.number, sample.HEAD_1)
+                if merged_before:
+                    self.gh.merge(opened.number, sample.HEAD_1, "merge")
+                self.into_another_branch(opened.number)
+                writes = list(self.gh.writes)
+                self.assertEqual(self.gh.merge(opened.number, sample.HEAD_1, "merge"), ports.MergeResult(opened.number, "not_mergeable", None))
+                self.assertEqual(self.gh.writes, writes)
 
     def test_the_write_budget_defers_every_write_and_reads_are_free(self):
         for _ in range(3):
@@ -177,15 +236,29 @@ class FakeGitHubTest(unittest.TestCase):
         after.times(now).clear()
         self.assertEqual(after.used(now), 3)
 
-    def test_what_is_restored_is_checked(self):
+    def test_a_time_that_cannot_be_read_counts_as_a_write_made_now(self):
+        for bad in ("1", None, True, -1, float("nan"), float("inf"), -float("inf"), 1e300, 10**400, [], {}):
+            with self.subTest(repr(bad)[:20]):
+                budget = ports.WriteBudget(3)
+                budget.restore([sample.T0 - 10, bad, sample.T0 - 20], sample.T0)
+                self.assertEqual((budget.used(sample.T0), budget.take(sample.T0)), (3, False))  # and the good ones stay
+                self.assertEqual((budget.used(sample.T0 + 3599), budget.used(sample.T0 + 3600)), (1, 0))
+
+    def test_a_list_that_cannot_be_read_counts_as_a_full_hour(self):
+        for bad in (None, 7, "", "[]", {}, {"0": sample.T0}, True):
+            with self.subTest(bad):
+                budget = ports.WriteBudget(3)
+                budget.restore(bad, sample.T0)
+                self.assertEqual((budget.used(sample.T0), budget.take(sample.T0)), (3, False))
+                self.assertEqual((budget.used(sample.T0 + 3599), budget.used(sample.T0 + 3600)), (3, 0))
+
+    def test_what_is_restored_takes_the_place_of_what_was_counted(self):
         budget = ports.WriteBudget(2)
         budget.take(sample.T0)
-        for bad in (["1"], [None], [True], [-1], [float("nan")], [float("inf")], [[]], None, 7, "", {}):
-            with self.subTest(bad), self.assertRaises(Malformed):
-                budget.restore(bad, sample.T0)
-        self.assertEqual(budget.used(sample.T0), 1)  # a refused list changes nothing
         budget.restore([sample.T0 - 9000, sample.T0 + 90000], sample.T0)  # out of the hour, and after the clock was set back
         self.assertEqual((budget.used(sample.T0), budget.used(sample.T0 + 3601)), (1, 0))
+        budget.restore([sample.T0] * 5, sample.T0)  # more than fit: the setting was lowered in between
+        self.assertEqual((budget.used(sample.T0), budget.take(sample.T0)), (5, False))
         budget.restore([], sample.T0)
         self.assertEqual(budget.used(sample.T0), 0)
 
