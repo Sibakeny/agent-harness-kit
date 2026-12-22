@@ -10,11 +10,14 @@
 // What is left, and looks the same with or without it: one or two blanks at the end of a line, U+00A0 for the blank
 // between two words, a Windows line end among others, the look of an emoji (there or not) and a joiner between two emoji.
 // Each says a few bits at most, but a long text has a place for one at every word and line, so an order in a code that its
-// reader knows still fits in. The marks stop what a reader takes in as plain text, not every code. A title or a table
-// also draws a run of blanks between two words as one; the whole texts draw each of them.
+// reader knows still fits in. The marks stop what a reader takes in as plain text, not every code.
+//
+// Blanks between two words get no mark. The whole texts draw each of them (`break-spaces` in styles.ts), so a long run is a
+// wide gap; one that only fills the rest of a line, with a word behind it too long for that line, still looks like a line
+// end. A title or a table draws any run as one blank.
 
-/** Marked: what Unicode says is drawn as nothing (zero widths, joiners, tags, variation selectors, fillers, and every mark that turns direction), every other character that is there for a program and not for a reader, numbers that are no character yet, control characters, and the blanks that plain writing has no need of. */
-const UNSEEN = String.raw`[\p{Default_Ignorable_Code_Point}\p{Cf}\p{Cn}\0-\x08\x0B-\x1F\x7F-\x9F\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u2800\uFFFC]`
+/** Marked: what Unicode says is drawn as nothing (zero widths, joiners, tags, variation selectors, fillers, and every mark that turns direction), every other character that is there for a program and not for a reader, numbers that are no character yet, control characters, the blanks that plain writing has no need of, and U+1878, a Mongolian letter that many machines have no shape for and draw as nothing. */
+const UNSEEN = String.raw`[\p{Default_Ignorable_Code_Point}\p{Cf}\p{Cn}\0-\x08\x0B-\x1F\x7F-\x9F\u1680\u1878\u2000-\u200A\u2028\u2029\u202F\u205F\u2800\uFFFC]`
 
 /** Left alone, each only in its one place, and never a second one behind the first. The tags of the three flags are allowed letter for letter, so they can say nothing else. */
 const ORDINARY = [

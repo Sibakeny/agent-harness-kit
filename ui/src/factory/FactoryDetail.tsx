@@ -47,7 +47,7 @@ function whoSaid(who: string, words: FactoryWords): string {
 }
 
 export function FactoryDetail({ client, words, base, id, shown, onBack, onStatus }: FactoryDetailProps) {
-  /** The answer as it may be shown, with how many hidden characters the table of the plan has. */
+  /** The answer as it may be shown, with how many marks the table of the plan has (`marked.ts`). */
   const [detail, setDetail] = useState<(RequestDetail & { hidden: number }) | null>(null)
   const [thrown, setThrown] = useState<unknown>(null)
   const [failures, setFailures] = useState(0)

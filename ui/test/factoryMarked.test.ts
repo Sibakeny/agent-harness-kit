@@ -12,7 +12,7 @@ describe('marked', () => {
     expect(marked(`docs/${c(0x202e)}dm.etov`)).toEqual({ value: 'docs/[U+202E]dm.etov', hidden: 1 })
     expect(marked(`Do it.${tags('no')}`)).toEqual({ value: 'Do it.[U+E006E][U+E006F]', hidden: 2 })
     const direction = [0x061c, 0x200e, 0x200f, 0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069]
-    const nothing = [0x00ad, 0x034f, 0x115f, 0x1160, 0x180e, 0x200b, 0x200c, 0x200d, 0x2028, 0x2029, 0x2060, 0x2061, 0x2064, 0x206f, 0x2800, 0x3164, 0xfe00, 0xfe0e, 0xfe0f, 0xfeff, 0xffa0, 0xfff9, 0xfffb, 0xfffc, 0x13430, 0x1d173, 0xe0001, 0xe0020, 0xe007f, 0xe0100, 0xe01ef, 0xe0fff]
+    const nothing = [0x00ad, 0x034f, 0x115f, 0x1160, 0x180e, 0x200b, 0x200c, 0x200d, 0x2028, 0x2029, 0x2060, 0x2061, 0x2064, 0x206f, 0x2800, 0x3164, 0xfe00, 0xfe0e, 0xfe0f, 0xfeff, 0xffa0, 0xfff9, 0xfffb, 0xfffc, 0x1878, 0x13430, 0x1d173, 0xe0001, 0xe0020, 0xe007f, 0xe0100, 0xe01ef, 0xe0fff]
     const blank = [0x1680, 0x2000, 0x2003, 0x2009, 0x200a, 0x202f, 0x205f]
     // Numbers that are no character, among them two that never will be.
     const nobody = [0x0378, 0x0e00, 0xa48d, 0xfb0f, 0xffff, 0x1ffff]
@@ -89,7 +89,7 @@ describe('marked', () => {
     expect(marked('a\n   \nb')).toEqual({ value: 'a\n[blank x3]\nb', hidden: 1 })
     expect(marked('     ')).toEqual({ value: '[blank x5]', hidden: 1 })
     // Behind the blanks another hidden character: its own mark shows them.
-    expect(marked(`a   ${c(0x200b)}\n`)).toEqual({ value: 'a   [U+200B]\n', hidden: 1 })
+    for (const [code, name] of [[0x200b, '200B'], [0x1878, '1878']] as const) expect(marked(`a   ${c(code)}\n`)).toEqual({ value: `a   [U+${name}]\n`, hidden: 1 })
     // The two blanks of Markdown, the start of a line, and blanks between words.
     for (const text of ['a  \nb', 'a \t', `a${wide}${wide}\r\nb`, '  \n', '    code()\n\t\t\tdeep\n', 'a      | b\n', '\n\n\n\n', '\r\n\r\n\r\n']) expect(marked(text), JSON.stringify(text)).toEqual({ value: text, hidden: 0 })
   })
