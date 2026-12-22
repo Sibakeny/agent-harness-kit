@@ -14,9 +14,10 @@ The factory is two programs that share one folder under the app's data folder
 This package holds what both programs and the page agree on, and nothing that
 runs: no GitHub call, no spawn, no file of the real store.
 
-    model.py    the types (request, unit, stage run, approval, event, action, settings, status) and their strict JSON
+    model.py    the types (request, unit, stage run, approval, event, action, settings, status, the API answers) and their strict JSON
     machine.py  the state and stage names, the transition tables as data, and `apply(request, event, settings)`
     store.py    the `Store` interface and `MemoryStore`, the in-memory fake every real store must match
+    ports.py    the `GitHubApi` interface and `FakeGitHub`, the write budget, and `CostOf`, the cost reader's signature
 
 The same shapes are `ui/src/factoryTypes.ts` for the page, and
 `tests/fixtures/factory/api/*.json` are examples of every answer and request

@@ -90,6 +90,9 @@ STAGES_OF_STATE: dict[str, tuple[str, ...]] = {}
 for _name, _stage in STAGES.items():
     STAGES_OF_STATE.setdefault(_stage["state"], ())
     STAGES_OF_STATE[_stage["state"]] = (*STAGES_OF_STATE[_stage["state"]], _name)
+# States whose stages run one after the other, in the order above: `split` reads what `design_plan` wrote.
+# Every other state with two stages (plan_check, verifying) runs them side by side.
+SEQUENTIAL_STATES = ("planning",)
 
 EVENT_KINDS = (
     # request level
@@ -400,6 +403,20 @@ class UnitSpec:
             _text(line, "unit.done_when[]", 512)
 
 
+def check_plan_order(specs: tuple[UnitSpec, ...]) -> None:
+    """A plan's units depend only on units that come before them (a smaller id), so the first queued unit always has
+    its dependencies merged already and a plan can never wait on itself. Cycles and backward dependencies are refused."""
+    ids = [spec.id for spec in specs]
+    if len(set(ids)) != len(ids):
+        raise Malformed("unit ids are unique")
+    for spec in specs:
+        for other in spec.depends_on:
+            if other not in ids:
+                raise Malformed(f"unit {spec.id} depends on {other}, which is not in the plan")
+            if int(other[1:]) >= int(spec.id[1:]):
+                raise Malformed(f"unit {spec.id} depends on {other}, which does not come before it")
+
+
 @dataclass(frozen=True)
 class PullRequest:
     number: int
@@ -429,12 +446,14 @@ class Unit:
     merge_failed_count: int
     stage_failures: int  # runs of the current state that ended without a result; reset when the state changes
     resume_to: str | None  # the state to go back to from `failed`
+    state_since: float  # when the unit entered its state; a stage run counts for this state only from then on
     started_at: float | None
     finished_at: float | None
 
     def __post_init__(self):
         _one_of(self.state, UNIT_STATES, "unit.state")
         _text(self.branch, "unit.branch", 200)
+        _time(self.state_since, "unit.state_since")
         for name in ("ci_red_count", "not_ready_count", "verify_failed_count", "merge_failed_count", "stage_failures"):
             value = getattr(self, name)
             if isinstance(value, bool) or not isinstance(value, int) or value < 0:
@@ -520,6 +539,7 @@ class Request:
     plan_not_ready_count: int
     stage_failures: int  # like a unit's, for the request-level states
     resume_to: str | None  # the state `needs_attention` came from
+    state_since: float  # when the request entered its state: `apply` sets it on every change of state
 
     def __post_init__(self):
         _matches(self.id, _REQUEST_ID, "request.id")
@@ -527,17 +547,12 @@ class Request:
         _one_of(self.state, REQUEST_STATES, "request.state")
         _time(self.created_at, "request.created_at")
         _time(self.updated_at, "request.updated_at")
+        _time(self.state_since, "request.state_since")
         _text(self.folder, "request.folder", 256)
         if len(self.plan_units) > MAX_UNITS or len(self.units) > MAX_UNITS:
             raise Malformed(f"at most {MAX_UNITS} units")
-        for units in (self.plan_units, self.units):
-            ids = [spec.id for spec in (units if units is self.plan_units else [unit.spec for unit in units])]
-            if len(set(ids)) != len(ids):
-                raise Malformed("unit ids are unique")
-            for spec in (units if units is self.plan_units else [unit.spec for unit in units]):
-                for other in spec.depends_on:
-                    if other not in ids:
-                        raise Malformed(f"unit {spec.id} depends on {other}, which is not in the plan")
+        check_plan_order(self.plan_units)
+        check_plan_order(tuple(unit.spec for unit in self.units))
         if self.plan_hash is not None:
             _matches(self.plan_hash, _SHA256, "request.plan_hash")
         if (self.state == "needs_attention") != (self.attention is not None):
@@ -662,6 +677,81 @@ class Cost:
             value = getattr(self, name)
             if isinstance(value, bool) or not isinstance(value, int) or value < 0:
                 raise Malformed(f"cost.{name} is a count")
+
+
+# --- the answers of the factory routes --------------------------------------------------------------------------------
+# `backend/factory/api.py` (part 1) builds these; the page (part 5) reads them. `now` is ISO 8601 UTC like the other routes.
+
+
+@dataclass(frozen=True)
+class Current:
+    """What the factory is doing on a request right now: the stages of its state, the unit in flight, the mirror label."""
+
+    stages: tuple[str, ...]  # `machine.stages_of(request)`, stage names only
+    unit_id: str | None  # `machine.unit_in_flight(request)`
+    label: str  # `Labels.of_state(request.state)`
+
+    def __post_init__(self):
+        for stage in self.stages:
+            _one_of(stage, tuple(STAGES), "current.stages[]")
+        if self.unit_id is not None:
+            _matches(self.unit_id, _UNIT_ID, "current.unit_id")
+        _matches(self.label, _LABEL, "current.label")
+
+
+@dataclass(frozen=True)
+class RequestRow:
+    """One line of the request list."""
+
+    request: Request
+    cost: Cost
+    current: Current
+
+
+@dataclass(frozen=True)
+class RequestList:
+    """GET /api/factory/requests"""
+
+    now: str
+    requests: tuple[RequestRow, ...]
+
+
+@dataclass(frozen=True)
+class RequestDetail:
+    """GET /api/factory/requests/detail?id="""
+
+    now: str
+    request: Request
+    cost: Cost
+    current: Current
+    outcomes: tuple[Outcome, ...]  # of the person's actions on this request, newest first
+
+
+@dataclass(frozen=True)
+class ActionAccepted:
+    """The answer to every POST that posts an action: the action as the inbox holds it. The outcome comes later."""
+
+    action: Action
+
+
+@dataclass(frozen=True)
+class ActionList:
+    """GET /api/factory/actions"""
+
+    pending: tuple[Action, ...]
+    settled: tuple[Outcome, ...]
+
+
+@dataclass(frozen=True)
+class FactoryError:
+    """Every refusal, like the other routes: a short code the page has words for, and a message."""
+
+    error: str
+    message: str
+
+    def __post_init__(self):
+        _matches(self.error, re.compile(r"[a-z][a-z0-9_]{0,63}\Z"), "error.error")
+        _text(self.message, "error.message", 512)
 
 
 @dataclass(frozen=True)

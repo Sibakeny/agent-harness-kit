@@ -93,29 +93,32 @@ class JsonTest(unittest.TestCase):
         with self.assertRaises(model.Malformed):
             model.from_json(model.Request, {**model.to_json(stopped), "attention": None})
 
-    def test_a_plan_whose_unit_depends_on_an_unknown_unit_is_refused(self):
+    def test_a_plan_whose_unit_depends_on_an_unknown_or_a_later_unit_is_refused(self):
         data = model.to_json(sample.to_approval(sample.issue_request()))
         data["plan_units"][1]["depends_on"] = ["u7"]
         with self.assertRaises(model.Malformed):
             model.from_json(model.Request, data)
+        data["plan_units"][0]["depends_on"], data["plan_units"][1]["depends_on"] = ["u2"], []
+        with self.assertRaises(model.Malformed):
+            model.from_json(model.Request, data)  # u1 waits on u2, which comes after it
 
 
 class ExamplesTest(unittest.TestCase):
     """Every example under tests/fixtures/factory/api/ reads as its type, strictly, and writes back the same."""
 
     SHAPES = {
-        "requests.json": ("list", model.Request),
-        "request-detail.json": ("detail", model.Request),
-        "settings.json": ("settings", model.Settings),
-        "settings.body.json": ("settings_body", None),
-        "status.json": ("status", model.FactoryStatus),
-        "actions.json": ("actions", None),
-        "create.body.json": ("create_body", None),
-        "approve.body.json": ("request_body", None),
-        "resume.body.json": ("request_body", None),
-        "cancel.body.json": ("request_body", None),
-        "action-accepted.json": ("action_accepted", model.Action),
-        "error.json": ("error", None),
+        "requests.json": model.RequestList,
+        "request-detail.json": model.RequestDetail,
+        "settings.json": model.Settings,
+        "settings.body.json": None,  # a partial Settings: checked in test_settings_and_their_body
+        "status.json": model.FactoryStatus,
+        "actions.json": model.ActionList,
+        "create.body.json": None,  # the data of a `create` action: checked in test_status_actions_and_the_bodies_of_the_buttons
+        "approve.body.json": None,  # {id}
+        "resume.body.json": None,
+        "cancel.body.json": None,
+        "action-accepted.json": model.ActionAccepted,
+        "error.json": model.FactoryError,
     }
 
     def read(self, name: str):
@@ -126,39 +129,38 @@ class ExamplesTest(unittest.TestCase):
     def test_every_example_file_is_listed_and_every_listed_file_exists(self):
         self.assertEqual(sorted(path.name for path in EXAMPLES.glob("*.json")), sorted(self.SHAPES))
 
-    def test_the_request_list_rows_are_requests_with_their_cost_and_current_stage(self):
-        data = self.read("requests.json")
-        self.assertEqual(set(data), {"now", "requests"})
-        self.assertGreaterEqual(len(data["requests"]), 2)
-        for row in data["requests"]:
-            self.assertEqual(set(row), {"request", "cost", "current"})
-            request = model.from_json(model.Request, row["request"])
-            self.assertEqual(model.to_json(request), row["request"])
-            model.from_json(model.Cost, row["cost"])
-            self.check_current(request, row["current"])
-        states = {row["request"]["state"] for row in data["requests"]}
-        self.assertIn("awaiting_approval", states)
-        self.assertIn("needs_attention", states)
+    def test_every_typed_example_reads_as_its_type_strictly_and_writes_back_the_same(self):
+        for name, kind in self.SHAPES.items():
+            if kind is None:
+                continue
+            with self.subTest(file=name):
+                data = self.read(name)
+                value = model.from_json(kind, data)
+                self.assertEqual(model.to_json(value), data)
 
-    def check_current(self, request: model.Request, current: dict) -> None:
-        self.assertEqual(set(current), {"stages", "unit_id", "label"})
-        self.assertEqual(current["stages"], [stage for stage, _unit in machine.stages_due(request)])
+    def test_the_request_list_rows_are_requests_with_their_cost_and_current_stage(self):
+        answer = model.from_json(model.RequestList, self.read("requests.json"))
+        self.assertRegex(answer.now, r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+        self.assertGreaterEqual(len(answer.requests), 2)
+        for row in answer.requests:
+            self.check_current(row.request, row.current)
+        states = {row.request.state for row in answer.requests}
+        self.assertEqual(states, {"received", "awaiting_approval", "building", "needs_attention", "done"})
+
+    def check_current(self, request: model.Request, current: model.Current) -> None:
+        self.assertEqual(current.stages, tuple(stage for stage, _unit in machine.stages_of(request)))
         unit = machine.unit_in_flight(request)
-        self.assertEqual(current["unit_id"], unit.spec.id if unit else None)
-        self.assertEqual(current["label"], model.Labels().of_state(request.state))
+        self.assertEqual(current.unit_id, unit.spec.id if unit else None)
+        self.assertEqual(current.label, model.Labels().of_state(request.state))
 
     def test_the_detail_is_one_request_with_its_cost_stages_and_outcomes(self):
-        data = self.read("request-detail.json")
-        self.assertEqual(set(data), {"now", "request", "cost", "current", "outcomes"})
-        request = model.from_json(model.Request, data["request"])
-        self.assertEqual(model.to_json(request), data["request"])
-        self.assertEqual(request.state, "building")
-        self.assertTrue(request.runs)
-        self.assertTrue(request.approval)
-        model.from_json(model.Cost, data["cost"])
-        self.check_current(request, data["current"])
-        for outcome in data["outcomes"]:
-            model.from_json(model.Outcome, outcome)
+        answer = model.from_json(model.RequestDetail, self.read("request-detail.json"))
+        self.assertEqual(answer.request.state, "building")
+        self.assertTrue(answer.request.runs)
+        self.assertTrue(answer.request.approval)
+        self.assertGreater(answer.request.state_since, answer.request.created_at)
+        self.check_current(answer.request, answer.current)
+        self.assertTrue(answer.outcomes)
 
     def test_settings_and_their_body(self):
         settings = model.from_json(model.Settings, self.read("settings.json"))
@@ -171,23 +173,18 @@ class ExamplesTest(unittest.TestCase):
     def test_status_actions_and_the_bodies_of_the_buttons(self):
         status = model.from_json(model.FactoryStatus, self.read("status.json"))
         self.assertTrue(status.alive)
-        actions = self.read("actions.json")
-        self.assertEqual(set(actions), {"pending", "settled"})
-        for action in actions["pending"]:
-            model.from_json(model.Action, action)
-        for outcome in actions["settled"]:
-            model.from_json(model.Outcome, outcome)
+        actions = model.from_json(model.ActionList, self.read("actions.json"))
+        self.assertTrue(actions.pending and actions.settled)
         create = self.read("create.body.json")
         self.assertEqual(set(create), {"title", "body", "repo"})
         model.Action("act-0000000000ff", "create", sample.T0, "owner-1", None, create)  # the backend wraps the body in an action
         for name in ("approve.body.json", "resume.body.json", "cancel.body.json"):
             self.assertEqual(set(self.read(name)), {"id"}, name)
             model.Action("act-0000000000ff", name.split(".")[0], sample.T0, "owner-1", self.read(name)["id"], {})
-        accepted = self.read("action-accepted.json")
-        self.assertEqual(set(accepted), {"action"})
-        model.from_json(model.Action, accepted["action"])
-        error = self.read("error.json")
-        self.assertEqual(set(error), {"error", "message"})
+        accepted = model.from_json(model.ActionAccepted, self.read("action-accepted.json"))
+        self.assertEqual(accepted.action.kind, "approve")
+        error = model.from_json(model.FactoryError, self.read("error.json"))
+        self.assertEqual(error.error, "not_awaiting_approval")
 
 
 class TypeScriptTest(unittest.TestCase):
@@ -217,7 +214,11 @@ class TypeScriptTest(unittest.TestCase):
 
     def test_every_field_of_every_type_is_in_the_typescript_file(self):
         text = TYPESCRIPT.read_text(encoding="utf-8")
-        for kind in (model.Settings, model.Labels, model.Source, model.FrozenInput, model.Approval, model.RunRef, model.StageRun, model.UnitSpec, model.PullRequest, model.Unit, model.Attention, model.Event, model.Request, model.Action, model.Outcome, model.FactoryStatus, model.Cost):
+        for kind in (
+            model.Settings, model.Labels, model.Source, model.FrozenInput, model.Approval, model.RunRef, model.StageRun, model.UnitSpec, model.PullRequest, model.Unit,
+            model.Attention, model.Event, model.Request, model.Action, model.Outcome, model.FactoryStatus, model.Cost,
+            model.Current, model.RequestRow, model.RequestList, model.RequestDetail, model.ActionAccepted, model.ActionList, model.FactoryError,
+        ):
             block = re.search(rf"export interface {kind.__name__} \{{(.*?)\n\}}", text, re.S)
             self.assertIsNotNone(block, kind.__name__)
             fields = set(re.findall(r"^\s+(\w+)\??:", block.group(1), re.M))

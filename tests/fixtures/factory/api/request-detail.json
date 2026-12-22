@@ -97,6 +97,7 @@
         "merge_failed_count": 0,
         "stage_failures": 0,
         "resume_to": null,
+        "state_since": 1798007500.0,
         "started_at": 1798004801.0,
         "finished_at": null
       },
@@ -125,6 +126,7 @@
         "merge_failed_count": 0,
         "stage_failures": 0,
         "resume_to": null,
+        "state_since": 1798004800.0,
         "started_at": null,
         "finished_at": null
       }
@@ -438,7 +440,8 @@
     "attention": null,
     "plan_not_ready_count": 0,
     "stage_failures": 0,
-    "resume_to": null
+    "resume_to": null,
+    "state_since": 1798004800.0
   },
   "cost": {
     "cost": 4.812345,

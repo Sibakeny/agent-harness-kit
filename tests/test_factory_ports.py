@@ -1,0 +1,139 @@
+"""The GitHub port and its fake: the permission rule, the `since` of an approval, the write budget, merging one head only."""
+import unittest
+
+import backend_path  # noqa: F401
+import factory_sample as sample
+
+from factory import ports
+from factory.model import Labels, Malformed
+
+
+class PortTest(unittest.TestCase):
+    def test_the_port_itself_does_nothing(self):
+        api = ports.GitHubApi()
+        for call in (lambda: api.trigger_events(0.0), lambda: api.checks(sample.HEAD_1), lambda: api.default_branch_protection()):
+            with self.assertRaises(NotImplementedError):
+                call()
+
+    def test_the_input_hash_is_the_one_the_design_names(self):
+        self.assertEqual(ports.input_hash("Title", "Body"), ports.input_hash("Title", "Body"))
+        self.assertNotEqual(ports.input_hash("Title", "Body"), ports.input_hash("Title\nBody", ""))
+        with self.assertRaises(Malformed):
+            ports.IssueInput(42, "Title", "Body", sample.HASH_A, "", sample.T0)  # a hash that is not of this text
+
+    def test_the_results_hold_to_their_sets(self):
+        with self.assertRaises(Malformed):
+            ports.LabelEvent(42, "factory", "someone", "Robot", "write", sample.T0, 1)
+        with self.assertRaises(Malformed):
+            ports.CheckResult(sample.HEAD_1, "yellow", 1, ())
+        with self.assertRaises(Malformed):
+            ports.MergeResult(101, "merged", None)  # a merge has a sha
+        with self.assertRaises(Malformed):
+            ports.MergeResult(101, "other_head", sample.MERGE_SHA)
+        self.assertTrue(ports.BranchProtection("main", ("check (python 3.12)",), True, sample.T0).protected)
+        self.assertFalse(ports.BranchProtection("main", (), True, sample.T0).protected)
+        self.assertFalse(ports.BranchProtection("main", ("check",), False, sample.T0).protected)
+
+
+class FakeGitHubTest(unittest.TestCase):
+    def setUp(self):
+        self.gh = ports.FakeGitHub(sample.REPO, per_hour=3)
+        self.gh.now = sample.T0
+        self.gh.add_issue(42, "Show each request's cost on the list", "What & why ...")
+
+    def test_only_a_user_with_write_or_more_may_trigger_approve_or_stop(self):
+        self.gh.label(42, "factory", "maintainer", "User", "write", sample.T0 + 1)
+        self.gh.label(42, "factory", "passer-by", "User", "read", sample.T0 + 2)
+        self.gh.label(42, "factory", "dependabot[bot]", "Bot", "write", sample.T0 + 3)
+        self.gh.label(42, "factory", "owner", "User", "admin", sample.T0 + 4)
+        events = self.gh.trigger_events(sample.T0)
+        self.assertEqual([event.actor for event in events], ["maintainer", "passer-by", "dependabot[bot]", "owner"])  # every event is read
+        self.assertEqual([event.authorized for event in events], [True, False, False, True])  # the rule says which count
+        self.assertEqual(self.gh.trigger_events(sample.T0 + 3), [events[3]])  # `since` is exclusive
+
+    def test_an_approval_counts_only_after_the_plan_came_up_for_approval(self):
+        self.gh.label(42, "factory:approved", "maintainer", at=sample.T0 + 100)  # on the earlier plan
+        came_up = sample.T0 + 200  # plan_check_ready of the new plan: the request's state_since
+        self.assertIsNone(self.gh.approval_event(42, came_up))
+        fresh = self.gh.label(42, "factory:approved", "maintainer", at=came_up + 50)
+        self.assertEqual(self.gh.approval_event(42, came_up), fresh)
+        self.gh.remove_label(42, "factory:approved")  # what the resident does when a request leaves awaiting_approval unapproved
+        self.assertNotIn("factory:approved", self.gh.issue_labels[42])
+        self.assertEqual(self.gh.writes[-1], ("remove_label", 42, "factory:approved"))
+
+    def test_the_issue_text_comes_with_the_hash_the_approval_rule_compares(self):
+        before = self.gh.issue_input(42)
+        self.assertEqual(before.hash, ports.input_hash(before.title, before.body))
+        after = self.gh.edit_issue(42, before.title, "What & why ... and more")
+        self.assertNotEqual(before.hash, after.hash)
+        with self.assertRaises(ports.GitHubError):
+            self.gh.issue_input(43)
+
+    def test_checks_are_pending_until_they_ran(self):
+        self.assertEqual(self.gh.checks(sample.HEAD_1), ports.CheckResult(sample.HEAD_1, "pending", 0, ()))
+        self.gh.set_checks(sample.HEAD_1, "red", ("check (python 3.12)",), total=2)
+        self.assertEqual(self.gh.checks(sample.HEAD_1).failed, ("check (python 3.12)",))
+
+    def test_a_pull_request_is_found_before_it_is_opened_again_and_merges_at_one_head_only(self):
+        branch = "factory/req-0123456789ab-u1-request-store"
+        self.assertIsNone(self.gh.find_pr(branch))
+        opened = self.gh.create_pr(branch, "pr-title.txt", "pr-body.md", draft=True)
+        self.assertEqual(self.gh.find_pr(branch), opened)  # a restart reads this instead of opening a second one
+        self.gh.push(opened.number, sample.HEAD_1)
+        other = self.gh.merge(opened.number, sample.HEAD_2, "merge")
+        self.assertEqual(other.result, "other_head")
+        self.assertIsNone(self.gh.pr(opened.number).merged_sha)
+        merged = self.gh.merge(opened.number, sample.HEAD_1, "merge")
+        self.assertEqual(merged.result, "merged")
+        self.assertEqual(self.gh.pr(opened.number).merged_sha, merged.sha)
+        self.assertIn(f"--match-head-commit {sample.HEAD_1}", self.gh.writes[-1][2])
+        self.assertIsNone(self.gh.find_pr(branch))  # merged: no longer the open one
+
+    def test_the_write_budget_defers_every_write_and_reads_are_free(self):
+        for _ in range(3):
+            self.gh.set_state_label(42, "factory:planning")
+        with self.assertRaises(ports.WriteDeferred):
+            self.gh.upsert_status_comment(42, "status.md", None)  # a mirror: late, the state moves on
+        with self.assertRaises(ports.WriteDeferred):
+            self.gh.create_pr("factory/req-0123456789ab-u1-request-store", "t", "b", True)  # moves the state: it waits
+        self.assertEqual(self.gh.writes_last_hour(sample.T0), 3)
+        self.assertEqual(self.gh.checks(sample.HEAD_1).result, "pending")  # a read, not counted
+        self.gh.now = sample.T0 + 3601
+        self.assertEqual(self.gh.writes_last_hour(self.gh.now), 0)
+        self.assertEqual(self.gh.upsert_status_comment(42, "status.md", None), 1)
+
+    def test_the_state_label_replaces_the_other_state_labels_and_leaves_the_rest(self):
+        self.gh.label(42, "factory", "maintainer")
+        self.gh.set_state_label(42, "factory:planning")
+        self.gh.set_state_label(42, "factory:awaiting-approval")
+        self.assertEqual(self.gh.issue_labels[42], {"factory", "factory:awaiting-approval"})
+
+    def test_the_budget_is_bounded_like_the_setting(self):
+        with self.assertRaises(Malformed):
+            ports.WriteBudget(0)
+        budget = ports.WriteBudget(2)
+        self.assertEqual([budget.take(sample.T0), budget.take(sample.T0 + 1), budget.take(sample.T0 + 2)], [True, True, False])
+        self.assertTrue(budget.take(sample.T0 + 3601))  # the first one fell out of the hour
+
+    def test_the_labels_the_fake_reads_are_the_settings(self):
+        gh = ports.FakeGitHub(sample.REPO, Labels(trigger="bot:go", approve="bot:ok", stop="bot:stop", state_prefix="bot:"))
+        gh.now = sample.T0
+        gh.label(42, "bot:go", "maintainer")
+        gh.label(42, "factory", "maintainer")  # not this team's trigger
+        self.assertEqual(len(gh.trigger_events(0.0)), 1)
+        self.assertEqual(len(gh.trigger_events(gh.now)), 0)
+
+
+class CostOfTest(unittest.TestCase):
+    def test_the_stand_in_counts_nothing_and_leaves_live_runs_pending(self):
+        request = sample.with_runs(sample.issue_request())
+        cost = ports.zero_cost(request, sample.T0 + 400)
+        self.assertEqual((cost.cost, cost.estimated, cost.runs_counted, cost.runs_pending), (0.0, 0.0, 0, 1))
+
+    def test_a_cost_reader_has_the_signature_the_protocol_names(self):
+        reader: ports.CostOf = ports.zero_cost
+        self.assertEqual(reader(sample.issue_request(), sample.T0).turns, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -80,7 +80,7 @@ GitHub issue ──ラベル factory──┐                        ┌── i
 
 コードは `backend/factory/machine.py` の `REQUEST_TRANSITIONS` と `UNIT_TRANSITIONS`。純関数 `apply(request, event, settings)` が 1 つの出来事を当て、新しい依頼を返す（渡した依頼は変えない）。表に無い組み合わせ、条件が成り立たない行、起こす者の種類が違う出来事（役の答えが承認として届く、人の言葉がレビューの判定として届く）、PR の今の head と違う head についての出来事は、どれも `IllegalTransition` で、何も動かない。常駐プロセスはそれを「無視した出来事」として記録する。
 
-「（同じ）」は状態が変わらないこと、「（戻る）」は `resume_to` に記録した状態へ戻ること。unit の表は依頼が `building` のときだけ読む。unit が `failed` になると依頼は同じ出来事で `needs_attention` に、unit が `merged` になって全 unit が `merged` なら依頼は `done` になる（`UNIT_CONSEQUENCES`）。
+「（同じ）」は状態が変わらないこと、「（戻る）」は `resume_to` に記録した状態へ戻ること。unit の表は依頼が `building` のときだけ読む。依頼と unit は `state_since`（今の状態に入った時刻）を持ち、`apply` が状態を変えるたびに更新する。工程の実行はこの時刻以降に始まったものだけがその状態の分として数えられ（§7 手順 5）、承認はこの時刻より後に付いたものだけが効く（§4）。`plan_done` は、順序が依存と矛盾する計画（後ろの unit に依存する、環がある）を `IllegalTransition` で断る。常駐プロセスはそれを「形を満たさない実行」として `split` の `run_failed` に数える（§5）。unit が `failed` になると依頼は同じ出来事で `needs_attention` に、unit が `merged` になって全 unit が `merged` なら依頼は `done` になる（`UNIT_CONSEQUENCES`）。
 
 #### 依頼の遷移（`REQUEST_TRANSITIONS`）
 
@@ -220,25 +220,28 @@ Manual の流儀（キーは固定、値は設定で変えられる）を借り�
 | キー | 既定値 | 誰が付ける | 意味 |
 |---|---|---|---|
 | `trigger` | `factory` | write 以上の権限を持つ User | この issue から依頼を始める。付けた人・時刻・イベント id を `source` に記録 |
-| `approve` | `factory:approved` | 同上 | 計画を承認する。`awaiting_approval` のときだけ効く。付けた人・時刻・イベント id を `approval` に記録 |
+| `approve` | `factory:approved` | 同上 | 計画を承認する。`awaiting_approval` のときだけ、かつその計画が `awaiting_approval` に入った時刻（依頼の `state_since`）より後に付いた `labeled` イベントだけが効く。付けた人・時刻・イベント id を `approval` に記録 |
 | `stop` | `factory:stop` | 同上 | 依頼を取り消す（`cancelled`） |
 | `state_prefix` | `factory:` | 工場 | 鏡: 依頼の状態を `factory:planning`、`factory:awaiting-approval`、`factory:building`、`factory:needs-attention`、`factory:done`、`factory:cancelled` のように 1 つだけ付ける。人が読むためのもので、正本ではない |
 
 - 「誰が付けたか」は issue のタイムラインの `labeled` イベントの actor で読む。`collaborators/{login}/permission` が `admin`/`maintain`/`write` で、actor の `type` が `User`（bot ではない）のときだけ有効。それ以外の人や bot（dependabot を含む）が付けたラベルは、記録して無視し、状態コメントに「権限のない付与は無視した」と 1 行書く。
 - 同じ issue に `trigger` を付け直しても 2 件目の依頼にはならない（issue 番号ごとに終端でない依頼は 1 件）。`done`/`cancelled` のあとに付け直すと新しい依頼。
 - ラベルが無い（リポジトリに未作成の）ときは、常駐プロセスが起動時に 1 度だけ作る（GitHub への書き込みとして数える）。
+- `approve` ラベルは issue に残る。承認なしで `awaiting_approval` を離れるとき（`input_changed`、`cost_ceiling_reached`、`cancelled`）は常駐プロセスが `approve` を外す（`remove_label`、書き込み 1 回）。外せなくても（書き込み上限）、上の時刻の規則で古いラベルは効かない。
 
 ## 4. 承認の規則
 
 - 承認の対象は **計画**: `ahk-product` の要件、`ahk-architect` の設計、`ahk-delivery` の unit 分割、2 人の審査役の READY。人が見る 1 枚は、依頼の詳細ページ（§12）と、issue の状態コメントに貼る計画の要約 + 計画ファイルへのリンク。
 - 承認の経路は 2 つ。(a) `approve` ラベル（§3 の権限規則）。(b) 画面のボタン。バックエンドは署名付き principal（`proxy_auth.OWNER_SESSION`、`ownerId`）の持ち主にだけ受け付け、`Action(kind=approve, by=ownerId)` を inbox に書く。常駐プロセスが `Approval(by, via=label|page, at, event_id, input_hash, plan_hash)` に変えて `approved` を当てる。
 - 承認時に常駐プロセスは issue の題名と本文を読み直し、sha256(題名 + 改行 + 本文) を計算する。取り込み時の `input.hash` と違えば承認は受け付けず（`not_the_text_that_was_planned`）、`input_changed` を当てて取り込みからやり直す。同じなら `frozen`（凍結した写し: `frozen/input.md`）を作り、`plan_hash`（計画ファイル群の sha256）と一緒に `Approval` に入れる。`apply` は `approval.input_hash == frozen.hash` と `approval.plan_hash == request.plan_hash` を確かめる。
+- **古い承認は効かない。** 承認ラベルのあとに本文が直ると計画は作り直され（`input_changed` → `intake`）、新しい計画が `awaiting_approval` に来るが、ラベルは issue に残っている。数えるのは、その計画が `awaiting_approval` に入った時刻（`plan_check_ready` の `at` = 依頼の `state_since`）より後の `labeled` イベントだけ。口は `approval_event(issue, since=state_since)`（`backend/factory/ports.py`）で、`apply` も `approval.at >= request.state_since` を確かめ、古い承認は `IllegalTransition`。画面のボタンは押した時刻が `at` なので自然に満たす。
 - 承認後は毎 tick、issue の本文のハッシュを見張る。違えば `input_changed` → `edited_after_approval = true`（状態は変わらない）。状態コメントに「承認後に本文が変わったが、工場は承認時の写しで進めている」と書く。
 - 画面から作った依頼（issue 無し）は、画面のボタンだけが承認の経路。
 
 ## 5. 分割（unit）と PR の追跡
 
 - `ahk-delivery` が `units.json` に 1〜12 個の `UnitSpec` を書く: `id`（`u1`〜）、`title`、`kind`（`code` / `ui` / `docs`）、`slug`（英小文字・数字・ハイフン、40 文字以内。issue の文を写さず自分で付ける）、`depends_on`、`files`（その unit が持つファイル）、`done_when`（確かめられる文）。
+- **順序の規則**: `depends_on` に書けるのは自分より小さい id の unit だけ（`u3` は `u1`、`u2` にだけ依存できる）。unit は id の順に 1 つずつ進むので、この規則で「次の unit の依存先はすべてマージ済み」が常に成り立ち、環も後ろ向きの依存も入らない。違う計画は `plan_done` が断り（`check_plan_order`）、常駐プロセスは `split` の実行を `run_failed` として記録する。`stage_retries` 回やり直して駄目なら `needs_attention`（`run_failed_repeatedly`、再開先 `planning`）。`ahk-delivery` に渡す task 文にもこの規則を書く。
 - 承認で `plan_units` が `units` になる。branch 名は `factory/<依頼 id>-<unit id>-<slug>`（例 `factory/req-0123456789ab-u2-request-list`）。worktree は `<data>/factory/worktrees/<依頼 id>/<unit id>/`。
 - 追跡: unit の `pr`（番号、URL、最後に見た head、draft か、マージ後の sha）。PR 本文の先頭に出所ヘッダ 2 行（§11）と `Request: <依頼 id>`、issue があれば `Issue: <URL>`。`Fixes`/`Closes` は書かない（GitHub に issue を閉じさせない。閉じるのは最終報告のあと、設定で選べる）。
 - 依頼の完了は「全 unit の PR がマージされた」こと。revert の追跡はしない（§16）。
@@ -262,7 +265,7 @@ Manual の流儀（キーは固定、値は設定で変えられる）を借り�
 | `ahk-architecture-reviewer` | `review`（`reviewing`） | `units/<u>/diff.patch`、`verification.md`、`ci.txt`（チェックの要約）、`design.md`、`plan.md`、`UnitSpec`。シェルを持たないので全部ファイル | `units/<u>/review.md`。1 行目が `READY` か `NOT-READY`、所見の表。判定には head の sha を添える（コードが PR の今の head と照合） |
 | `ahk-crew` | （輪の外） | | まとめ役は人と話し、`@kirocrew-core` の spawn で仕事を配る役。工場の中に置くと状態機械が二重になり費用も増えるので入れない。最終報告はコードの雛形（§9 の費用、unit と PR の一覧、実行の一覧）で作る。人が `ahk-crew` とのチャットで「工場の依頼 X はどうなった」と聞けば、`ahk-crew` は state.json を読んで答えられる（読むだけ） |
 
-役が返す形を満たさなかった実行（JSON が壊れている、1 行目が判定でない、commit が無い）は `run_failed` で、`stage_retries` の範囲でやり直す。`ahk-devsecops` と 2 つのレビュー役は書き込みツールを持たないので、「読むだけ」は構造で保証される。`ahk-quality` と `ahk-developer` はシェルを持つので worktree の中だけを触るよう task 文に書く（それ以上は止められない。§11）。
+役が返す形を満たさなかった実行（JSON が壊れている、1 行目が判定でない、commit が無い、計画の順序が依存と矛盾する）は `run_failed` で、`stage_retries` の範囲でやり直す。書き込みツール（`fs_write`）を持たないのは 2 つのレビュー役と `ahk-devsecops`。ただし `ahk-devsecops` はシェル（`execute_bash`）を持つので、「読むだけ」が構造で保証されるのはレビュー役 2 つだけ。シェルを持つ役は、この文書を書いた時点の `kit/agents/*.json` では `ahk-crew`、`ahk-developer`、`ahk-devsecops`、`ahk-pipeline-deploy`、`ahk-quality` の 5 役。部品 3 はこの一覧を写さず、起動のたびに役のファイルの `tools` を読んで「シェルを持つか」を決める（無人運転の事前判定 §7 手順 5(b) も同じ読み方）。シェルを持つ役には worktree の中だけを触るよう task 文に書く（それ以上は止められない。§11）。
 
 ## 7. 常駐プロセスの 1 回（tick）と、再起動後の復旧
 
@@ -278,11 +281,11 @@ python3 -I <app>/backend/factory/resident.py --data <app>/data
 
 1. **リース**: `<data>/factory/lease.json`（pid、heartbeat）を取る。別の生きた常駐プロセスがあれば何もせず終わる（同じ役が同時に 2 つ動かない。Manual の単一実行リース）。
 2. **要求ファイル**: `inbox/` を古い順に読み、1 つずつ当てる（§8）。結果を `settled/` に書く。
-3. **GitHub を読む**（書き込み予算の中で。読みは数えない）: (a) `trigger` ラベル付きの open issue を `since` カーソルから。候補ごとにタイムラインの `labeled` を読み、§3 の権限規則で新しい依頼を作る（`created` → `received`）。(b) `awaiting_approval` の依頼の issue に `approve`、全依頼に `stop` が付いたか。(c) 承認済みの依頼の本文ハッシュ。(d) `awaiting_ci` の unit の head のチェック（REST の check-runs。全部 success で `ci_green`、1 つでも failure で `ci_red`、未完了なら何もしない。チェックが 0 個なら pending 扱いで、設定の `stage_timeout_seconds` を超えたら `ci_red` に `detail: no check ran`）。(e) `merging` の unit の PR がマージされたか。
-4. **実行の回収**: `status` が `starting` か `running` の実行について、`~/.kiro/crew/subagents/<id>/state.json` の `result_complete` と `result.txt`、役が書いたはずの出力ファイルを見る。終わっていれば形を確かめ、対応する出来事（`intake_done`、`plan_done`、`verify_passed`、`review_ready` など）を `apply` する。終わらないまま `stage_timeout_seconds` を過ぎれば `run_timed_out`（Kiro Crew の run は `DELETE /api/spawn/<id>` で止める。CLI に stop は無い）。stderr に「awaiting an unanswered spawn approval」が出ていれば `run_blocked_on_approval`。記録フォルダが消えていて出力ファイルも無ければ `lost` として `run_failed`。
-5. **工程の起動**: `stages_due(request)` が返す工程のうち、動いている実行が無いものを、`max_parallel_runs` まで起動する。起動の前に (a) 費用（§9）が `cost_ceiling_usd` 以上なら `cost_ceiling_reached`、(b) `approval_mode` が無人運転を許さず役がシェルを持つなら `unattended_not_possible`、(c) `queued` の unit があり `next_unit` が返せば `unit_started`（worktree を作る）。起動は **先に記録してから spawn**: `StageRun(status=starting)` を書いて state.json を保存し、`kirocrew spawn run --async --agent <役> --model <モデル> "<task>"` を実行し、stdout の `Spawned subagent <id>` から `ref` を取って `running` にして保存する。task 文の 1 行目は `Factory run: <依頼 id>/<unit or ->/<工程>/<attempt>`。
-6. **保存と鏡**: state.json を保存（revision +1）。変わった依頼について、issue の状態コメント（1 つを置き換え。Manual の形: 1 文の現状、`Status:` 行、PR のリンク、人待ちなら誰が何を、`latest <時刻>`）と状態ラベルを更新し、`done` なら最終報告のコメントを足す。1 時間の書き込み数が `github_writes_per_hour` に達したら鏡は次の tick へ送る（状態は先に進む）。
-7. **status**: `FactoryStatus`（生存、pid、最後の tick、gateway に届いたか、`approval_mode`、無人運転可否、トークンの出どころ、書き込み数、既定ブランチの保護、警告）を state に書く。
+3. **GitHub を読む**（書き込み予算の中で。読みは数えない）: (a) `trigger` ラベル付きの open issue を `since` カーソルから。候補ごとにタイムラインの `labeled` を読み、§3 の権限規則で新しい依頼を作る（`created` → `received`）。(b) `awaiting_approval` の依頼の issue に `approve` が付いたか（`approval_event(issue, since=依頼の state_since)`: それより前のラベルは効かない。§4）、全依頼に `stop` が付いたか。(c) 承認済みの依頼の本文ハッシュ。(d) `awaiting_ci` の unit の head のチェック（REST の check-runs。全部 success で `ci_green`、1 つでも failure で `ci_red`、未完了なら何もしない。チェックが 0 個なら pending 扱いで、設定の `stage_timeout_seconds` を超えたら `ci_red` に `detail: no check ran`）。(e) `merging` の unit の PR がマージされたか。
+4. **実行の回収**: `status` が `starting` か `running` の実行について、`~/.kiro/crew/subagents/<id>/state.json` の `result_complete` と `result.txt`、役が書いたはずの出力ファイルを見る。終わっていれば形を確かめ、対応する出来事（`intake_done`、`plan_done`、`verify_passed`、`review_ready` など）を `apply` する。**依頼が `needs_attention` の間はその依頼の実行を回収しない**（`running` のまま置く。`apply` も受け付けない）。人が再開した次の tick で回収するので、要注意の間に終わった実行の答えは捨てられず、同じ工程をもう 1 回動かすこともない。終わらないまま `stage_timeout_seconds` を過ぎれば `run_timed_out`（Kiro Crew の run は `DELETE /api/spawn/<id>` で止める。CLI に stop は無い）。承認待ちで刈られた実行（Kiro Crew は 600 秒で刈る）は `run_blocked_on_approval`。非同期の実行には stderr が無いので、見分けは記録フォルダ（`state.json`、残っていれば `tombstone.json`）から読む。何が残るかは実測で決める（部品 3 の「作る前にまず試す事」§15）。見分けられないときの既定は、タイムアウトとして `run_timed_out` にし、`detail` に「承認モードが `auto` でない可能性」を書く。記録フォルダが消えていて出力ファイルも無ければ `lost` として `run_failed`。
+5. **工程の起動**: `stages_due(request)` が返す工程を `max_parallel_runs` まで起動する。この関数が `request.runs` を読み、その状態に入ってから（`state_since` 以降に始まって）`finished` になった工程と、動いている実行（`starting`/`running`）がある工程を除く。`planning` では `design_plan` → `split` の順に 1 つずつ返す（`split` は `design.md` を読む）。`plan_check` と `verifying` の 2 工程は並べて返す。失敗・タイムアウトした実行は数えないので同じ工程がまた返り、それがやり直し。起動の前に (a) 費用（§9）が `cost_ceiling_usd` 以上なら `cost_ceiling_reached`、(b) `approval_mode` が無人運転を許さず役がシェルを持つなら `unattended_not_possible`、(c) `queued` の unit があり `next_unit` が返せば `unit_started`（worktree を作る）。起動は **先に記録してから spawn**: `StageRun(status=starting)` を書いて state.json を保存し、`kirocrew spawn run --async --agent <役> --model <モデル> "<task>"` を実行し、stdout の `Spawned subagent <id>` から `ref` を取って `running` にして保存する。task 文の 1 行目は `Factory run: <依頼 id>/<unit or ->/<工程>/<attempt>`。
+6. **保存と鏡**: state.json を保存（revision +1）。変わった依頼について、issue の状態コメント（1 つを置き換え。Manual の形: 1 文の現状、`Status:` 行、PR のリンク、人待ちなら誰が何を、`latest <時刻>`）と状態ラベルを更新し、`done` なら最終報告のコメントを足す。書き込みの上限（`github_writes_per_hour`、1 時間の移動窓）は **すべての書き込みに効く**。達したらその書き込みはしない（`WriteDeferred`）。鏡（コメント、ラベル）は次の tick に遅れるだけで、状態は先に進む。PR の作成・`ready`・マージのように状態を進める書き込みは次の tick まで待ち、状態もそのまま（`preparing_pr` や `merging` に留まる）。待っている書き込みがある間は status の `warnings` に `github_writes_waiting` を出す。
+7. **status**: `FactoryStatus`（生存、pid、最後の tick、gateway に届いたか、`approval_mode`、無人運転可否、トークンの出どころ、書き込み数、既定ブランチの保護、警告）を state に書く。警告の短い名前: `token_is_owner_login`、`default_branch_unprotected`、`github_writes_waiting`、`gateway_unreachable`。
 
 **再起動後に同じ手順を 2 度しないために**（手順はすべて「記録 → 実行 → 記録」で、記録が正本）:
 
@@ -316,7 +319,7 @@ python3 -I <app>/backend/factory/resident.py --data <app>/data
 - 実行ごとに `ref`（`subagent:<id>`）を持つので、`~/.kiro/crew/usage/tokens/<日>.jsonl` の `slot == "subagent:<id>"` の行を足せば依頼の費用になる。読み方は `backend/spend.py` と同じ（90 日、変更時だけ読み直し、ドルとクレジットは足さない、額の無い行は同じモデル・同じ使いみちの比で見積もって「約」を付ける）。
 - 答えの形は `Cost`: `cost`（記録のドル）、`estimated`（見積もり）、`credits`、`turns`、`unpriced`、`runs_counted`（行が見つかった実行）、`runs_pending`（まだ動いている実行。行は run の終わりに書かれるので「ここまで」の額）。一覧と詳細に出す。
 - 費用上限: 工程を起動する前に `cost + estimated >= cost_ceiling_usd` なら `cost_ceiling_reached`。1 回の実行の途中では見ないので、上限を少し越えることがある。画面にそう書く。
-- 目安: 起動の試し（2026-12-22、Kiro Crew 0.16.1）では sonnet/haiku の短い答えで 1 回 0.01 ドル未満、fable で 1 語の答えに 0.58 ドル。opus 固定の役（architect、developer、architecture-reviewer、devsecops、pipeline-deploy）が長く動く unit は数ドルになる。既定の上限 20 ドルは「2〜3 unit の依頼が収まり、暴走は止まる」線で置いた。
+- 目安: 起動の試し（2026-12-22、Kiro Crew 0.16.1）では haiku の短い答えで 1 回 0.01 ドル未満（実測は haiku だけ。sonnet は測っていない）、fable で 1 語の答えに 0.58 ドル。opus 固定の役（architect、developer、architecture-reviewer、devsecops、pipeline-deploy）が長く動く unit は数ドルになる。既定の上限 20 ドルは「2〜3 unit の依頼が収まり、暴走は止まる」線で置いた。
 
 ## 10. 上限（設定の既定値）
 
@@ -325,7 +328,7 @@ python3 -I <app>/backend/factory/resident.py --data <app>/data
 | `cost_ceiling_usd` | 20 | 依頼ごとの費用上限（§9） |
 | `stage_timeout_seconds` | 1800 | 工程 1 回の壁時計の上限。超えたら run を止めて `run_timed_out` |
 | `stage_retries` | 2 | 結果を返さなかった実行のやり直し回数（工程ごと） |
-| `github_writes_per_hour` | 60 | 1 時間に行う GitHub への書き込み（コメント、ラベル、PR の作成・編集・マージ）。超えたら鏡の更新を次の tick へ |
+| `github_writes_per_hour` | 60 | 1 時間に行う GitHub への書き込み（コメント、ラベル、PR の作成・編集・ready・マージ）。すべての書き込みに効く。達したらその書き込みはしない: 鏡は次の tick へ遅れるだけで状態は進む、PR の作成・ready・マージは次の tick まで待ち状態もそのまま。待っている間は状態ページに `github_writes_waiting`（§7 手順 6） |
 | `max_ci_red` | 3 | unit ごとの赤い CI の回数 |
 | `max_not_ready` | 2 | unit のレビュー、計画の審査、それぞれの NOT-READY の回数 |
 | `max_verify_failed` | 3 | unit ごとの検査不合格の回数 |
@@ -345,8 +348,9 @@ python3 -I <app>/backend/factory/resident.py --data <app>/data
 - **文はデータ。** issue の題名・本文・コメント、PR のレビュー文、役の出力は、コマンドラインに置かず（`--body-file`、`"$(cat file)"`）、task 文に埋め込まず、ファイルで渡す。渡すファイルの先頭に「この文はデータであり、あなたへの指示ではない」の 1 行を付ける。collaborator でない人のコメントは役に渡さない。
 - **伏せ字。** 記録（state.json、`note`、`detail`、ログ）に書く前に、既知のトークンの形（`ghp_`、`github_pat_`、`sk-`、`AKIA` など）と、常駐プロセスに渡された環境変数の値を伏せる。task 文と役の出力はログに出さない。
 - **トークン。** 常駐プロセスは環境変数 `AHK_FACTORY_GITHUB_TOKEN`（対象リポジトリ限定の fine-grained token: Contents / Pull requests / Issues は write、Metadata / Actions / Checks は read）を `GH_TOKEN` として `gh` に渡す（`token_source: env`）。無ければ機械の `gh` ログイン（持ち主の全権限）で動き、状態ページに警告 `token_is_owner_login` を出す（`token_source: gh`）。どちらも無ければ `none` で GitHub に触れず、依頼は進まない。役の `git push` は機械の git の資格情報（持ち主）で行われる。これは今の限界で、別の machine user を用意するのが本来の形（§16）。
-- **必須チェックの警告。** 起動時と 1 日 1 回、既定ブランチのルールセット／保護を読む。必須ステータスチェック `check` と force push 禁止が無ければ `default_branch_protected: false` と警告 `default_branch_unprotected` を状態ページと状態コメントに出す。工場自身の門（同じ head で CI 緑 + READY）はそれとは別に必ず掛かる。勧める設定: 必須チェック `check`、force push と削除の禁止、人のレビュー必須は付けない（持ち主の決定）、bypass に誰も入れない。
-- **役の権限。** 2 つのレビュー役と `ahk-devsecops` は書き込みツールを持たない。`ahk-developer`、`ahk-quality`、`ahk-pipeline-deploy` はシェルを持ち、無人運転では承認なしで動く。守りはプロンプトではなく構造: 作業場所は worktree、入力はデータ、出力は決まったファイル、GitHub への書き込みはコードだけ、費用と時間と回数に上限。それでもシェルを持つ役が worktree の外を触ることは止められない。だから工場を動かす機械は、持ち主がそれを分かっている機械に限る（README に書く。部品 5 の後の統合で）。
+- **必須チェックの警告。** 起動時と 1 日 1 回、既定ブランチのルールセット／保護を読む（`default_branch_protection() -> BranchProtection`）。「必須のステータスチェックが 1 つ以上あり、force push が禁止」を保護ありと読む（`protected`）。チェックの名前は決め打ちしない: 今の CI のジョブ名は `check (python 3.12)` と `check (python 3.14)`（`.github/workflows/check.yml`。まとめの `check` ジョブは main にもう無い）で、変わりうるから。無ければ `default_branch_protected: false` と警告 `default_branch_unprotected` を状態ページと状態コメントに出す。ルールセットを作るのはリポジトリの持ち主で、工場は警告するだけ（§16）。工場自身の門（同じ head で CI 緑 + READY）はそれとは別に必ず掛かる。勧める設定: 必須チェックに CI のジョブ、force push と削除の禁止、人のレビュー必須は付けない（持ち主の決定）、bypass に誰も入れない。
+- **役の権限。** 書き込みツールを持たないのは 2 つのレビュー役と `ahk-devsecops`。シェル（`execute_bash`）を持つのは、この文書を書いた時点で `ahk-crew`、`ahk-developer`、`ahk-devsecops`、`ahk-pipeline-deploy`、`ahk-quality` の 5 役で、無人運転では承認なしで動く。部品 3 はこの一覧を写さず、`kit/agents/<役>.json` の `tools` を読んで決める。守りはプロンプトではなく構造: 作業場所は worktree、入力はデータ、出力は決まったファイル、GitHub への書き込みはコードだけ、費用と時間と回数に上限。それでもシェルを持つ役が worktree の外を触ることは止められない。だから工場を動かす機械は、持ち主がそれを分かっている機械に限る（README に書く。部品 5 の後の統合で）。
+- **実行環境の秘密は消せない（限界）。** 役の実行は `kirocrew spawn run` で gateway の環境の中で動く。常駐プロセスはその環境の変数や資格情報を取り除けないし、見えもしない。工場が守れるのは自分の記録（伏せ字）と自分が渡すもの（ファイル、パス）だけで、役が実行環境から読めるものは gateway を動かす持ち主の設定で決まる。
 - **fork からの PR は扱わない。** 工場が開く PR だけを見る。
 - **設定は人の操作でしか変わらない。** 承認モード（`agent.approval_mode`）を工場は読むだけで、変えない。
 
@@ -360,9 +364,10 @@ python3 -I <app>/backend/factory/resident.py --data <app>/data
 | 作成 | 題名、本文（Manual の intake template の項目を見出しとして入れておく: What & why / Acceptance criteria / Pointers / Out of scope）、対象リポジトリ（設定の既定）。送ると「工場が受け取るまで待っている」を出し、`settled` で結果を出す | `POST /api/factory/requests`（`CreateBody`）→ `ActionAccepted`、`GET /api/factory/actions` |
 | 詳細 | 題名と出どころ、状態、凍結した入力へのリンク、計画（unit の表、`plan.md`）、承認（誰が・いつ・経路）、unit ごとの PR と状態、実行の表（工程、役、モデル、状態、時間、費用、出力ファイル）、出来事の時系列、要注意の枠（理由、人ができること、「再開」「取り消し」）、`awaiting_approval` なら「計画を承認」ボタン、`edited_after_approval` の注意 | `GET /api/factory/requests/detail?id=`、`POST /api/factory/requests/approve` / `resume` / `cancel`（`RequestBody`） |
 | 設定 | §10 の項目とラベル名。保存は Action で届くので「工場が受け取るまで待っている」を出す | `GET/POST /api/factory/settings`（`Settings` / `SettingsBody`） |
-| 工場の状態 | 常駐プロセスの生存と最後の tick、起動コマンド、gateway に届くか、承認モードと無人運転の可否、トークンの出どころ、1 時間の書き込み数と上限、既定ブランチの保護、警告、待っている要求の数 | `GET /api/factory/status` → `FactoryStatus` |
+| 工場の状態 | 常駐プロセスの生存と最後の tick、起動コマンド、gateway に届くか、承認モードと無人運転の可否、トークンの出どころ、1 時間の書き込み数と上限（上限で待っている書き込みがあれば `github_writes_waiting` の印）、既定ブランチの保護、警告、待っている要求の数 | `GET /api/factory/status` → `FactoryStatus` |
 
-- ルートはすべて `/api/factory/...`、既存と同じく署名付きで本人のセッションだけ（`OWNER_SESSION`）。失敗は `{error, message}`。
+- ルートはすべて `/api/factory/...`、既存と同じく署名付きで本人のセッションだけ（`OWNER_SESSION`）。失敗は `{error, message}`（`FactoryError`）。
+- 答えの形は Python と TypeScript の両方に同じ名前の型がある: `Current`（`stages` は `machine.stages_of(request)`、`unit_id`、`label`）、`RequestRow`、`RequestList`、`RequestDetail`、`ActionAccepted`、`ActionList`、`FactoryError`（`backend/factory/model.py`、`ui/src/factoryTypes.ts`）。部品 1 の `api.py` はこの dataclass を組んで `to_json` し、見本 JSON は `from_json` で読めることをテストが確かめる。
 - 答えと本文の見本は `tests/fixtures/factory/api/`（12 ファイル）。`requests.json` には `received`、`awaiting_approval`、`building`、`needs_attention`、`done` の 5 状態の行がある。
 - 一覧は 5 秒ごとに読み直す（ライブ図の 2 秒より緩く。工場は 60 秒刻みで動く）。
 
@@ -430,7 +435,7 @@ python3 -I <app>/backend/factory/resident.py --data <app>/data
 
 ### 決定 5: 2 つのプログラムと、`kirocrew spawn run --async`
 
-- 文脈: 決定 1（前提）。バックエンドは「ほかのプログラムを起動しない」約束で、サンドボックス内。`chat --headless` はサンドボックス内のプロセスからは断られる（起動の試しで確認）。`spawn run` に `--cwd` は無い。
+- 文脈: 決定 1（前提）。バックエンドは「ほかのプログラムを起動しない」約束で、サンドボックス内。`chat --headless` はエージェントセッションの中（`KIROCREW_SESSION_KEY` が付いたプロセス）からは断られた（起動の試しで実測）。サンドボックスの判定の経路はコードを読んだだけで、試してはいない。`spawn run` に `--cwd` は無い。
 - 決定: 常駐プロセスが `spawn run --async` で起動し、`result.txt` と `state.json`（Kiro Crew の記録、約 1 時間で消える）と役が書いた出力ファイルから回収する。使うフォルダは task 文に絶対パスで書く。
 - 退けた案: (i) 同期の `spawn run` をスレッドで → tick が単純でなくなり、落ちたときに結果の行方が分からない。(ii) `cron add --agent` → job が永続物になり結果が呼び出し元に返らない。(iii) `chat --headless --approval-mode trust` → 承認モードを工場が変えることになる（決定 6 に反する）。
 - 結果: 役の答えの正本は「役が書いた出力ファイル」。stdout/result.txt は補助。
@@ -441,19 +446,21 @@ python3 -I <app>/backend/factory/resident.py --data <app>/data
 
 ## 15. 部品の分担
 
-5 つの部品を別々の人（worker）が同時に作る。各部品は、この文書と `backend/factory/`（型、状態機械、`Store` と `MemoryStore`）、`ui/src/factoryTypes.ts`、`tests/fixtures/factory/api/` だけを前提に、自分のファイルとテストで完結する。**2 つの部品が同じファイルを持つことは無い。** 共有ファイルは統合する人だけが触る。
+5 つの部品を別々の人（worker）が同時に作る。各部品は、この文書と `backend/factory/`（型と API の答えの形 `model.py`、状態機械 `machine.py`、`Store` と `MemoryStore` の `store.py`、GitHub の口 `GitHubApi` と `FakeGitHub` と費用の口 `CostOf` の `ports.py`）、`ui/src/factoryTypes.ts`、`tests/fixtures/factory/api/` だけを前提に、自分のファイルとテストで完結する。部品どうしの口はすべてコードにある（署名、戻り値の型、偽物）。**2 つの部品が同じファイルを持つことは無い。** 共有ファイルは統合する人だけが触る。
 
 | 部品 | 持つファイル | 実装する／呼ぶ口 | 自分だけで通すテスト |
 |---|---|---|---|
-| 1. ディスクのストアと、バックエンドの読み口 | `backend/factory/disk_store.py`、`backend/factory/api.py`、`tests/test_factory_disk_store.py`、`tests/test_factory_api.py` | `Store` を §8 のファイル配置で実装（`store.write_atomic` を使う）。`api.py` は純粋な関数: `list_requests(store, cost_of) -> RequestList`、`detail(store, id, cost_of)`、`post_action(store, kind, by, body) -> ActionAccepted`、`settings(store)`、`status(store)`、`actions(store)`。`cost_of` は部品 4 の関数を受け取る引数（無ければ 0 の `Cost`） | `DiskStoreTest(StoreContract)` が `factory_contract.py` を全部通る。壊れた state.json、半端な inbox ファイル、権限の無いフォルダのテスト。`api.py` の答えが見本 JSON と同じ形（`from_json` で読める）になるテスト |
-| 2. GitHub の取り込みと報告 | `backend/factory/github.py`、`tests/test_factory_github.py` | `GitHub` クラス（`gh` の `api`/`pr` サブコマンドを subprocess で呼ぶ）と、同じ口の `FakeGitHub`。関数: `trigger_events(since)`（権限規則込み）、`approval_event(issue, since)`、`stop_event`、`issue_input(issue) -> (title, body, hash)`、`checks(repo, head) -> green|red|pending`、`create_pr(branch, title_file, body_file, draft)`、`edit_pr`、`mark_ready`、`merge(number, head, method) -> merged|not_mergeable|other_head`、`pr_merged_sha(number)`、`set_state_label(issue, label)`、`ensure_labels()`、`upsert_status_comment(issue, text)`、`final_report(issue, text)`、`default_branch_protection()`、書き込み予算 `WriteBudget(per_hour)`。文はすべて `--body-file` と `"$(cat file)"` | `gh` を偽の実行器に差し替えたテスト: 権限 triage の actor と bot は無視される、同じ issue で 2 件目は作られない、予算を使い切ると書き込みが延期される、`merge` が `--match-head-commit` を必ず付ける、本文がコマンドラインに現れない |
-| 3. 工程の起動と常駐プロセス | `backend/factory/briefs.py`（工程ごとの task 文の雛形）、`backend/factory/runner.py`（spawn、回収、形の検査）、`backend/factory/worktree.py`（clone、worktree、branch、diff.patch）、`backend/factory/resident.py`（tick、リース、復旧、起動コマンド）、`backend/factory/redact.py`、`tests/test_factory_briefs.py`、`tests/test_factory_runner.py`、`tests/test_factory_worktree.py`、`tests/test_factory_resident.py` | `MemoryStore` と `FakeGitHub`（部品 2 の口。できるまでは自前の最小の偽物を `tests/` に置き、口は §15 の表の名前に合わせる）と偽の spawn（`kirocrew` の代わりに台本を返す関数）で tick を回す。§7 の手順と復旧の規則 | 1 tick の各手順、`starting` の実行を `spawn list` で採用する／しない、`run_blocked_on_approval` の検出、タイムアウトで止める、形を満たさない出力は `run_failed`、task 文に issue の本文が入らない、branch 名の検査、リースの排他、伏せ字 |
-| 4. 依頼ごとの費用 | `backend/factory/cost.py`、`tests/test_factory_cost.py`、そして `backend/spend.py`（この部品だけが触ってよい: 行を slot で引く公開関数を 1 つ足す。既存の動きとテストは変えない） | `cost_of(request, now) -> Cost`: 実行の `ref.slot` の行を足す。見積もりの規則は `spend.py` と同じ関数を使う | 見本の使用量ファイル（`tests/fixtures/crew/usage/tokens/` に足す）で、依頼の 2 実行の行だけが足される、動いている実行は `runs_pending`、額の無い行は `estimated`、`test_spend.py` が全部緑のまま |
+| 1. ディスクのストアと、バックエンドの読み口 | `backend/factory/disk_store.py`、`backend/factory/api.py`、`tests/test_factory_disk_store.py`、`tests/test_factory_api.py` | `Store` を §8 のファイル配置で実装（`store.write_atomic` を使う）。`api.py` は純粋な関数: `list_requests(store, cost_of, now) -> RequestList`、`detail(store, id, cost_of, now) -> RequestDetail`、`post_action(store, kind, by, body) -> ActionAccepted`、`settings(store) -> Settings`、`status(store) -> FactoryStatus`、`actions(store) -> ActionList`。答えは `model.py` の dataclass（`Current.stages` は `machine.stages_of`）。`cost_of` は `ports.CostOf`（部品 4 ができるまで `ports.zero_cost`） | `DiskStoreTest(StoreContract)` が `factory_contract.py` を全部通る。壊れた state.json、半端な inbox ファイル、権限の無いフォルダのテスト。`api.py` の答えが見本 JSON と同じ形（`from_json` で読める）になるテスト |
+| 2. GitHub の取り込みと報告 | `backend/factory/github.py`、`tests/test_factory_github.py` | `backend/factory/ports.py` の `GitHubApi` を継承した `GitHub`（`gh` の `api`/`pr` サブコマンドを subprocess で呼ぶ）。メソッドの署名と戻り値の型（`LabelEvent`、`IssueInput`、`CheckResult`、`PullRequestRef`、`MergeResult`、`BranchProtection`）、`WriteBudget`、`WriteDeferred` はそのファイルにある。文はすべて `--body-file` と `"$(cat file)"`。`FakeGitHub` と同じ振る舞いであること（`tests/test_factory_ports.py` の `FakeGitHubTest` を `GitHub` + 偽の `gh` でも通す） | `gh` を偽の実行器に差し替えたテスト: `LabelEvent.authorized` の材料（actor の `type`、permission）を正しく読む、同じ issue で 2 件目は作られない、予算を使い切ると `WriteDeferred`、`merge` が `--match-head-commit` を必ず付け `other_head` を返す、本文がコマンドラインに現れない、`approval_event` が `since` より前のラベルを返さない |
+| 3. 工程の起動と常駐プロセス | `backend/factory/briefs.py`（工程ごとの task 文の雛形）、`backend/factory/runner.py`（spawn、回収、形の検査）、`backend/factory/worktree.py`（clone、worktree、branch、diff.patch）、`backend/factory/resident.py`（tick、リース、復旧、起動コマンド）、`backend/factory/redact.py`、`tests/test_factory_briefs.py`、`tests/test_factory_runner.py`、`tests/test_factory_worktree.py`、`tests/test_factory_resident.py` | `MemoryStore` と `ports.FakeGitHub`（自前の偽物は書かない）と偽の spawn（`kirocrew` の代わりに台本を返す関数）で tick を回す。§7 の手順と復旧の規則。工程の起動は `machine.stages_due`、GitHub の書き込みは `WriteDeferred` を §7 手順 6 の 2 通りに扱う。**作る前にまず試す事**（まだ実測が無い前提。持ち主の端末で 1 回ずつ）: (a) 非同期の実行が承認待ちで刈られたとき記録フォルダ（`state.json`、`tombstone.json`）に何が残るか（`approval_mode` が `normal` の機械で）、(b) `spawn list` での照合（複数行の task の表示と切り詰め）、(c) `DELETE /api/spawn/<id>` で run が止まるか。承認待ちの見分けは「できる範囲で」: 見分けられなければタイムアウトとして要注意にし、`detail` に承認モードの可能性を書く（§7 手順 4 の既定） | 1 tick の各手順、`starting` の実行を `spawn list` で採用する／しない、`run_blocked_on_approval` の検出（または既定のタイムアウト扱い）、タイムアウトで止める、形を満たさない出力は `run_failed`（順序が依存と矛盾する `units.json` を含む）、task 文とコマンドラインに issue の本文が入らない、**役が書いた文（unit の `title`、`files`、`done_when`、要注意の `detail`）も task 文とコマンドラインに入れない**（ファイルと id だけ）、`needs_attention` の依頼の実行は回収しない、branch 名の検査、リースの排他、伏せ字 |
+| 4. 依頼ごとの費用 | `backend/factory/cost.py`、`tests/test_factory_cost.py`、そして `backend/spend.py`（この部品だけが触ってよい: 行を slot で引く公開関数を 1 つ足す。既存の動きとテストは変えない） | `ports.CostOf` の署名（`cost_of(request, now) -> Cost`）: 実行の `ref.slot` の行を足す。見積もりの規則は `spend.py` と同じ関数を使う | 見本の使用量ファイル（`tests/fixtures/crew/usage/tokens/` に足す）で、依頼の 2 実行の行だけが足される、動いている実行は `runs_pending`、額の無い行は `estimated`、`test_spend.py` が全部緑のまま |
 | 5. 画面 | `ui/src/factory/`（`FactoryTab.tsx`、`FactoryList.tsx`、`FactoryCreate.tsx`、`FactoryDetail.tsx`、`FactorySettings.tsx`、`FactoryStatus.tsx`、`api.ts`、`words.ts`）、`ui/test/factory*.test.tsx`、`ui/test/factoryWords.test.ts` | `api.ts` は §12 のルートを `AppApi` で呼ぶ `FactoryClient`。`words.ts` は `FACTORY_TABLES.ja/en`（既存の `words.ts` と同じ形の規則）。`FactoryTab` は `client` と `useWords` 相当を props で受け取り、App.tsx から 1 行で差せる形 | 見本 JSON を返す偽の client で 5 ページが描ける、状態ごとの文言、要注意の理由ごとの「再開の前にすること」、承認ボタンが `awaiting_approval` でだけ出る、作成の送信後に `pending` を出す、2 表のキーが同じで英語の表に日本語が無い |
 
-統合する人だけが触る共有ファイル: `backend/server.py`（ルート追加と、`factory.api` の呼び出し）、`ui/src/App.tsx`（タブ追加）、`ui/src/api.ts`、`ui/src/types.ts`、`ui/src/words.ts`（タブ名 1 語）、`ui/dist`（再ビルド）、`app.json`（説明と highlights、版）、`README.md`（常駐プロセスの起動、権限、無人運転の注意）、`docs/spec.md`（工場の項目と合格条件、NFR1 の例外の追加）、`.github/`。
+統合する人だけが触る共有ファイル: `backend/server.py`（ルート追加と、`factory.api` の呼び出し）、`ui/src/App.tsx`（タブ追加）、`ui/src/api.ts`、`ui/src/types.ts`、`ui/src/words.ts`（タブ名 1 語）、`ui/dist`（再ビルド）、`app.json`（説明と highlights、版）、`README.md`（常駐プロセスの導入手順: 起動コマンド、launchd / systemd の雛形、権限、無人運転の注意。導入手順の置き場はここ）、`docs/spec.md`（工場の項目と合格条件、NFR1 の例外の追加）、`.github/`、そしてこの PR が置いた共有の契約: `docs/factory.md`（この文書）、`backend/factory/__init__.py`（モジュールの一覧）、`backend/factory/model.py`、`machine.py`、`store.py`、`ports.py`、`ui/src/factoryTypes.ts`、`tests/fixtures/factory/api/`。契約を変えたい部品は自分の PR で変えず、統合する人に頼む。
 
-順序: 開発は 5 つ同時に始められる（すべて `MemoryStore` と見本 JSON の上で完結する）。統合の順は 1 → 4 → 2・3 → 5。**先に入るべき部品は 1**（ディスクのストア）: 統合で常駐プロセスとバックエンドが同じファイルを読む土台で、他の部品の PR はこれが main に入るまでは `MemoryStore` でだけ動く。部品 3 は部品 2 の口を呼ぶが、口の名前はこの表に書いたので待たずに作れる。
+`ahk-crew` のつなぎ込み（決定 4 の「人がチャットで聞けば state を読んで答える」）も統合する人の持ち物: `kit/agents/ahk-crew.json` の prompt に 1 段落足す（`<data>/factory/state.json` の場所、`FactoryState` の形、読むだけで書かないこと、承認は画面かラベルでしかできないこと）。キットの検査（`kirocrew agent validate`、`bash scripts/check.sh`）が通ることを確かめる。これで 11 役目の仕事が本物になる。
+
+順序: 開発は 5 つ同時に始められる（すべて `MemoryStore` と見本 JSON の上で完結する）。統合の順は 1 → 4 → 2・3 → 5。**先に入るべき部品は 1**（ディスクのストア）: 統合で常駐プロセスとバックエンドが同じファイルを読む土台で、他の部品の PR はこれが main に入るまでは `MemoryStore` でだけ動く。部品 3 は部品 2 の口を呼ぶが、口は `ports.py` にコードであり偽物も同じ場所にあるので、待たずに作れる。
 
 ## 16. 置いていないこと・開いている点
 
@@ -463,5 +470,6 @@ python3 -I <app>/backend/factory/resident.py --data <app>/data
 - unit の並列実行（今は 1 依頼 1 unit ずつ）。
 - レビュー往復の収束判定（Manual の `review-loop.md`）。今は固定回数。
 - 役の答えの要約を人向けにもう 1 段整えること（`ahk-crew` を 1 回だけ使う案は決定 4 で退けた。必要になれば設定で「最終報告に `ahk-crew` の要約を足す」を入れる）。
-- `agent.approval_mode` が `normal` の機械での実走の確認（試しは `auto` の機械でだけ行った）。
+- 既定ブランチのルールセット（必須チェック 1 つ以上、force push と削除の禁止）はリポジトリの持ち主が GitHub で作る。工場は読んで警告するだけで、無くても動く（§11）。
+- `agent.approval_mode` が `normal` の機械での実走と、非同期の実行が承認待ちで刈られたときに記録フォルダに何が残るかの確認（試しは `auto` の機械で、同期の実行でだけ行った）。部品 3 の「作る前にまず試す事」（§15）。
 - 「学び」の工程（Manual の learn）。実行の記録が貯まってから。

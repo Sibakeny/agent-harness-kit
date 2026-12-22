@@ -67,40 +67,87 @@ class HappyPathTest(unittest.TestCase):
         started = machine.apply(request, event("unit_started", "factory", request.updated_at + 1, "u2"), SETTINGS)
         self.assertEqual(started.unit("u2").state, "designing")
 
-    def test_stages_due_name_the_roles_to_run_in_each_state(self):
+    def test_stages_of_name_the_roles_of_each_state_for_the_page(self):
         request = sample.issue_request()
-        self.assertEqual(machine.stages_due(request), ())
+        self.assertEqual(machine.stages_of(request), ())
         request = machine.apply(request, event("intake_started", "factory", sample.T0 + 1), SETTINGS)
-        self.assertEqual(machine.stages_due(request), (("intake", None),))
+        self.assertEqual(machine.stages_of(request), (("intake", None),))
         request = machine.apply(request, event("intake_done", "role:ahk-product", sample.T0 + 2), SETTINGS)
-        self.assertEqual(machine.stages_due(request), (("design_plan", None), ("split", None)))
+        self.assertEqual(machine.stages_of(request), (("design_plan", None), ("split", None)))
         request = sample.to_building(sample.issue_request())
-        self.assertEqual(machine.stages_due(request), ())  # nothing started yet
+        self.assertEqual(machine.stages_of(request), ())  # nothing started yet
         request = machine.apply(request, event("unit_started", "factory", request.updated_at + 1, "u1"), SETTINGS)
-        self.assertEqual(machine.stages_due(request), (("implement", "u1"),))
+        self.assertEqual(machine.stages_of(request), (("implement", "u1"),))
         request = machine.apply(request, event("implement_done", "role:ahk-developer", request.updated_at + 1, "u1"), SETTINGS)
+        self.assertEqual(machine.stages_of(request), (("verify", "u1"), ("security", "u1")))
+
+    def test_the_two_planning_stages_are_due_one_after_the_other_and_the_two_checks_side_by_side(self):
+        request = sample.issue_request()
+        t = request.updated_at
+        request = machine.apply(request, event("intake_started", "factory", t + 1), SETTINGS)
+        request = machine.apply(request, event("intake_done", "role:ahk-product", t + 2), SETTINGS)
+        self.assertEqual(machine.stages_due(request), (("design_plan", None),))  # not `split` yet: it reads design.md
+        running = sample.run("design_plan", t + 3, "running")
+        request = dataclasses.replace(request, runs=(running,))
+        self.assertEqual(machine.stages_due(request), ())  # one planning stage at a time
+        request = dataclasses.replace(request, runs=(dataclasses.replace(running, status="finished", ended_at=t + 4),))
+        self.assertEqual(machine.stages_due(request), (("split", None),))
+        request = dataclasses.replace(request, runs=(*request.runs, sample.run("split", t + 5, "finished", attempt=1)))
+        self.assertEqual(machine.stages_due(request), ())  # both done: the resident applies plan_done next
+        request = machine.apply(request, event("plan_done", "role:ahk-delivery", t + 6, units=sample.UNITS, plan_hash=PLAN_HASH), SETTINGS)
+        self.assertEqual(machine.stages_due(request), (("plan_check_product", None), ("plan_check_architecture", None)))
+        request = dataclasses.replace(request, runs=(*request.runs, sample.run("plan_check_product", t + 7, "running")))
+        self.assertEqual(machine.stages_due(request), (("plan_check_architecture", None),))  # the other one still starts
+        # NOT-READY sends the request back to planning: the finished design_plan of the first round does not count.
+        back = machine.apply(request, event("plan_check_not_ready", "factory", t + 8), SETTINGS)
+        self.assertEqual(back.state_since, t + 8)
+        self.assertEqual(machine.stages_due(back), (("design_plan", None),))
+
+    def test_a_failed_run_leaves_its_stage_due_again_and_a_live_run_is_never_started_twice(self):
+        request = sample.to_building(sample.issue_request())
+        request = machine.apply(request, event("unit_started", "factory", request.updated_at + 1, "u1"), SETTINGS)
+        t = request.updated_at
+        self.assertEqual(machine.stages_due(request), (("implement", "u1"),))
+        request = dataclasses.replace(request, runs=(sample.run("implement", t + 1, "failed", unit_id="u1"),))
+        request = machine.apply(request, event("run_failed", "factory", t + 2, "u1"), SETTINGS)
+        self.assertEqual(machine.stages_due(request), (("implement", "u1"),))  # the retry
+        request = dataclasses.replace(request, runs=(*request.runs, sample.run("implement", t + 3, "running", unit_id="u1", attempt=2)))
+        self.assertEqual(machine.stages_due(request), ())
+        # A run of the same stage finished in an earlier visit of the state does not count: verify runs again after a fix.
+        request = dataclasses.replace(request, runs=(sample.run("implement", t + 3, "finished", unit_id="u1", attempt=2),))
+        request = machine.apply(request, event("implement_done", "role:ahk-developer", t + 4, "u1"), SETTINGS)
+        request = dataclasses.replace(request, runs=(*request.runs, sample.run("verify", t + 5, "finished", unit_id="u1"), sample.run("security", t + 5, "finished", unit_id="u1")))
+        self.assertEqual(machine.stages_due(request), ())
+        request = machine.apply(request, event("verify_failed", "factory", t + 6, "u1"), SETTINGS)
+        request = machine.apply(request, event("fix_done", "role:ahk-developer", t + 7, "u1"), SETTINGS)
+        self.assertEqual(request.unit("u1").state_since, t + 7)
         self.assertEqual(machine.stages_due(request), (("verify", "u1"), ("security", "u1")))
 
-    def test_one_unit_moves_at_a_time_and_a_unit_waits_for_what_it_depends_on(self):
+    def test_one_unit_moves_at_a_time_and_a_plan_whose_order_contradicts_its_dependencies_is_refused(self):
         request = sample.to_building(sample.issue_request())
         request = machine.apply(request, event("unit_started", "factory", request.updated_at + 1, "u1"), SETTINGS)
         self.assertIsNone(machine.next_unit(request))
         with self.assertRaises(machine.IllegalTransition):
             machine.apply(request, event("unit_started", "factory", request.updated_at + 1, "u3"), SETTINGS)
-        # A plan whose order contradicts its dependencies: u1 depends on u2 and comes first, so nothing starts.
-        units = copy.deepcopy(sample.UNITS)
-        units[0]["depends_on"], units[1]["depends_on"] = ["u2"], []
-        twisted = sample.issue_request()
-        t = twisted.updated_at
-        for step in (
-            event("intake_started", "factory", t + 1),
-            event("intake_done", "role:ahk-product", t + 2),
-            event("plan_done", "role:ahk-delivery", t + 3, units=units, plan_hash=PLAN_HASH),
-            event("plan_check_ready", "factory", t + 4),
-            event("approved", "person:maintainer", t + 5, **sample.approval_data(t + 5)),
-        ):
-            twisted = machine.apply(twisted, step, SETTINGS)
-        self.assertIsNone(machine.next_unit(twisted))
+        # u1 depends on u2 and comes first: the plan would wait on itself, so `plan_done` refuses it, visibly.
+        planning = sample.issue_request()
+        t = planning.updated_at
+        planning = machine.apply(planning, event("intake_started", "factory", t + 1), SETTINGS)
+        planning = machine.apply(planning, event("intake_done", "role:ahk-product", t + 2), SETTINGS)
+        twisted = copy.deepcopy(sample.UNITS)
+        twisted[0]["depends_on"], twisted[1]["depends_on"] = ["u2"], []
+        with self.assertRaises(machine.IllegalTransition):
+            machine.apply(planning, event("plan_done", "role:ahk-delivery", t + 3, units=twisted, plan_hash=PLAN_HASH), SETTINGS)
+        cycle = copy.deepcopy(sample.UNITS)
+        cycle[0]["depends_on"] = ["u2"]
+        with self.assertRaises(machine.IllegalTransition):
+            machine.apply(planning, event("plan_done", "role:ahk-delivery", t + 3, units=cycle, plan_hash=PLAN_HASH), SETTINGS)
+        # The resident records a refused plan as a split run that did not meet its form: run_failed, retried, then a stop.
+        for attempt in range(SETTINGS.stage_retries):
+            planning = machine.apply(planning, event("run_failed", "factory", t + 4 + attempt, detail="split: plan refused"), SETTINGS)
+            self.assertEqual((planning.state, planning.stage_failures), ("planning", attempt + 1))
+        stopped = machine.apply(planning, event("run_failed", "factory", t + 9, detail="split: plan refused"), SETTINGS)
+        self.assertEqual((stopped.state, stopped.attention.reason, stopped.attention.resume_to), ("needs_attention", "run_failed_repeatedly", "planning"))
 
 
 class PlanTest(unittest.TestCase):
@@ -134,6 +181,17 @@ class PlanTest(unittest.TestCase):
             machine.apply(request, event("approved", "person:maintainer", t + 1, **other_text), SETTINGS)
         with self.assertRaises(machine.IllegalTransition):
             machine.apply(request, event("approved", "person:maintainer", t + 1), SETTINGS)  # no approval at all
+
+    def test_an_approval_label_set_before_the_plan_came_up_for_approval_does_not_count(self):
+        request = sample.to_approval(sample.issue_request())
+        came_up = request.state_since
+        self.assertEqual(came_up, request.events[-1].at)  # plan_check_ready
+        stale = sample.approval_data(came_up - 1)  # labelled while the earlier plan, or no plan, was up
+        with self.assertRaises(machine.IllegalTransition):
+            machine.apply(request, event("approved", "person:maintainer", came_up + 60, **stale), SETTINGS)
+        fresh = machine.apply(request, event("approved", "person:maintainer", came_up + 60, **sample.approval_data(came_up + 30)), SETTINGS)
+        self.assertEqual(fresh.state, "building")
+        self.assertTrue(all(unit.state_since == came_up + 60 for unit in fresh.units))
 
     def test_a_role_cannot_approve_and_a_person_cannot_review(self):
         request = sample.to_approval(sample.issue_request())
@@ -290,6 +348,18 @@ class UnitStopsTest(unittest.TestCase):
         stopped = machine.apply(request, event("unattended_not_possible", "factory", request.updated_at + 2, "u1"), SETTINGS)
         self.assertEqual(stopped.attention.reason, "unattended_not_possible")
         self.assertEqual(stopped.unit("u1").resume_to, "implementing")
+
+    def test_a_result_that_arrives_while_the_request_needs_attention_is_refused_and_taken_after_resume(self):
+        request = sample.to_building(sample.issue_request())
+        t = request.updated_at
+        request = machine.apply(request, event("unit_started", "factory", t + 1, "u1"), SETTINGS)
+        stopped = machine.apply(request, event("cost_ceiling_reached", "factory", t + 2, cost=20.5), SETTINGS)
+        finished = event("implement_done", "role:ahk-developer", t + 3, "u1")
+        with self.assertRaises(machine.IllegalTransition):
+            machine.apply(stopped, finished, SETTINGS)  # so the resident collects nothing while needs_attention
+        resumed = machine.apply(stopped, event("resumed", "person:page", t + 4), SETTINGS)
+        taken = machine.apply(resumed, event("implement_done", "role:ahk-developer", t + 5, "u1"), SETTINGS)
+        self.assertEqual(taken.unit("u1").state, "verifying")  # the same run's result, collected the tick after resume
 
     def test_cancel_ends_the_request_and_nothing_follows(self):
         request = machine.apply(self.request, event("cancelled", "person:maintainer", self.t + 1), SETTINGS)
