@@ -55,6 +55,10 @@ class WorktreeError(Exception):
         self.note = note
 
 
+class NoSuchBranch(WorktreeError):
+    """GitHub has no branch of the name the settings give: no other clone would have it either."""
+
+
 def in_place(path: Path) -> bool:
     """Whether a path is where it says: no symbolic link stands on the way to it, nor in its place. Asked before the
     factory reads, writes or removes anything in a folder a role can write in. A path that is not there yet can be in place."""
@@ -110,6 +114,8 @@ class Worktrees:
                 self._clone()
             try:
                 self._bring_up_to_date()
+            except NoSuchBranch:
+                raise
             except WorktreeError as error:
                 if self.left():
                     raise WorktreeError(f"{error}; {self._where} is not made again while a unit's worktree uses it", error.note) from None
@@ -139,6 +145,8 @@ class Worktrees:
         if not self._belongs(self.clone):
             raise WorktreeError("the clone is damaged")
         self._fetch(self.clone)
+        if self._try(self.clone, "rev-parse", "--verify", "--quiet", self.base) is None:
+            raise NoSuchBranch(f"GitHub has no branch `{self.base.removeprefix('refs/remotes/origin/')}`: correct the default branch in the factory's settings")
         self._git(self.clone, "checkout", "--quiet", "--force", "--detach", self.base, failed="the default branch could not be checked out")
         self._git(self.clone, "clean", "--quiet", "-ffdx", failed="the clone could not be cleaned")
 

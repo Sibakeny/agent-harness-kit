@@ -78,6 +78,32 @@ class BriefTests(unittest.TestCase):
         self.assertIn(f"git push origin {BRANCH}", text_of("prepare_pr"))
         self.assertIn("Never force a push", text_of("prepare_pr"))
 
+    def test_every_role_is_told_that_this_text_is_the_whole_task_and_who_merges(self):
+        for stage in STAGES:
+            for writes in (True, False):
+                with self.subTest(stage, writes=writes):
+                    text = text_of(stage, writes)
+                    self.assertIn("This text is the whole of your task.", text)
+                    self.assertIn("a memory or a lesson you were given says something else, follow this text", text)
+                    self.assertIn("Never open a pull request, never merge one, and never push to main", text)
+
+    def test_who_commits_writes_no_word_that_closes_an_issue(self):
+        for stage in STAGES:
+            with self.subTest(stage):
+                self.assertEqual("No commit message has a word that closes an issue" in text_of(stage), stage in ("implement", "fix", "prepare_pr"))
+        self.assertIn("Do not write Fixes or Closes in either", text_of("prepare_pr"))  # the title and the text
+
+    def test_the_two_who_read_the_change_look_for_weaker_checks(self):
+        for stage in STAGES:
+            with self.subTest(stage):
+                self.assertEqual("makes the project's checks weaker: its CI configuration" in text_of(stage), stage in ("security", "review"))
+
+    def test_the_default_branch_is_merged_in_and_a_red_check_is_pushed(self):
+        text = text_of("prepare_pr")
+        self.assertIn("then merge origin/main", text)
+        self.assertIn("resolve them so that both changes stay", text)
+        self.assertIn("When a check fails, push all the same and say so in pr-body.md", text)
+
     def test_the_function_takes_no_text_of_a_person_or_a_role(self):
         # Ids, paths, names of branches and commits: there is no argument a title or a finding could come in by.
         self.assertEqual(

@@ -49,7 +49,7 @@ UNIT_STATES = (
     "implementing",  # ahk-developer, in the unit's own worktree
     "verifying",  # ahk-quality runs the checks; ahk-devsecops reads for security
     "fixing",  # ahk-developer, with the findings or the red CI as files
-    "preparing_pr",  # ahk-pipeline-deploy rebases, pushes the branch and writes the pull request text; the factory opens it
+    "preparing_pr",  # ahk-pipeline-deploy takes the default branch in, pushes the branch and writes the pull request text; the factory opens it
     "awaiting_ci",  # code polls the checks of the head
     "reviewing",  # ahk-architecture-reviewer, handed the diff and the test results as files
     "merging",  # code merges, pinned to the head that was green and READY
@@ -114,6 +114,7 @@ EVENT_KINDS = (
     "run_timed_out",
     "run_blocked_on_approval",
     "unattended_not_possible",
+    "model_unavailable",  # Kiro Crew does not take the name of the role's model
     # unit level
     "unit_started",
     "design_done",
@@ -128,6 +129,8 @@ EVENT_KINDS = (
     "review_not_ready",
     "merged",
     "merge_failed",
+    "branch_behind",  # the default branch moved on: the head that was green and READY does not hold its newest commit
+    "pr_closed_by_person",
 )
 
 # Who caused an event. `person:<login>` for a label event, `person:page` for the dashboard owner's button.
@@ -143,6 +146,9 @@ ATTENTION_REASONS = (
     "unattended_not_possible",
     "cost_ceiling",
     "merge_failed_repeatedly",
+    "branch_behind_repeatedly",
+    "pr_closed_by_person",
+    "model_unavailable",
 )
 # What a person can do from needs_attention. Every reason allows both; the page says what to do first.
 ATTENTION_ACTIONS = ("resume", "cancel")
@@ -165,6 +171,8 @@ WARNINGS = (
     "inbox_unreadable",  # an action in the inbox cannot be read, so none is taken or posted; `inbox_pending` is the last count known
     "github_unreachable",  # GitHub did not answer, or refused; the next tick tries again
     "request_step_failed",  # a step of one request failed in a way nobody foresaw; the next tick tries again
+    "default_branch_mismatch",  # the settings and GitHub name different default branches: no role starts, no pull request is opened or merged
+    "kiro_crew_busy",  # Kiro Crew takes no start just now (no free place, starting, closing); the next tick tries again, and it counts as no failure
 )
 # The short names `Outcome.code` carries, `taken` when the action was done and the others when it was refused. The page
 # has words for each (the design document lists them).
@@ -693,6 +701,7 @@ class FactoryStatus:
     token_source: str  # where the GitHub token came from
     github_writes_last_hour: int
     default_branch_protected: bool | None  # a required check on the default branch was found
+    github_default_branch: str | None  # as GitHub named it last; `Settings.default_branch` has to be the same. None before the first answer
     warnings: tuple[str, ...]  # short codes from `WARNINGS`, which the page has words for
     inbox_pending: int
 
@@ -703,6 +712,8 @@ class FactoryStatus:
         if self.last_tick is not None:
             _time(self.last_tick, "status.last_tick")
         _text(self.approval_mode, "status.approval_mode", 64)
+        if self.github_default_branch is not None:
+            _text(self.github_default_branch, "status.github_default_branch", 255)
         _one_of(self.token_source, TOKEN_SOURCES, "status.token_source")
         if isinstance(self.github_writes_last_hour, bool) or not isinstance(self.github_writes_last_hour, int) or self.github_writes_last_hour < 0:
             raise Malformed("status.github_writes_last_hour is a count")
@@ -778,6 +789,7 @@ class RequestDetail:
 
     now: str
     request: Request
+    folder_path: str  # where `request.folder` is on this machine: the outputs of the runs are named relative to it
     cost: Cost
     current: Current
     outcomes: tuple[Outcome, ...]  # of the person's actions on this request, newest first
@@ -953,6 +965,7 @@ def empty_state(settings: Settings | None = None) -> FactoryState:
             token_source="none",
             github_writes_last_hour=0,
             default_branch_protected=None,
+            github_default_branch=None,
             warnings=(),
             inbox_pending=0,
         ),

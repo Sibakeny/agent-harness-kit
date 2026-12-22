@@ -81,9 +81,9 @@ from .model import (
     from_json,
     to_json,
 )
-from .ports import CheckResult, CostOf, GitHubApi, GitHubError, IssueInput, LabelEvent, WriteBudget, WriteDeferred, input_hash
+from .ports import CheckResult, CostOf, GitHubApi, GitHubError, IssueInput, LabelEvent, PullRequestRef, WriteBudget, WriteDeferred, input_hash
 from .redact import Redactor, block, literal, seen
-from .runner import Launcher, NotInForm, NotStarted, Unsure
+from .runner import Busy, Launcher, NotInForm, NotStarted, Unsure
 from .store import StaleState, Store
 from .texts import PLAN_FILES, plan_hash
 from .worktree import Worktrees, WorktreeError, drop, in_place
@@ -109,6 +109,9 @@ BEFORE_RESUMING = {
     "unattended_not_possible": "This machine asks a person before a role uses a tool, so the factory cannot run alone on it.",
     "cost_ceiling": "Raise the cost ceiling in the factory's settings, or cancel.",
     "merge_failed_repeatedly": "Look at the pull request.",
+    "branch_behind_repeatedly": "The default branch moved on each time before this pull request could go in. Wait until the other merges are done.",
+    "pr_closed_by_person": "Somebody closed the pull request, so the factory left it. When you resume, it goes on with the same work and opens a new one.",
+    "model_unavailable": "Run Kiro Crew with the Claude harness, or write the full name of a model your Kiro Crew offers for this role under `role_models` in the factory's settings.",
 }
 
 
@@ -169,6 +172,9 @@ class Resident:
         self._began = self._said_alive = self.now
         self._behind = False  # whether the machine's clock is behind the times on record
         self._protection: tuple[float, bool | None] | None = None
+        self._goes_into: str | None = None  # the default branch as GitHub named it last
+        self._one_base = False  # whether that is, in this tick, the branch the settings name
+        self._said_base: tuple[str, str] | None = None  # the two names the log has
         self._heard: set[str] = set()  # the requests whose issue was looked at in this tick and has no stop label that counts
         self._asked = False  # whether what a person asked for on the page was read in this tick
         self._undone: set[str | None] = set()  # the requests for which something was read there and could not be done
@@ -201,9 +207,12 @@ class Resident:
         self._mode = self.launcher.approval_mode()
         if not self._board.reachable:
             self._warnings.add("gateway_unreachable")
+        self._one_base = False
         if self.github is not None:
+            self._guard("the default branch", self._compare_bases)
             self._guard("the trigger label", self._triggers)
             self._each(self._listen)
+            self._each(self._see_closed)
         self._each(self._collect)
         self._each(self._advance)
         for request in sorted(self._open(), key=lambda one: (one.state != "building", one.created_at)):
@@ -221,6 +230,22 @@ class Resident:
             self._budget = KeptBudget(self.github.budget.per_hour, self._keep_writes)
             self._budget.restore(self.state.cursor.get("writes", []), self.clock())
             self.github.budget = self._budget
+
+    def _compare_bases(self) -> None:
+        """The roles build on and read the change against the branch the settings name; a pull request goes into the one GitHub
+        names. While these are two, commits nobody looked at would go in with a merge: then no role starts, no pull request is
+        opened and none is merged. The same while GitHub does not say."""
+        ours, self._goes_into = self.settings.default_branch, self.github.default_branch()
+        self._one_base = ours == self._goes_into
+        if not self._one_base:
+            self._warnings.add("default_branch_mismatch")
+            if self._said_base != (ours, self._goes_into):
+                self._say(f"nothing is started or merged: {self._two_bases()}")
+        self._said_base = (ours, self._goes_into)
+
+    def _two_bases(self) -> str:
+        ours, theirs = self.settings.default_branch, self._goes_into
+        return f"the factory's settings name the default branch `{ours}`, and on GitHub it is `{theirs}`. Correct the default branch in the factory's settings"
 
     def _keep_writes(self, times: list[float]) -> None:
         try:
@@ -427,8 +452,9 @@ class Resident:
                 continue
             made = None
             busy = any(one.source.issue_number == event.issue for one in self._open())
-            if busy or not event.authorized:
-                why = "a request is open" if busy else "set without write permission"
+            known = any(one.source.trigger_event_id == event.event_id for one in self.state.requests)  # back on a repository of before
+            if known or busy or not event.authorized:
+                why = "it made a request before" if known else "a request is open" if busy else "set without write permission"
                 self._say(f"issue {event.issue}: the trigger label (event {event.event_id}) starts nothing: {why}")
             else:
                 try:
@@ -501,6 +527,29 @@ class Resident:
         approved = self._approve(request, event.actor, "label", event.at, event.event_id, request.plan_hash, read)
         if approved is not None and approved is not request:
             self._save(approved)
+
+    def _see_closed(self, request: Request) -> None:
+        """A person closed the pull request of the unit in work: that is a no, and the factory stops there."""
+        unit = machine.unit_in_flight(request) if request.state == "building" else None
+        if unit is not None and unit.pr is not None and self._closed(request, self.github.pr(unit.pr.number)):
+            self._save(self._stop_at_closed(request, unit, unit.pr.number))
+
+    @staticmethod
+    def _closed(request: Request, found: PullRequestRef | None) -> bool:
+        """Whether this pull request is closed and no person pressed `resume` since the factory stopped at it. That answers one
+        closing: when it was opened again and the factory took it up again (`pr_ready`), the next closing is a new no."""
+        if found is None or not found.closed:
+            return False
+        stopped = answered = False
+        for one in request.events:
+            if one.kind == "resumed":
+                answered = stopped
+            elif one.kind in ("pr_closed_by_person", "pr_ready") and one.data.get("number") == found.number:
+                stopped, answered = one.kind == "pr_closed_by_person", False
+        return not answered
+
+    def _stop_at_closed(self, request: Request, unit: Unit, number: int) -> Request:
+        return self._apply(request, "pr_closed_by_person", "github", unit.spec.id, number=number, detail=f"pull request {number} was closed without a merge")
 
     @staticmethod
     def _first_authorized(events: Callable, issue: int, since: float) -> tuple[LabelEvent | None, bool]:
@@ -676,6 +725,12 @@ class Resident:
             if self.now - run.started_at >= timeout:
                 self._time_out(request, run, "it waited too long for a free place in Kiro Crew", counts)
             return
+        if look.ending == runner.NOT_TAKEN or (look.ending == runner.MODEL_UNAVAILABLE and request.state == "needs_attention"):
+            # It never began, and nobody has to look at it: its stage is due again, or will be once a person resumes.
+            if look.ending == runner.NOT_TAKEN:
+                self._warnings.add("kiro_crew_busy")
+            self._save(self._with(request, run, status="failed", ended_at=self.now, note=self.redact.line(look.note) or "it never began"))
+            return
         if request.state == "needs_attention" and look.state not in runner.ALIVE:
             return  # its answer is taken when the person resumes
         if run.ref is None and look.state == runner.GONE:
@@ -684,8 +739,10 @@ class Resident:
             if counts and run.note.startswith(UNANSWERED):
                 # Asked for, and nothing came of it. It counts, so that starts that are never answered come to an end.
                 self._fail(request, run, f"{UNANSWERED}, and no such run is there", run.note)
-            elif counts:
+            elif counts and self._one_base:
                 self._spawn(request, run)  # the process died before it asked for the start: nothing was tried yet
+            elif counts:
+                return
             else:
                 self._save(self._with(request, run, status="lost", ended_at=self.now, note="it never started"))
             return
@@ -726,6 +783,9 @@ class Resident:
         if look.state == runner.ENDED and look.ending != runner.COMPLETED:
             if look.ending == runner.NOT_APPROVED:
                 self._not_approved(request, run, look, True)
+                return
+            if look.ending == runner.MODEL_UNAVAILABLE:
+                self._fail(request, run, f"Kiro Crew does not take the model `{run.model}` that {run.role} was to run with", note, kind="model_unavailable")
                 return
             why = {
                 runner.MODEL_LIMIT: "the model's usage limit was reached; it can go on once the limit is reset or another model is set",
@@ -799,10 +859,10 @@ class Resident:
         if run.stage == "review" and runner.reviewed_head(folder, run.unit_id) != request.unit(run.unit_id).pr.head:
             raise NotInForm("the review does not name the pull request's head, once, in a line of its own")
 
-    def _fail(self, request: Request, run: StageRun, why: str, note: str = "", status: str = "failed") -> None:
+    def _fail(self, request: Request, run: StageRun, why: str, note: str = "", status: str = "failed", kind: str = "run_failed") -> None:
         """The run ended without a result: the run and what it does to the request, in one save."""
         ended = self._with(request, run, status=status, ended_at=self.now, note=note or why)
-        self._save(self._apply(ended, "run_failed", "factory", run.unit_id, detail=f"{run.stage}, attempt {run.attempt}: {why}", run=run.id))
+        self._save(self._apply(ended, kind, "factory", run.unit_id, detail=f"{run.stage}, attempt {run.attempt}: {why}", run=run.id))
 
     def _not_approved(self, request: Request, run: StageRun, look: runner.Look, counts: bool) -> None:
         why = "the approval to start the run was not given"
@@ -907,18 +967,23 @@ class Resident:
         return self.github
 
     def _open_pr(self, request: Request, unit: Unit) -> Request:
-        """The pull request of a pushed branch: opened once, brought up to date after that."""
+        """The pull request of a pushed branch: opened once, brought up to date after that. One that a person closed is not
+        opened again, and takes no other's place, before a person says so with `resume`."""
+        if not self._one_base:
+            raise Later
         unit_id, home = unit.spec.id, self._folder(request) / f"units/{unit.spec.id}"
         head = runner.read_json(home / "pr.json")["head"]
         run = next(one for one in reversed(request.runs) if one.stage == "prepare_pr" and one.unit_id == unit_id)
         title, body = home / "pull-request/title.txt", home / "pull-request/body.md"
-        self._write(title, self._public(runner.handed_text(home / "pr-title.txt").strip()) + "\n")
+        self._write(title, _no_closing_words(self._public(runner.handed_text(home / "pr-title.txt").strip())) + "\n")
         issue = f"Issue: {request.source.url}\n" if request.source.kind == "issue" else ""
         said = _no_closing_words(self._public(runner.handed_text(home / "pr-body.md").strip()))
         self._write(body, f"{_origin(request.id, 'prepare_pr', run.attempt)}Request: {request.id}\n{issue}\n{said}\n")
         try:
             known = self._reach().find_pr(unit.branch)
-            if known is None:
+            if self._closed(request, known):
+                return self._stop_at_closed(request, unit, known.number)
+            if known is None or known.closed:
                 known = self.github.create_pr(unit.branch, str(title), str(body), True)
             else:
                 known = self.github.edit_pr(known.number, str(title), str(body))
@@ -960,11 +1025,17 @@ class Resident:
         return self._apply(request, "ci_red", "github", unit.spec.id, head=found.head, detail=why)
 
     def _merge(self, request: Request, unit: Unit) -> Request | None:
-        """Code merges, and only the head that was green and READY. The state got here by those two; both are looked at again."""
+        """Code merges, and only the head that was green and READY, on top of the newest commit of the branch it was made for.
+        The state got here by those two; both are looked at again."""
         def refused(why: str) -> Request:
             return self._apply(request, "merge_failed", "factory", unit.spec.id, detail=why)
 
+        def behind() -> Request:
+            return self._apply(request, "branch_behind", "github", unit.spec.id, head=head, detail="the default branch has commits that the pull request does not hold")
+
         hub, number, head = self._reach(), unit.pr.number, unit.pr.head
+        if not self._one_base:
+            raise Later
         late = self.now - unit.state_since >= self.settings.stage_timeout_seconds
         unknown = "" if self._asked else "what was asked for on the page could not be read"
         if request.id in self._undone:
@@ -976,7 +1047,11 @@ class Resident:
                 raise Later  # a person may have stopped it: nothing is merged in a tick that could not look, or not do it
             return refused(unknown)
         try:
+            if hub.default_branch() != self.settings.default_branch:
+                raise Later  # it changed in this tick: the next one says so
             now = hub.pr(number)
+            if self._closed(request, now):
+                return self._stop_at_closed(request, unit, number)
             if now.head != head:
                 return refused("the pull request has another head than the one that was green and READY")
             if now.merged_sha is None:
@@ -984,6 +1059,8 @@ class Resident:
                 if checks != "green":
                     return refused("the checks are not green any more") if checks == "red" or late else None
                 if now.draft:
+                    if not hub.up_to_date(head):
+                        return behind()
                     if late:
                         return refused("GitHub leaves the pull request a draft")
                     hub.mark_ready(number)
@@ -992,6 +1069,8 @@ class Resident:
             answer = hub.merge(number, head, self.settings.merge_method)
             if answer.result == "other_head":
                 return refused("the head moved before the merge")
+            if answer.result == "behind":
+                return behind()
             if answer.result != "merged":
                 return refused("GitHub says the pull request cannot be merged" if now.merged_sha is None else "the pull request was merged, and not into the default branch")
             sha = answer.sha
@@ -1010,9 +1089,11 @@ class Resident:
         return self.settings.role_models.get(role) or spec["model"], "fs_write" in spec["tools"], "execute_bash" in spec["tools"]
 
     def _start(self, request: Request) -> None:
-        if self.github is None or (request.approval is None and request.input is None):
+        if self.github is None or not self._one_base or (request.approval is None and request.input is None):
             return  # without GitHub nothing could be finished (the status says there is no token); without a snapshot there is nothing to read
         for stage, unit_id in machine.stages_due(request):
+            if "kiro_crew_busy" in self._warnings:
+                return  # it said so in this tick, and would say it again
             request = self._request(request.id)
             if (stage, unit_id) not in machine.stages_due(request) or self._blocked(request, unit_id):
                 return
@@ -1054,6 +1135,12 @@ class Resident:
         self._save(request)
         try:
             run_id = self.launcher.start(run.role, run.model, task)
+        except Busy as error:
+            # Nothing began, so the run goes off the record again: no attempt, no failure, and the stage is due in the next tick.
+            self._warnings.add("kiro_crew_busy")
+            self._save(dataclasses.replace(request, runs=tuple(one for one in request.runs if one.id != run.id)))
+            self._say(f"{request.id}: {run.id} waits for Kiro Crew: {error}")
+            return
         except Unsure as error:
             said = self.redact.line(f"{UNANSWERED}: {error.note}" if error.note else UNANSWERED)
             self._save(self._with(request, run, note=said))
@@ -1217,6 +1304,8 @@ class Resident:
             lines.append("The files of the plan or of the request's text are not the ones that were checked any more, so nothing was approved. Cancel the request and start it again.")
         if request.edited_after_approval:
             lines.append("The issue's text changed after the approval. The factory goes on with the text that was approved.")
+        if "default_branch_mismatch" in self._warnings and request.state not in TERMINAL_REQUEST_STATES:
+            lines.append(self._public(f"Nothing is started or merged now: {self._two_bases()}."))
         if self.state.status.default_branch_protected is False and request.state not in TERMINAL_REQUEST_STATES:
             lines.append(f"The branch `{self.settings.default_branch}` has no required check or allows force pushes. Only the factory's own checks guard it.")
         if request.units:
@@ -1299,7 +1388,7 @@ class Resident:
             alive=alive, pid=os.getpid() if alive else None, version=self.version, last_tick=self.clock(), gateway_reachable=self._board.reachable,
             approval_mode=self._mode, unattended_possible=self._unattended(), token_source=self.token_source,
             github_writes_last_hour=self.github.writes_last_hour(self.clock()) if self.github is not None else 0,
-            default_branch_protected=protected, warnings=tuple(sorted(self._warnings)), inbox_pending=pending,
+            default_branch_protected=protected, github_default_branch=self._goes_into, warnings=tuple(sorted(self._warnings)), inbox_pending=pending,
         ))
 
     def _unattended(self) -> bool | None:
@@ -1472,7 +1561,10 @@ def build(root: Path, repo: str, log: Callable[[str], None]) -> Resident:
     if state.settings.repo != repo:
         if any(request.state not in TERMINAL_REQUEST_STATES for request in state.requests):
             raise ValueError(f"requests of {state.settings.repo} are still open in this data folder; finish or cancel them first")
-        state = dataclasses.replace(state, revision=state.revision + 1, settings=dataclasses.replace(state.settings, repo=repo))
+        # How far the trigger labels were read is about the repository of before. The rest of the cursor is not: the count of writes
+        # and the runs that are watched.
+        cursor = {name: value for name, value in state.cursor.items() if name not in ("trigger_since", "trigger_seen")}
+        state = dataclasses.replace(state, revision=state.revision + 1, cursor=cursor, settings=dataclasses.replace(state.settings, repo=repo))
         store.save(state)
     github = GitHub(repo, state.settings.labels, state.settings.github_writes_per_hour, run=gh)
     source = github.token_source()

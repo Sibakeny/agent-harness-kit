@@ -288,7 +288,7 @@ class GitHub(GitHubApi):
             whole = by_actions or not any(ours for _, _, ours in seen)
             passed = any(result == "success" and (ours or not by_actions) for _, result, ours in seen)
             names = {name for name, _, _ in seen}
-        green = ended and whole and passed and self._branch_rules(self._default_branch())[0] <= names
+        green = ended and whole and passed and self._branch_rules(self.default_branch())[0] <= names
         with _shape("checks"):
             return CheckResult(head, "red" if failed else "green" if green else "pending", len(seen), failed)
 
@@ -315,14 +315,29 @@ class GitHub(GitHubApi):
         return jobs, suites or [{"conclusion": None, "latest_check_runs_count": 0, "app": actions}]  # no run yet: one that has not ended
 
     def find_pr(self, branch: str) -> PullRequestRef | None:
-        owner = self.repo.partition("/")[0]
-        for found in self._list(f"repos/{self.repo}/pulls?state=open&head={_part(f'{owner}:{branch}')}"):
+        owner, known = self.repo.partition("/")[0], []
+        for found in self._list(f"repos/{self.repo}/pulls?state=all&head={_part(f'{owner}:{branch}')}"):
             with _shape("pulls"):
                 head = found["head"]
                 ours = head["ref"] == branch and _same((head["repo"] or {}).get("full_name"), self.repo)  # not a fork's branch of that name
-                if ours and found["base"]["ref"] == self._default_branch():
-                    return _pull_request(found)
-        return None
+                if ours and found["base"]["ref"] == self.default_branch():
+                    known.append(_pull_request(found))
+        return max((one for one in known if one.merged_sha is None), key=lambda one: (not one.closed, one.number), default=None)
+
+    def up_to_date(self, head: str) -> bool:
+        """The branch's newest commit is read first and compared by its name: a tag can have the branch's name."""
+        _matches(head, _SHA, "head")
+        branch = self.default_branch()
+        found = self._api("GET", f"repos/{self.repo}/branches/{_part(branch)}")
+        with _shape("branch"):
+            newest = found["commit"]["sha"]
+            _matches(newest, _SHA, "commit.sha")
+        compared = self._api("GET", f"repos/{self.repo}/compare/{newest}...{head}?per_page=1")
+        with _shape("compare"):
+            behind = compared["behind_by"]
+            if isinstance(behind, bool) or not isinstance(behind, int) or (behind == 0) != (compared["status"] in ("ahead", "identical")):
+                raise TypeError
+            return behind == 0
 
     def pr(self, number: int) -> PullRequestRef:
         return self._pr_and_base(number)[0]
@@ -348,7 +363,7 @@ class GitHub(GitHubApi):
         shortcut: whether the branch's own protection blocks force pushes takes a token that may read administration. Without
         one it is not known, so a branch protected only that way reads as unprotected: a warning too many, never one too few.
         """
-        branch = self._default_branch()
+        branch = self.default_branch()
         names, force_push_blocked = self._branch_rules(branch)
         with _shape("protection"):
             return BranchProtection(branch, tuple(sorted(name[:200] for name in names)), force_push_blocked, self._clock())
@@ -407,7 +422,7 @@ class GitHub(GitHubApi):
                 raise TypeError
             return _required(found["protection"]) if found["protected"] else set(), False
 
-    def _default_branch(self) -> str:
+    def default_branch(self) -> str:
         found = self._api("GET", f"repos/{self.repo}")
         with _shape("repository"):
             return _name(found["default_branch"])
@@ -421,7 +436,7 @@ class GitHub(GitHubApi):
         """Opens it against the repository's default branch."""
         self._room("create_pr")
         text = {"title": _title(title_path), "body": _body(body_path)}
-        made = self._write("create_pr", "POST", f"repos/{self.repo}/pulls", {**text, "head": branch, "base": self._default_branch(), "draft": draft})
+        made = self._write("create_pr", "POST", f"repos/{self.repo}/pulls", {**text, "head": branch, "base": self.default_branch(), "draft": draft})
         with _shape("the new pull request"):
             return _pull_request(made)
 
@@ -441,6 +456,9 @@ class GitHub(GitHubApi):
     def merge(self, number: int, head: str, method: str) -> MergeResult:
         """Merges this head into the default branch or nothing; one that is already merged there at this head is `merged`.
 
+        The head has to hold the newest commit of the default branch: the checks and the review saw it on top of that commit, and
+        on top of a newer one nobody did. A head that does not is `behind`, and nothing is written.
+
         A pull request into another branch is `not_mergeable`. So is one into a branch with a merge queue: there `gh` queues
         it, or sets it to merge by itself later, and by then its head may be another.
         """
@@ -450,12 +468,16 @@ class GitHub(GitHubApi):
         before, base = self._pr_and_base(number)
         if before.head != head:
             return MergeResult(number, "other_head", None)
-        if base != self._default_branch():
+        if base != self.default_branch() or before.closed:
             return MergeResult(number, "not_mergeable", None)
         if before.merged_sha is not None:
             return MergeResult(number, "merged", before.merged_sha)
         if self._has_merge_queue(number):
             return MergeResult(number, "not_mergeable", None)
+        # shortcut: the default branch can move between this look and GitHub's merge. A ruleset that asks for branches to be up to
+        # date before merging closes that; GitHub has no merge that names the commit it goes on top of.
+        if not self.up_to_date(head):
+            return MergeResult(number, "behind", None)
         self._take("merge")
         refusal = ""
         try:
@@ -658,7 +680,8 @@ def _pull_request(found: dict[str, Any]) -> PullRequestRef:
     if found["merged_at"]:  # an open one has a `merge_commit_sha` too: GitHub's trial merge
         merged_sha = found["merge_commit_sha"]
         _matches(merged_sha, _SHA, "merge_commit_sha")
-    return PullRequestRef(found["number"], found["html_url"], found["head"]["sha"], bool(found["draft"]), merged_sha)
+    closed = {"open": False, "closed": merged_sha is None}[found["state"]]
+    return PullRequestRef(found["number"], found["html_url"], found["head"]["sha"], bool(found["draft"]), merged_sha, closed)
 
 
 def _epoch(entry: dict[str, Any]) -> float:

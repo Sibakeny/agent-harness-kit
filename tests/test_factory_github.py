@@ -50,6 +50,8 @@ class Gh:
         self.merge_queue = False
         self.fine_grained = False  # a fine-grained token: GitHub does not let it call the Checks API
         self.refuse_merge = None  # what `gh pr merge` prints instead of merging
+        self.newest = "0" * 40  # the commit the default branch points at
+        self.behind = {}  # head -> how many commits of the default branch it does not hold
         self.broken = []  # [(text in the arguments, answer or exception, whether GitHub did the work first)]
         self.next_id = 1
 
@@ -201,6 +203,7 @@ class Gh:
             ("GET", r"rules/branches/([^/]+)", lambda branch: self.rules if unquote(branch) == self.default_branch else []),
             ("GET", r"branches/([^/]+)/protection", self.own_protection),
             ("GET", r"branches/([^/]+)", self.branch),
+            ("GET", r"compare/(\w+)\.\.\.(\w+)", self.compare),
         ):
             match = re.fullmatch(pattern, path)
             if verb == method and match and serve:
@@ -232,7 +235,7 @@ class Gh:
     def list_pulls(self, query):
         owner, _, branch = query["head"].partition(":")
         assert owner == self.repo.partition("/")[0]
-        return [pull for pull in self.pulls.values() if pull["state"] == query["state"] and pull["head"]["ref"] == branch]
+        return [pull for pull in reversed(self.pulls.values()) if query["state"] in (pull["state"], "all") and pull["head"]["ref"] == branch]
 
     def open_pull(self, sent):
         assert sent["base"] == self.default_branch
@@ -274,9 +277,15 @@ class Gh:
         assert unquote(branch) == self.default_branch
         own = None if isinstance(self.protection, Refusal) else self.protection
         required = (own or {}).get("required_status_checks") or {}
-        return {"name": self.default_branch, "protected": own is not None or bool(self.rules), "protection": {
+        return {"name": self.default_branch, "commit": {"sha": self.newest}, "protected": own is not None or bool(self.rules), "protection": {
             "enabled": own is not None,
             "required_status_checks": {"enforcement_level": "everyone" if required else "off", "contexts": [], "checks": [], **required}}}
+
+    def compare(self, base, head):
+        """`base...head` as GitHub answers it: `ahead_by` is of the head, `behind_by` of the base."""
+        assert base == self.newest
+        behind = self.behind.get(head, 0)
+        return {"status": "diverged" if behind else "ahead", "ahead_by": 1, "behind_by": behind, "total_commits": 1, "commits": [{"sha": head}]}
 
     def own_protection(self, branch):
         assert unquote(branch) == self.default_branch
@@ -338,6 +347,9 @@ class GitHubOnGh(GitHub):
     def push(self, number, head):
         self.gh.pulls[number]["head"]["sha"] = head
 
+    def close(self, number):
+        self.gh.pulls[number]["state"] = "closed"
+
     def add_comment(self, issue, author, text):
         return self.gh.add_comment(issue, author, text)["id"]
 
@@ -379,6 +391,9 @@ class SameAsTheFake(test_factory_ports.FakeGitHubTest):
 
     def into_another_branch(self, number):
         self.gh.gh.pulls[number]["base"]["ref"] = "old-release"
+
+    def left_behind(self, head):
+        self.gh.gh.behind[head] = 1
 
 
 # --- labels: who set them, and when ----------------------------------------------------------------------------------
@@ -979,10 +994,16 @@ class ChecksByAFineGrainedTokenTest(ChecksTest):
 
 
 class PullRequestTest(Case):
-    def test_only_this_repositorys_open_pull_request_of_that_branch_is_found(self):
+    def test_only_this_repositorys_pull_request_of_that_branch_is_found_and_the_open_one_first(self):
         self.gh.add_pull(7, repo="someone/fork")
-        self.gh.add_pull(8, state="closed")
+        self.gh.add_pull(5, repo="someone/fork", state="closed")
+        self.gh.add_pull(6, state="closed")
+        self.gh.pulls[6]["merged_at"] = stamp(T0)  # merged is not closed by a person
         self.assertIsNone(self.api.find_pr(BRANCH))
+        self.gh.add_pull(8, state="closed")
+        self.gh.add_pull(4, state="closed")
+        found = self.api.find_pr(BRANCH)
+        self.assertEqual((found.number, found.closed, found.merged_sha), (8, True, None))  # the newest of those a person closed
         self.gh.add_pull(9)
         self.assertEqual(self.api.find_pr(BRANCH), ports.PullRequestRef(9, f"https://github.com/{REPO}/pull/9", HEAD_1, False, None))
         self.gh.add_pull(10, branch="-x&state=all")
@@ -1092,6 +1113,46 @@ class MergeTest(Case):
 
                 api = GitHub(REPO, run=moved, environ={})
                 self.assertEqual(api.merge(7, HEAD_1, "merge"), ports.MergeResult(7, "other_head", None))
+
+    def test_what_it_goes_on_top_of_is_looked_at_right_before_the_write(self):
+        newest = "9" * 40
+
+        def moved(args, stdin, env):  # another pull request is merged while this one is being read
+            answer = self.gh(args, stdin, env)
+            if args[-1] == "graphql":
+                self.gh.newest, self.gh.behind = newest, {HEAD_1: 1}
+            return answer
+
+        api = GitHub(REPO, run=moved, environ={})
+        self.assertTrue(api.up_to_date(HEAD_1))
+        self.assertEqual(api.merge(7, HEAD_1, "merge"), ports.MergeResult(7, "behind", None))
+        self.assertEqual(self.gh.written(), [])
+        self.assertTrue(any(f"compare/{newest}...{HEAD_1}" in args[-1] for args, _, _ in self.gh.calls))  # by the commit, not by the name
+
+    def test_a_comparison_that_cannot_be_read_merges_nothing(self):
+        for path, answer in (
+            ("/compare/", (1, b"", b"gh: Not Found (HTTP 404)")),
+            ("/compare/", (0, b"{}", b"")),
+            ("/compare/", (0, b'{"status": "ahead", "behind_by": 1}', b"")),  # the two do not go together
+            ("/compare/", (0, b'{"status": "diverged", "behind_by": 0}', b"")),
+            ("/compare/", (0, b'{"status": "ahead", "behind_by": "0"}', b"")),
+            ("/compare/", (0, b'{"status": "ahead", "behind_by": false}', b"")),
+            ("/branches/", (1, b"", b"gh: Not Found (HTTP 404)")),
+            ("/branches/", (0, b'{"commit": {"sha": "main"}}', b"")),
+        ):
+            with self.subTest(path=path, answer=answer), self.assertRaises(ports.GitHubError):
+                self.gh.broken = [(path, answer, False)]
+                self.api.merge(7, HEAD_1, "merge")
+            self.assertEqual((self.gh.written(), self.api.writes_last_hour(T0)), ([], 0))
+        self.assertEqual(self.api.merge(7, HEAD_1, "merge").result, "merged")
+
+    def test_a_default_branch_with_a_slash_in_its_name_is_compared_too(self):
+        self.gh.default_branch = "release/next"
+        self.gh.add_pull(8)
+        self.assertTrue(self.api.up_to_date(HEAD_1))
+        self.assertEqual(self.api.merge(8, HEAD_1, "merge").result, "merged")
+        with self.assertRaises(Malformed):
+            self.api.up_to_date("release/next")
 
     def test_what_github_does_not_merge(self):
         for said in (

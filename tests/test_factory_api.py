@@ -26,6 +26,7 @@ from factory.ports import zero_cost
 EXAMPLES = backend_path.ROOT / "tests" / "fixtures" / "factory" / "api"
 NOW = sample.T0 + 7200  # the `now` of the examples
 PLAN_B = "d" * 64
+FOLDER = Path("/data/agent-harness-kit/factory")  # the factory's own, as the example has it
 
 
 def example(name: str):
@@ -77,7 +78,7 @@ class ReadingTest(Refusals):
         verifying = machine.apply(building, sample.event("implement_done", "role:ahk-developer", NOW, "u1"), sample.SETTINGS)
         renamed = dataclasses.replace(sample.SETTINGS, labels=model.Labels(state_prefix="robot:"))
         for request, expected in ((building, model.Current(("implement",), "u1", "robot:building")), (verifying, model.Current(("verify", "security"), "u1", "robot:building")), (sample.page_request(), model.Current((), None, "robot:received"))):
-            self.assertEqual(api.detail(store_with(request, settings=renamed), request.id, zero_cost, NOW).current, expected)
+            self.assertEqual(api.detail(store_with(request, settings=renamed), FOLDER, request.id, zero_cost, NOW).current, expected)
 
     def test_the_example_detail_comes_out_of_a_store_as_it_is(self):
         expected = example("request-detail.json")
@@ -87,12 +88,19 @@ class ReadingTest(Refusals):
             kind = "settings" if outcome.request_id is None else "cancel"
             store.post(model.Action(outcome.action_id, kind, outcome.at, "owner-1", outcome.request_id, {}))
             store.settle(outcome)
-        self.assertEqual(to_json(api.detail(store, expected["request"]["id"], lambda request, now: from_json(model.Cost, expected["cost"]), NOW)), expected)
+        self.assertEqual(to_json(api.detail(store, FOLDER, expected["request"]["id"], lambda request, now: from_json(model.Cost, expected["cost"]), NOW)), expected)
+
+    def test_the_detail_names_the_folder_of_the_request_as_a_whole_path(self):
+        request = sample.issue_request()
+        for given in (FOLDER, Path("factory")):  # a relative one is made whole too
+            answer = api.detail(store_with(request), given, request.id, zero_cost, NOW)
+            self.assertEqual(answer.folder_path, str(given.absolute() / "requests" / request.id))
+            self.assertTrue(Path(answer.folder_path).is_absolute())
 
     def test_a_request_that_is_not_there(self):
         for request_id in ("req-ffffffffffff", "", "../state", None, ["req-0123456789ab"], {}):
             with self.subTest(request_id):
-                self.refused(404, "not_found", api.detail, store_with(sample.issue_request()), request_id, zero_cost, NOW)
+                self.refused(404, "not_found", api.detail, store_with(sample.issue_request()), FOLDER, request_id, zero_cost, NOW)
 
     def test_settings_status_and_actions_are_the_examples(self):
         store = factory_store.MemoryStore(sample.sample_state())
@@ -189,7 +197,7 @@ class NoFactoryTest(Refusals):
             ids.append(action.id)
 
         def shown() -> list[str]:
-            return [outcome.action_id for outcome in api.detail(self.store, request.id, zero_cost, NOW).outcomes]
+            return [outcome.action_id for outcome in api.detail(self.store, FOLDER, request.id, zero_cost, NOW).outcomes]
 
         self.assertEqual(shown(), [ids[2], ids[0]])
         for part, expected in ((ids[1], [ids[2], ids[0]]), (ids[0], [ids[2]]), ("/settled/", [])):  # another's, one of its own, all
@@ -201,12 +209,12 @@ class NoFactoryTest(Refusals):
                 self.assertIn(action, self.store.inbox())
         self.store.outcomes = mock.Mock(side_effect=AssertionError("a state nobody can read is no page"))
         (self.folder / "state.json").write_text("{")
-        self.refused(500, "state_unreadable", api.detail, self.store, request.id, zero_cost, NOW)
+        self.refused(500, "state_unreadable", api.detail, self.store, FOLDER, request.id, zero_cost, NOW)
 
     def test_a_state_that_cannot_be_read_says_so_and_a_new_request_still_gets_in(self):
         self.folder.mkdir()
         (self.folder / "state.json").write_text('{"version": 1, "rev')
-        for call in (lambda: api.list_requests(self.store, zero_cost, NOW), lambda: api.detail(self.store, "req-0123456789ab", zero_cost, NOW), lambda: api.settings(self.store), lambda: api.status(self.store)):
+        for call in (lambda: api.list_requests(self.store, zero_cost, NOW), lambda: api.detail(self.store, FOLDER, "req-0123456789ab", zero_cost, NOW), lambda: api.settings(self.store), lambda: api.status(self.store)):
             self.refused(500, "state_unreadable", call)
         api.post_action(self.store, "create", "owner-1", example("create.body.json"))
         self.assertEqual(len(api.actions(self.store).pending), 1)

@@ -443,6 +443,7 @@
     "resume_to": null,
     "state_since": 1798004800.0
   },
+  "folder_path": "/data/agent-harness-kit/factory/requests/req-0123456789ab",
   "cost": {
     "cost": 4.812345,
     "estimated": 0.0,

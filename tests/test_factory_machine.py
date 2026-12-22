@@ -372,6 +372,84 @@ class UnitStopsTest(unittest.TestCase):
             request = machine.apply(request, step, SETTINGS)
         self.assertEqual((request.state, request.attention.reason), ("needs_attention", "merge_failed_repeatedly"))
 
+    def to_merging(self, request, head):
+        """The pull request of `u1` made ready with this head, green and reviewed."""
+        for step in (("pr_ready", "factory", {"number": 101, "url": f"https://github.com/{REPO}/pull/101", "head": head}), ("ci_green", "github", {"head": head}), ("review_ready", "role:ahk-architecture-reviewer", {"head": head})):
+            if step[0] == "pr_ready" and request.unit("u1").state == "awaiting_ci":
+                continue
+            request = machine.apply(request, event(step[0], step[1], request.updated_at + 1, "u1", **step[2]), SETTINGS)
+        self.assertEqual(request.unit("u1").state, "merging")
+        return request
+
+    def behind(self, request):
+        return machine.apply(request, event("branch_behind", "github", request.updated_at + 1, "u1", detail="main moved on"), SETTINGS)
+
+    def test_a_default_branch_that_moved_on_brings_the_checks_and_the_review_again_up_to_its_own_limit(self):
+        request = self.request
+        for round_ in range(machine.MAX_BRANCH_BEHIND - 1):
+            request = self.behind(self.to_merging(request, HEAD_1))
+            unit = request.unit("u1")
+            self.assertEqual((request.state, unit.state), ("building", "preparing_pr"), round_)
+            self.assertEqual((unit.merge_failed_count, unit.stage_failures, unit.ci_red_count, unit.not_ready_count), (0, 0, 0, 0))  # no failure of the unit's
+            with self.assertRaises(machine.IllegalTransition):  # what was READY before does not count for the new head
+                machine.apply(request, event("merged", "github", request.updated_at + 1, "u1", head=HEAD_1, sha=MERGE_SHA), SETTINGS)
+        stopped = self.behind(self.to_merging(request, HEAD_1))
+        self.assertEqual((stopped.state, stopped.attention.reason, stopped.attention.unit_id), ("needs_attention", "branch_behind_repeatedly", "u1"))
+        self.assertEqual((stopped.unit("u1").state, stopped.unit("u1").resume_to), ("failed", "preparing_pr"))
+        resumed = machine.apply(stopped, event("resumed", "person:page", stopped.updated_at + 1), SETTINGS)
+        self.assertEqual((resumed.state, resumed.unit("u1").state), ("building", "preparing_pr"))
+        again = self.behind(self.to_merging(resumed, HEAD_2))
+        self.assertEqual((again.state, again.unit("u1").state), ("building", "preparing_pr"))  # it counts from the start
+        merged = machine.apply(self.to_merging(again, HEAD_2), event("merged", "github", again.updated_at + 9, "u1", head=HEAD_2, sha=MERGE_SHA), SETTINGS)
+        self.assertEqual(merged.unit("u1").state, "merged")
+
+    def test_behind_and_a_failed_merge_are_counted_apart(self):
+        request = self.request
+        for _ in range(SETTINGS.max_merge_failed - 1):
+            request = machine.apply(self.to_merging(request, HEAD_1), event("merge_failed", "factory", request.updated_at + 9, "u1"), SETTINGS)
+        for _ in range(machine.MAX_BRANCH_BEHIND - 1):
+            request = self.behind(self.to_merging(request, HEAD_1))
+        self.assertEqual((request.state, request.unit("u1").merge_failed_count), ("building", SETTINGS.max_merge_failed - 1))
+        request = machine.apply(self.to_merging(request, HEAD_1), event("merge_failed", "factory", request.updated_at + 9, "u1"), SETTINGS)
+        self.assertEqual(request.attention.reason, "merge_failed_repeatedly")
+
+    def test_another_units_count_is_not_this_ones(self):
+        request = sample.unit_to_merged(dataclasses.replace(sample.to_building(sample.issue_request())), "u1", 101)
+        old = tuple(event("branch_behind", "github", request.updated_at, "u1") for _ in range(machine.MAX_BRANCH_BEHIND))
+        request = dataclasses.replace(request, events=(*request.events, *old))
+        t = request.updated_at
+        for kind, who, data in (("unit_started", "factory", {}), ("design_done", "role:ahk-design", {}), ("implement_done", "role:ahk-developer", {}), ("verify_passed", "factory", {}), ("pr_ready", "factory", {"number": 102, "url": f"https://github.com/{REPO}/pull/102", "head": HEAD_2}), ("ci_green", "github", {"head": HEAD_2}), ("review_ready", "role:ahk-architecture-reviewer", {"head": HEAD_2}), ("branch_behind", "github", {})):
+            request = machine.apply(request, event(kind, who, t + 1, "u2", **data), SETTINGS)
+        self.assertEqual((request.state, request.unit("u2").state), ("building", "preparing_pr"))
+
+    def test_a_pull_request_a_person_closed_stops_the_unit_wherever_it_is(self):
+        walked = [(None, None, None), ("ci_green", "github", "reviewing"), ("review_ready", "role:ahk-architecture-reviewer", "merging")]
+        request, seen = self.request, []
+        for kind, who, _ in walked:
+            if kind:
+                request = machine.apply(request, event(kind, who, request.updated_at + 1, "u1", head=HEAD_1), SETTINGS)
+            seen.append(request)
+        fixing = machine.apply(self.request, event("ci_red", "github", self.t + 1, "u1", head=HEAD_1), SETTINGS)
+        verifying = machine.apply(fixing, event("fix_done", "role:ahk-developer", self.t + 2, "u1"), SETTINGS)
+        seen += [fixing, verifying, machine.apply(verifying, event("verify_passed", "factory", self.t + 3, "u1"), SETTINGS)]
+        states = [one.unit("u1").state for one in seen]
+        self.assertEqual(states, ["awaiting_ci", "reviewing", "merging", "fixing", "verifying", "preparing_pr"])
+        for state, request in zip(states, seen):
+            with self.subTest(state):
+                stopped = machine.apply(request, event("pr_closed_by_person", "github", request.updated_at + 1, "u1", detail="#101 was closed"), SETTINGS)
+                self.assertEqual((stopped.state, stopped.attention.reason), ("needs_attention", "pr_closed_by_person"))
+                resumed = machine.apply(stopped, event("resumed", "person:page", stopped.updated_at + 1), SETTINGS)
+                self.assertEqual(resumed.unit("u1").state, state if state in ("fixing", "verifying") else "preparing_pr")
+
+    def test_a_model_kiro_crew_does_not_take_stops_at_once_and_counts_as_no_failure(self):
+        stopped = machine.apply(sample.to_building(sample.issue_request()), event("unit_started", "factory", self.t, "u1"), SETTINGS)
+        stopped = machine.apply(stopped, event("model_unavailable", "factory", self.t + 1, "u1", detail="ahk-developer: `opus`"), SETTINGS)
+        self.assertEqual((stopped.state, stopped.attention.reason, stopped.attention.detail), ("needs_attention", "model_unavailable", "ahk-developer: `opus`"))
+        self.assertEqual((stopped.unit("u1").resume_to, stopped.unit("u1").stage_failures), ("implementing", 0))
+        intake = machine.apply(sample.issue_request(), event("intake_started", "factory", self.t), SETTINGS)
+        stopped = machine.apply(intake, event("model_unavailable", "factory", self.t + 1), SETTINGS)
+        self.assertEqual((stopped.state, stopped.resume_to, stopped.stage_failures), ("needs_attention", "intake", 0))
+
     def test_a_failed_verification_goes_to_fixing_and_the_limit_stops_it(self):
         request = sample.to_building(sample.issue_request())
         t = request.updated_at
@@ -426,7 +504,7 @@ class CancelStoppedTest(unittest.TestCase):
     def stops(self):
         """(name, request in needs_attention) for every reason, at the request's level and in a unit, each reached by its events."""
         pr = {"number": 101, "url": f"https://github.com/{REPO}/pull/101", "head": HEAD_1}
-        blocked = (("run_failed", "factory"), ("run_timed_out", "clock"), ("run_blocked_on_approval", "factory"), ("unattended_not_possible", "factory"))
+        blocked = (("run_failed", "factory"), ("run_timed_out", "clock"), ("run_blocked_on_approval", "factory"), ("unattended_not_possible", "factory"), ("model_unavailable", "factory"))
         whole = [("intake_started", "factory", {}), ("intake_done", "role:ahk-product", {}), ("plan_done", "role:ahk-delivery", {"units": sample.UNITS, "plan_hash": PLAN_HASH})]
         in_unit = [
             ("unit_started", "factory", {}),
@@ -445,9 +523,13 @@ class CancelStoppedTest(unittest.TestCase):
             ("u1", in_unit[:5], ("review_not_ready", "role:ahk-architecture-reviewer", {"head": HEAD_1})),
             ("u1", in_unit, ("merge_failed", "factory", {})),
         ]
+        paths += [("u1", in_unit[:3] + in_unit[3:] * machine.MAX_BRANCH_BEHIND, ("branch_behind", "github", {}))]
+        paths += [("u1", in_unit[:steps], ("pr_closed_by_person", "github", {})) for steps in (3, 4, 5, 6)]
         for unit_id, steps, stop in paths:
             request = sample.issue_request() if unit_id is None else sample.to_building(sample.issue_request())
             for kind, who, data in (*steps, stop):
+                if kind == "pr_ready" and request.unit(unit_id).state == "merging":  # behind, once more
+                    request = machine.apply(request, event("branch_behind", "github", request.updated_at + 1, unit_id), self.ONCE)
                 request = machine.apply(request, event(kind, who, request.updated_at + 1, unit_id, **data), self.ONCE)
             yield f"{stop[0]} {'of a unit' if unit_id else 'of the request'}", request
         building = machine.apply(sample.to_building(sample.issue_request()), event("unit_started", "factory", sample.T0 + 9000, "u1"), SETTINGS)

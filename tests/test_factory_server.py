@@ -214,7 +214,8 @@ class ReadingTest(FactoryCase):
             store.post(model.Action(outcome["action_id"], "cancel", sample.T0, "owner-1", outcome["request_id"], {}))
             store.settle(from_json(model.Outcome, outcome))
         answer = self.ask("GET", f"requests/detail?id={detail['request']['id']}")[1]
-        self.assertEqual({**answer, "cost": detail["cost"]}, detail)
+        self.assertEqual(answer["folder_path"], str(self.root / detail["request"]["folder"]))
+        self.assertEqual({**answer, "cost": detail["cost"], "folder_path": detail["folder_path"]}, detail)
         self.assertEqual(set(answer["cost"]), set(detail["cost"]))
         listed = self.ask("GET", "requests")[1]
         self.assertEqual(listed["now"], detail["now"])

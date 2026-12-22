@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Protocol
 
 from .model import _LABEL, _REPO, _SHA, _SHA256, Cost, Labels, Malformed, Request, _matches, _text, _time, approval_at_or_after
@@ -33,7 +33,7 @@ ACTOR_TYPES = ("User", "Bot", "Organization", "Mannequin")  # GitHub's `type` of
 PERMISSIONS = ("admin", "maintain", "write", "triage", "read", "none")  # `collaborators/{login}/permission`, or none
 WRITE_PERMISSIONS = ("admin", "maintain", "write")  # the ones that may set the trigger, approve and stop labels
 CHECK_RESULTS = ("green", "red", "pending")
-MERGE_RESULTS = ("merged", "not_mergeable", "other_head")
+MERGE_RESULTS = ("merged", "not_mergeable", "other_head", "behind")
 # Writes that move the state wait for the budget with the state where it is; the others are mirrors that are only late.
 STATE_MOVING_WRITES = ("create_pr", "edit_pr", "mark_ready", "merge")
 MIRROR_WRITES = ("set_state_label", "remove_label", "ensure_labels", "upsert_status_comment", "final_report")
@@ -133,6 +133,7 @@ class PullRequestRef:
     head: str
     draft: bool
     merged_sha: str | None  # set once merged
+    closed: bool = False  # closed and not merged: the factory closes none, so a person did
 
     def __post_init__(self):
         _positive(self.number, "pull_request.number")
@@ -144,7 +145,8 @@ class PullRequestRef:
 
 @dataclass(frozen=True)
 class MergeResult:
-    """What `merge` did. `other_head`: the pull request's head is not the one that was green and READY, nothing merged."""
+    """What `merge` did. `other_head`: the pull request's head is not the one that was green and READY, nothing merged.
+    `behind`: the head does not hold the newest commit of the default branch, so nobody saw the two together; nothing merged."""
 
     number: int
     result: str  # one of MERGE_RESULTS
@@ -257,9 +259,17 @@ class GitHubApi:
     def checks(self, head: str) -> CheckResult:
         raise NotImplementedError
 
+    def default_branch(self) -> str:
+        """The name of the branch pull requests go into and are merged into, as GitHub has it now."""
+        raise NotImplementedError
+
+    def up_to_date(self, head: str) -> bool:
+        """Whether `head` holds the commit the default branch points at now."""
+        raise NotImplementedError
+
     def find_pr(self, branch: str) -> PullRequestRef | None:
-        """The open pull request from `branch` into the default branch, if any: read before `create_pr`, so a restart never
-        opens a second one."""
+        """The open pull request from `branch` into the default branch, else the newest one that was closed without a merge
+        (`closed`), else None. Read before `create_pr`, so a restart never opens a second one and a person's no is seen."""
         raise NotImplementedError
 
     def pr(self, number: int) -> PullRequestRef:
@@ -290,8 +300,8 @@ class GitHubApi:
         raise NotImplementedError
 
     def merge(self, number: int, head: str, method: str) -> MergeResult:
-        """`gh pr merge <number> --<method> --match-head-commit <head>`: merges this head into the default branch or nothing.
-        One that is already merged at this head is `merged`, without a write."""
+        """`gh pr merge <number> --<method> --match-head-commit <head>`: merges this head into the default branch or nothing,
+        and only when the head is `up_to_date`. One that is already merged at this head is `merged`, without a write."""
         raise NotImplementedError
 
     # --- mirrors: on WriteDeferred the caller moves the state on and writes the mirror next tick
@@ -339,6 +349,7 @@ class FakeGitHub(GitHubApi):
         self.pr_branches: dict[int, str] = {}
         self.check_results: dict[str, CheckResult] = {}
         self.merge_answers: dict[int, str] = {}  # what `merge` answers for a number when not `merged`
+        self.behind: set[str] = set()  # the heads that do not hold the newest commit of the default branch
         self.comments: dict[int, dict[int, str]] = {}  # issue -> comment id -> the text's path (or the text a test added)
         self.comment_authors: dict[int, str] = {}  # comment id -> login
         self.comment_heads: dict[int, str] = {}  # comment id -> the first line of the body as written
@@ -376,7 +387,11 @@ class FakeGitHub(GitHubApi):
 
     def push(self, number: int, head: str) -> None:
         """A new head on the pull request's branch."""
-        self.prs[number] = PullRequestRef(number, self.prs[number].url, head, self.prs[number].draft, None)
+        self.prs[number] = replace(self.prs[number], head=head, merged_sha=None)
+
+    def close(self, number: int) -> None:
+        """A person closes the pull request."""
+        self.prs[number] = replace(self.prs[number], closed=True)
 
     def add_comment(self, issue: int, author: str, text: str) -> int:
         """A comment someone wrote on the issue, for `find_status_comment` to read past (not a write of the factory's)."""
@@ -416,11 +431,15 @@ class FakeGitHub(GitHubApi):
     def checks(self, head: str) -> CheckResult:
         return self.check_results.get(head, CheckResult(head, "pending", 0, ()))
 
+    def default_branch(self) -> str:
+        return self.protection.branch
+
+    def up_to_date(self, head: str) -> bool:
+        return head not in self.behind
+
     def find_pr(self, branch: str) -> PullRequestRef | None:
-        for number, known in self.pr_branches.items():
-            if known == branch and self.prs[number].merged_sha is None:
-                return self.prs[number]
-        return None
+        found = [self.prs[number] for number, known in self.pr_branches.items() if known == branch and self.prs[number].merged_sha is None]
+        return max(found, key=lambda one: (not one.closed, one.number), default=None)
 
     def pr(self, number: int) -> PullRequestRef:
         if number not in self.prs:
@@ -470,10 +489,12 @@ class FakeGitHub(GitHubApi):
         current = self.pr(number)
         if current.head != head:
             return MergeResult(number, "other_head", None)
-        if self.merge_answers.get(number) == "not_mergeable":  # also of one that is merged: it went into another branch
+        if self.merge_answers.get(number) == "not_mergeable" or current.closed:  # also of one that is merged: it went into another branch
             return MergeResult(number, "not_mergeable", None)
         if current.merged_sha is not None:  # nothing to write, so nothing to count
             return MergeResult(number, "merged", current.merged_sha)
+        if not self.up_to_date(head):
+            return MergeResult(number, "behind", None)
         self._write("merge", number, f"--{method} --match-head-commit {head}")
         sha = hashlib.sha1(f"{number}:{head}".encode()).hexdigest()
         self.prs[number] = PullRequestRef(number, current.url, current.head, False, sha)

@@ -50,6 +50,10 @@ from .model import (
 
 SAME = "="  # the state does not change
 RESUME = "<"  # back to the state recorded in `resume_to`
+# How often the default branch may move on under one unit before a person looks: other pull requests that go in while this one is
+# checked and reviewed. Each time costs a run that takes the branch in and a review. shortcut: a number of the code; it becomes a
+# setting when a team's default branch moves faster than that.
+MAX_BRANCH_BEHIND = 5
 WHO_PERSON, WHO_FACTORY, WHO_GITHUB, WHO_CLOCK = "person", "factory", "github", "clock"
 
 
@@ -107,6 +111,8 @@ REQUEST_TRANSITIONS: tuple[Transition, ...] = (
     *(Transition(state, event, "needs_attention", who, "at_stage_retries", "run_failed_repeatedly") for state in _REQUEST_STAGE_STATES for event, who in _RUN_ENDINGS),
     *(Transition(state, "run_blocked_on_approval", "needs_attention", WHO_FACTORY, "always", "awaiting_tool_approval") for state in _REQUEST_STAGE_STATES),
     *(Transition(state, "unattended_not_possible", "needs_attention", WHO_FACTORY, "always", "unattended_not_possible") for state in _REQUEST_STAGE_STATES),
+    # The same name is refused every time, so this is not tried again.
+    *(Transition(state, "model_unavailable", "needs_attention", WHO_FACTORY, "always", "model_unavailable") for state in _REQUEST_STAGE_STATES),
 )
 
 UNIT_TRANSITIONS: tuple[Transition, ...] = (
@@ -130,10 +136,17 @@ UNIT_TRANSITIONS: tuple[Transition, ...] = (
     Transition("merging", "merged", "merged", WHO_GITHUB),
     Transition("merging", "merge_failed", "preparing_pr", WHO_FACTORY, "under_merge_failed_limit"),
     Transition("merging", "merge_failed", "failed", WHO_FACTORY, "at_merge_failed_limit", "merge_failed_repeatedly", "preparing_pr"),
+    # Nobody saw the head together with what the default branch got since: it is taken in, and the checks and the review come again.
+    Transition("merging", "branch_behind", "preparing_pr", WHO_GITHUB, "under_behind_limit"),
+    Transition("merging", "branch_behind", "failed", WHO_GITHUB, "at_behind_limit", "branch_behind_repeatedly", "preparing_pr"),
+    # A closed pull request is a person's no. Only a person's `resume` goes on with the unit, and then with a new pull request.
+    *(Transition(state, "pr_closed_by_person", "failed", WHO_GITHUB, "always", "pr_closed_by_person") for state in ("fixing", "verifying", "preparing_pr")),
+    *(Transition(state, "pr_closed_by_person", "failed", WHO_GITHUB, "always", "pr_closed_by_person", "preparing_pr") for state in ("awaiting_ci", "reviewing", "merging")),
     *(Transition(state, event, SAME, who, "under_stage_retries") for state in _UNIT_STAGE_STATES for event, who in _RUN_ENDINGS),
     *(Transition(state, event, "failed", who, "at_stage_retries", "run_failed_repeatedly") for state in _UNIT_STAGE_STATES for event, who in _RUN_ENDINGS),
     *(Transition(state, "run_blocked_on_approval", "failed", WHO_FACTORY, "always", "awaiting_tool_approval") for state in _UNIT_STAGE_STATES),
     *(Transition(state, "unattended_not_possible", "failed", WHO_FACTORY, "always", "unattended_not_possible") for state in _UNIT_STAGE_STATES),
+    *(Transition(state, "model_unavailable", "failed", WHO_FACTORY, "always", "model_unavailable") for state in _UNIT_STAGE_STATES),
 )
 
 # What a unit's new state does to its request.
@@ -149,6 +162,9 @@ def _counter(request: Request, unit: Unit | None, event: Event) -> int:
     """The count the event's limit is measured against, before this event is added."""
     if event.kind == "plan_check_not_ready":
         return request.plan_not_ready_count
+    if event.kind == "branch_behind":  # read from the record: how often it was so since a person last pressed `resume`
+        since = max((at for at, one in enumerate(request.events) if one.kind == "resumed"), default=0)
+        return sum((one.kind, one.unit_id) == (event.kind, event.unit_id) for one in request.events[since:])
     if unit is None:
         return request.stage_failures
     return {
@@ -166,6 +182,7 @@ def _limit(event: Event, settings: Settings) -> int:
         "ci_red": settings.max_ci_red,
         "verify_failed": settings.max_verify_failed,
         "merge_failed": settings.max_merge_failed,
+        "branch_behind": MAX_BRANCH_BEHIND,
     }.get(event.kind, settings.stage_retries)
 
 
@@ -194,6 +211,8 @@ GUARDS: dict[str, Guard] = {
     "at_verify_failed_limit": lambda *given: not _under(*given),
     "under_merge_failed_limit": _under,
     "at_merge_failed_limit": lambda *given: not _under(*given),
+    "under_behind_limit": _under,
+    "at_behind_limit": lambda *given: not _under(*given),
     "under_stage_retries": _under,
     "at_stage_retries": lambda *given: not _under(*given),
     "head_is_current": _head_is_current,
