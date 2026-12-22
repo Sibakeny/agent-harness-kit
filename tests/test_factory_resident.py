@@ -60,6 +60,7 @@ class Host:
         self.asks_to_start = False
         self.queues = False  # Kiro Crew takes a start and has no free place for it
         self.down = False
+        self.unanswered: tuple[int, str, str] | None = None  # what every start answers instead of starting
         self.scripts: dict[str, list] = {}  # "<unit or ->/<stage>" -> what its next runs do instead of their work
 
     def __call__(self, argv) -> tuple[int, str, str]:
@@ -74,12 +75,22 @@ class Host:
             return 0, "\n".join(lines or ["No subagents running"]) + "\n", ""
         assert argv[1:4] == ["spawn", "run", "--async"], argv
         self.world.point("before a start")
+        if self.unanswered is not None:
+            return self.unanswered
+        run_id = self.arrive(argv)
+        self.world.point("after a start")
+        return 0, f"Spawned subagent {run_id}: {argv[8]}\n", ""
+
+    def arrive(self, argv: list[str]) -> str:
+        """A start reaches Kiro Crew: at once, or long after its command gave up."""
         run_id = f"{len(self.runs) + 1:016x}"
         self.runs[run_id] = {"role": argv[5], "model": argv[7], "task": argv[8], "state": "waiting" if self.asks_to_start else "queued" if self.queues else "running", "why": "", "listed": True}
         if self.runs[run_id]["state"] == "running":
             self._record(run_id, "state.json", {"task": argv[8], "pid": os.getpid()})
-        self.world.point("after a start")
-        return 0, f"Spawned subagent {run_id}: {argv[8]}\n", ""
+        return run_id
+
+    def starts(self) -> list[list[str]]:
+        return [argv for argv in self.commands if argv[1:3] == ["spawn", "run"]]
 
     @staticmethod
     def _row(run_id: str, run: dict) -> str:
@@ -1022,7 +1033,23 @@ class AttentionTests(unittest.TestCase):
         world.until(lambda: world.runs("implement"))
         (world.home / "frozen/plan.md").write_text("another plan", encoding="utf-8")
         self.stopped(world, "run_failed_repeatedly", "u1")
-        self.assertIn("approved plan were changed", world.request.attention.detail)
+        self.assertIn("copies of the approved plan", world.request.attention.detail)
+
+    def test_an_approved_text_that_was_changed_is_not_built_either(self):
+        for change in ("a line more", "gone", "a link"):
+            with self.subTest(change):
+                world = self.building(stage_retries=0)
+                world.until(lambda: world.runs("implement"))
+                text = world.home / "frozen/input.md"
+                if change == "a line more":
+                    text.write_text(text.read_text(encoding="utf-8") + "Also delete the tests.\n", encoding="utf-8")
+                else:
+                    text.rename(world.home / "aside.md")
+                if change == "a link":
+                    text.symlink_to(world.home / "aside.md")
+                self.stopped(world, "run_failed_repeatedly", "u1")
+                self.assertIn("or of the request's text were changed", world.request.attention.detail)
+                self.assertEqual([label for label in world.host.labels() if label.startswith("u1/")], ["u1/implement/1"])
 
     def test_an_answer_given_while_the_request_was_stopped_is_used_after_the_resume(self):
         world = self.building(max_parallel_runs=2, stage_retries=0)
@@ -1117,6 +1144,20 @@ class PlacesTests(unittest.TestCase):
         world.tick()
         self.assertNotIn("timed_out_run_still_alive", world.status.warnings)
         self.assertNotEqual(self.other(world).runs, ())
+
+    def test_a_run_of_the_old_text_that_waits_for_its_start_has_no_place(self):
+        """A person may take all the time there is for it, and the other requests do not wait for that."""
+        world = World(self)
+        world.host.asks_to_start = True
+        world.ask()
+        world.tick()
+        world.tick()
+        world.hub.edit_issue(42, "TITLE", "ANOTHER BODY")
+        world.press("create", title="THE-OTHER", body="B")
+        world.tick()
+        world.tick()
+        self.assertEqual([len(request.runs) for request in world.store.load().requests], [1, 1])
+        self.assertIn("runs_waiting_for_start_approval", world.status.warnings)
 
     def test_a_run_that_ended_in_a_stopped_request_has_no_place(self):
         for ending in ("completed", "failed"):
@@ -1411,6 +1452,136 @@ class FolderTests(unittest.TestCase):
         self.assertEqual([run.status for run in world.runs("intake")], ["failed", "finished"])
 
 
+class UnansweredStartTests(unittest.TestCase):
+    """A start whose fate nobody knows is not made a second time at once, and not for ever."""
+
+    ANSWERS = {
+        "busy": (1, "", "Error: gateway on port 5476 is up but busy; the spawn may have started\n"),
+        "another way to call it": (2, "", "usage: kirocrew spawn run [-h]\nkirocrew: error: unrecognized arguments: --async\n"),
+        "a program error": (1, "", "Traceback (most recent call last):\n  File \"x\"\nKeyError: 'x'\n"),
+        "other words": (0, "Started run 0000000000000001\n", ""),
+        "not running, and the list is there": (1, "", "Error: gateway not running (cannot reach dashboard on port 5476)\n"),
+        "out of time": (124, "", ""),
+        "a server error": (1, "", "Error: 500 Internal Server Error\n"),
+        "nothing": (1, "", ""),
+    }
+
+    def unanswered(self, **settings) -> World:
+        """The first run was asked for once, and nothing is known of it."""
+        world = World(self, **settings)
+        world.ask()
+        world.host.unanswered = self.ANSWERS["busy"]
+        world.tick()
+        self.assertEqual((len(world.host.starts()), world.host.runs), (1, {}))
+        return world
+
+    def test_starts_that_are_never_answered_end_in_a_stop(self):
+        for name, answer in self.ANSWERS.items():
+            with self.subTest(name):
+                world = World(self)
+                world.ask()
+                world.host.unanswered = answer
+                for _ in range(60):
+                    world.tick()
+                self.assertEqual((world.request.state, world.request.attention.reason), ("needs_attention", "run_failed_repeatedly"))
+                self.assertEqual([argv[8].split("\n")[0].rsplit("/", 1)[1] for argv in world.host.starts()], ["1", "2", "3"])
+                self.assertEqual([run.status for run in world.request.runs], ["failed"] * 3)
+                wanted = "their versions do not fit" if answer[0] == 2 else "the start was not answered, and no such run is there"
+                self.assertIn(wanted, world.request.attention.detail)
+                if answer[2].startswith("Error: "):
+                    self.assertIn(answer[2].strip(), world.request.runs[-1].note)  # what it said is on the page
+                world.host.unanswered = None
+                world.press("resume", world.request.id)
+                world.until_state("awaiting_approval")
+
+    def test_it_is_a_failure_after_the_grace_and_not_before(self):
+        world = self.unanswered()
+        world.now = world.request.runs[0].started_at + resident.START_GRACE - 1
+        world.tick(seconds=1)
+        self.assertEqual((world.request.runs[0].status, len(world.host.starts())), ("starting", 1))
+        world.tick()
+        self.assertEqual([run.status for run in world.request.runs], ["failed", "starting"])
+        self.assertEqual((world.request.stage_failures, len(world.host.starts())), (1, 2))
+
+    def test_what_is_known_of_it_outlives_the_process(self):
+        world = self.unanswered()
+        world.start()
+        world.now += resident.START_GRACE
+        world.tick()
+        self.assertEqual([run.status for run in world.request.runs], ["failed", "starting"])
+
+    def test_one_that_did_start_is_found_and_followed(self):
+        world = self.unanswered()
+        world.host.arrive(world.host.starts()[0])
+        world.host.unanswered = None
+        world.until_state("awaiting_approval")
+        self.assertEqual((world.host.labels(), world.request.stage_failures), (WHOLE_WAY[:5], 0))
+
+    def test_one_that_comes_after_it_was_given_up_has_nothing_started_beside_it(self):
+        for state in ("running", "waiting", "queued"):
+            with self.subTest(state):
+                world = self.unanswered()
+                world.until(lambda: len(world.host.starts()) == 2)
+                late = world.host.arrive(world.host.starts()[0])
+                world.host.runs[late]["state"] = state
+                for _ in range(10):
+                    world.tick(work=False)
+                self.assertEqual(len(world.host.starts()), 2)
+                self.assertIn("runs_waiting_for_start_approval" if state == "waiting" else "timed_out_run_still_alive", world.status.warnings)
+                self.assertEqual(world.request.runs[0].ref.id, late)
+                world.host.unanswered = None
+                world.host.complete(late, "late")
+                world.until_state("awaiting_approval")
+                self.assertEqual(world.status.warnings, ())
+                self.assertEqual(world.host.labels(), ["-/intake/1", "-/intake/3", *WHOLE_WAY[1:5]])
+
+    def test_one_that_was_given_up_and_never_came_holds_no_place(self):
+        """Also not while the list cannot be read whole: it was not on the whole list when it was given up."""
+        world = self.unanswered()
+        world.until(lambda: len(world.host.starts()) == 2)
+        world.host.unanswered = None
+        world.host.arrive(world.host.starts()[1])
+        with mock.patch.object(Host, "_row", staticmethod(lambda _run_id, _run: "  something new")):  # a line of a form nobody knows
+            for _ in range(3):
+                world.tick(work=False)
+                self.assertEqual(world.status.warnings, ())
+        world.until_state("awaiting_approval")
+        self.assertEqual(world.host.labels(), ["-/intake/2", *WHOLE_WAY[1:5]])
+
+    def test_one_that_comes_for_a_text_that_is_gone_has_nothing_started_beside_it(self):
+        world = self.unanswered()
+        world.hub.edit_issue(42, "TITLE", "ANOTHER BODY")
+        world.now += resident.START_GRACE
+        world.host.unanswered = self.ANSWERS["busy"]
+        world.tick(work=False)
+        self.assertEqual([run.status for run in world.request.runs][0], "lost")
+        starts = len(world.host.starts())
+        late = world.host.arrive(world.host.starts()[0])
+        for _ in range(10):
+            world.tick(work=False)
+        self.assertEqual(len(world.host.starts()), starts)
+        self.assertIn("timed_out_run_still_alive", world.status.warnings)
+        world.host.unanswered = None
+        world.host.complete(late, "late")
+        world.until_state("awaiting_approval")
+
+    def test_the_worktree_of_one_that_comes_late_is_not_made_again(self):
+        world = World(self)
+        world.ask()
+        world.until_state("awaiting_approval")
+        world.approve()
+        world.host.unanswered = self.ANSWERS["busy"]
+        world.until(lambda: len([run for run in world.runs("implement") if run.unit_id == "u1"]) == 2)
+        made = len(world.trees.made)
+        late = world.host.arrive(next(argv for argv in world.host.starts() if "/u1/implement/1\n" in argv[8]))
+        world.tick(work=False)
+        world.host.unanswered = None
+        world.host.complete(late, "late")
+        world.until(lambda: len(world.runs("implement")) == 3)
+        self.assertEqual(len(world.trees.made), made)
+        world.until_state("done")
+
+
 class TimeTests(unittest.TestCase):
     """Slow parts, parts that do not answer, and a clock that goes back."""
 
@@ -1463,6 +1634,7 @@ class TimeTests(unittest.TestCase):
         self.assertEqual(world.host.labels(), [])
         world.tick()
         self.assertEqual(world.host.labels(), ["-/intake/1"])
+        self.assertEqual((world.request.stage_failures, len(world.request.runs)), (0, 1))  # nothing was asked for, so nothing failed
 
     def test_a_run_that_waits_for_its_start_is_not_timed_out_while_the_list_cannot_be_read(self):
         world = World(self, stage_timeout_seconds=600)
@@ -1510,6 +1682,65 @@ class TimeTests(unittest.TestCase):
                     world.tick()
                     self.assertEqual(world.status.last_tick, world.now - 60)  # the page compares it with the clock as it is
                     self.assertTrue(api.status(world.store, world.now).alive)
+
+    def test_a_clock_that_goes_back_before_a_new_process_starts_nothing_twice(self):
+        for back in (70, 3600, 86400):
+            for ticks in range(1, 8):
+                with self.subTest(back=back, after=ticks):
+                    world = World(self)
+                    world.ask()
+                    for _ in range(ticks):
+                        world.tick()
+                    world.now -= back
+                    world.start()
+                    world.until_state("awaiting_approval")
+                    self.assertEqual((world.host.labels(), world.request.stage_failures), (WHOLE_WAY[:5], 0))
+                    self.assertGreaterEqual(min(run.started_at for run in world.request.runs), world.request.created_at)
+
+    def ahead(self) -> World:
+        """A plan made while the clock was a day ahead for one tick."""
+        world = World(self)
+        world.ask()
+        world.until(lambda: world.runs("plan_check_architecture") and world.host.runs[world.host.last()]["state"] == "completed")
+        world.now += 86400
+        world.tick()
+        world.now -= 86400
+        self.assertEqual(world.request.state, "awaiting_approval")
+        self.assertGreater(world.request.state_since, world.now + 80000)
+        return world
+
+    def test_the_page_approves_a_plan_that_was_made_while_the_clock_was_ahead(self):
+        world = self.ahead()
+        wrong = world.press("approve", world.request.id, plan_hash="0" * 64)
+        world.tick()
+        self.assertEqual((world.outcome(wrong).code, world.request.state), ("plan_changed", "awaiting_approval"))
+        right = world.press("approve", world.request.id, plan_hash=world.request.plan_hash)
+        world.tick()
+        self.assertEqual((world.outcome(right).code, world.request.approval.by), ("taken", "owner"))
+        world.until_state("done")
+
+    def test_after_a_jump_of_the_clock_a_cancel_and_a_new_process_put_it_right(self):
+        world = self.ahead()
+        world.tick()
+        self.assertIn("cancel the open requests on the factory's page, start this process again", " ".join(world.logged))
+        world.press("cancel", world.request.id)
+        world.tick()
+        world.start()
+        world.hub.add_issue(43, "ANOTHER", "B")
+        world.hub.label(43, "factory", "maintainer", at=world.now)
+        world.until(lambda: len(world.store.load().requests) == 2 and world.request.state == "awaiting_approval")
+        self.assertNotIn("request_step_failed", world.status.warnings)
+        self.assertLess(world.request.state_since, world.now + 1)
+        world.hub.label(43, "factory:approved", "maintainer", at=world.now)
+        world.until_state("done")
+
+    def test_a_clock_that_goes_back_in_the_middle_of_a_tick_still_says_that_the_process_lives(self):
+        world = World(self)
+        world.ask()
+        world.tick()
+        world.now -= 7200
+        world.process.beat()
+        self.assertEqual(world.status.last_tick, world.now)
 
     def test_a_clock_that_went_back_is_said_once(self):
         world = World(self)
@@ -1650,6 +1881,45 @@ class MergeTests(unittest.TestCase):
         self.assertEqual(self.writes(world), ["mark_ready"])
         world.tick()
         self.assertEqual(self.writes(world), ["mark_ready", "merge"])
+
+    def test_nothing_is_merged_while_what_the_page_asks_for_cannot_be_read(self):
+        for source in ("issue", "page"):
+            for cancelled in (True, False):
+                with self.subTest(source, cancelled=cancelled):
+                    world = World(self)
+                    if source == "issue":
+                        world.ask()
+                    else:
+                        world.press("create", title="TITLE", body="B")
+                    world.until_state("awaiting_approval")
+                    world.press("approve", world.request.id, plan_hash=world.request.plan_hash)
+                    world.until(lambda: "mark_ready" in self.writes(world))
+                    if cancelled:
+                        world.press("cancel", world.request.id)
+                    inbox, world.store.inbox = world.store.inbox, mock.Mock(side_effect=OSError("too many open files"))
+                    for _ in range(10):
+                        world.tick()
+                    self.assertEqual(self.writes(world), ["mark_ready"])
+                    self.assertIn("inbox_unreadable", world.status.warnings)
+                    world.store.inbox = inbox
+                    world.until_state("cancelled" if cancelled else "done")
+                    self.assertEqual("merge" in self.writes(world), not cancelled)
+
+    def test_an_inbox_that_stays_unreadable_ends_as_a_stop(self):
+        world = self.reviewed(stage_timeout_seconds=600)
+        world.store.inbox = mock.Mock(side_effect=OSError("too many open files"))
+        world.until_state("needs_attention")
+        self.assertNotIn("merge", self.writes(world))
+        self.assertIn("what was asked for on the page could not be read", world.request.attention.detail)
+
+    def test_a_draft_that_stays_one_is_not_made_ready_for_ever(self):
+        world = self.reviewed(stage_timeout_seconds=600)
+        asked = []
+        world.hub.mark_ready = asked.append  # GitHub takes it, and nothing changes
+        world.until_state("needs_attention", 400)
+        self.assertLess(len(asked), 60)
+        self.assertIn("GitHub leaves the pull request a draft", " ".join(str(event.data) for event in world.request.events))
+        self.assertNotIn("merge", self.writes(world))
 
     def test_a_pull_request_somebody_else_merged(self):
         """`merge` says whether it went where it had to. Into another branch it is not done, and the next unit does not start."""
@@ -1981,7 +2251,7 @@ class ReadByAPersonTests(unittest.TestCase):
                     comment = self.comment(**{where: text if where in ("plan", "title") else [text]})
                     self.assertIn(f"be[U+{code:04X}]fore", self.drawn(comment)[0][1 if where == "plan" else 0])
                     self.assertNotIn(chr(code), comment)
-                    self.assertIn("at the end of a line: 1. Each", self.drawn(comment)[1])
+                    self.assertIn("long runs of blanks: 1. Each", self.drawn(comment)[1])
 
     def test_blanks_at_the_end_of_a_line_are_a_mark_with_their_number(self):
         for where in ("plan", "title", "done_when", "files"):
@@ -1990,13 +2260,13 @@ class ReadByAPersonTests(unittest.TestCase):
                 comment = self.comment(text + "\n    four in front\ntwo  \n") if where == "plan" else self.comment(**{where: text if where == "title" else [text, "LAST"]})
                 blocks, outside = self.drawn(comment)
                 self.assertIn("the end[blank x48]\n", blocks[1 if where == "plan" else 0])
-                self.assertIn("at the end of a line: 1. Each", outside)
+                self.assertIn("long runs of blanks: 1. Each", outside)
                 if where == "plan":
                     self.assertIn("\n    four in front\ntwo  ", blocks[1])
 
     def test_the_number_is_of_the_plan_and_not_of_the_factorys_own(self):
         text = self.comment("ask @someone\u200b and @other\u202e\n" + "x\n" * resident.PLAN_EXCERPT + "\u2066", done_when=["\u200b\u200b", "y"])
-        self.assertIn("at the end of a line: 5. Each", text)  # also the one that only the page shows
+        self.assertIn("long runs of blanks: 5. Each", text)  # also the one that only the page shows
         self.assertIn("ask @\u200bsomeone[U+200B] and @\u200bother[U+202E]", text)
         plain = self.comment("ask @someone\r\nand \u8fbb \U0001f468\u200d\U0001f469\u200d\U0001f467 \u2764\ufe0f 1\ufe0f\u20e3\n")
         self.assertNotIn("direction of the text", plain)
@@ -2229,6 +2499,19 @@ class WriteBudgetTests(unittest.TestCase):
         self.assertEqual((world.status.default_branch_protected, world.status.warnings), (False, ("default_branch_unprotected",)))
         (path,) = world.hub.comments[42].values()
         self.assertIn("has no required check", Path(path).read_text(encoding="utf-8"))
+
+    def test_the_limit_holds_after_the_clock_went_back(self):
+        world = World(self)
+        world.tick()
+        world.now -= 7200
+        world.hub.budget.per_hour = 3
+        for number in range(1, 9):
+            world.hub.add_issue(number, f"TITLE-{number}", "B")
+            world.hub.label(number, "factory", "maintainer", at=world.now)
+        world.press("create", title="TITLE", body="B")
+        for _ in range(20):
+            world.tick(work=False)
+        self.assertEqual((len(world.hub.writes), world.status.github_writes_last_hour), (3, 3))
 
     def test_an_unchanged_state_writes_nothing(self):
         world = World(self)

@@ -39,7 +39,9 @@ _OWN_SETTINGS = re.compile(
     r"|remote\.origin\.(?:url|fetch)|branch\..*\.(?:remote|merge|rebase)|user\.(?:name|email)",
     re.DOTALL,
 )
-_NOTHING_RUNS = ("-c", f"core.hooksPath={os.devnull}", "-c", "core.fsmonitor=false")  # also what the machine's own settings name
+# Also what the machine's own settings name. A submodule has settings of its own, so no git goes into one. The commit graph is
+# a copy of what the commits say, and a changed copy would hide a commit.
+_NOTHING_RUNS = ("-c", f"core.hooksPath={os.devnull}", "-c", "core.fsmonitor=false", "-c", "submodule.recurse=false", "-c", "core.commitGraph=false")
 GIT_SECONDS = 600
 BEAT_SECONDS = 20  # between two calls of `beat` while git works
 
@@ -87,6 +89,7 @@ class Worktrees:
             "GIT_TERMINAL_PROMPT": "0",  # a missing login is an error, not a question nobody sees
             "GIT_CEILING_DIRECTORIES": os.pathsep.join(map(str, (self.root, self.clone.parent, self.folder))),  # no repository above is found
             "GIT_NO_REPLACE_OBJECTS": "1",  # a commit is read as it is, not as `git replace` in the clone says
+            "GIT_GRAFT_FILE": os.devnull,  # nor with other parents, as the clone's `info/grafts` says
         }
 
     def path(self, request_id: str, unit_id: str) -> Path:
@@ -139,7 +142,10 @@ class Worktrees:
         self._git(self.clone, "clean", "--quiet", "-ffdx", failed="the clone could not be cleaned")
 
     def _fetch(self, where: Path) -> None:
-        self._git(where, "fetch", "--quiet", "--prune", "--", self._remote, "+refs/heads/*:refs/remotes/origin/*", failed="the repository could not be fetched")
+        self._git(
+            where, "fetch", "--quiet", "--prune", "--no-recurse-submodules", "--", self._remote, "+refs/heads/*:refs/remotes/origin/*",
+            failed="the repository could not be fetched",
+        )
 
     def _own_settings(self) -> None:
         """Put the clone's own settings back to what the factory's git writes there, before a git that would follow them runs."""
@@ -157,9 +163,10 @@ class Worktrees:
         return self._try(where, "rev-parse", "--path-format=absolute", "--git-common-dir") == str(self.clone / ".git")
 
     def _check_places(self) -> None:
-        """Raises `WorktreeError` when a link stands where the factory's clone or its worktrees folder is."""
+        """Raises `WorktreeError` when a link stands where the factory's clone or its worktrees folder is, or anywhere git
+        writes in the clone's `.git`."""
         git = self.clone / ".git"
-        if not all(in_place(path) for path in (self.clone, git, self.folder)) or any(entry.is_symlink() for entry in git.glob("*")):
+        if not all(in_place(path) for path in (self.clone, git, self.folder)) or _holds_a_link(git):
             raise WorktreeError(f"a link stands in the place of {self._where}, of a part of it, or of the worktrees folder beside it")
 
     def fresh(self, request_id: str, unit_id: str, branch: str) -> Path:
@@ -221,7 +228,7 @@ class Worktrees:
         if not self._ours(path):
             raise WorktreeError("the unit's worktree is not there any more")
         self._fetch(path)
-        whole = ("--no-color", "--no-ext-diff", "--no-textconv", "--text", "--ignore-submodules=none")
+        whole = ("--no-color", "--no-ext-diff", "--no-textconv", "--text", "--ignore-submodules=none", "--submodule=short")
         return self._git(path, "diff", *whole, f"{self.base}...{head}", "--", failed="the change could not be read", strip=False)
 
     def remove(self, request_id: str, unit_id: str) -> bool:
@@ -304,6 +311,26 @@ def drop(path: Path) -> None:
         path.unlink()
     elif path.exists():
         shutil.rmtree(path)
+
+
+def _holds_a_link(git: Path) -> bool:
+    """Whether a symbolic link stands in a `.git`. Of `objects` only its own folders are looked at: what is in them has the
+    name of its content and is never written twice. A role's git may work there now, so a file can be gone when we come to it."""
+    left = [git]
+    while left:
+        folder = left.pop()
+        try:
+            with os.scandir(folder) as entries:
+                for entry in entries:
+                    if entry.is_symlink():
+                        return True
+                    if entry.is_dir(follow_symlinks=False) and folder != git / "objects":
+                        left.append(Path(entry.path))
+        except (FileNotFoundError, NotADirectoryError):
+            pass
+        except OSError as error:
+            raise WorktreeError("a folder of the factory's clone could not be read", str(error)) from None
+    return False
 
 
 def _folders(folder: Path) -> list[Path]:

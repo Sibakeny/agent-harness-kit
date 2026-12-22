@@ -74,6 +74,7 @@ class StartTests(LauncherCase):
     def test_what_did_not_start_and_what_may_have(self):
         cases = {
             (127, "", ""): NotStarted,
+            (2, "", "usage: kirocrew spawn run [-h]\nkirocrew: error: unrecognized arguments: --async\n"): NotStarted,  # nothing was sent
             (1, "", "Error: gateway ownership not verified: x\n"): NotStarted,
             (1, "", "Error: unknown agent\n"): NotStarted,
             (1, "", "Error: gateway not running (cannot reach dashboard on port 5476)\n"): Unsure,  # also said when the line broke after the request
@@ -93,6 +94,9 @@ class StartTests(LauncherCase):
             with self.subTest(said), self.assertRaisesRegex(NotStarted, why) as raised:
                 self.launcher(spawn_run=(1, "", f"Error: {said}\n")).start("ahk-product", "haiku", LABEL)
             self.assertEqual(raised.exception.note, f"Error: {said}")
+        with self.assertRaises(Unsure) as raised:
+            self.launcher(spawn_run=(1, "", "a line\nError: 503\n")).start("ahk-product", "haiku", LABEL)
+        self.assertEqual(raised.exception.note, "Error: 503")
 
     def test_the_command_runs_without_a_shell_and_without_the_github_token(self):
         with mock.patch.object(subprocess, "run", return_value=mock.Mock(returncode=0, stdout="", stderr="")) as started:
@@ -287,6 +291,42 @@ class FormTests(unittest.TestCase):
                     runner.check_form(stage, self.folder, unit_id)
                     self.assertEqual(runner.verdict(stage, self.folder, unit_id), word)
 
+    def test_a_second_verdict_in_the_language_of_the_request_is_one_too(self):
+        for stage, unit_id in (("plan_check_product", None), ("review", "u1"), ("security", "u1")):
+            good, bad = runner.VERDICTS[stage]
+            spoken, wide = bad.replace("-", " ").replace("_", " "), "".join(chr(ord(one) + 0xFEE0) if one != " " else one for one in bad)
+            for line in (
+                f"判定: {bad}", f"最終判定：{bad}", f"**結論: {bad}**", f"| 判定 | {bad} |", f"総合判定 {bad}", f"## 最終結論: `{bad}`", f"結果＝{bad}", f"評価 → {bad}", f"判定（{bad}）",
+                f"判定は{bad}です。", f"このレビューの判定は「{bad}」です", f"設計レビューの結論は、{spoken} です", f"2. 判定: {spoken}", f"判定｜{bad}", f"｜判定｜{bad}｜", f"判定：{wide}",
+                f"Fazit: {bad}", f"Verdict final : {spoken}", f"| 結び | **{bad}** |", f"x -> {bad}", f"まとめ：__{bad}__", f"判定: {good} ではありません", f"まだ {good}とは言えない", f"{good}にできない",
+            ):
+                with self.subTest(stage, line=line):
+                    self.put(runner.outputs_of(stage, unit_id)[0], f"{good}\n\n{line}\n")
+                    self.refused(stage, "more than one line with a verdict", unit_id)
+            for line in (f"判定: {good}", f"最終判定は {good} です", f"| 判定 | {good} |", f"Fazit: {good}.", f"総評｜{good}｜"):
+                with self.subTest(stage, line=line):
+                    self.put(runner.outputs_of(stage, unit_id)[0], f"{bad}\n\n{line}\n")
+                    self.refused(stage, "more than one line with a verdict", unit_id)
+            for first, line in (
+                (good, f"前の判定 {bad} は直った"), (good, f"前回の判定は {bad} だった。3 件とも直っている。"), (good, f"判定: {good}"), (good, f"| 判定 | {good} |"), (good, "判定の根拠: 下の表"),
+                (good, f"指摘 1 が残っていれば {bad} だった"), (bad, f"状態: 1 を直せば {good}"), (bad, f"判定: {good} にするには 1 を直す"), (bad, f"{bad}: 1 を直す"),
+            ):
+                with self.subTest(stage, first=first, line=line):
+                    self.put(runner.outputs_of(stage, unit_id)[0], f"{first}\n\n{line}\n")
+                    self.assertEqual(runner.verdict(stage, self.folder, unit_id), first)
+
+    def test_a_long_report_is_read_soon(self):
+        for piece in (":", "|", "判定", "判定 ", "1 ", ": NOT", ":" + " " * 19, "READY", "READY ", "\u3000", "：_", "前"):
+            for end in ("", "\n"):
+                with self.subTest(piece, end=end):
+                    self.put("units/u1/review.md", "READY\n" + (piece * (1000 // len(piece)) + end) * 300)
+                    before = time.process_time()
+                    try:
+                        runner.verdict("review", self.folder, "u1")
+                    except NotInForm:
+                        pass
+                    self.assertLess(time.process_time() - before, 3)
+
     def test_the_head_a_review_read_is_named_once(self):
         one, two = "1" * 40, "2" * 40
         for text, head in (
@@ -472,6 +512,9 @@ OTHER=value-1
 credentials: "same-origin"
 https://github.com/owner/name/pull/21 and owner/name#21, https://example.com/a?page=2&tab=files
 git clone git@github.com:owner/name.git, ssh://git@github.com/owner/name.git
+icon@2x.png, assets/logo@3x.webp, ![x](img/a@1.5x.png), url("bg@2x.jpg")
+first_pass: parse the tree, the API key is read from the environment
+トークン: 4096, トークンは 1 時間で切れます, APIキーは要りません
 commit 510729b35e92da9f1fec2cbc3bbf37749c2879c1 of owner/name
 actions/checkout@v4, react@18.2.0-rc.next, @types/node@20.1.0, @app.route("/x")
 Head: 510729b35e92da9f1fec2cbc3bbf37749c2879c1
@@ -543,6 +586,18 @@ class SeenTests(unittest.TestCase):
         self.assertEqual(redact.seen("a   \u200b   \u2009\n   \r"), ("a   [U+200B]   [U+2009]\n   [U+000D]", 3))  # a mark stands behind them, so they are seen
         self.assertEqual(redact.seen("\n".join("x" + " " * ord(one) for one in "SKIP"))[1], 4)
 
+    def test_a_run_of_blanks_too_long_for_a_screen_is_counted_anywhere(self):
+        for blank in " \t\u00a0\u3000":
+            for before, behind in (("", "x"), ("a", "b"), ("a\n", "b\nc")):
+                with self.subTest(blank, before=before):
+                    self.assertEqual(redact.seen(before + blank * 199 + behind), (before + blank * 199 + behind, 0))
+                    self.assertEqual(redact.seen(before + blank * 200 + behind), (f"{before}[blank x200]{behind}", 1))
+        self.assertEqual(redact.seen("a" + " \t" * 200 + "b" + " " * 200 + "c   "), ("a[blank x400]b[blank x200]c[blank x3]", 3))
+        self.assertEqual(redact.seen("a" + " " * 150 + "\u200b" + " " * 150 + "b"), ("a" + " " * 150 + "[U+200B]" + " " * 150 + "b", 1))
+
+    def test_the_mongolian_letter_without_a_shape_is_marked(self):
+        self.assertEqual(redact.seen("a\u1878b"), ("a[U+1878]b", 1))
+
     def test_a_block_keeps_every_word_and_ends_where_it_should(self):
         for text in ("a", "", "```", "x ```` y\n`````\n", "~~~\n```python\n", "word " * 300, "\u3042" * 500, "[U+202E]" * 100, "[blank x448]" * 100, " " * 700 + "far to the right", "\t" * 90 + "far", "a" * 1000):
             with self.subTest(text[:12]):
@@ -569,7 +624,7 @@ class SeenTests(unittest.TestCase):
 
     def test_a_broken_line_hides_no_run_of_blanks_at_its_end(self):
         for before in (0, 1, 50, 97, 98, 99, 100, 101):
-            for blanks in (1, 2, 3, 40, 99, 100, 101, 250):
+            for blanks in (1, 2, 3, 40, 99, 100, 101, 199):
                 with self.subTest(before, blanks=blanks):
                     text = "a" * before + " " * blanks + "b" * 60
                     self.assertEqual(redact.seen(text), (text, 0))
@@ -609,6 +664,7 @@ class RedactTests(unittest.TestCase):
             ("-----BEGIN OPENSSH PRIVATE KEY-----\nb3Blbn\n-----END OPENSSH PRIVATE KEY-----", "b3Blbn"), ("-----BEGIN PRIVATE KEY-----\nMIIEpA\n-----END PRIVATE KEY-----", "MIIEpA"),
             ("https://user:p@ssw0rd@example.com/x", "ssw0rd"), ("postgres://user:pa/ss9@db.example.com/x", "ss9"), ("https://u:a/b@c9@h.example.com/", "c9"),
             (f"x {jwt} y", "eyJ", "abc_DEF"), (f"ghs_123456_{jwt}", "eyJ", "abc_DEF"), (f"-{jwt}", "eyJ"), ("AKIAIOSFODNN7EXAMPLE", "AKIA"), ("sk-ant-api03-" + "abc1" * 6, "abc1"),
+            ("pypi-" + "aB3_" * 9, "aB3"), ("xoxb-" + "123456-" * 2 + "aB3" * 4, "123456", "aB3"), ("https://hooks.slack.com/" + "services/T0/B0/" + "aB3" * 6, "T0", "aB3"), ("AIza" + "Sy1_" * 9, "Sy1"),
         ):
             for one in gone:
                 with self.subTest(text[:60], gone=one):
@@ -639,6 +695,10 @@ class RedactTests(unittest.TestCase):
         url = "https://github.com/example-name/app/pull/21 and example-other"
         self.assertEqual(redact(url), url)
         self.assertEqual(redact("abcdefgh1 abcdefgh2 abcdefgh3"), " ".join([MASK] * 3))
+        names = ("DB_PASS", "SMTP_PASS_2", "SIGNING_KEY", "ENCRYPTION_KEY", "SECRET_KEY")
+        redact = Redactor({name: f"abcdefgh{at}" for at, name in enumerate(names)} | {"GIT_ASKPASS": "ask-pass-program", "BYPASSED": "everything", "KEYBOARD": "japanese-109"})
+        self.assertEqual(redact(" ".join(f"abcdefgh{at}" for at in range(len(names)))), " ".join([MASK] * len(names)))
+        self.assertEqual(redact("ask-pass-program everything japanese-109"), "ask-pass-program everything japanese-109")
 
     def test_a_value_after_a_secret_name_does_not_get_through(self):
         """`S` stands for the secret. It is short, long, plain or full of signs, and nothing of it may be left."""
@@ -652,6 +712,7 @@ class RedactTests(unittest.TestCase):
             "password:\n  S\n", "Password:\n\nS\n", "passwords:\n  - S\n", "password: |\n  S\n  S\nnext: 1", 'token = \\\n  "S"', 'SECRET="S\nS\nS"', "TOKEN=S\\\nS",
             'password: str = "S"', "api_key: Optional[str] = 'S'", 'os.environ["GITHUB_TOKEN"] = "S"', "token => 'S'", 'if token == "S":', 'password = """S"""', "token=None,password=S",
             "TOKEN=${TOKEN:-S}", '"passwords": ["S", "S"]', "curl -u bob:S https://example.com", "<password>S</password>", "\u30d1\u30b9\u30ef\u30fc\u30c9: S\u3067\u3059", 'password: "S',
+            "DB_PASS=S", "smtp_pass = 'S'", "API key: S", "api key = S", "APIキー: S", "API キー：S", "トークン: S", "トークン：S です",
         )
         redact = Redactor({})
         for shape in shapes:
@@ -669,7 +730,7 @@ class RedactTests(unittest.TestCase):
 
     def test_an_e_mail_address_does_not_get_through(self):
         redact = Redactor({})
-        for text in ("someone.real+x@mail.example.com", "Someone <someone@example.co.jp>", "mailto:someone@example.io?subject=x", "someone%40example.com", "\u5b9b\u5148someone@example.com\u3002"):
+        for text in ("someone.real+x@mail.example.com", "Someone <someone@example.co.jp>", "mailto:someone@example.io?subject=x", "someone%40example.com", "someone@2x.example.com", "someone@3x.example", "\u5b9b\u5148someone@example.com\u3002"):
             with self.subTest(text):
                 self.assertNotIn("example", redact(text))
 

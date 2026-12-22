@@ -80,6 +80,7 @@ from .texts import PLAN_FILES, plan_hash
 from .worktree import Worktrees, WorktreeError, drop, in_place
 
 WAITS = "waits for a person to approve its start"  # a run's note while it does: it stays known after a restart
+UNANSWERED = "the start was not answered"  # a run's note from then on; without it a start was never asked for, as far as is known
 START_GRACE = 90  # seconds after a start whose fate is not known before the board's silence counts as "it never started"; more than a start may take
 CHECKS_PATIENCE = 4  # stage timeouts that checks which did start may take
 PROTECTION_EVERY = 86400
@@ -144,6 +145,7 @@ class Resident:
         self._behind = False  # whether the machine's clock is behind the times on record
         self._protection: tuple[float, bool | None] | None = None
         self._heard: set[str] = set()  # the requests whose stop label was read in this tick
+        self._asked = False  # whether what a person asked for on the page was read in this tick
         self._unread: dict[tuple[str, str], float] = {}  # since when GitHub does not say how the checks of a unit's head stand
 
     # --- the tick ---------------------------------------------------------------------------------------------------
@@ -151,12 +153,16 @@ class Resident:
     def tick(self) -> None:
         self.state = self.store.load()
         # The time of what is recorded never goes back, also when the machine's clock does: a run that starts now has to
-        # count for the state its request entered before. `last_tick` is the clock as it is, which the page compares with its own.
-        self.now = max(self._time(), self.state.status.last_tick or 0.0, *(max(one.updated_at, one.state_since) for one in self.state.requests), 0.0)
+        # count for the state its request entered before. Only of open requests: with them cancelled, a new process goes by the
+        # clock again. `last_tick` is the clock as it is, which the page compares with its own.
+        self.now = max(self._time(), *(max(one.updated_at, one.state_since) for one in self._open()), 0.0)
         self._said_alive = self.clock()
         behind = self.now - self._said_alive
         if behind >= START_GRACE and not self._behind:
-            self._say(f"the machine's clock went back: for {behind:.0f} seconds no time-out passes, and a label set in them may not count")
+            self._say(
+                f"the machine's clock went back: for {behind:.0f} seconds no time-out passes, and a label set in them may not count. "
+                "When that is too long: cancel the open requests on the factory's page, start this process again, and ask for them anew"
+            )
         self._behind = behind >= START_GRACE
         # A request may stand still for as long. The page's words for this code send a person to the log, which has the reason.
         self._warnings = {"request_step_failed"} if self._behind else set()
@@ -278,12 +284,14 @@ class Resident:
     # --- the person's actions ---------------------------------------------------------------------------------------
 
     def _inbox(self) -> None:
+        self._asked = False
         try:
             actions = self.store.inbox()
         except Exception as error:  # noqa: BLE001 - an action that cannot be read may come before the others: none is taken now
             self._warnings.add("inbox_unreadable")
             self._say(f"the inbox: {type(error).__name__}: {error}")
             return
+        self._asked = True
         for action in actions:
             self._guard(f"action {action.id}", lambda: self._take(action))
 
@@ -334,8 +342,8 @@ class Resident:
             return done(self._apply(request, "resumed", "person:page", action=action.id))
         if request.state != "awaiting_approval":
             return refuse("not_awaiting_approval")
-        # The page says which plan the person was looking at. That one is approved or none is.
-        approved = self._approve(request, action.by, "page", action.at, None, str(action.data.get("plan_hash") or ""), action=action.id)
+        # The page says which plan the person was looking at. That one is approved or none is, so the page's clock need not fit ours.
+        approved = self._approve(request, action.by, "page", max(action.at, request.state_since), None, str(action.data.get("plan_hash") or ""), action=action.id)
         if approved is None:
             return refuse("not_the_text_that_was_planned")
         return refuse("plan_changed") if approved is request else done(approved)
@@ -546,6 +554,13 @@ class Resident:
         for run in request.runs:
             if run.status in LIVE:
                 self._follow(self._request(request.id), run)
+        for run in request.runs:
+            if run.ref is None and run.status in ("failed", "lost"):
+                look = self._look(request, run)
+                if look.state in runner.ALIVE and look.state != runner.UNKNOWN:
+                    # Its start was not answered, was given up, and came through after all. From here it is watched like one that timed out.
+                    late = self._with(self._request(request.id), run, ref=RunRef("subagent", self._board.find(self._label(request, run))))
+                    self._save(late, cursor={"watch": [*self.state.cursor.get("watch", []), [request.id, run.id]]})
         watched = [run_id for one, run_id in self.state.cursor.get("watch", []) if one == request.id]
         for run in request.runs:
             if run.id in watched:
@@ -581,8 +596,11 @@ class Resident:
         if run.ref is None and look.state == runner.GONE:
             if self.now - run.started_at < START_GRACE:
                 return
-            if counts:
-                self._spawn(request, run)
+            if counts and run.note.startswith(UNANSWERED):
+                # Asked for, and nothing came of it. It counts, so that starts that are never answered come to an end.
+                self._fail(request, run, f"{UNANSWERED}, and no such run is there", run.note)
+            elif counts:
+                self._spawn(request, run)  # the process died before it asked for the start: nothing was tried yet
             else:
                 self._save(self._with(request, run, status="lost", ended_at=self.now, note="it never started"))
             return
@@ -863,10 +881,11 @@ class Resident:
 
         hub, number, head = self._reach(), unit.pr.number, unit.pr.head
         late = self.now - unit.state_since >= self.settings.stage_timeout_seconds
-        if request.source.kind == "issue" and request.id not in self._heard:
+        unheard = "the stop label on the issue" if request.source.kind == "issue" and request.id not in self._heard else ""
+        if unheard or not self._asked:
             if not late:
                 raise Later  # a person may have stopped it: nothing is merged in a tick that could not look
-            return refused("the stop label on the issue could not be read")
+            return refused(f"{unheard or 'what was asked for on the page'} could not be read")
         try:
             now = hub.pr(number)
             if now.head != head:
@@ -876,6 +895,8 @@ class Resident:
                 if checks != "green":
                     return refused("the checks are not green any more") if checks == "red" or late else None
                 if now.draft:
+                    if late:
+                        return refused("GitHub leaves the pull request a draft")
                     hub.mark_ready(number)
                     return None  # checks can start when a draft becomes ready: the next tick reads them again, then merges
             # Also of one that is merged already: `merge` says whether this head went into the branch it had to go into.
@@ -944,8 +965,10 @@ class Resident:
         self._save(request)
         try:
             run_id = self.launcher.start(run.role, run.model, task)
-        except Unsure:
-            self._say(f"{request.id}: {run.id} may have started; the next ticks look for it")
+        except Unsure as error:
+            said = self.redact.line(f"{UNANSWERED}: {error.note}" if error.note else UNANSWERED)
+            self._save(self._with(request, run, note=said))
+            self._say(f"{request.id}: {run.id} may have started; the next ticks look for it ({said})")
             return
         except NotStarted as error:
             self._fail(request, run, str(error), self.redact.line(error.note))
@@ -959,10 +982,11 @@ class Resident:
         if unit_id is not None:
             try:
                 same = plan_hash(self._plan(folder / "frozen")) == request.approval.plan_hash
+                same = same and _is_the_text(runner.handed(folder / request.frozen.body_path), request.frozen)
             except NotInForm:
                 same = False
             if not same:
-                raise NotStarted("the copies of the approved plan were changed")
+                raise NotStarted("the copies of the approved plan or of the request's text were changed")
             unit = request.unit(unit_id)
             branch, home = unit.branch, folder / f"units/{unit_id}"
             begun = any(one.unit_id == unit_id and one.ref is not None for one in request.runs)
@@ -1122,7 +1146,7 @@ class Resident:
             plan, more = "(The file of the plan cannot be read.)", 0
         lines = [""]
         if hidden + more:
-            lines += ["Characters in this plan that are drawn as nothing or turn the direction of the text, and runs of blanks at the end of a line: "
+            lines += ["Characters in this plan that are drawn as nothing or turn the direction of the text, and long runs of blanks: "
                       f"{hidden + more}. Each is shown as a mark, such as `[U+202E]` or `[blank x448]`.", ""]
         whole, cut = block(plan, PLAN_EXCERPT)
         lines += [block(units)[0], "", "<details><summary>The plan</summary>", "", whole, "", "</details>", ""]
@@ -1185,7 +1209,7 @@ class Resident:
         self._save(status=FactoryStatus(
             alive=alive, pid=os.getpid() if alive else None, version=self.version, last_tick=self.clock(), gateway_reachable=self._board.reachable,
             approval_mode=self._mode, unattended_possible=self._unattended(), token_source=self.token_source,
-            github_writes_last_hour=self.github.writes_last_hour(self.now) if self.github is not None else 0,
+            github_writes_last_hour=self.github.writes_last_hour(self.clock()) if self.github is not None else 0,
             default_branch_protected=protected, warnings=tuple(sorted(self._warnings)), inbox_pending=pending,
         ))
 

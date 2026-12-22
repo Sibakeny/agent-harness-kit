@@ -166,7 +166,7 @@ def task(
         good, bad = VERDICTS[stage]
         lines += [
             f"The first line of the report is {good} or {bad} and nothing else. {bad} needs a finding that has to be fixed; a wish is not one. "
-            "Give one report and say the verdict once: with a second one, or another verdict further down, the whole report is thrown away.",
+            "Give one report and say the verdict once: with a second one, or another verdict further down (also behind a colon or in a table), the whole report is thrown away.",
             "After it, a table of the findings: number, how serious, where, what is wrong, what to do.",
             "",
         ]

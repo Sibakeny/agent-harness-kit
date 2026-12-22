@@ -87,7 +87,11 @@ class NotStarted(Exception):
 
 
 class Unsure(Exception):
-    """The start may or may not have happened: look at the board before starting it again."""
+    """The start may or may not have happened: look at the board before starting it again. `note` is what the command said."""
+
+    def __init__(self, note: str = ""):
+        super().__init__(note)
+        self.note = note
 
 
 class Launcher:
@@ -183,13 +187,15 @@ class SpawnLauncher(Launcher):
             return started.group(1)
         if code == 127:
             raise NotStarted("the program that starts the roles is not on this process's PATH, or may not be run")
+        if code == 2:  # said while the command line is read, before anything is sent
+            raise NotStarted("the kirocrew command does not take the way the factory starts a role: their versions do not fit")
         said = " ".join(line for line in err.splitlines() if line.startswith("Error"))
         if "ownership not verified" in said:  # looked at before anything is sent
             raise NotStarted("the Kiro Crew gateway does not answer", said)
         if not said or re.search(r"not running|may have started|lost connection|busy|Error: 5\d\d", said):
             # The request may have reached the gateway: starting it again could make two. "gateway not running" is said of
             # every broken connection, also of one that broke after the gateway took the request.
-            raise Unsure
+            raise Unsure(said)
         raise NotStarted("Kiro Crew refused to start the role: check that the kit is installed", said)
 
     def board(self) -> Board:
@@ -380,6 +386,12 @@ VERDICTS: dict[str, tuple[str, str]] = {
     "security": ("APPROVE", "REQUEST_CHANGES"),
 }
 _LEADS_UP = frozenset("THE MY A THIS IT IS STILL FINAL OVERALL VERDICT DECISION RESULT STATUS CONCLUSION REVIEW RECOMMENDATION PLAN UNIT CHANGE PR".split())
+# The same in Japanese, where words stand without blanks: 判定, 最終判定, このレビューの結論は. Not 前回の判定, an earlier one.
+_LEADS_UP_JA = re.compile(r"(?!前|以前|先|過去|旧|初回).{0,40}(?:判定|結論|結果|評価|判断|総評|審査|レビュー)[はもが]?")
+_WIDE = {code: code - 0xFEE0 for code in range(0xFF01, 0xFF5F)}  # ：｜＝ and the letters, as a Japanese keyboard writes them
+# What a word right behind it answers, whatever stands in front: `x: `, `| x | `, `x = `, `x -> `. Then only marks and quotes.
+_ANSWERS = r"[:|=>\u2192\u21d2][^\w:|=>\u2192\u21d2]{0,20}_{0,2}"
+_DENIED_JA = r"[^\w]{0,5}(?:(?:で|と|に)は|じゃ|に?でき(?:な|ませ)|し(?:な|ませ))"  # "READY ではない", "APPROVE できません"
 _HEADINGS: dict[str, tuple[str, ...]] = {
     "requirements.md": ("## Summary", "## Requirements", "## Acceptance criteria", "## Open questions"),
     "{u}/design.md": ("## Screens", "## States", "## Accessibility"),
@@ -448,7 +460,8 @@ def verdict(stage: str, folder: Path, unit_id: str | None) -> str:
 
     Nobody reads the report before the factory acts on it, so one that can be read in two ways has no verdict: a draft
     before the final report, a word alone on a line again, or a line that leads up to the other word or begins with it
-    ("Final verdict: NOT-READY", "NOT READY because ...").
+    ("Final verdict: NOT-READY", "NOT READY because ..."). In any language, the other word right behind a colon, a bar of
+    a table or an arrow is such a line: the report is written in the language of the request.
     """
     path = outputs_of(stage, unit_id)[0]
     good, bad = VERDICTS[stage]
@@ -457,17 +470,23 @@ def verdict(stage: str, folder: Path, unit_id: str | None) -> str:
     if word not in (good, bad):
         raise NotInForm(f"the first line of {path} is not {good} or {bad}")
     yes, no = _words(good), _words(bad)
+    if word == good:
+        other = re.compile(_ANSWERS + r"[\W_]{0,3}".join(no) + r"(?![A-Z0-9])" + "|" + good + _DENIED_JA)
+    else:  # the good word alone: "Status: READY when that is fixed" goes with the first line
+        other = re.compile(_ANSWERS + good + r"(?:です|だ)?[^\w|]{0,20}_{0,2}(?:\||\Z)")
     for line in lines[1:]:
+        line = line.translate(_WIDE).upper()
         alone = said = _words(line)
-        while said and (said[0] in _LEADS_UP or said[0].isdigit()):
+        while said and (said[0] in _LEADS_UP or said[0].isdigit() or _LEADS_UP_JA.fullmatch(said[0])):
             said = said[1:]
-        if alone in (yes, no) or (said[: len(no)] == no if word == good else said == yes):
+        if alone in (yes, no) or (said[: len(no)] == no if word == good else said in (yes, [*yes, "です"], [*yes, "だ"])) or other.search(line):
             raise NotInForm(f"{path} has more than one line with a verdict")
     return word
 
 
 def _words(line: str) -> list[str]:
-    return re.findall(r"[^\W_]+", line[:200].upper())
+    """The words of the line's beginning: of Latin letters and digits, or of others, for "判定はNOT-READYです" has no blank."""
+    return re.findall(r"[A-Z0-9]+|[^\W_A-Z0-9]+", line[:200].upper())
 
 
 def reviewed_head(folder: Path, unit_id: str) -> str | None:

@@ -45,14 +45,14 @@ _SHAPES = re.compile(
 )
 # `user:password@` in an address. A password can hold an `@` or a `/` that nobody wrote as %40 or %2F; digits and a `/` are a port.
 _USERINFO = re.compile(r"(?<=://)(?!git@)(?:[^/\s\"'`<>]+|[^/:\s\"'`<>@]{0,100}:(?!\d{1,5}/)[^\s\"'`<>]{1,300})(?=@)")
-_EMAIL = re.compile(r"(?<![\w.%+-])(?!git@)[\w.%+-]+(?:@|%40)(?!v?\d+\.\d+\.\d)(?:[A-Za-z0-9-]{1,63}\.){1,8}[A-Za-z]{2,24}(?![A-Za-z0-9])")
+_EMAIL = re.compile(r"(?<![\w.%+-])(?!git@)[\w.%+-]+(?:@|%40)(?!v?\d+\.\d+\.\d|(?:\d\.)?\dx\.(?:png|jpe?g|webp|gif|svg|avif|bmp|ico)\b)(?:[A-Za-z0-9-]{1,63}\.){1,8}[A-Za-z]{2,24}(?![A-Za-z0-9])")
 
 # A word that says a value is secret, wherever it stands in a name (`AWS_SECRET_ACCESS_KEY`, `clientSecret`, `db_pwd`), and
 # not as the start of another word (`tokenizer`, `secretary`).
 _WORD = (
     r"(?:(?i:token|password|passwd|passphrase|secret|credential|authorization"
-    r"|(?:api|access|private|secret|session|signing|encryption|master|account|storage|deploy|auth)[_-]?key"
-    r"|(?<=[\"'_-])pwd|(?<=_)auth)[sS]?(?![a-z]|I[SZ])|パスワード)"
+    r"|(?:api[ _-]?|(?:access|private|secret|session|signing|encryption|master|account|storage|deploy|auth)[_-]?)key"
+    r"|(?<=[\"'_-])pwd|(?<=_)(?:auth|pass))[sS]?(?![a-z]|I[SZ])|パスワード|トークン|(?i:api) ?キー)"
 )
 _QUOTE = r"(?:\\{0,3}[\"'`])"
 _SCHEME = r"(?:(?i:bearer|basic|token|digest|apikey|negotiate)[ \t]+)?"
@@ -97,7 +97,7 @@ _SAME_THING = re.compile(r"(?:\A|[_.]|[a-z](?=[A-Z]))(?i:token|password|secret|c
 _IDENTIFIER = re.compile(r"(?:[_.]|[A-Z]?[a-z]{2,}+|[A-Z]{2,}+)+")  # made of whole words, as random letters hardly are; `}+` never gives back, so it is quick
 _ABOUT = re.compile(r"(?i)[_-]?(?:type|source|name|url|uri|endpoint|count|limit|budget|usage|size|length|path|file|field|ttl|expir\w*)s?\Z")
 _CHOSEN_BY_A_PERSON = re.compile(r"(?i)pass|pwd|secret|credential|パス")  # may be a short plain word; a token or a key never is
-_SECRET_NAME = re.compile(r"(?i)token|secret|passw|credential|api_?key|access_?key|private_?key|auth(?!or(?!iz))|session_key")
+_SECRET_NAME = re.compile(r"(?i)token|secret|passw|_pass(?![a-z])|credential|(?:api|access|private|signing|encryption)_?key|auth(?!or(?!iz))|session_key")
 _MIN_VALUE = 8  # a shorter value ("1", "true") is no secret, and masking it would eat ordinary words
 _ORDINARY_ACCOUNTS = frozenset(
     "admin administrator agent build builder circleci codespace data default demo deploy developer docker factory github guest home jenkins "
@@ -188,7 +188,7 @@ def _is_no_secret(found: re.Match, kind: str) -> bool:
     first = re.split(r"[,;)\]}|]", value, maxsplit=1)[0].rstrip(".:?!*") if bare else value
     if first.lower() in _NOT_VALUES:
         return True
-    if bare and re.fullmatch(r"(?i)tokens", found["word"]) and re.fullmatch(r"\d[\d.,_]*[kKmM]?", first):
+    if bare and re.fullmatch(r"(?i)tokens|トークン", found["word"]) and re.fullmatch(r"\d[\d.,_]*[kKmM]?", first):
         return True  # `max_tokens: 4096`
     if _ABOUT.search(found["rest"]) and not (len(first) >= 12 and re.search(r"\d", first) and re.search(r"[A-Za-z]", first)):
         return True  # `token_source: environment`
@@ -221,7 +221,7 @@ def _is_a_word(text: str, limit: int) -> bool:
 # selectors, fillers, thin blanks, tags, and what has no picture of its own. Numbers that are no character yet come on top
 # (`seen`). When in doubt it is in here: a mark too many stops nobody. The page has the same rule (`ui/src/factory/marked.ts`).
 _UNSEEN = (
-    "\\x00-\\x08\\x0b-\\x1f\\x7f-\\x9f\u00ad\u034f\u061c\u115f\u1160\u1680\u17b4\u17b5\u180b-\u180f\u2000-\u200f\u2028-\u202f\u205f-\u206f"
+    "\\x00-\\x08\\x0b-\\x1f\\x7f-\\x9f\u00ad\u034f\u061c\u115f\u1160\u1680\u17b4\u17b5\u180b-\u180f\u1878\u2000-\u200f\u2028-\u202f\u205f-\u206f"
     "\u2800\u3164\ud800-\uf8ff\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffc\U00013430-\U0001343f\U0001bca0-\U0001bca3\U0001d159\U0001d173-\U0001d17a\U000e0000-\U0010ffff"
 )
 _EMOJI = (  # Unicode's `Extended_Pictographic`, which Python has no name for
@@ -244,8 +244,8 @@ _ORDINARY = "|".join((
 ))
 _HIDDEN = re.compile(f"(?=[{_UNSEEN}])(?:{_ORDINARY}|([{_UNSEEN}]))")
 # At the end of a line, or all of it: nobody sees how many there are, and the number can spell a text. Two of them are a line
-# break in Markdown. In front of a word they are drawn as what they are.
-_BLANKS = re.compile("(?<![ \t\u00a0\u3000])[ \t\u00a0\u3000]{3,}+(?![^\n])")
+# break in Markdown. In front of a word they are drawn as what they are, unless they are too many to stay on one screen.
+_BLANKS = re.compile("(?<![ \t\u00a0\u3000])(?:[ \t\u00a0\u3000]{3,}+(?![^\n])|[ \t\u00a0\u3000]{200,}+)")
 _MARK_OR_ONE = re.compile(r"\[U\+[0-9A-F]{4,6}\]|\[blank x[0-9]{1,9}\]|.", re.DOTALL)
 COLUMNS = 100  # as wide as a block of code on GitHub is before it has to be scrolled sideways
 EMPTY_LINES = 5  # more of them in a row are said in words: what comes after an empty screen is not looked for
@@ -253,7 +253,7 @@ EMPTY_LINES = 5  # more of them in a row are said in words: what comes after an 
 
 def seen(text: str) -> tuple[str, int]:
     """The text with a mark such as `[U+202E]` for each character a person would not see, and one such as `[blank x448]` for
-    each run of blanks at the end of a line, and how many marks there are."""
+    each run of blanks at the end of a line or of 200 and more, and how many marks there are."""
     hidden = 0
 
     def mark(found: re.Match) -> str:

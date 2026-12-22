@@ -1,6 +1,7 @@
 """The factory's clone and worktrees, on small repositories in a temporary folder. No network."""
 from __future__ import annotations
 
+import hashlib
 import os
 import shutil
 import signal
@@ -255,6 +256,55 @@ class PlaceTests(WorktreeCase):
                 with self.assertRaisesRegex(WorktreeError, "a link stands in the place"):
                     self.trees.fresh(REQUEST, "u1", BRANCH)
 
+    def test_no_link_deep_in_the_clones_git_is_followed(self):
+        path = self.trees.fresh(REQUEST, "u1", BRANCH)
+        self.commit(path, "work.txt")
+        self.git(path, "fetch", "--quiet")
+        for place in ("worktrees/u1/FETCH_HEAD", "logs/HEAD", "logs/refs/remotes/origin/main", "refs/remotes/origin", "worktrees/u1/logs", "refs/heads/factory", "info/x/y", "objects/pack", "objects/ab"):
+            with self.subTest(place):
+                self.land(f"later-{place.replace('/', '-')}")  # so that a fetch has something to write
+                spot, aside = self.trees.clone / ".git" / place, self.folder / "aside"
+                theirs = self.folder / "theirs"
+                theirs.mkdir()
+                (theirs / "keep.txt").write_text("keep", encoding="utf-8")
+                there = os.path.lexists(spot)
+                if there:
+                    spot.rename(aside)
+                spot.parent.mkdir(parents=True, exist_ok=True)
+                spot.symlink_to(theirs / "keep.txt" if aside.is_file() else theirs)
+                for step in (
+                    self.trees.refresh, lambda: self.trees.fresh(REQUEST, "u2", f"factory/{REQUEST}-u2-page"), lambda: self.trees.diff(REQUEST, "u1"),
+                    lambda: self.trees.pushed_head(BRANCH), lambda: self.trees.remove(REQUEST, "u1"), lambda: self.trees.existing(REQUEST, "u1", BRANCH),
+                ):
+                    with self.assertRaisesRegex(WorktreeError, "a link stands in the place"):
+                        step()
+                self.assertEqual(self.all_of(theirs), {"keep.txt": b"keep"})
+                self.assertTrue((path / "work.txt").exists())
+                spot.unlink()
+                if there:
+                    aside.rename(spot)
+                shutil.rmtree(theirs)
+        self.assertIn("+work.txt", self.trees.diff(REQUEST, "u1"))
+
+    def test_a_part_of_the_clones_git_that_goes_away_or_cannot_be_read(self):
+        """The git of a role works in the same folder: a file that is gone is no link. One that cannot be looked at may be one."""
+        self.trees.refresh()
+        folder = self.trees.clone / ".git/refs/locked"
+        folder.mkdir()
+        scan = os.scandir
+
+        def answers(error):
+            def look(path):
+                if Path(path) == folder:
+                    raise error
+                return scan(path)
+            return look
+
+        with mock.patch.object(worktree.os, "scandir", answers(FileNotFoundError(2, "gone"))):
+            self.trees._check_places()
+        with mock.patch.object(worktree.os, "scandir", answers(PermissionError(13, "no"))), self.assertRaisesRegex(WorktreeError, "could not be read"):
+            self.trees._check_places()
+
     def test_a_worktree_that_points_at_another_repository_is_not_the_units(self):
         mine = self.owners()
         path = self.trees.fresh(REQUEST, "u1", BRANCH)
@@ -419,6 +469,68 @@ class ForeignSettingsTests(WorktreeCase):
         self.git(path, "status")
         self.assertEqual(self.ran(), ["ran-fsmonitor"])  # git by itself asks it
 
+    def with_a_submodule(self) -> tuple[Path, Path]:
+        """A unit's worktree with a submodule in it, which has settings of its own and a newer commit to fetch."""
+        inner = self.folder / "inner"
+        self.git(self.folder, "init", "--quiet", "-b", "main", str(inner))
+        self.commit(inner, "one.txt")
+        path = self.trees.fresh(REQUEST, "u1", BRANCH)
+        self.git(path, "-c", "protocol.file.allow=always", "submodule", "--quiet", "add", str(inner), "sub")
+        self.git(path, "commit", "--quiet", "-m", "x")
+        self.commit(inner, "two.txt")
+        return path, path / "sub"
+
+    def test_no_program_out_of_a_submodules_settings_runs(self):
+        path, sub = self.with_a_submodule()
+        for name, value in (
+            ("remote.origin.uploadpack", self.program("uploadpack")), ("core.fsmonitor", self.program("fsmonitor")), ("diff.external", self.program("external")),
+            ("filter.f.smudge", self.program("smudge", "cat")), ("core.hooksPath", str(self.folder)),
+        ):
+            self.git(sub, "config", name, value)
+        self.git(path, "config", "--file", ".gitmodules", "submodule.sub.fetchRecurseSubmodules", "true")  # it counts without a commit
+        for setting in ((), ("submodule.recurse", "true"), ("diff.submodule", "diff"), ("fetch.recurseSubmodules", "true")):
+            with self.subTest(setting):
+                if setting:
+                    self.git(self.folder, "config", "--global", *setting)  # the machine's own, which the factory leaves alone
+                self.git(sub, "config", "protocol.file.allow", "always")
+                for made in self.folder.glob("ran-*"):
+                    made.unlink()
+                change = self.trees.diff(REQUEST, "u1")
+                self.trees.refresh()
+                self.assertEqual(self.ran(), [])
+                self.assertIn("+Subproject commit ", change)
+
+    def test_no_program_out_of_a_submodule_of_the_clone_runs(self):
+        """The default branch has a submodule, and a role made it whole in the clone. Each setting is the machine's own."""
+        inner = self.folder / "inner"
+        self.git(self.folder, "init", "--quiet", "-b", "main", str(inner))
+        self.commit(inner, "one.txt")
+        files = ("-c", "protocol.file.allow=always")
+        self.git(self.side, *files, "submodule", "--quiet", "add", str(inner), "sub")
+        self.git(self.side, "commit", "--quiet", "-m", "x")
+        self.git(self.side, "push", "--quiet", "origin", "HEAD:main")
+        clone = self.trees.refresh()
+        for setting in ("submodule.recurse", "fetch.recurseSubmodules"):
+            with self.subTest(setting):
+                self.git(clone, *files, "submodule", "--quiet", "update", "--init", "--force")
+                for name, value in (
+                    ("remote.origin.uploadpack", self.program("uploadpack", 'exec git-upload-pack "$@"')), ("core.fsmonitor", self.program("fsmonitor")),
+                    ("filter.f.smudge", self.program("smudge", "cat")), ("protocol.file.allow", "always"),
+                ):
+                    self.git(clone / "sub", "config", name, value)
+                (clone / ".git/modules/sub/info/attributes").write_text("* filter=f\n", encoding="utf-8")
+                self.git(self.folder, "config", "--global", setting, "true")
+                self.git(self.folder, "config", "--global", "submodule.active", ".")
+                self.commit(inner, f"{setting}.txt")
+                self.git(self.side / "sub", *files, "pull", "--quiet", "origin", "main")
+                self.git(self.side, "commit", "--quiet", "-am", setting)
+                self.git(self.side, "push", "--quiet", "origin", "HEAD:main")
+                for made in self.folder.glob("ran-*"):
+                    made.unlink()
+                self.trees.refresh()
+                self.assertEqual(self.ran(), [])
+                self.git(self.folder, "config", "--global", "--unset", setting)
+
     def test_a_submodule_hides_no_change(self):
         path = self.trees.fresh(REQUEST, "u1", BRANCH)
         inner = path / "sub"
@@ -463,6 +575,37 @@ class ForeignSettingsTests(WorktreeCase):
         for change in (self.trees.diff(REQUEST, "u1"), self.trees.diff(REQUEST, "u1", head)):
             self.assertIn("+THE-CONTENT-OF-evil.py", change)
             self.assertIn("+THE-CONTENT-OF-hidden.py", change)
+
+    def two_commits(self) -> tuple[Path, str, str]:
+        """A unit's worktree with a commit to hide and one after it; the default branch and the first of the two."""
+        path = self.trees.fresh(REQUEST, "u1", BRANCH)
+        base, evil = self.git(path, "rev-parse", "HEAD"), self.commit(path, "evil.txt")
+        self.commit(path, "good.txt")
+        return path, base, evil
+
+    def test_no_other_parents_keep_a_commit_out_of_the_review(self):
+        path, base, evil = self.two_commits()
+        (self.trees.clone / ".git/info/grafts").write_text(f"{base} {evil}\n{evil}\n", encoding="utf-8")  # the hidden one is older now
+        self.assertNotIn("evil.txt", self.git(path, "diff", f"{base}...HEAD"))  # git by itself follows it
+        self.trees.refresh()
+        self.assertIn("+evil.txt", self.trees.diff(REQUEST, "u1"))
+
+    def test_no_changed_commit_graph_keeps_a_commit_out_of_the_review(self):
+        path, base, evil = self.two_commits()
+        self.land("later.txt")  # so that the commit the two sides share is one git looks up in the graph
+        self.trees.refresh()
+        self.git(path, "commit-graph", "write", "--reachable")
+        file = self.trees.clone / ".git/objects/info/commit-graph"
+        graph = bytearray(file.read_bytes())
+        chunks = {bytes(graph[at:at + 4]): int.from_bytes(graph[at + 4:at + 12], "big") for at in range(8, 8 + 12 * graph[6], 12)}
+        ids = [graph[at:at + 20].hex() for at in range(chunks[b"OIDL"], chunks[b"CDAT"], 20)]
+        row = chunks[b"CDAT"] + 36 * ids.index(base)
+        graph[row:row + 20] = bytes.fromhex(self.git(path, "rev-parse", f"{evil}^{{tree}}"))  # it says the hidden change was there before
+        graph[-20:] = hashlib.sha1(graph[:-20]).digest()
+        file.chmod(0o644)
+        file.write_bytes(graph)
+        self.assertNotIn("evil.txt", self.git(path, "diff", "refs/remotes/origin/main...HEAD"))  # git by itself follows it
+        self.assertIn("+evil.txt", self.trees.diff(REQUEST, "u1"))
 
 
 class CloneTests(WorktreeCase):
