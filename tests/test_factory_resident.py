@@ -1579,6 +1579,233 @@ class UnansweredStartTests(unittest.TestCase):
         world.until_state("done")
 
 
+class LateRunTests(unittest.TestCase):
+    """A start nobody answered is given up and made again, and then the first one comes through after all."""
+
+    def verifying(self, **settings) -> World:
+        """The first verification was asked for and not answered."""
+        world = World(self, units=UNITS[:1], **settings)
+        world.ask()
+        world.until_state("awaiting_approval")
+        world.approve()
+        world.until(lambda: world.request.units and world.request.units[0].state == "verifying" or "u1/implement/1" in world.host.labels())
+        world.host.unanswered = UnansweredStartTests.ANSWERS["busy"]
+        world.until(lambda: self.starts(world, "u1/verify/1"))
+        return world
+
+    @staticmethod
+    def starts(world: World, label: str) -> list[list[str]]:
+        return [argv for argv in world.host.starts() if argv[8].split("\n")[0].endswith("/" + label)]
+
+    def second(self, world: World) -> None:
+        """The first is given up, and the second runs."""
+        world.host.unanswered = None
+        world.host.scripts["u1/verify"] = ["hang"] * 100
+        world.until(lambda: "u1/verify/2" in world.host.labels())
+
+    def arrive(self, world: World, label: str) -> str:
+        (argv,) = self.starts(world, label)
+        return world.host.arrive(argv)
+
+    @staticmethod
+    def run_of(world: World, label: str) -> str:
+        return next(run_id for run_id in world.host.runs if world.host.label(run_id) == label)
+
+    def verified(self, world: World, label: str, passed: bool) -> None:
+        run_id = self.run_of(world, label)
+        answer = world.play(run_id)
+        path = world.home / "units/u1/verification.json"
+        path.write_text(json.dumps({**json.loads(path.read_text(encoding="utf-8")), "passed": passed}), encoding="utf-8")
+        world.host.complete(run_id, answer)
+
+    def statuses(self, world: World, stage: str = "verify") -> list[tuple]:
+        return [(run.attempt, run.status, run.ref is not None) for run in world.runs(stage)]
+
+    def test_two_that_worked_side_by_side_are_both_not_believed(self):
+        """Whichever of the two wrote last, and also when the late one had ended before anybody saw it."""
+        for seen_alive in (True, False):
+            for order in (("u1/verify/2", "u1/verify/1"), ("u1/verify/1", "u1/verify/2")):
+                for last in (True, False):
+                    with self.subTest(seen_alive=seen_alive, order=order, last=last):
+                        world = self.verifying()
+                        self.second(world)
+                        self.arrive(world, "u1/verify/1")
+                        if seen_alive:
+                            world.tick(work=False)
+                            self.assertEqual(self.statuses(world), [(1, "failed", True), (2, "failed", True)])
+                            self.assertIn("timed_out_run_still_alive", world.status.warnings)
+                        self.verified(world, order[0], not last)
+                        world.tick(work=False)
+                        self.assertEqual(world.request.units[0].state, "verifying")
+                        self.assertNotIn("u1/verify/3", world.host.labels())  # the other one still writes there
+                        self.verified(world, order[1], last)
+                        world.tick(work=False)
+                        self.assertEqual(world.request.units[0].state, "verifying")
+                        self.assertEqual(world.request.units[0].stage_failures, 1)  # the first was a failure when it was given up; the second never is
+                        self.assertNotIn("verify_failed", world.kinds())
+                        world.host.scripts["u1/verify"] = []
+                        world.until_state("done")
+                        self.assertEqual(self.statuses(world), [(1, "failed", True), (2, "failed", True), (3, "finished", True)])
+                        self.assertEqual(world.store.load().cursor["watch"], [])
+
+    def test_a_process_that_died_before_the_second_start_starts_nothing_beside_the_first(self):
+        world = self.verifying()
+        world.now = world.runs("verify")[0].started_at + resident.START_GRACE
+        starts = len(world.host.starts())
+        with mock.patch.object(world.host, "arrive", side_effect=Crash("before the start")):  # the second is written down and not asked for
+            world.host.unanswered = None
+            with self.assertRaises(Crash):
+                world.tick(work=False)
+        self.assertEqual(self.statuses(world), [(1, "failed", False), (2, "starting", False)])
+        late = self.arrive(world, "u1/verify/1")
+        world.now += resident.START_GRACE
+        world.start()
+        for _ in range(5):
+            world.tick(work=False)
+        self.assertEqual(len(world.host.starts()), starts + 1)
+        self.assertEqual([run["state"] for run in world.host.runs.values() if run["state"] == "running"], ["running"])
+        self.assertEqual(self.statuses(world), [(1, "failed", True), (2, "failed", False)])
+        world.host.complete(late, "late")
+        world.until_state("done")
+        self.assertEqual(self.statuses(world), [(1, "failed", True), (2, "failed", False), (3, "finished", True)])
+
+    def test_two_that_come_in_the_same_tick_are_both_on_record(self):
+        world = self.verifying()
+        world.until(lambda: self.starts(world, "u1/verify/3"))
+        first, second = self.arrive(world, "u1/verify/1"), self.arrive(world, "u1/verify/2")
+        world.tick(work=False)
+        self.assertEqual([run.ref and run.ref.id for run in world.runs("verify")], [first, second, None])
+        self.assertEqual([run_id for _request, run_id in world.store.load().cursor["watch"]], ["u1:verify:1", "u1:verify:2"])
+        world.host.unanswered = None
+        world.host.complete(first, "late")
+        for _ in range(3):
+            world.tick(work=False)
+        self.assertNotIn("u1/verify/4", world.host.labels())  # the second is still there
+        world.host.complete(second, "late")
+        world.until_state("done")
+
+    def test_one_that_comes_after_a_time_out_is_watched_too(self):
+        """The list could not be read for so long that the start was given up; then it could, and the run was not on it; then it was."""
+        world = self.verifying(stage_timeout_seconds=600)
+        with mock.patch.object(Host, "_row", staticmethod(lambda _run_id, _run: "  something new")):  # a line of a form nobody knows
+            for _ in range(12):
+                world.tick(work=False)
+        self.assertEqual(self.statuses(world), [(1, "timed_out", False)])
+        self.second(world)
+        late = self.arrive(world, "u1/verify/1")
+        world.tick(work=False)
+        self.assertEqual(self.statuses(world), [(1, "timed_out", True), (2, "failed", True)])
+        self.assertIn("timed_out_run_still_alive", world.status.warnings)
+        world.host.complete(self.run_of(world, "u1/verify/2"), "x")
+        for _ in range(3):
+            world.tick(work=False)
+        self.assertNotIn("u1/verify/3", world.host.labels())
+        world.host.complete(late, "late")
+        world.host.scripts["u1/verify"] = []
+        world.until_state("done")
+
+    def test_one_that_is_still_watched_after_a_time_out_is_watched_once(self):
+        world = self.verifying(stage_timeout_seconds=600)
+        with mock.patch.object(Host, "_row", staticmethod(lambda _run_id, _run: "  something new")):
+            for _ in range(12):
+                world.tick(work=False)
+        self.arrive(world, "u1/verify/1")
+        world.tick(work=False)
+        self.assertEqual(world.store.load().cursor["watch"], [[world.request.id, "u1:verify:1"]])
+
+    def test_what_was_made_from_its_work_is_made_again(self):
+        """The late one wrote the design while the split read it. The split of the design that is there now is not the old one."""
+        world = World(self)
+        world.ask()
+        world.host.scripts["-/split"] = ["hang"]
+        world.until(lambda: "-/intake/1" in world.host.labels())
+        world.host.unanswered = UnansweredStartTests.ANSWERS["busy"]
+        world.until(lambda: self.starts(world, "-/design_plan/1"))
+        world.now += resident.START_GRACE
+        world.host.unanswered = None
+        world.until(lambda: "-/split/1" in world.host.labels())
+        late, ended_at = self.arrive(world, "-/design_plan/1"), world.runs("design_plan")[1].ended_at
+        world.tick(work=False, seconds=0)
+        self.assertEqual((world.runs("design_plan")[1].ended_at, world.runs("split")[0].ended_at), (ended_at, world.now))
+        self.assertEqual([self.statuses(world, stage)[-1] for stage in ("intake", "design_plan", "split")], [(1, "finished", True), (2, "failed", True), (1, "failed", True)])
+        world.host.complete(late, "late")
+        world.host.complete(self.run_of(world, "-/split/1"), "late")
+        world.until_state("awaiting_approval")
+        self.assertEqual(world.host.labels()[-5:], ["-/design_plan/1", "-/design_plan/3", "-/split/2", *WHOLE_WAY[3:5]])
+
+    def test_what_it_was_made_from_stands(self):
+        world = World(self)
+        world.ask()
+        world.until(lambda: "-/design_plan/1" in world.host.labels())
+        world.host.unanswered = UnansweredStartTests.ANSWERS["busy"]
+        world.until(lambda: self.starts(world, "-/split/1"))
+        world.now += resident.START_GRACE
+        world.host.unanswered = None
+        world.host.scripts["-/split"] = ["hang"] * 9
+        world.until(lambda: "-/split/2" in world.host.labels())
+        self.arrive(world, "-/split/1")
+        world.tick(work=False)
+        self.assertEqual((self.statuses(world, "split"), self.statuses(world, "design_plan")), ([(1, "failed", True), (2, "failed", True)], [(1, "finished", True)]))
+
+    def test_an_answer_that_was_taken_long_ago_stands(self):
+        """The unit came back to the same step after a fix. Only what is there now was worked on beside the late one."""
+        world = self.verifying()
+        self.second(world)
+        self.verified(world, "u1/verify/2", False)
+        world.until(lambda: "u1/verify/3" in world.host.labels())
+        self.arrive(world, "u1/verify/1")
+        world.tick(work=False)
+        self.assertEqual(self.statuses(world), [(1, "failed", True), (2, "finished", True), (3, "failed", True)])
+
+    def test_what_was_done_before_the_step_the_request_is_at_stands(self):
+        """The late one wrote in the worktree while the next step looked at it: that step is done again, and the one before is not."""
+        world = World(self, units=UNITS[:1])
+        world.ask()
+        world.until_state("awaiting_approval")
+        world.approve()
+        world.host.unanswered = UnansweredStartTests.ANSWERS["busy"]
+        world.until(lambda: self.starts(world, "u1/implement/1"))
+        world.now += resident.START_GRACE
+        world.host.unanswered = None
+        world.host.scripts["u1/verify"] = ["hang"]
+        world.until(lambda: "u1/verify/1" in world.host.labels())
+        late = self.arrive(world, "u1/implement/1")
+        world.tick(work=False)
+        self.assertEqual(self.statuses(world, "implement"), [(1, "failed", True), (2, "finished", True)])
+        self.assertEqual(self.statuses(world), [(1, "failed", True)])
+        world.host.complete(late, "late")
+        world.host.complete(self.run_of(world, "u1/verify/1"), "late")
+        world.until_state("done")
+        self.assertEqual((len(world.runs("implement")), self.statuses(world)[-1]), (2, (2, "finished", True)))
+
+    def test_one_that_comes_while_the_request_is_stopped_spoils_what_waits_for_the_resume(self):
+        world = self.verifying(max_parallel_runs=2, stage_retries=3)
+        world.host.scripts["u1/security"] = ["it broke"] * 2
+        self.second(world)
+        world.until_state("needs_attention")
+        self.assertEqual(world.runs("verify")[1].status, "running")
+        self.arrive(world, "u1/verify/1")
+        world.tick(work=False)
+        self.assertEqual(self.statuses(world), [(1, "failed", True), (2, "failed", True)])
+        self.verified(world, "u1/verify/2", False)
+        self.verified(world, "u1/verify/1", True)
+        world.host.scripts["u1/verify"] = []
+        world.press("resume", world.request.id)
+        world.until_state("done")
+        self.assertEqual(self.statuses(world)[-1], (3, "finished", True))
+
+    def test_what_kiro_crew_said_of_a_start_has_no_secret_in_it(self):
+        world = World(self)
+        world.process.redact = world.redactor({"MY_API_TOKEN": "s3cr3t-value-of-a-key"})
+        world.ask()
+        world.host.unanswered = (1, "", f"Error: 500 s3cr3t-value-of-a-key in {world.root}/x\n")
+        world.tick()
+        (run,) = world.request.runs
+        self.assertEqual(run.note, "the start was not answered: Error: 500 [redacted] in <factory>/x")
+        (line,) = world.logged
+        self.assertIn(run.note, line)
+
+
 class TimeTests(unittest.TestCase):
     """Slow parts, parts that do not answer, and a clock that goes back."""
 
@@ -1901,6 +2128,66 @@ class MergeTests(unittest.TestCase):
                     world.store.inbox = inbox
                     world.until_state("cancelled" if cancelled else "done")
                     self.assertEqual("merge" in self.writes(world), not cancelled)
+
+    def without_room_for_a_cancel(self, world: World) -> None:
+        save = world.store.save
+
+        def full(state) -> None:
+            if any(request.state == "cancelled" for request in state.requests):
+                raise OSError("no space")
+            save(state)
+
+        world.store.save = full
+
+    def test_nothing_is_merged_in_a_tick_that_could_not_write_a_cancel_down(self):
+        for way in ("page", "label"):
+            with self.subTest(way):
+                world = self.reviewed()
+                world.until(lambda: "mark_ready" in self.writes(world))
+                if way == "page":
+                    world.press("cancel", world.request.id)
+                else:
+                    world.hub.label(42, "factory:stop", "maintainer", at=world.now)
+                self.without_room_for_a_cancel(world)
+                for _ in range(5):
+                    world.tick()
+                self.assertEqual((self.writes(world), world.request.units[0].state), (["mark_ready"], "merging"))
+                self.assertIn("request_step_failed", world.status.warnings)
+                del world.store.save
+                world.tick()
+                self.assertEqual((world.request.state, self.writes(world)), ("cancelled", ["mark_ready"]))
+
+    def test_an_action_that_cannot_be_done_holds_up_its_own_request_alone(self):
+        world = self.reviewed()
+        world.press("create", title="ANOTHER", body="B")
+        world.tick()
+        other = world.request.id
+        self.assertNotEqual(other, world.store.load().requests[0].id)
+        world.press("cancel", other)
+        self.without_room_for_a_cancel(world)
+        for _ in range(3):
+            world.tick()
+        self.assertIn("merge", self.writes(world))
+
+    def test_an_action_that_is_done_at_last_holds_up_nothing(self):
+        world = self.reviewed()
+        world.until(lambda: "mark_ready" in self.writes(world))
+        world.press("approve", world.request.id, plan_hash=world.request.plan_hash)
+        settle, world.store.settle = world.store.settle, mock.Mock(side_effect=OSError("no space"))
+        for _ in range(3):
+            world.tick()
+        self.assertNotIn("merge", self.writes(world))
+        world.store.settle = settle
+        world.tick()
+        self.assertIn("merge", self.writes(world))
+
+    def test_a_cancel_that_can_never_be_done_ends_as_a_stop(self):
+        world = self.reviewed(stage_timeout_seconds=600)
+        world.press("cancel", world.request.id)
+        self.without_room_for_a_cancel(world)
+        world.until_state("needs_attention")
+        self.assertNotIn("merge", self.writes(world))
+        self.assertIn("what was asked for on the page could not be done", world.request.attention.detail)
 
     def test_an_inbox_that_stays_unreadable_ends_as_a_stop(self):
         world = self.reviewed(stage_timeout_seconds=600)

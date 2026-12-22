@@ -20,6 +20,10 @@ here: one that timed out is watched, and while it lives nothing else is started
 in its request, so no folder ever has two writers. That holds for a run the
 request moved on from too (its text changed, a person cancelled it): it moves
 nothing any more, but it has a clock, and the status says that it still lives.
+One thing makes two writers: a start nobody answered is given up after a while
+and made again, and then the first one comes through after all. Both are
+watched, no answer of either is taken, and the stage is done once more when
+both have ended.
 
 The roles can write in a request's folder, so what is in it is read, written
 and removed only where it is what it says: `_folder`, `_write` and `_clear`
@@ -165,8 +169,9 @@ class Resident:
         self._began = self._said_alive = self.now
         self._behind = False  # whether the machine's clock is behind the times on record
         self._protection: tuple[float, bool | None] | None = None
-        self._heard: set[str] = set()  # the requests whose stop label was read in this tick
+        self._heard: set[str] = set()  # the requests whose issue was looked at in this tick and has no stop label that counts
         self._asked = False  # whether what a person asked for on the page was read in this tick
+        self._undone: set[str | None] = set()  # the requests for which something was read there and could not be done
         self._unread: dict[tuple[str, str], float] = {}  # since when GitHub does not say how the checks of a unit's head stand
 
     # --- the tick ---------------------------------------------------------------------------------------------------
@@ -259,10 +264,12 @@ class Resident:
         for request in self.state.requests:
             self._guard(request.id, lambda: step(self._request(request.id)))
 
-    def _guard(self, what: str, step: Callable[[], None]) -> None:
+    def _guard(self, what: str, step: Callable[[], None]) -> bool:
+        """Do one step and keep what goes wrong in it from the others. Whether it was done."""
         self.beat()
         try:
             step()
+            return True
         except Later:
             pass
         except WriteDeferred:
@@ -275,6 +282,7 @@ class Resident:
         except Exception as error:  # noqa: BLE001 - said on the status page and in the log, and tried again next tick
             self._warnings.add("request_step_failed")
             self._say(f"{what}: {type(error).__name__}: {error}")
+        return False
 
     def _say(self, line: str) -> None:
         self._log(self.redact.line(line))
@@ -323,7 +331,7 @@ class Resident:
     # --- the person's actions ---------------------------------------------------------------------------------------
 
     def _inbox(self) -> None:
-        self._asked = False
+        self._asked, self._undone = False, set()
         try:
             actions = self.store.inbox()
         except Exception as error:  # noqa: BLE001 - an action that cannot be read may come before the others: none is taken now
@@ -332,7 +340,8 @@ class Resident:
             return
         self._asked = True
         for action in actions:
-            self._guard(f"action {action.id}", lambda: self._take(action))
+            if not self._guard(f"action {action.id}", lambda: self._take(action)):
+                self._undone.add(action.request_id)
 
     def _take(self, action: Action) -> None:
         """Do what the person asked, once, and answer what came of it.
@@ -465,10 +474,10 @@ class Resident:
         # Since the label that made the request, not since the tick that read it: a person may have stopped it in between.
         since = next((event.data["at"] for event in request.events if event.kind == "created" and "at" in event.data), request.created_at)
         stop, ignored = self._first_authorized(self.github.stop_event, issue, math.floor(since) - 1)
-        self._heard.add(request.id)
         if stop is not None:
             self._save(self._apply(request, "cancelled", f"person:{stop.actor}", event_id=stop.event_id))
             return
+        self._heard.add(request.id)
         if ignored:
             self._note(request, "stop_without_permission")
         # The label before the text: a text that changes between the two reads is then seen as changed, not approved.
@@ -590,16 +599,13 @@ class Resident:
         return (run.stage, run.unit_id) in machine.stages_of(request) and run.started_at >= self._since(request, run.unit_id)
 
     def _collect(self, request: Request) -> None:
-        for run in request.runs:
+        for run in request.runs:  # first: what it finds decides which of the runs below are still followed
+            if run.ref is None and run.status in ("failed", "lost", "timed_out"):
+                if self._look(request, run).state not in (runner.GONE, runner.UNKNOWN):
+                    self._came_late(self._request(request.id), run)
+        for run in self._request(request.id).runs:
             if run.status in LIVE:
                 self._follow(self._request(request.id), run)
-        for run in request.runs:
-            if run.ref is None and run.status in ("failed", "lost"):
-                look = self._look(request, run)
-                if look.state in runner.ALIVE and look.state != runner.UNKNOWN:
-                    # Its start was not answered, was given up, and came through after all. From here it is watched like one that timed out.
-                    late = self._with(self._request(request.id), run, ref=RunRef("subagent", self._board.find(self._label(request, run))))
-                    self._save(late, cursor={"watch": [*self.state.cursor.get("watch", []), [request.id, run.id]]})
         watched = [run_id for one, run_id in self.state.cursor.get("watch", []) if one == request.id]
         for run in request.runs:
             if run.id in watched:
@@ -610,6 +616,26 @@ class Resident:
                     self._warnings.add("timed_out_run_still_alive")
                 else:
                     self._save(cursor={"watch": [one for one in self.state.cursor["watch"] if one != [request.id, run.id]]})
+
+    def _came_late(self, request: Request, run: StageRun) -> None:
+        """The start of a run was not answered and was given up, and the run came through after all. From here it is watched like
+        one that timed out. Whatever was started in its place after it, for the step the request is at, may have worked beside
+        it: nobody can say whose work is there, so none of those answers is taken. That is no failure of theirs, and the
+        stages are done again once all of them have ended."""
+        late = self._with(request, run, ref=RunRef("subagent", self._board.find(self._label(request, run))))
+        given_up = [run]
+        place = request if run.unit_id is None else request.unit(run.unit_id)
+        for one in request.runs[request.runs.index(run) + 1:]:
+            here = STAGES[one.stage]["state"] in (place.state, place.resume_to) and one.started_at >= place.state_since
+            if here and one.status in (*LIVE, "finished"):
+                late = self._with(late, one, status="failed", ended_at=one.ended_at or self.now, note="its answer was not used: a run that was given up came through and worked beside it")
+                given_up.append(one)
+        self._save(late, cursor={"watch": self._watching(request, *given_up)})
+
+    def _watching(self, request: Request, *runs: StageRun) -> list[list[str]]:
+        """The runs that are watched, with these."""
+        known = self.state.cursor.get("watch", [])
+        return [*known, *(one for one in ([request.id, run.id] for run in runs) if one not in known)]
 
     def _follow(self, request: Request, run: StageRun) -> None:
         """Where one live run stands now, written down; and when it ended, what that means for the request."""
@@ -770,10 +796,9 @@ class Resident:
         if runner.asks_before_tools(self._mode):
             why += f"; the approval mode is {self._mode}, so it may have waited for a person to allow a tool"
         ended = self._with(request, run, status="timed_out", ended_at=self.now, note=why)
-        watch = [*self.state.cursor.get("watch", []), [request.id, run.id]]
         if counts:
             ended = self._apply(ended, "run_timed_out", "clock", run.unit_id, detail=f"{run.stage}, attempt {run.attempt}: {why}", run=run.id)
-        self._save(ended, cursor={"watch": watch})
+        self._save(ended, cursor={"watch": self._watching(request, run)})
 
     # --- the steps between the stages -------------------------------------------------------------------------------
 
@@ -920,11 +945,15 @@ class Resident:
 
         hub, number, head = self._reach(), unit.pr.number, unit.pr.head
         late = self.now - unit.state_since >= self.settings.stage_timeout_seconds
-        unheard = "the stop label on the issue" if request.source.kind == "issue" and request.id not in self._heard else ""
-        if unheard or not self._asked:
+        unknown = "" if self._asked else "what was asked for on the page could not be read"
+        if request.id in self._undone:
+            unknown = "what was asked for on the page could not be done"
+        if request.source.kind == "issue" and request.id not in self._heard:
+            unknown = "the stop label on the issue could not be read"
+        if unknown:
             if not late:
-                raise Later  # a person may have stopped it: nothing is merged in a tick that could not look
-            return refused(f"{unheard or 'what was asked for on the page'} could not be read")
+                raise Later  # a person may have stopped it: nothing is merged in a tick that could not look, or not do it
+            return refused(unknown)
         try:
             now = hub.pr(number)
             if now.head != head:
