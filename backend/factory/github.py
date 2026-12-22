@@ -31,7 +31,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from .model import _REPO, _SHA, MERGE_METHODS, REQUEST_STATES, Labels, Malformed, _matches
+from .model import _REPO, _SHA, MERGE_METHODS, REQUEST_STATES, Labels, Malformed, _matches, approval_at_or_after
 from .ports import (
     ACTOR_TYPES,
     STATUS_COMMENT_MARK,
@@ -46,7 +46,6 @@ from .ports import (
     WriteBudget,
     WriteDeferred,
     _positive,
-    approval_at_or_after,
     input_hash,
 )
 
