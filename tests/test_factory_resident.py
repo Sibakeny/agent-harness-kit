@@ -19,13 +19,13 @@ from unittest import mock
 import backend_path  # noqa: F401
 
 import kit
-from factory import resident, runner
+from factory import api, resident, runner
 from factory.disk_store import DiskStore
 from factory.model import STAGES, Action, Cost, Settings, empty_state
 from factory.ports import MIRROR_WRITES, STATE_MOVING_WRITES, BranchProtection, FakeGitHub, GitHubError, zero_cost
 from factory.redact import Redactor
 from factory.store import MemoryStore
-from factory.worktree import Worktrees, WorktreeError
+from factory.worktree import BEAT_SECONDS, Worktrees, WorktreeError
 
 T0 = 1798000000.0
 REPO = "example-org/example-app"
@@ -1465,21 +1465,21 @@ class ProcessTests(unittest.TestCase):
     def test_a_long_step_says_on_the_way_that_the_process_lives(self):
         world = World(self)
         world.ask()
-        seen = []
+        handed, alive = [], []
+        world.process._trees = lambda settings, beat: handed.append(beat) or world.trees
 
         def clone() -> Path:
-            for _ in range(10):
-                world.now += 20
-                world.process.beat()
-                seen.append(world.now - world.status.last_tick)
+            for _ in range(30):  # ten minutes in one tick
+                world.now += BEAT_SECONDS
+                handed[-1]()  # as git's wait does
+                alive.append(api.status(world.store, world.now).alive)  # what the page shows, by `last_tick`
             return world.trees.clone
 
         world.trees.refresh = clone
-        world.until_state("planning")
-        world.tick()
-        self.assertTrue(seen)
-        self.assertLess(max(seen), 60 + resident.BEAT_EVERY)  # 60: the wait before this tick; the clone took 200
         world.until_state("awaiting_approval")
+        self.assertGreaterEqual(len(alive), 30)
+        self.assertEqual(set(alive), {True})
+        self.assertGreater(30 * BEAT_SECONDS, api.SILENT_SECONDS)  # without a word on the way it would be shown as stopped
         self.assertEqual(world.host.labels(), WHOLE_WAY[:5])
 
     def test_the_folders_are_the_owners_alone(self):
