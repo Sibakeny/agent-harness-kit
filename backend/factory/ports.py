@@ -470,10 +470,10 @@ class FakeGitHub(GitHubApi):
         current = self.pr(number)
         if current.head != head:
             return MergeResult(number, "other_head", None)
+        if self.merge_answers.get(number) == "not_mergeable":  # also of one that is merged: it went into another branch
+            return MergeResult(number, "not_mergeable", None)
         if current.merged_sha is not None:  # nothing to write, so nothing to count
             return MergeResult(number, "merged", current.merged_sha)
-        if self.merge_answers.get(number) == "not_mergeable":
-            return MergeResult(number, "not_mergeable", None)
         self._write("merge", number, f"--{method} --match-head-commit {head}")
         sha = hashlib.sha1(f"{number}:{head}".encode()).hexdigest()
         self.prs[number] = PullRequestRef(number, current.url, current.head, False, sha)

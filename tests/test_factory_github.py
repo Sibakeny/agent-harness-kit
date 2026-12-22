@@ -363,6 +363,9 @@ class SameAsTheFake(test_factory_ports.FakeGitHubTest):
         self.gh.now = sample.T0
         self.gh.add_issue(42, "Show each request's cost on the list", "What & why ...")
 
+    def into_another_branch(self, number):
+        self.gh.gh.pulls[number]["base"]["ref"] = "old-release"
+
 
 # --- labels: who set them, and when ----------------------------------------------------------------------------------
 
@@ -630,6 +633,11 @@ class ChecksTest(Case):
 
     def test_rulesets_that_are_refused_are_not_read_as_no_rules(self):
         self.gh.add_run(HEAD_1, "check")
+        plan = NO_RULESETS[2].strip()
+        for said in (plan + b"\ngh: This API operation needs another scope.", b"gh: Upgrade to GitHub Pro", b"(HTTP 403)"):
+            with self.subTest(said), self.assertRaises(ports.GitHubError):
+                self.gh.broken = [("/rules/branches/", (1, NO_RULESETS[1], said), False)]
+                self.api.checks(HEAD_1)
         for refusal in (
             Refusal(403, "Resource not accessible by personal access token"),
             # Words like the free plan's, and not those: nobody has seen what GitHub says for an organization's plan.

@@ -154,6 +154,21 @@ class FakeGitHubTest(unittest.TestCase):
         self.assertTrue(self.gh.budget.take(sample.T0))
         self.assertEqual(self.gh.merge(opened.number, sample.HEAD_1, "squash"), merged)  # also with the budget spent
 
+    def into_another_branch(self, number):
+        self.gh.merge_answers[number] = "not_mergeable"
+
+    def test_one_that_goes_or_went_into_another_branch_is_not_merged(self):
+        for merged_before in (False, True):
+            with self.subTest(merged_before=merged_before):
+                opened = self.gh.create_pr(f"factory/req-0123456789ab-u{int(merged_before)}-request-store", "pr-title.txt", "pr-body.md", draft=False)
+                self.gh.push(opened.number, sample.HEAD_1)
+                if merged_before:
+                    self.gh.merge(opened.number, sample.HEAD_1, "merge")
+                self.into_another_branch(opened.number)
+                writes = list(self.gh.writes)
+                self.assertEqual(self.gh.merge(opened.number, sample.HEAD_1, "merge"), ports.MergeResult(opened.number, "not_mergeable", None))
+                self.assertEqual(self.gh.writes, writes)
+
     def test_the_write_budget_defers_every_write_and_reads_are_free(self):
         for _ in range(3):
             self.gh.set_state_label(42, "factory:planning")
