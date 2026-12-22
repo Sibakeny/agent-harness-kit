@@ -114,7 +114,7 @@ class ExamplesTest(unittest.TestCase):
         "status.json": model.FactoryStatus,
         "actions.json": model.ActionList,
         "create.body.json": None,  # the data of a `create` action: checked in test_status_actions_and_the_bodies_of_the_buttons
-        "approve.body.json": None,  # {id}
+        "approve.body.json": None,  # {id, plan_hash}: checked with the other buttons' bodies
         "resume.body.json": None,
         "cancel.body.json": None,
         "action-accepted.json": model.ActionAccepted,
@@ -178,13 +178,27 @@ class ExamplesTest(unittest.TestCase):
         create = self.read("create.body.json")
         self.assertEqual(set(create), {"title", "body", "repo"})
         model.Action("act-0000000000ff", "create", sample.T0, "owner-1", None, create)  # the backend wraps the body in an action
-        for name in ("approve.body.json", "resume.body.json", "cancel.body.json"):
+        approve = self.read("approve.body.json")
+        self.assertEqual(set(approve), {"id", "plan_hash"})
+        model.Action("act-0000000000ff", "approve", sample.T0, "owner-1", approve["id"], {"plan_hash": approve["plan_hash"]})
+        for name in ("resume.body.json", "cancel.body.json"):
             self.assertEqual(set(self.read(name)), {"id"}, name)
             model.Action("act-0000000000ff", name.split(".")[0], sample.T0, "owner-1", self.read(name)["id"], {})
         accepted = model.from_json(model.ActionAccepted, self.read("action-accepted.json"))
         self.assertEqual(accepted.action.kind, "approve")
         error = model.from_json(model.FactoryError, self.read("error.json"))
         self.assertEqual(error.error, "not_awaiting_approval")
+
+    def test_an_approve_action_carries_the_hash_of_the_plan_the_page_showed(self):
+        def action(kind, data):
+            return model.Action("act-0000000000ff", kind, sample.T0, "owner-1", "req-0123456789ab", data)
+
+        self.assertEqual(action("approve", {"plan_hash": sample.PLAN_HASH}).data["plan_hash"], sample.PLAN_HASH)
+        for data in ({}, {"plan_hash": None}, {"plan_hash": ""}, {"plan_hash": "c" * 63}, {"plan_hash": "C" * 64}, {"plan_hash": "c" * 64 + "\n"}, {"plan_hash": 7}):
+            with self.subTest(data=data), self.assertRaises(model.Malformed):
+                action("approve", data)
+        for kind in ("resume", "cancel"):
+            self.assertEqual(action(kind, {}).data, {})  # these two carry nothing, as before
 
 
 class TypeScriptTest(unittest.TestCase):
@@ -211,6 +225,8 @@ class TypeScriptTest(unittest.TestCase):
         self.assertEqual(consts["ACTION_KINDS"], list(model.ACTION_KINDS))
         self.assertEqual(consts["TOKEN_SOURCES"], list(model.TOKEN_SOURCES))
         self.assertEqual(consts["MERGE_METHODS"], list(model.MERGE_METHODS))
+        self.assertEqual(consts["WARNINGS"], list(model.WARNINGS))
+        self.assertEqual(consts["OUTCOME_CODES"], list(model.OUTCOME_CODES))
 
     def test_every_field_of_every_type_is_in_the_typescript_file(self):
         text = TYPESCRIPT.read_text(encoding="utf-8")
@@ -224,13 +240,20 @@ class TypeScriptTest(unittest.TestCase):
             fields = set(re.findall(r"^\s+(\w+)\??:", block.group(1), re.M))
             self.assertEqual(fields, {one.name for one in dataclasses.fields(kind)}, kind.__name__)
 
+    def test_the_bodies_of_the_buttons_have_their_fields_in_the_typescript_file(self):
+        text = TYPESCRIPT.read_text(encoding="utf-8")
+        for name, expected in (("ApproveBody", {"id", "plan_hash"}), ("RequestBody", {"id"})):
+            block = re.search(rf"export interface {name} \{{(.*?)\n\}}", text, re.S)
+            self.assertIsNotNone(block, name)
+            self.assertEqual(set(re.findall(r"^\s+(\w+)\??:", block.group(1), re.M)), expected, name)
+
 
 class DesignDocumentTest(unittest.TestCase):
     """docs/factory.md names every state, stage, event kind, label and reason the code has, so the two cannot drift silently."""
 
     def test_every_name_in_the_code_is_in_the_document(self):
         text = DESIGN.read_text(encoding="utf-8")
-        for group in (model.REQUEST_STATES, model.UNIT_STATES, tuple(model.STAGES), model.EVENT_KINDS, model.ATTENTION_REASONS, model.ROLES):
+        for group in (model.REQUEST_STATES, model.UNIT_STATES, tuple(model.STAGES), model.EVENT_KINDS, model.ATTENTION_REASONS, model.ROLES, model.WARNINGS, model.OUTCOME_CODES):
             for name in group:
                 self.assertIn(f"`{name}`", text, name)
         labels = model.Labels()

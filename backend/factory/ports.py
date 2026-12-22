@@ -26,7 +26,7 @@ import hashlib
 from dataclasses import dataclass
 from typing import Protocol
 
-from .model import _LABEL, _REPO, _SHA, _SHA256, Cost, Labels, Malformed, Request, _matches, _text, _time
+from .model import _LABEL, _REPO, _SHA, _SHA256, Cost, Labels, Malformed, Request, _matches, _text, _time, approval_at_or_after
 
 ACTOR_TYPES = ("User", "Bot", "Organization", "Mannequin")  # GitHub's `type` of an actor
 PERMISSIONS = ("admin", "maintain", "write", "triage", "read", "none")  # `collaborators/{login}/permission`, or none
@@ -36,6 +36,9 @@ MERGE_RESULTS = ("merged", "not_mergeable", "other_head")
 # Writes that move the state wait for the budget with the state where it is; the others are mirrors that are only late.
 STATE_MOVING_WRITES = ("create_pr", "edit_pr", "mark_ready", "merge")
 MIRROR_WRITES = ("set_state_label", "remove_label", "ensure_labels", "upsert_status_comment", "final_report")
+# The first line of every status comment the factory writes. `upsert_status_comment` always puts it there, and
+# `find_status_comment` looks for it under the factory's own login, so a restart finds its comment instead of adding one.
+STATUS_COMMENT_MARK = "<!-- agent-harness-kit factory status -->"
 
 
 class GitHubError(Exception):
@@ -208,10 +211,12 @@ class GitHubApi:
         raise NotImplementedError
 
     def approval_event(self, issue: int, since: float) -> LabelEvent | None:
-        """The first `labeled` event of the approve label on `issue` after `since`, or None.
+        """The first `labeled` event of the approve label on `issue` at or after `since`, by whole seconds, or None.
 
         `since` is the request's `state_since` while it is `awaiting_approval`: a label set before this plan came up
-        for approval approved an earlier plan, or nothing, and does not count. The state machine checks the same.
+        for approval approved an earlier plan, or nothing, and does not count. GitHub stamps the event to the second
+        and the resident's clock has fractions, so the rule is `floor(at) >= floor(since)`: the same second counts.
+        The state machine checks the same, and `approval_at_or_after` is the one place both read it from.
         """
         raise NotImplementedError
 
@@ -230,6 +235,12 @@ class GitHubApi:
         raise NotImplementedError
 
     def pr(self, number: int) -> PullRequestRef:
+        raise NotImplementedError
+
+    def find_status_comment(self, issue: int) -> int | None:
+        """The id of the status comment on `issue`: the first comment by the factory's own login whose body starts with
+        `STATUS_COMMENT_MARK`, or None. Read after a restart, before the first `upsert_status_comment` of a request,
+        so the factory never adds a second status comment. A comment by anyone else is not it, whatever it says."""
         raise NotImplementedError
 
     def default_branch_protection(self) -> BranchProtection:
@@ -270,7 +281,8 @@ class GitHubApi:
         raise NotImplementedError
 
     def upsert_status_comment(self, issue: int, text_path: str, comment_id: int | None) -> int:
-        """Replace the status comment `comment_id`, or create it when None; answers the comment's id."""
+        """Replace the status comment `comment_id`, or create it when None; answers the comment's id. The body written
+        is `STATUS_COMMENT_MARK`, a line break, then the file at `text_path`, whatever the file starts with."""
         raise NotImplementedError
 
     def final_report(self, issue: int, text_path: str) -> int:
@@ -281,10 +293,11 @@ class FakeGitHub(GitHubApi):
     """The in-memory double: the same port over dicts the test fills. Writes are listed in `writes` as (what, issue or
     number, detail) so a test can say what was written, and in what order. The budget is real."""
 
-    def __init__(self, repo: str, labels: Labels | None = None, per_hour: int = 60, protection: BranchProtection | None = None):
+    def __init__(self, repo: str, labels: Labels | None = None, per_hour: int = 60, protection: BranchProtection | None = None, login: str = "factory-bot"):
         _matches(repo, _REPO, "repo")
         self.repo = repo
         self.labels = labels or Labels()
+        self.login = login  # the GitHub login the factory writes as; `find_status_comment` looks under it
         self.budget = WriteBudget(per_hour)
         self.now = 0.0  # the clock the fake stamps writes with; a test sets it
         self.issues: dict[int, IssueInput] = {}
@@ -294,7 +307,9 @@ class FakeGitHub(GitHubApi):
         self.pr_branches: dict[int, str] = {}
         self.check_results: dict[str, CheckResult] = {}
         self.merge_answers: dict[int, str] = {}  # what `merge` answers for a number when not `merged`
-        self.comments: dict[int, dict[int, str]] = {}  # issue -> comment id -> the text's path
+        self.comments: dict[int, dict[int, str]] = {}  # issue -> comment id -> the text's path (or the text a test added)
+        self.comment_authors: dict[int, str] = {}  # comment id -> login
+        self.comment_heads: dict[int, str] = {}  # comment id -> the first line of the body as written
         self.protection = protection or BranchProtection("main", ("check",), True, 0.0)
         self.writes: list[tuple[str, int | None, str]] = []
         self._next_pr = 100
@@ -327,20 +342,29 @@ class FakeGitHub(GitHubApi):
         """A new head on the pull request's branch."""
         self.prs[number] = PullRequestRef(number, self.prs[number].url, head, self.prs[number].draft, None)
 
+    def add_comment(self, issue: int, author: str, text: str) -> int:
+        """A comment someone wrote on the issue, for `find_status_comment` to read past (not a write of the factory's)."""
+        comment_id = self._next_comment
+        self._next_comment += 1
+        self.comments.setdefault(issue, {})[comment_id] = text
+        self.comment_authors[comment_id] = author
+        self.comment_heads[comment_id] = text.split("\n", 1)[0]
+        return comment_id
+
     # --- reads
 
     def trigger_events(self, since: float) -> list[LabelEvent]:
         return [event for event in self.label_events if event.label == self.labels.trigger and event.at > since]
 
     def approval_event(self, issue: int, since: float) -> LabelEvent | None:
-        return self._first(issue, self.labels.approve, since)
+        for event in self.label_events:
+            if event.issue == issue and event.label == self.labels.approve and approval_at_or_after(event.at, since):
+                return event
+        return None
 
     def stop_event(self, issue: int, since: float) -> LabelEvent | None:
-        return self._first(issue, self.labels.stop, since)
-
-    def _first(self, issue: int, label: str, since: float) -> LabelEvent | None:
         for event in self.label_events:
-            if event.issue == issue and event.label == label and event.at > since:
+            if event.issue == issue and event.label == self.labels.stop and event.at > since:
                 return event
         return None
 
@@ -362,6 +386,12 @@ class FakeGitHub(GitHubApi):
         if number not in self.prs:
             raise GitHubError(f"no pull request {number}")
         return self.prs[number]
+
+    def find_status_comment(self, issue: int) -> int | None:
+        for comment_id in sorted(self.comments.get(issue, {})):
+            if self.comment_authors.get(comment_id) == self.login and self.comment_heads.get(comment_id, "").startswith(STATUS_COMMENT_MARK):
+                return comment_id
+        return None
 
     def default_branch_protection(self) -> BranchProtection:
         return self.protection
@@ -425,6 +455,8 @@ class FakeGitHub(GitHubApi):
             comment_id = self._next_comment
             self._next_comment += 1
         self.comments.setdefault(issue, {})[comment_id] = text_path
+        self.comment_authors[comment_id] = self.login
+        self.comment_heads[comment_id] = STATUS_COMMENT_MARK  # the real one writes the mark, a line break, then the file
         return comment_id
 
     def final_report(self, issue: int, text_path: str) -> int:
@@ -432,6 +464,8 @@ class FakeGitHub(GitHubApi):
         comment_id = self._next_comment
         self._next_comment += 1
         self.comments.setdefault(issue, {})[comment_id] = text_path
+        self.comment_authors[comment_id] = self.login
+        self.comment_heads[comment_id] = ""  # not a status comment: `find_status_comment` passes it by
         return comment_id
 
 

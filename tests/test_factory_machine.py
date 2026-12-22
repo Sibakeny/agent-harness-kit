@@ -52,7 +52,7 @@ class HappyPathTest(unittest.TestCase):
         self.assertEqual(request.unit("u1").pr.merged_sha, MERGE_SHA)
         self.assertEqual(machine.next_unit(request).spec.id, "u2")
         request = sample.unit_to_merged(request, "u2", 102)
-        self.assertEqual(request.state, "done")
+        self.assertEqual((request.state, request.state_since), ("done", request.updated_at))  # done since the last merge
         self.assertEqual([e.kind for e in request.events][:5], ["created", "intake_started", "intake_done", "plan_done", "plan_check_ready"])
         self.assertEqual(request.events[-1].kind, "merged")
 
@@ -222,6 +222,35 @@ class PlanTest(unittest.TestCase):
         approved = machine.apply(request, event("approved", "person:page", t + 1, **data), SETTINGS)
         self.assertEqual((approved.approval.via, approved.approval.by, approved.approval.event_id), ("page", "owner-1", None))
 
+    def test_a_page_approval_counts_only_for_the_plan_the_page_showed(self):
+        """The resident puts the hash the action carried into `Approval.plan_hash`, never the one the request holds now."""
+        request = sample.to_approval(sample.page_request())
+        shown = request.plan_hash
+
+        def approve(on, plan_hash, at):
+            data = sample.approval_data(at, by="owner-1", via="page", event_id=None)
+            data["approval"]["plan_hash"] = plan_hash
+            return machine.apply(on, event("approved", "person:page", at, **data), SETTINGS)
+
+        t = request.updated_at
+        self.assertEqual(approve(request, shown, t + 1).state, "building")
+        with self.assertRaises(machine.IllegalTransition):
+            approve(request, sample.HASH_B, t + 1)
+        # The text changed while the page was open and another plan came up: the old page's button does not approve it.
+        issue = sample.to_approval(sample.issue_request())
+        t = issue.updated_at
+        remade = machine.apply(issue, event("input_changed", "github", t + 1, hash=sample.HASH_B), SETTINGS)
+        for step in (
+            event("intake_done", "role:ahk-product", t + 2),
+            event("plan_done", "role:ahk-delivery", t + 3, units=sample.UNITS, plan_hash="d" * 64),
+            event("plan_check_ready", "factory", t + 4),
+        ):
+            remade = machine.apply(remade, step, SETTINGS)
+        self.assertEqual((remade.state, remade.plan_hash), ("awaiting_approval", "d" * 64))
+        with self.assertRaises(machine.IllegalTransition):
+            approve(remade, issue.plan_hash, t + 60)  # later than the new plan, so only the hash tells them apart
+        self.assertEqual(approve(remade, "d" * 64, t + 60).state, "building")
+
 
 class UnitStopsTest(unittest.TestCase):
     """Each failure path of decision 5 ends in needs_attention with its reason, and resume puts the unit back."""
@@ -376,6 +405,74 @@ class UnitStopsTest(unittest.TestCase):
             machine.apply(done, event("cancelled", "person:page", done.updated_at + 1), SETTINGS)
 
 
+class CancelStoppedTest(unittest.TestCase):
+    """A stopped request can be cancelled, whatever stopped it, and what is left reads as a finished record."""
+
+    ONCE = dataclasses.replace(SETTINGS, stage_retries=0, max_ci_red=1, max_not_ready=1, max_verify_failed=1, max_merge_failed=1)
+
+    def stops(self):
+        """(name, request in needs_attention) for every reason, at the request's level and in a unit, each reached by its events."""
+        pr = {"number": 101, "url": f"https://github.com/{REPO}/pull/101", "head": HEAD_1}
+        blocked = (("run_failed", "factory"), ("run_timed_out", "clock"), ("run_blocked_on_approval", "factory"), ("unattended_not_possible", "factory"))
+        whole = [("intake_started", "factory", {}), ("intake_done", "role:ahk-product", {}), ("plan_done", "role:ahk-delivery", {"units": sample.UNITS, "plan_hash": PLAN_HASH})]
+        in_unit = [
+            ("unit_started", "factory", {}),
+            ("implement_done", "role:ahk-developer", {}),
+            ("verify_passed", "factory", {}),
+            ("pr_ready", "factory", pr),
+            ("ci_green", "github", {"head": HEAD_1}),
+            ("review_ready", "role:ahk-architecture-reviewer", {"head": HEAD_1}),
+        ]
+        paths = [(None, whole[:1], (kind, who, {})) for kind, who in blocked]
+        paths += [(None, whole, ("plan_check_not_ready", "factory", {})), (None, whole, ("cost_ceiling_reached", "factory", {"cost": 20.1}))]
+        paths += [("u1", in_unit[:1], (kind, who, {})) for kind, who in blocked]
+        paths += [
+            ("u1", in_unit[:2], ("verify_failed", "factory", {})),
+            ("u1", in_unit[:4], ("ci_red", "github", {"head": HEAD_1})),
+            ("u1", in_unit[:5], ("review_not_ready", "role:ahk-architecture-reviewer", {"head": HEAD_1})),
+            ("u1", in_unit, ("merge_failed", "factory", {})),
+        ]
+        for unit_id, steps, stop in paths:
+            request = sample.issue_request() if unit_id is None else sample.to_building(sample.issue_request())
+            for kind, who, data in (*steps, stop):
+                request = machine.apply(request, event(kind, who, request.updated_at + 1, unit_id, **data), self.ONCE)
+            yield f"{stop[0]} {'of a unit' if unit_id else 'of the request'}", request
+        building = machine.apply(sample.to_building(sample.issue_request()), event("unit_started", "factory", sample.T0 + 9000, "u1"), SETTINGS)
+        yield "cost_ceiling_reached while a unit works", machine.apply(building, event("cost_ceiling_reached", "factory", sample.T0 + 9001, cost=20.1), SETTINGS)
+
+    def test_a_request_stopped_for_any_reason_can_be_cancelled(self):
+        seen = set()
+        for name, stopped in self.stops():
+            with self.subTest(stop=name):
+                self.assertEqual(stopped.state, "needs_attention")
+                seen.add(stopped.attention.reason)
+                cancelled = machine.apply(stopped, event("cancelled", "person:page", stopped.updated_at + 5), SETTINGS)
+                self.assertEqual((cancelled.state, cancelled.attention, cancelled.resume_to), ("cancelled", None, None))
+                self.assertEqual(cancelled.state_since, stopped.updated_at + 5)
+                self.assertEqual(model.from_json(model.Request, model.to_json(cancelled)), cancelled)
+                # The units stay as they were last seen (the one that stopped is `failed`), with nothing left to resume to.
+                self.assertEqual([unit.state for unit in cancelled.units], [unit.state for unit in stopped.units])
+                self.assertTrue(all(unit.resume_to is None for unit in cancelled.units))
+                self.assertEqual(cancelled.events[:-1], stopped.events)  # what stopped it is still in the history
+                self.assertEqual((machine.stages_of(cancelled), machine.stages_due(cancelled), machine.next_unit(cancelled)), ((), (), None))
+                with self.assertRaises(machine.IllegalTransition):
+                    machine.apply(cancelled, event("resumed", "person:page", cancelled.updated_at + 1), SETTINGS)
+        self.assertEqual(seen, set(model.ATTENTION_REASONS))
+
+    def test_a_request_cancelled_after_its_text_changed_during_the_stop_is_cancelled_too(self):
+        for name, stopped in self.stops():
+            with self.subTest(stop=name):
+                changed = machine.apply(stopped, event("input_changed", "github", stopped.updated_at + 1, hash=sample.HASH_B), SETTINGS)
+                cancelled = machine.apply(changed, event("cancelled", "person:page", changed.updated_at + 1), SETTINGS)
+                self.assertEqual((cancelled.state, cancelled.attention, cancelled.resume_to), ("cancelled", None, None))
+
+    def test_a_text_changed_after_the_cancel_leaves_the_record_as_it_was(self):
+        request = sample.to_approval(sample.issue_request())
+        cancelled = machine.apply(request, event("cancelled", "person:page", request.updated_at + 1), SETTINGS)
+        changed = machine.apply(cancelled, event("input_changed", "github", cancelled.updated_at + 1, hash=sample.HASH_B), SETTINGS)
+        self.assertEqual((changed.state, changed.plan_units, changed.plan_hash, changed.state_since), ("cancelled", cancelled.plan_units, PLAN_HASH, cancelled.state_since))
+
+
 class InputChangeTest(unittest.TestCase):
     def test_a_change_before_approval_sends_the_request_back_to_intake(self):
         request = sample.to_approval(sample.issue_request())
@@ -403,6 +500,160 @@ class InputChangeTest(unittest.TestCase):
         request = sample.issue_request()
         changed = machine.apply(request, event("input_changed", "github", request.updated_at + 1), SETTINGS)
         self.assertEqual((changed.state, changed.edited_after_approval), ("received", False))
+        self.assertEqual(machine.stages_due(changed), ())
+
+    def stopped_in(self, state: str):
+        """An issue request that stopped before its approval while it was in `state`, with a finished run of that state."""
+        request = sample.issue_request()
+        t = request.updated_at
+        steps = {
+            "intake": [event("intake_started", "factory", t + 1)],
+            "planning": [event("intake_done", "role:ahk-product", t + 2)],
+            "plan_check": [event("plan_done", "role:ahk-delivery", t + 3, units=sample.UNITS, plan_hash=PLAN_HASH)],
+            "awaiting_approval": [event("plan_check_ready", "factory", t + 4)],
+        }
+        for name, some in steps.items():
+            for step in some:
+                request = machine.apply(request, step, SETTINGS)
+            if name == state:
+                break
+        self.assertEqual(request.state, state)
+        request = dataclasses.replace(request, runs=(sample.run("intake", t + 1, "finished"),))
+        return machine.apply(request, event("cost_ceiling_reached", "factory", t + 10, cost=20.1), SETTINGS)
+
+    def test_a_change_while_stopped_before_approval_resumes_from_intake_with_the_new_text(self):
+        for state in ("intake", "planning", "plan_check", "awaiting_approval"):
+            with self.subTest(state=state):
+                stopped = self.stopped_in(state)
+                self.assertEqual((stopped.state, stopped.resume_to), ("needs_attention", state))
+                changed = machine.apply(stopped, event("input_changed", "github", stopped.updated_at + 1, hash=sample.HASH_B), SETTINGS)
+                self.assertEqual(changed.state, "needs_attention")  # still a person's to resume
+                self.assertEqual((changed.resume_to, changed.attention.resume_to), ("intake", "intake"))
+                self.assertEqual((changed.attention.reason, changed.attention.since), (stopped.attention.reason, stopped.attention.since))
+                self.assertEqual((changed.input, changed.plan_units, changed.plan_hash), (None, (), None))
+                self.assertFalse(changed.edited_after_approval)
+                resumed = machine.apply(changed, event("resumed", "person:page", changed.updated_at + 50), SETTINGS)
+                self.assertEqual(resumed.state, "intake")
+                self.assertEqual(machine.stages_due(resumed), (("intake", None),))  # the intake of the old text does not count
+                with self.assertRaises(machine.IllegalTransition):
+                    machine.apply(resumed, event("approved", "person:maintainer", resumed.updated_at + 1, **sample.approval_data(resumed.updated_at + 1)), SETTINGS)
+
+    def with_run(self, request, stage, started_at, status, attempt=1):
+        """The request with this run recorded, in place of the one with the same id."""
+        run = sample.run(stage, started_at, status, attempt=attempt)
+        return dataclasses.replace(request, runs=(*(one for one in request.runs if one.id != run.id), run))
+
+    def test_a_change_during_intake_starts_intake_over_and_the_old_runs_answer_does_not_count(self):
+        request = sample.issue_request()
+        t = request.updated_at
+        request = machine.apply(request, event("intake_started", "factory", t + 1), SETTINGS)
+        request = machine.apply(request, event("run_failed", "factory", t + 2), SETTINGS)
+        request = self.with_run(request, "intake", t + 3, "running")
+        changed = machine.apply(request, event("input_changed", "github", t + 10, hash=sample.HASH_B), SETTINGS)
+        self.assertEqual((changed.state, changed.state_since, changed.stage_failures), ("intake", t + 10, 0))
+        self.assertEqual(machine.stages_due(changed), ())  # the old run is still going: no second one beside it
+        with self.assertRaises(machine.IllegalTransition):
+            machine.apply(changed, event("intake_done", "role:ahk-product", t + 20), SETTINGS)
+        changed = self.with_run(changed, "intake", t + 3, "finished")
+        with self.assertRaises(machine.IllegalTransition):
+            machine.apply(changed, event("intake_done", "role:ahk-product", t + 20), SETTINGS)
+        self.assertEqual(machine.stages_due(changed), (("intake", None),))  # intake of the new text
+        again = self.with_run(changed, "intake", t + 21, "finished", attempt=2)
+        self.assertEqual(machine.apply(again, event("intake_done", "role:ahk-product", t + 30), SETTINGS).state, "planning")
+
+    def test_a_run_of_the_old_text_that_starts_after_the_change_still_does_not_count(self):
+        """Launched for the old text, it waited for the person's start approval and was let go after the text changed."""
+        request = sample.issue_request()
+        t = request.updated_at
+        request = machine.apply(request, event("intake_started", "factory", t + 1), SETTINGS)
+        waiting = self.with_run(request, "intake", t + 1, "starting")
+        started = machine.run_started(waiting, "-:intake:1", t + 500)  # no change: its clock is the real start
+        self.assertEqual([(run.status, run.started_at) for run in started.runs], [("running", t + 500)])
+        for change, start in ((t + 60, t + 60), (t + 60, t + 90)):  # in the tick that saw the change, and later
+            with self.subTest(start=start - t):
+                changed = machine.apply(waiting, event("input_changed", "github", change, hash=sample.HASH_B), SETTINGS)
+                started = machine.run_started(changed, "-:intake:1", start)
+                self.assertEqual([(run.status, run.started_at) for run in started.runs], [("running", t + 1)])
+                self.assertEqual(machine.stages_due(started), ())  # alive: not twice at once
+                ended = dataclasses.replace(started, runs=(dataclasses.replace(started.runs[0], status="finished", ended_at=t + 120),))
+                with self.assertRaises(machine.IllegalTransition):
+                    machine.apply(ended, event("intake_done", "role:ahk-product", t + 120), SETTINGS)
+                self.assertEqual(machine.stages_due(ended), (("intake", None),))
+
+    def test_a_units_run_from_an_older_visit_keeps_its_start_too_and_only_a_starting_run_starts(self):
+        request = sample.to_building(sample.issue_request())
+        t = request.updated_at
+        request = machine.apply(request, event("unit_started", "factory", t + 10, "u1"), SETTINGS)
+        runs = (sample.run("implement", t + 5, "starting", unit_id="u1"), sample.run("implement", t + 10, "starting", unit_id="u1", attempt=2))
+        request = dataclasses.replace(request, runs=runs)
+        request = machine.run_started(machine.run_started(request, "u1:implement:1", t + 20), "u1:implement:2", t + 20)
+        self.assertEqual([run.started_at for run in request.runs], [t + 5, t + 20])
+        for run_id in ("u1:implement:1", "u1:implement:9"):  # running already, and unknown
+            with self.subTest(run=run_id), self.assertRaises(machine.IllegalTransition):
+                machine.run_started(request, run_id, t + 30)
+
+    def test_a_run_of_the_old_text_never_moves_the_request_once_it_is_back_in_the_same_state(self):
+        """Text changed during planning or plan_check, with a run going on. It answers after the new text got that far."""
+        plan = {"units": sample.UNITS, "plan_hash": PLAN_HASH}
+        cases = (
+            # state, its stages, the one still running when the text changed, the results it could bring
+            ("planning", ("design_plan", "split"), "split", (("plan_done", "role:ahk-delivery", plan),)),
+            ("plan_check", ("plan_check_product", "plan_check_architecture"), "plan_check_architecture", (("plan_check_ready", "factory", {}), ("plan_check_not_ready", "factory", {}))),
+        )
+        for state, stages, slow, results in cases:
+            for kind, who, data in results:
+                with self.subTest(state=state, result=kind):
+                    request = sample.issue_request()
+                    t = request.updated_at
+                    request = machine.apply(request, event("intake_started", "factory", t + 1), SETTINGS)
+                    request = machine.apply(request, event("intake_done", "role:ahk-product", t + 2), SETTINGS)
+                    if state == "plan_check":
+                        request = machine.apply(request, event("plan_done", "role:ahk-delivery", t + 3, **plan), SETTINGS)
+                    for stage in stages:
+                        request = self.with_run(request, stage, t + 4, "running" if stage == slow else "finished")
+                    request = machine.apply(request, event("input_changed", "github", t + 10, hash=sample.HASH_B), SETTINGS)
+                    self.assertEqual((request.state, machine.stages_due(request)), ("intake", (("intake", None),)))
+                    with self.assertRaises(machine.IllegalTransition):
+                        machine.apply(request, event(kind, who, t + 11, **data), SETTINGS)  # while intake reads the new text
+                    request = self.with_run(request, "intake", t + 12, "finished")
+                    request = machine.apply(request, event("intake_done", "role:ahk-product", t + 13), SETTINGS)
+                    if state == "plan_check":
+                        for stage in ("design_plan", "split"):
+                            request = self.with_run(request, stage, t + 14, "finished")
+                        request = machine.apply(request, event("plan_done", "role:ahk-delivery", t + 15, **plan), SETTINGS)
+                    self.assertEqual(request.state, state)
+                    first = next(stage for stage in stages if stage != slow)
+                    request = self.with_run(request, first, t + 16, "finished", attempt=2)  # only the slow one is still the old text's
+                    request = self.with_run(request, slow, t + 4, "finished")
+                    with self.assertRaises(machine.IllegalTransition):
+                        machine.apply(request, event(kind, who, t + 17, **data), SETTINGS)
+                    self.assertEqual(machine.stages_due(request), ((slow, None),))
+                    request = self.with_run(request, slow, t + 18, "finished", attempt=2)
+                    self.assertNotEqual(machine.apply(request, event(kind, who, t + 19, **data), SETTINGS).state, state)
+
+    def test_a_change_after_a_twice_refused_plan_resumes_from_intake_and_without_a_change_from_planning(self):
+        request = sample.issue_request()
+        t = request.updated_at
+        request = machine.apply(request, event("intake_started", "factory", t + 1), SETTINGS)
+        request = machine.apply(request, event("intake_done", "role:ahk-product", t + 2), SETTINGS)
+        for round_ in range(SETTINGS.max_not_ready):
+            request = machine.apply(request, event("plan_done", "role:ahk-delivery", t + 3 + round_ * 2, units=sample.UNITS, plan_hash=PLAN_HASH), SETTINGS)
+            request = machine.apply(request, event("plan_check_not_ready", "factory", t + 4 + round_ * 2), SETTINGS)
+        self.assertEqual((request.attention.reason, request.resume_to), ("plan_not_ready_twice", "planning"))
+        changed = request
+        for again in range(2):  # the person saves the issue twice before resuming
+            changed = machine.apply(changed, event("input_changed", "github", t + 20 + again, hash=sample.HASH_B), SETTINGS)
+        self.assertEqual(machine.apply(changed, event("resumed", "person:page", t + 30), SETTINGS).state, "intake")
+        self.assertEqual(machine.apply(request, event("resumed", "person:page", t + 30), SETTINGS).state, "planning")
+
+    def test_a_change_while_stopped_after_approval_is_only_flagged(self):
+        request = sample.to_building(sample.issue_request())
+        stopped = machine.apply(request, event("cost_ceiling_reached", "factory", request.updated_at + 1, cost=20.1), SETTINGS)
+        changed = machine.apply(stopped, event("input_changed", "github", stopped.updated_at + 1, hash=sample.HASH_B), SETTINGS)
+        self.assertEqual((changed.state, changed.resume_to, changed.attention.resume_to), ("needs_attention", "building", "building"))
+        self.assertTrue(changed.edited_after_approval)
+        self.assertEqual((changed.plan_units, changed.frozen, changed.state_since), (stopped.plan_units, stopped.frozen, stopped.state_since))
+        self.assertEqual(machine.apply(changed, event("resumed", "person:page", changed.updated_at + 1), SETTINGS).state, "building")
 
 
 class RestartTest(unittest.TestCase):
@@ -440,6 +691,141 @@ class RestartTest(unittest.TestCase):
         before = model.to_json(request)
         machine.apply(request, event("approved", "person:maintainer", request.updated_at + 1, **sample.approval_data(request.updated_at + 1)), SETTINGS)
         self.assertEqual(model.to_json(request), before)
+
+
+class ResumeTest(unittest.TestCase):
+    """A stop and a resume to the same state keep what had finished: only the stages that were left are due again."""
+
+    def planning_with_design_done(self):
+        request = sample.issue_request()
+        t = request.updated_at
+        request = machine.apply(request, event("intake_started", "factory", t + 1), SETTINGS)
+        request = machine.apply(request, event("intake_done", "role:ahk-product", t + 2), SETTINGS)
+        return dataclasses.replace(request, runs=(sample.run("design_plan", t + 3, "finished"),)), t
+
+    def test_a_request_stop_in_the_same_state_keeps_the_finished_stage(self):
+        request, t = self.planning_with_design_done()
+        self.assertEqual(machine.stages_due(request), (("split", None),))
+        entered = request.state_since
+        for attempt in range(SETTINGS.stage_retries + 1):
+            request = machine.apply(request, event("run_failed", "factory", t + 10 + attempt, detail="split: no units.json"), SETTINGS)
+        self.assertEqual((request.state, request.attention.resume_to), ("needs_attention", "planning"))
+        self.assertEqual(request.attention.since, t + 10 + SETTINGS.stage_retries)  # the page still says since when
+        resumed = machine.apply(request, event("resumed", "person:page", t + 100), SETTINGS)
+        self.assertEqual(resumed.state_since, entered)  # back in the same state: its clock did not restart
+        self.assertEqual(machine.stages_due(resumed), (("split", None),))  # design_plan is not run again
+
+    def test_two_stops_in_a_row_still_keep_the_finished_stage(self):
+        request, t = self.planning_with_design_done()
+        for round_ in range(2):
+            for attempt in range(SETTINGS.stage_retries + 1):
+                request = machine.apply(request, event("run_failed", "factory", t + 10 + round_ * 10 + attempt), SETTINGS)
+            request = machine.apply(request, event("resumed", "person:page", t + 15 + round_ * 10), SETTINGS)
+        self.assertEqual(machine.stages_due(request), (("split", None),))
+
+    def test_a_stop_in_a_side_by_side_state_keeps_the_half_that_had_finished(self):
+        request = sample.issue_request()
+        t = request.updated_at
+        for step in (
+            event("intake_started", "factory", t + 1),
+            event("intake_done", "role:ahk-product", t + 2),
+            event("plan_done", "role:ahk-delivery", t + 3, units=sample.UNITS, plan_hash=PLAN_HASH),
+        ):
+            request = machine.apply(request, step, SETTINGS)
+        request = dataclasses.replace(request, runs=(sample.run("plan_check_product", t + 4, "finished"),))
+        stopped = machine.apply(request, event("cost_ceiling_reached", "factory", t + 5, cost=20.1), SETTINGS)
+        resumed = machine.apply(stopped, event("resumed", "person:page", t + 6), SETTINGS)
+        self.assertEqual(machine.stages_due(resumed), (("plan_check_architecture", None),))
+
+    def verifying_with_verify_done(self):
+        request = sample.to_building(sample.issue_request())
+        t = request.updated_at
+        request = machine.apply(request, event("unit_started", "factory", t + 1, "u1"), SETTINGS)
+        request = machine.apply(request, event("implement_done", "role:ahk-developer", t + 2, "u1"), SETTINGS)
+        return dataclasses.replace(request, runs=(sample.run("verify", t + 3, "finished", unit_id="u1"),)), t
+
+    def test_a_unit_stop_in_the_same_state_keeps_the_finished_half(self):
+        request, t = self.verifying_with_verify_done()
+        self.assertEqual(machine.stages_due(request), (("security", "u1"),))
+        for attempt in range(SETTINGS.stage_retries + 1):
+            request = machine.apply(request, event("run_failed", "factory", t + 10 + attempt, "u1"), SETTINGS)
+        self.assertEqual((request.unit("u1").state, request.unit("u1").resume_to), ("failed", "verifying"))
+        resumed = machine.apply(request, event("resumed", "person:page", t + 20), SETTINGS)
+        self.assertEqual(resumed.unit("u1").state, "verifying")
+        self.assertEqual(machine.stages_due(resumed), (("security", "u1"),))
+
+    def test_a_request_stop_while_building_leaves_the_unit_where_it_was_with_its_finished_half(self):
+        request, t = self.verifying_with_verify_done()
+        stopped = machine.apply(request, event("cost_ceiling_reached", "factory", t + 10, cost=20.1), SETTINGS)
+        resumed = machine.apply(stopped, event("resumed", "person:page", t + 20), SETTINGS)
+        self.assertEqual(machine.stages_due(resumed), (("security", "u1"),))
+
+    def test_a_resume_to_another_state_starts_that_state_afresh(self):
+        request = sample.issue_request()
+        t = request.updated_at
+        request = machine.apply(request, event("intake_started", "factory", t + 1), SETTINGS)
+        request = machine.apply(request, event("intake_done", "role:ahk-product", t + 2), SETTINGS)
+        for round_ in range(SETTINGS.max_not_ready):
+            request = dataclasses.replace(request, runs=(*request.runs, sample.run("design_plan", t + 10 + round_ * 10, "finished", attempt=round_ + 1)))
+            request = machine.apply(request, event("plan_done", "role:ahk-delivery", t + 12 + round_ * 10, units=sample.UNITS, plan_hash=PLAN_HASH), SETTINGS)
+            request = machine.apply(request, event("plan_check_not_ready", "factory", t + 14 + round_ * 10), SETTINGS)
+        self.assertEqual((request.state, request.attention.resume_to), ("needs_attention", "planning"))  # from plan_check
+        resumed = machine.apply(request, event("resumed", "person:page", t + 50), SETTINGS)
+        self.assertEqual(resumed.state, "planning")
+        self.assertGreaterEqual(resumed.state_since, t + 24)  # not the first visit's clock
+        self.assertEqual(machine.stages_due(resumed), (("design_plan", None),))  # the plan is made again from the findings
+
+    def test_a_failed_unit_that_resumes_elsewhere_starts_that_state_afresh_too(self):
+        request = sample.to_building(sample.issue_request())
+        t = request.updated_at
+        request = machine.apply(request, event("unit_started", "factory", t + 1, "u1"), SETTINGS)
+        request = machine.apply(request, event("implement_done", "role:ahk-developer", t + 2, "u1"), SETTINGS)
+        for round_ in range(SETTINGS.max_verify_failed):
+            request = dataclasses.replace(request, runs=(*request.runs, sample.run("verify", t + 10 + round_ * 10, "finished", unit_id="u1", attempt=round_ + 1)))
+            request = machine.apply(request, event("verify_failed", "factory", t + 11 + round_ * 10, "u1"), SETTINGS)
+            if request.state == "building":
+                request = machine.apply(request, event("fix_done", "role:ahk-developer", t + 12 + round_ * 10, "u1"), SETTINGS)
+        self.assertEqual((request.state, request.unit("u1").resume_to), ("needs_attention", "fixing"))
+        self.assertEqual(request.unit("u1").state_since, request.attention.since)  # not the clock of `verifying`
+        resumed = machine.apply(request, event("resumed", "person:page", t + 50), SETTINGS)
+        self.assertEqual(machine.stages_due(resumed), (("fix", "u1"),))
+
+    def test_an_approval_given_during_a_stop_in_awaiting_approval_counts_and_an_older_one_still_does_not(self):
+        request = sample.to_approval(sample.issue_request())
+        came_up = request.state_since
+        stopped = machine.apply(request, event("cost_ceiling_reached", "factory", came_up + 10, cost=20.1), SETTINGS)
+        resumed = machine.apply(stopped, event("resumed", "person:page", came_up + 100), SETTINGS)
+        self.assertEqual(resumed.state_since, came_up)  # the same plan is still the one up for approval
+        during = machine.apply(resumed, event("approved", "person:maintainer", came_up + 101, **sample.approval_data(came_up + 50)), SETTINGS)
+        self.assertEqual(during.state, "building")
+        with self.assertRaises(machine.IllegalTransition):
+            machine.apply(resumed, event("approved", "person:maintainer", came_up + 101, **sample.approval_data(came_up - 5)), SETTINGS)
+
+
+class ApprovalSecondsTest(unittest.TestCase):
+    """GitHub keeps times to the second, so the approval and the plan's arrival are compared by whole seconds."""
+
+    def test_the_same_second_counts_one_second_earlier_does_not(self):
+        request = sample.to_approval(sample.issue_request())
+        came_up = request.state_since
+        self.assertEqual(came_up, int(came_up))
+        for at, accepted in ((came_up, True), (came_up + 1, True), (came_up - 1, False), (came_up + 0.9, True), (came_up - 0.1, False)):
+            with self.subTest(at=at - came_up):
+                data = sample.approval_data(at)
+                if accepted:
+                    self.assertEqual(machine.apply(request, event("approved", "person:maintainer", came_up + 60, **data), SETTINGS).state, "building")
+                else:
+                    with self.assertRaises(machine.IllegalTransition):
+                        machine.apply(request, event("approved", "person:maintainer", came_up + 60, **data), SETTINGS)
+
+    def test_a_plan_that_came_up_at_a_fraction_of_a_second_accepts_a_label_stamped_at_that_second(self):
+        request = sample.to_approval(sample.issue_request())
+        came_up = request.state_since + 0.7  # the resident's clock has fractions; GitHub's label time is the whole second
+        request = dataclasses.replace(request, state_since=came_up)
+        accepted = machine.apply(request, event("approved", "person:maintainer", came_up + 60, **sample.approval_data(int(came_up))), SETTINGS)
+        self.assertEqual(accepted.state, "building")
+        with self.assertRaises(machine.IllegalTransition):
+            machine.apply(request, event("approved", "person:maintainer", came_up + 60, **sample.approval_data(int(came_up) - 1)), SETTINGS)
 
 
 if __name__ == "__main__":
