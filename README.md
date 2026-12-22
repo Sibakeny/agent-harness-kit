@@ -429,10 +429,10 @@ nothing below happens.
   is as public as the repository.
 - **Each role waits for your OK to start.** By default a person has to approve
   once each time the factory starts a role. A request with one pull request and
-  no screen takes ten starts, more when something has to be fixed. Each waits
-  under Approvals in the dashboard. The factory waits with it, says so on its
-  status page, and never answers for you. Whether to change that on your
-  machine is your decision: see Kiro Crew's documentation.
+  no screen takes ten starts, more when something has to be fixed or the default
+  branch has moved on. Each waits under Approvals in the dashboard. The factory
+  waits with it, says so on its status page, and never answers for you. Whether
+  to change that on your machine is your decision: see Kiro Crew's documentation.
   Keep a dashboard page open while it works. With none open, Kiro Crew refuses
   a start at once, unless it sends approvals to your Slack. An approval that
   nobody answers within two hours is refused as well. Either way the request
@@ -455,10 +455,11 @@ nothing below happens.
    there is one, `ahk-developer` builds, `ahk-quality` and `ahk-devsecops`
    check, and `ahk-pipeline-deploy` pushes the branch. The factory opens a draft
    pull request and waits for its checks, `ahk-architecture-reviewer` reviews
-   it, and the factory merges the commit that was reviewed. It merges only when
-   that commit holds the newest state of the default branch. If it does not, the
-   branch is brought up to date, and the checks and the review run again. When
-   that happens too often, the request stops as "Needs attention".
+   it, and the factory merges the commit that was reviewed. Right before the
+   merge it looks whether that commit holds the newest state of the default
+   branch. If it does not, nothing is merged: the branch is brought up to date,
+   and the checks and the review run again. The fifth time this happens to one
+   pull request, the request stops as "Needs attention".
 5. After the last merge it writes a report on the issue. It does not close the
    issue.
 
@@ -584,7 +585,8 @@ Cancelling leaves the open pull requests and the branches as they are, and does
 not stop a role that is running: stop that one in the dashboard. Closing the
 issue does not stop its request: cancel it as above. Closing a pull request does
 not cancel its request either. The factory does not open it again: the request
-stops as "Needs attention", and "Resume" makes a new pull request.
+stops as "Needs attention", and "Resume" makes a new pull request, unless you
+have opened the old one again.
 
 ### Keep it running
 
