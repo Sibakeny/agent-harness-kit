@@ -1,0 +1,868 @@
+"""The factory's types and their JSON.
+
+Every type here is a frozen dataclass. `to_json(value)` turns one into plain
+JSON data; `from_json(Type, data)` reads it back and is strict: a missing key,
+an unknown key, a wrong type or a name outside its set is `Malformed`. The
+resident process and the backend both read the state file with it, and the
+examples under `tests/fixtures/factory/api/` are checked against these types.
+
+Names (states, stages, roles, event kinds, reasons) are plain strings held to
+the tuples below, so a JSON file and the TypeScript copy can carry them as they
+are. The transition tables that use them are in `machine.py`.
+
+Identifiers that reach a command line are checked here once, in
+`__post_init__`: a request id, a unit id and a branch slug are lowercase
+letters, digits and hyphens of a bounded length and nothing else. Issue text
+never is an identifier; it travels as a file (`FrozenInput.body_path`).
+"""
+from __future__ import annotations
+
+import dataclasses
+import re
+import types
+import typing
+from dataclasses import dataclass, field
+from typing import Any
+
+SCHEMA_VERSION = 1
+
+# --- names -----------------------------------------------------------------------------------------------------------
+
+REQUEST_STATES = (
+    "received",  # recorded; the resident process has not started intake yet
+    "intake",  # ahk-product turns the frozen input into requirements
+    "planning",  # ahk-architect designs, then ahk-delivery splits the work into units
+    "plan_check",  # ahk-product-lead and ahk-architecture-reviewer judge the plan
+    "awaiting_approval",  # the one human stop: a person approves the plan
+    "building",  # the units run, one pull request each
+    "done",  # every unit merged; the final report is out
+    "needs_attention",  # the factory stopped and says what a person can do
+    "cancelled",  # a person stopped it
+)
+TERMINAL_REQUEST_STATES = ("done", "cancelled")
+
+UNIT_STATES = (
+    "queued",  # waits for its turn and for the units it depends on
+    "designing",  # ahk-design, when the unit has a user interface
+    "implementing",  # ahk-developer, in the unit's own worktree
+    "verifying",  # ahk-quality runs the checks; ahk-devsecops reads for security
+    "fixing",  # ahk-developer, with the findings or the red CI as files
+    "preparing_pr",  # ahk-pipeline-deploy rebases, pushes the branch and writes the pull request text; the factory opens it
+    "awaiting_ci",  # code polls the checks of the head
+    "reviewing",  # ahk-architecture-reviewer, handed the diff and the test results as files
+    "merging",  # code merges, pinned to the head that was green and READY
+    "merged",
+    "failed",  # the unit stopped; the request is in needs_attention
+)
+TERMINAL_UNIT_STATES = ("merged", "failed")
+
+ROLES = (
+    "ahk-product",
+    "ahk-design",
+    "ahk-delivery",
+    "ahk-architect",
+    "ahk-devsecops",
+    "ahk-developer",
+    "ahk-quality",
+    "ahk-pipeline-deploy",
+    "ahk-product-lead",
+    "ahk-architecture-reviewer",
+    "ahk-crew",
+)
+
+# A stage is one run of one role. `state` is the request or unit state that runs it; `unit` says which.
+STAGES: dict[str, dict[str, Any]] = {
+    "intake": {"role": "ahk-product", "state": "intake", "unit": False},
+    "design_plan": {"role": "ahk-architect", "state": "planning", "unit": False},
+    "split": {"role": "ahk-delivery", "state": "planning", "unit": False},
+    "plan_check_product": {"role": "ahk-product-lead", "state": "plan_check", "unit": False},
+    "plan_check_architecture": {"role": "ahk-architecture-reviewer", "state": "plan_check", "unit": False},
+    "design": {"role": "ahk-design", "state": "designing", "unit": True},
+    "implement": {"role": "ahk-developer", "state": "implementing", "unit": True},
+    "fix": {"role": "ahk-developer", "state": "fixing", "unit": True},
+    "verify": {"role": "ahk-quality", "state": "verifying", "unit": True},
+    "security": {"role": "ahk-devsecops", "state": "verifying", "unit": True},
+    "prepare_pr": {"role": "ahk-pipeline-deploy", "state": "preparing_pr", "unit": True},
+    "review": {"role": "ahk-architecture-reviewer", "state": "reviewing", "unit": True},
+}
+# The stages a state runs, in order. A state not here runs no role: code or a person moves it.
+STAGES_OF_STATE: dict[str, tuple[str, ...]] = {}
+for _name, _stage in STAGES.items():
+    STAGES_OF_STATE.setdefault(_stage["state"], ())
+    STAGES_OF_STATE[_stage["state"]] = (*STAGES_OF_STATE[_stage["state"]], _name)
+# States whose stages run one after the other, in the order above: `split` reads what `design_plan` wrote.
+# Every other state with two stages (plan_check, verifying) runs them side by side.
+SEQUENTIAL_STATES = ("planning",)
+
+EVENT_KINDS = (
+    # request level
+    "created",
+    "intake_started",
+    "intake_done",
+    "plan_done",
+    "plan_check_ready",
+    "plan_check_not_ready",
+    "approved",
+    "input_changed",
+    "cancelled",
+    "cost_ceiling_reached",
+    "resumed",
+    # a stage run that did not end with a result; request or unit level by `unit_id`
+    "run_failed",
+    "run_timed_out",
+    "run_blocked_on_approval",
+    "unattended_not_possible",
+    # unit level
+    "unit_started",
+    "design_done",
+    "implement_done",
+    "fix_done",
+    "verify_passed",
+    "verify_failed",
+    "pr_ready",
+    "ci_green",
+    "ci_red",
+    "review_ready",
+    "review_not_ready",
+    "merged",
+    "merge_failed",
+)
+
+# Who caused an event. `person:<login>` for a label event, `person:page` for the dashboard owner's button.
+WHO_KINDS = ("person", "factory", "role", "github", "clock")
+
+ATTENTION_REASONS = (
+    "ci_red_repeatedly",
+    "review_not_ready_twice",
+    "plan_not_ready_twice",
+    "verify_failed_repeatedly",
+    "run_failed_repeatedly",
+    "awaiting_tool_approval",
+    "unattended_not_possible",
+    "cost_ceiling",
+    "merge_failed_repeatedly",
+)
+# What a person can do from needs_attention. Every reason allows both; the page says what to do first.
+ATTENTION_ACTIONS = ("resume", "cancel")
+
+RUN_STATUSES = ("starting", "running", "finished", "failed", "timed_out", "blocked_on_approval", "lost")
+UNIT_KINDS = ("code", "ui", "docs")
+SOURCE_KINDS = ("issue", "page")
+APPROVAL_WAYS = ("label", "page")
+ACTION_KINDS = ("create", "approve", "resume", "cancel", "settings")
+MERGE_METHODS = ("merge", "squash")
+TOKEN_SOURCES = ("env", "gh", "none")
+
+# --- identifiers -----------------------------------------------------------------------------------------------------
+
+_REQUEST_ID = re.compile(r"req-[0-9a-f]{12}\Z")
+_UNIT_ID = re.compile(r"u[1-9][0-9]?\Z")
+_SLUG = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?\Z")
+_LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9:_ .-]{0,48}\Z")
+_SHA = re.compile(r"[0-9a-f]{40}\Z")
+_SHA256 = re.compile(r"[0-9a-f]{64}\Z")
+_REPO = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}/[A-Za-z0-9][A-Za-z0-9._-]{0,99}\Z")
+_SUBAGENT_ID = re.compile(r"[0-9a-f]{16}\Z")
+MAX_TEXT = 4096
+MAX_UNITS = 12
+
+
+class Malformed(ValueError):
+    """JSON that is not one of these types, or a value outside its set."""
+
+
+def _text(value: str, name: str, limit: int = MAX_TEXT) -> None:
+    if not isinstance(value, str) or len(value) > limit:
+        raise Malformed(f"{name} is text of at most {limit} characters")
+
+
+def _one_of(value: str, allowed: tuple[str, ...], name: str) -> None:
+    if value not in allowed:
+        raise Malformed(f"{name} is one of {', '.join(allowed)}")
+
+
+def _matches(value: str, pattern: re.Pattern[str], name: str) -> None:
+    if not isinstance(value, str) or not pattern.match(value):
+        raise Malformed(f"{name} has the form {pattern.pattern}")
+
+
+def _time(value: float, name: str) -> None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value < 1e11:
+        raise Malformed(f"{name} is epoch seconds")
+
+
+# --- settings --------------------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Labels:
+    """The GitHub labels the factory reads and writes. Keys are fixed; a team renames the values in settings."""
+
+    trigger: str = "factory"  # set by a maintainer: start a request from this issue
+    approve: str = "factory:approved"  # set by a maintainer: the plan is approved
+    stop: str = "factory:stop"  # set by a maintainer: cancel the request
+    state_prefix: str = "factory:"  # the factory mirrors the request state as `<prefix><state with - for _>`
+
+    def __post_init__(self):
+        for name in ("trigger", "approve", "stop", "state_prefix"):
+            _matches(getattr(self, name), _LABEL, f"labels.{name}")
+        if len({self.trigger, self.approve, self.stop}) != 3:
+            raise Malformed("the three labels differ")
+
+    def of_state(self, state: str) -> str:
+        """The mirror label of a request state, such as `factory:awaiting-approval`."""
+        _one_of(state, REQUEST_STATES, "state")
+        return f"{self.state_prefix}{state.replace('_', '-')}"
+
+
+@dataclass(frozen=True)
+class Settings:
+    """The limits and names a person sets on the settings page. Defaults are the shipped ones."""
+
+    repo: str = ""  # owner/name; empty until set
+    default_branch: str = "main"
+    merge_method: str = "merge"
+    labels: Labels = field(default_factory=Labels)
+    cost_ceiling_usd: float = 20.0  # per request, over every unit and stage run
+    stage_timeout_seconds: int = 1800  # per stage run
+    stage_retries: int = 2  # runs that ended without a result, per stage, before needs_attention
+    github_writes_per_hour: int = 60
+    max_ci_red: int = 3  # red CI runs per unit before needs_attention
+    max_not_ready: int = 2  # NOT-READY verdicts, per unit review and per plan check, before needs_attention
+    max_verify_failed: int = 3  # failed verifications per unit before needs_attention
+    max_merge_failed: int = 2
+    poll_seconds: int = 60
+    max_parallel_runs: int = 1  # stage runs at once; the machine's memory sets this
+    role_models: dict[str, str] = field(default_factory=dict)  # a role's model when not the kit's pin
+
+    def __post_init__(self):
+        if self.repo:
+            _matches(self.repo, _REPO, "repo")
+        _matches(self.default_branch, re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,99}\Z"), "default_branch")
+        _one_of(self.merge_method, MERGE_METHODS, "merge_method")
+        if isinstance(self.cost_ceiling_usd, bool) or not isinstance(self.cost_ceiling_usd, (int, float)) or not 0 < self.cost_ceiling_usd <= 100000:
+            raise Malformed("cost_ceiling_usd is a number above 0")
+        for name, low, high in (
+            ("stage_timeout_seconds", 60, 86400),
+            ("stage_retries", 0, 10),
+            ("github_writes_per_hour", 1, 1000),
+            ("max_ci_red", 1, 20),
+            ("max_not_ready", 1, 20),
+            ("max_verify_failed", 1, 20),
+            ("max_merge_failed", 1, 20),
+            ("poll_seconds", 5, 3600),
+            ("max_parallel_runs", 1, 8),
+        ):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+                raise Malformed(f"{name} is a whole number from {low} to {high}")
+        for role, model in self.role_models.items():
+            _one_of(role, ROLES, "role_models key")
+            _matches(model, re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,63}\Z"), "role_models value")
+
+
+# --- the request and its parts ---------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Source:
+    """Where a request came from: an issue a maintainer labelled, or the page."""
+
+    kind: str
+    repo: str
+    issue_number: int | None
+    url: str
+    created_by: str  # the GitHub login that set the label, or `page` for the dashboard owner
+    trigger_event_id: int | None  # the id of the `labeled` timeline event; None for the page
+
+    def __post_init__(self):
+        _one_of(self.kind, SOURCE_KINDS, "source.kind")
+        _matches(self.repo, _REPO, "source.repo")
+        _text(self.url, "source.url", 512)
+        _text(self.created_by, "source.created_by", 128)
+        if (self.kind == "issue") != (self.issue_number is not None):
+            raise Malformed("an issue source has an issue number; a page source has none")
+
+
+@dataclass(frozen=True)
+class FrozenInput:
+    """The title and body as they were at one moment, kept as a file and a hash. Stages read only this."""
+
+    title: str
+    body_path: str  # relative to the request's folder; the file is marked as data, not instructions
+    hash: str  # sha256 of title, a line break, and the body
+    taken_at: float
+
+    def __post_init__(self):
+        _text(self.title, "input.title", 512)
+        _text(self.body_path, "input.body_path", 256)
+        _matches(self.hash, _SHA256, "input.hash")
+        _time(self.taken_at, "input.taken_at")
+
+
+@dataclass(frozen=True)
+class Approval:
+    """The one human approval: who, when, through which channel, and the hashes of what was approved."""
+
+    by: str
+    via: str
+    at: float
+    event_id: int | None  # the `labeled` timeline event for a label approval; None for the page
+    input_hash: str
+    plan_hash: str  # sha256 of the plan files as they were
+
+    def __post_init__(self):
+        _text(self.by, "approval.by", 128)
+        _one_of(self.via, APPROVAL_WAYS, "approval.via")
+        _time(self.at, "approval.at")
+        _matches(self.input_hash, _SHA256, "approval.input_hash")
+        _matches(self.plan_hash, _SHA256, "approval.plan_hash")
+
+
+@dataclass(frozen=True)
+class RunRef:
+    """How a stage run's answer and cost rows are found again: the subagent id `kirocrew spawn run` printed."""
+
+    kind: str = "subagent"
+    id: str = ""
+
+    def __post_init__(self):
+        _one_of(self.kind, ("subagent",), "ref.kind")
+        _matches(self.id, _SUBAGENT_ID, "ref.id")
+
+    @property
+    def slot(self) -> str:
+        """The `slot` of this run's rows in the usage files."""
+        return f"subagent:{self.id}"
+
+
+@dataclass(frozen=True)
+class StageRun:
+    """One start of one role for one stage. Written before the spawn (`starting`), given its `ref` right after."""
+
+    id: str  # `<unit or ->:<stage>:<attempt>`
+    stage: str
+    role: str
+    model: str
+    unit_id: str | None
+    attempt: int
+    status: str
+    ref: RunRef | None
+    started_at: float
+    ended_at: float | None
+    outputs: tuple[str, ...]  # files the role wrote, relative to the request's folder
+    note: str  # one redacted line on how it ended; never the task text
+
+    def __post_init__(self):
+        _one_of(self.stage, tuple(STAGES), "run.stage")
+        _one_of(self.role, ROLES, "run.role")
+        if STAGES[self.stage]["role"] != self.role:
+            raise Malformed(f"stage {self.stage} is run by {STAGES[self.stage]['role']}")
+        _text(self.model, "run.model", 64)
+        if self.unit_id is not None:
+            _matches(self.unit_id, _UNIT_ID, "run.unit_id")
+        if STAGES[self.stage]["unit"] != (self.unit_id is not None):
+            raise Malformed(f"stage {self.stage} {'needs' if STAGES[self.stage]['unit'] else 'has no'} unit")
+        if isinstance(self.attempt, bool) or not isinstance(self.attempt, int) or not 1 <= self.attempt <= 99:
+            raise Malformed("run.attempt is 1 to 99")
+        _one_of(self.status, RUN_STATUSES, "run.status")
+        if self.id != f"{self.unit_id or '-'}:{self.stage}:{self.attempt}":
+            raise Malformed("run.id is <unit or ->:<stage>:<attempt>")
+        _time(self.started_at, "run.started_at")
+        if self.ended_at is not None:
+            _time(self.ended_at, "run.ended_at")
+        for path in self.outputs:
+            _text(path, "run.outputs[]", 256)
+        _text(self.note, "run.note", 512)
+
+
+@dataclass(frozen=True)
+class UnitSpec:
+    """One pull request's worth of work, as the plan names it. Frozen at approval."""
+
+    id: str
+    title: str
+    kind: str
+    slug: str  # the branch is factory/<request id>-<unit id>-<slug>; letters, digits and hyphens only
+    depends_on: tuple[str, ...]
+    files: tuple[str, ...]  # the files the unit owns, as the plan says
+    done_when: tuple[str, ...]  # checkable statements
+
+    def __post_init__(self):
+        _matches(self.id, _UNIT_ID, "unit.id")
+        _text(self.title, "unit.title", 200)
+        _one_of(self.kind, UNIT_KINDS, "unit.kind")
+        _matches(self.slug, _SLUG, "unit.slug")
+        for other in self.depends_on:
+            _matches(other, _UNIT_ID, "unit.depends_on[]")
+            if other == self.id:
+                raise Malformed("a unit does not depend on itself")
+        for path in self.files:
+            _text(path, "unit.files[]", 256)
+        for line in self.done_when:
+            _text(line, "unit.done_when[]", 512)
+
+
+def check_plan_order(specs: tuple[UnitSpec, ...]) -> None:
+    """A plan's units depend only on units that come before them (a smaller id), so the first queued unit always has
+    its dependencies merged already and a plan can never wait on itself. Cycles and backward dependencies are refused."""
+    ids = [spec.id for spec in specs]
+    if len(set(ids)) != len(ids):
+        raise Malformed("unit ids are unique")
+    for spec in specs:
+        for other in spec.depends_on:
+            if other not in ids:
+                raise Malformed(f"unit {spec.id} depends on {other}, which is not in the plan")
+            if int(other[1:]) >= int(spec.id[1:]):
+                raise Malformed(f"unit {spec.id} depends on {other}, which does not come before it")
+
+
+@dataclass(frozen=True)
+class PullRequest:
+    number: int
+    url: str
+    head: str  # the head sha the factory last saw
+    draft: bool
+    merged_sha: str | None
+
+    def __post_init__(self):
+        if isinstance(self.number, bool) or not isinstance(self.number, int) or self.number <= 0:
+            raise Malformed("pr.number is a positive whole number")
+        _text(self.url, "pr.url", 512)
+        _matches(self.head, _SHA, "pr.head")
+        if self.merged_sha is not None:
+            _matches(self.merged_sha, _SHA, "pr.merged_sha")
+
+
+@dataclass(frozen=True)
+class Unit:
+    spec: UnitSpec
+    state: str
+    branch: str
+    pr: PullRequest | None
+    ci_red_count: int
+    not_ready_count: int
+    verify_failed_count: int
+    merge_failed_count: int
+    stage_failures: int  # runs of the current state that ended without a result; reset when the state changes
+    resume_to: str | None  # the state to go back to from `failed`
+    state_since: float  # when the unit entered its state; a stage run counts for this state only from then on
+    started_at: float | None
+    finished_at: float | None
+
+    def __post_init__(self):
+        _one_of(self.state, UNIT_STATES, "unit.state")
+        _text(self.branch, "unit.branch", 200)
+        _time(self.state_since, "unit.state_since")
+        for name in ("ci_red_count", "not_ready_count", "verify_failed_count", "merge_failed_count", "stage_failures"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise Malformed(f"unit.{name} is a count")
+        if self.resume_to is not None:
+            _one_of(self.resume_to, UNIT_STATES, "unit.resume_to")
+        for name in ("started_at", "finished_at"):
+            if getattr(self, name) is not None:
+                _time(getattr(self, name), f"unit.{name}")
+
+
+@dataclass(frozen=True)
+class Attention:
+    """Why the factory stopped on a request, and what a person can do."""
+
+    reason: str
+    detail: str  # one redacted line
+    since: float
+    unit_id: str | None
+    resume_to: str  # the request state `resume` returns to
+    actions: tuple[str, ...]
+
+    def __post_init__(self):
+        _one_of(self.reason, ATTENTION_REASONS, "attention.reason")
+        _text(self.detail, "attention.detail", 512)
+        _time(self.since, "attention.since")
+        if self.unit_id is not None:
+            _matches(self.unit_id, _UNIT_ID, "attention.unit_id")
+        _one_of(self.resume_to, REQUEST_STATES, "attention.resume_to")
+        for action in self.actions:
+            _one_of(action, ATTENTION_ACTIONS, "attention.actions[]")
+
+
+@dataclass(frozen=True)
+class Event:
+    """What happened, when, and who caused it. `data` is small JSON (ids, hashes, counts), never issue text."""
+
+    at: float
+    kind: str
+    who: str  # `person:<login>`, `person:page`, `factory`, `role:<name>`, `github`, `clock`
+    unit_id: str | None
+    data: dict[str, Any]
+
+    def __post_init__(self):
+        _time(self.at, "event.at")
+        _one_of(self.kind, EVENT_KINDS, "event.kind")
+        _text(self.who, "event.who", 160)
+        head, _, rest = self.who.partition(":")
+        _one_of(head, WHO_KINDS, "event.who")
+        if head == "role" and rest not in ROLES:
+            raise Malformed("event.who role:<name> names a kit role")
+        if head == "person" and not rest:
+            raise Malformed("event.who person:<login> names who")
+        if head in ("factory", "github", "clock") and rest:
+            raise Malformed(f"event.who {head} stands alone")
+        if self.unit_id is not None:
+            _matches(self.unit_id, _UNIT_ID, "event.unit_id")
+        if not isinstance(self.data, dict) or len(repr(self.data)) > MAX_TEXT:
+            raise Malformed("event.data is a small object")
+
+
+@dataclass(frozen=True)
+class Request:
+    """One request, with its units, stage runs and events. The aggregate `machine.apply` moves."""
+
+    id: str
+    source: Source
+    title: str  # the title as last read, for the list; stages read `frozen` or `input`
+    state: str
+    created_at: float
+    updated_at: float
+    folder: str  # the request's folder, relative to the factory's data folder
+    input: FrozenInput | None  # the snapshot intake was run on
+    plan_units: tuple[UnitSpec, ...]  # what ahk-delivery proposed; becomes `units` at approval
+    plan_hash: str | None
+    approval: Approval | None
+    frozen: FrozenInput | None  # the snapshot taken at approval; the one later stages read
+    edited_after_approval: bool  # the issue text changed after approval: flagged, never followed
+    units: tuple[Unit, ...]
+    runs: tuple[StageRun, ...]
+    events: tuple[Event, ...]
+    attention: Attention | None
+    plan_not_ready_count: int
+    stage_failures: int  # like a unit's, for the request-level states
+    resume_to: str | None  # the state `needs_attention` came from
+    state_since: float  # when the request entered its state: `apply` sets it on every change of state
+
+    def __post_init__(self):
+        _matches(self.id, _REQUEST_ID, "request.id")
+        _text(self.title, "request.title", 512)
+        _one_of(self.state, REQUEST_STATES, "request.state")
+        _time(self.created_at, "request.created_at")
+        _time(self.updated_at, "request.updated_at")
+        _time(self.state_since, "request.state_since")
+        _text(self.folder, "request.folder", 256)
+        if len(self.plan_units) > MAX_UNITS or len(self.units) > MAX_UNITS:
+            raise Malformed(f"at most {MAX_UNITS} units")
+        check_plan_order(self.plan_units)
+        check_plan_order(tuple(unit.spec for unit in self.units))
+        if self.plan_hash is not None:
+            _matches(self.plan_hash, _SHA256, "request.plan_hash")
+        if (self.state == "needs_attention") != (self.attention is not None):
+            raise Malformed("needs_attention and attention go together")
+        for name in ("plan_not_ready_count", "stage_failures"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise Malformed(f"request.{name} is a count")
+        if self.resume_to is not None:
+            _one_of(self.resume_to, REQUEST_STATES, "request.resume_to")
+
+    def unit(self, unit_id: str) -> Unit:
+        for unit in self.units:
+            if unit.spec.id == unit_id:
+                return unit
+        raise Malformed(f"no unit {unit_id} in request {self.id}")
+
+
+# --- the person's actions and the factory's status -------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Action:
+    """One thing the person asked for on the page, written by the backend as a file the resident process picks up."""
+
+    id: str  # `act-<12 hex>`
+    kind: str
+    at: float
+    by: str  # the dashboard owner's id from the signed principal
+    request_id: str | None  # None for `create` and `settings`
+    data: dict[str, Any]  # `create`: title, body, repo; `settings`: the fields that change; others: {}
+
+    def __post_init__(self):
+        _matches(self.id, re.compile(r"act-[0-9a-f]{12}\Z"), "action.id")
+        _one_of(self.kind, ACTION_KINDS, "action.kind")
+        _time(self.at, "action.at")
+        _text(self.by, "action.by", 128)
+        if self.request_id is not None:
+            _matches(self.request_id, _REQUEST_ID, "action.request_id")
+        if (self.kind in ("create", "settings")) == (self.request_id is not None):
+            raise Malformed("approve, resume and cancel name a request; create and settings do not")
+        if not isinstance(self.data, dict):
+            raise Malformed("action.data is an object")
+        if self.kind == "create":
+            for key in ("title", "body"):
+                _text(self.data.get(key), f"create.{key}", 512 if key == "title" else 65536)
+            if not self.data["title"].strip():
+                raise Malformed("create.title is not empty")
+            if "repo" in self.data:
+                _matches(self.data["repo"], _REPO, "create.repo")
+
+
+@dataclass(frozen=True)
+class Outcome:
+    """What became of an action, written by the resident process for the page to show."""
+
+    action_id: str
+    at: float
+    ok: bool
+    request_id: str | None
+    code: str  # a short name the page has words for: `taken`, `not_awaiting_approval`, `unknown_request`, ...
+
+    def __post_init__(self):
+        _matches(self.action_id, re.compile(r"act-[0-9a-f]{12}\Z"), "outcome.action_id")
+        _time(self.at, "outcome.at")
+        if self.request_id is not None:
+            _matches(self.request_id, _REQUEST_ID, "outcome.request_id")
+        _matches(self.code, re.compile(r"[a-z][a-z0-9_]{0,63}\Z"), "outcome.code")
+
+
+@dataclass(frozen=True)
+class FactoryStatus:
+    """What the resident process last said about itself, for the status page."""
+
+    alive: bool  # a resident process holds the lease and ticked lately
+    pid: int | None
+    version: str
+    last_tick: float | None
+    gateway_reachable: bool | None  # `kirocrew spawn list` answered; None before the first try
+    approval_mode: str  # `agent.approval_mode` as read; the factory never changes it
+    unattended_possible: bool | None  # True when the mode lets tools run without asking
+    token_source: str  # where the GitHub token came from
+    github_writes_last_hour: int
+    default_branch_protected: bool | None  # a required check on the default branch was found
+    warnings: tuple[str, ...]  # short codes the page has words for
+    inbox_pending: int
+
+    def __post_init__(self):
+        if self.pid is not None and (isinstance(self.pid, bool) or not isinstance(self.pid, int) or self.pid <= 0):
+            raise Malformed("status.pid is a process id")
+        _text(self.version, "status.version", 64)
+        if self.last_tick is not None:
+            _time(self.last_tick, "status.last_tick")
+        _text(self.approval_mode, "status.approval_mode", 64)
+        _one_of(self.token_source, TOKEN_SOURCES, "status.token_source")
+        if isinstance(self.github_writes_last_hour, bool) or not isinstance(self.github_writes_last_hour, int) or self.github_writes_last_hour < 0:
+            raise Malformed("status.github_writes_last_hour is a count")
+        for code in self.warnings:
+            _matches(code, re.compile(r"[a-z][a-z0-9_]{0,63}\Z"), "status.warnings[]")
+        if isinstance(self.inbox_pending, bool) or not isinstance(self.inbox_pending, int) or self.inbox_pending < 0:
+            raise Malformed("status.inbox_pending is a count")
+
+
+@dataclass(frozen=True)
+class Cost:
+    """What a request's stage runs cost so far, in the units `backend/spend.py` keeps apart."""
+
+    cost: float  # US dollars Kiro Crew wrote down
+    estimated: float  # dollars worked out from tokens for rows written with no amount
+    credits: float
+    turns: int
+    unpriced: int
+    runs_counted: int  # stage runs whose rows were found
+    runs_pending: int  # stage runs still running: their rows are not written yet
+
+    def __post_init__(self):
+        for name in ("cost", "estimated", "credits"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
+                raise Malformed(f"cost.{name} is an amount")
+        for name in ("turns", "unpriced", "runs_counted", "runs_pending"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise Malformed(f"cost.{name} is a count")
+
+
+# --- the answers of the factory routes --------------------------------------------------------------------------------
+# `backend/factory/api.py` (part 1) builds these; the page (part 5) reads them. `now` is ISO 8601 UTC like the other routes.
+
+
+@dataclass(frozen=True)
+class Current:
+    """What the factory is doing on a request right now: the stages of its state, the unit in flight, the mirror label."""
+
+    stages: tuple[str, ...]  # `machine.stages_of(request)`, stage names only
+    unit_id: str | None  # `machine.unit_in_flight(request)`
+    label: str  # `Labels.of_state(request.state)`
+
+    def __post_init__(self):
+        for stage in self.stages:
+            _one_of(stage, tuple(STAGES), "current.stages[]")
+        if self.unit_id is not None:
+            _matches(self.unit_id, _UNIT_ID, "current.unit_id")
+        _matches(self.label, _LABEL, "current.label")
+
+
+@dataclass(frozen=True)
+class RequestRow:
+    """One line of the request list."""
+
+    request: Request
+    cost: Cost
+    current: Current
+
+
+@dataclass(frozen=True)
+class RequestList:
+    """GET /api/factory/requests"""
+
+    now: str
+    requests: tuple[RequestRow, ...]
+
+
+@dataclass(frozen=True)
+class RequestDetail:
+    """GET /api/factory/requests/detail?id="""
+
+    now: str
+    request: Request
+    cost: Cost
+    current: Current
+    outcomes: tuple[Outcome, ...]  # of the person's actions on this request, newest first
+
+
+@dataclass(frozen=True)
+class ActionAccepted:
+    """The answer to every POST that posts an action: the action as the inbox holds it. The outcome comes later."""
+
+    action: Action
+
+
+@dataclass(frozen=True)
+class ActionList:
+    """GET /api/factory/actions"""
+
+    pending: tuple[Action, ...]
+    settled: tuple[Outcome, ...]
+
+
+@dataclass(frozen=True)
+class FactoryError:
+    """Every refusal, like the other routes: a short code the page has words for, and a message."""
+
+    error: str
+    message: str
+
+    def __post_init__(self):
+        _matches(self.error, re.compile(r"[a-z][a-z0-9_]{0,63}\Z"), "error.error")
+        _text(self.message, "error.message", 512)
+
+
+@dataclass(frozen=True)
+class FactoryState:
+    """The whole state file. The resident process writes it whole; everyone else reads it."""
+
+    version: int
+    revision: int  # grows by one with every save; a save with another revision is refused
+    settings: Settings
+    requests: tuple[Request, ...]
+    status: FactoryStatus
+    cursor: dict[str, Any]  # where the GitHub poll got to (times, event ids), the resident process's own
+
+    def __post_init__(self):
+        if self.version != SCHEMA_VERSION:
+            raise Malformed(f"version is {SCHEMA_VERSION}")
+        if isinstance(self.revision, bool) or not isinstance(self.revision, int) or self.revision < 0:
+            raise Malformed("revision is a count")
+        ids = [request.id for request in self.requests]
+        if len(set(ids)) != len(ids):
+            raise Malformed("request ids are unique")
+        if not isinstance(self.cursor, dict):
+            raise Malformed("cursor is an object")
+
+
+# --- JSON -----------------------------------------------------------------------------------------------------------
+
+
+def to_json(value: Any) -> Any:
+    """A dataclass, tuple, dict or scalar as plain JSON data."""
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        return {one.name: to_json(getattr(value, one.name)) for one in dataclasses.fields(value)}
+    if isinstance(value, (list, tuple)):
+        return [to_json(item) for item in value]
+    if isinstance(value, dict):
+        return {str(key): to_json(item) for key, item in value.items()}
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    raise Malformed(f"{type(value).__name__} has no JSON")
+
+
+def from_json(kind: Any, data: Any, where: str = "") -> Any:
+    """`data` read as `kind`, strictly: every key once, no key more, every value of its type."""
+    where = where or getattr(kind, "__name__", str(kind))
+    if dataclasses.is_dataclass(kind):
+        if not isinstance(data, dict):
+            raise Malformed(f"{where} is an object")
+        hints = typing.get_type_hints(kind)
+        names = [one.name for one in dataclasses.fields(kind)]
+        extra = set(data) - set(names)
+        missing = [name for name in names if name not in data]
+        if extra or missing:
+            raise Malformed(f"{where}: keys {sorted(extra)} unknown, {missing} missing")
+        return kind(**{name: from_json(hints[name], data[name], f"{where}.{name}") for name in names})
+    origin, args = typing.get_origin(kind), typing.get_args(kind)
+    if origin in (types.UnionType, typing.Union):
+        if data is None and type(None) in args:
+            return None
+        inner = [arg for arg in args if arg is not type(None)]
+        if len(inner) != 1:
+            raise Malformed(f"{where}: unsupported union")
+        return from_json(inner[0], data, where)
+    if origin is tuple:
+        if not isinstance(data, list):
+            raise Malformed(f"{where} is a list")
+        return tuple(from_json(args[0], item, f"{where}[{at}]") for at, item in enumerate(data))
+    if origin is dict:
+        if not isinstance(data, dict):
+            raise Malformed(f"{where} is an object")
+        return {from_json(args[0], key, f"{where} key"): from_json(args[1], item, f"{where}.{key}") for key, item in data.items()}
+    if kind is Any:
+        return data
+    if kind is float:
+        if isinstance(data, bool) or not isinstance(data, (int, float)):
+            raise Malformed(f"{where} is a number")
+        return float(data)
+    if kind is int:
+        if isinstance(data, bool) or not isinstance(data, int):
+            raise Malformed(f"{where} is a whole number")
+        return data
+    if kind is bool:
+        if not isinstance(data, bool):
+            raise Malformed(f"{where} is true or false")
+        return data
+    if kind is str:
+        if not isinstance(data, str):
+            raise Malformed(f"{where} is text")
+        return data
+    raise Malformed(f"{where}: unsupported type {kind}")
+
+
+def empty_state(settings: Settings | None = None) -> FactoryState:
+    """The state file before any request: the given or default settings, no request, a status nobody wrote yet."""
+    return FactoryState(
+        version=SCHEMA_VERSION,
+        revision=0,
+        settings=settings or Settings(),
+        requests=(),
+        status=FactoryStatus(
+            alive=False,
+            pid=None,
+            version="",
+            last_tick=None,
+            gateway_reachable=None,
+            approval_mode="",
+            unattended_possible=None,
+            token_source="none",
+            github_writes_last_hour=0,
+            default_branch_protected=None,
+            warnings=(),
+            inbox_pending=0,
+        ),
+        cursor={},
+    )

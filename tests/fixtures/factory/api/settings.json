@@ -1,0 +1,22 @@
+{
+  "repo": "example-org/example-app",
+  "default_branch": "main",
+  "merge_method": "merge",
+  "labels": {
+    "trigger": "factory",
+    "approve": "factory:approved",
+    "stop": "factory:stop",
+    "state_prefix": "factory:"
+  },
+  "cost_ceiling_usd": 20.0,
+  "stage_timeout_seconds": 1800,
+  "stage_retries": 2,
+  "github_writes_per_hour": 60,
+  "max_ci_red": 3,
+  "max_not_ready": 2,
+  "max_verify_failed": 3,
+  "max_merge_failed": 2,
+  "poll_seconds": 60,
+  "max_parallel_runs": 1,
+  "role_models": {}
+}

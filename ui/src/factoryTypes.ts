@@ -1,0 +1,301 @@
+// The factory's shapes, as the page reads them: the same types as backend/factory/model.py.
+// tests/test_factory_model.py checks that every name list and every field here matches the Python side,
+// and tests/fixtures/factory/api/*.json are examples of every answer and body below.
+
+export const REQUEST_STATES = ['received', 'intake', 'planning', 'plan_check', 'awaiting_approval', 'building', 'done', 'needs_attention', 'cancelled'] as const
+export type RequestState = (typeof REQUEST_STATES)[number]
+
+export const UNIT_STATES = ['queued', 'designing', 'implementing', 'verifying', 'fixing', 'preparing_pr', 'awaiting_ci', 'reviewing', 'merging', 'merged', 'failed'] as const
+export type UnitState = (typeof UNIT_STATES)[number]
+
+export const STAGES = ['intake', 'design_plan', 'split', 'plan_check_product', 'plan_check_architecture', 'design', 'implement', 'fix', 'verify', 'security', 'prepare_pr', 'review'] as const
+export type Stage = (typeof STAGES)[number]
+
+export const ROLES = ['ahk-product', 'ahk-design', 'ahk-delivery', 'ahk-architect', 'ahk-devsecops', 'ahk-developer', 'ahk-quality', 'ahk-pipeline-deploy', 'ahk-product-lead', 'ahk-architecture-reviewer', 'ahk-crew'] as const
+export type Role = (typeof ROLES)[number]
+
+export const EVENT_KINDS = [
+  'created', 'intake_started', 'intake_done', 'plan_done', 'plan_check_ready', 'plan_check_not_ready', 'approved', 'input_changed', 'cancelled', 'cost_ceiling_reached', 'resumed',
+  'run_failed', 'run_timed_out', 'run_blocked_on_approval', 'unattended_not_possible',
+  'unit_started', 'design_done', 'implement_done', 'fix_done', 'verify_passed', 'verify_failed', 'pr_ready', 'ci_green', 'ci_red', 'review_ready', 'review_not_ready', 'merged', 'merge_failed',
+] as const
+export type EventKind = (typeof EVENT_KINDS)[number]
+
+export const ATTENTION_REASONS = ['ci_red_repeatedly', 'review_not_ready_twice', 'plan_not_ready_twice', 'verify_failed_repeatedly', 'run_failed_repeatedly', 'awaiting_tool_approval', 'unattended_not_possible', 'cost_ceiling', 'merge_failed_repeatedly'] as const
+export type AttentionReason = (typeof ATTENTION_REASONS)[number]
+
+export const ATTENTION_ACTIONS = ['resume', 'cancel'] as const
+export type AttentionAction = (typeof ATTENTION_ACTIONS)[number]
+
+export const RUN_STATUSES = ['starting', 'running', 'finished', 'failed', 'timed_out', 'blocked_on_approval', 'lost'] as const
+export type RunStatus = (typeof RUN_STATUSES)[number]
+
+export const UNIT_KINDS = ['code', 'ui', 'docs'] as const
+export type UnitKind = (typeof UNIT_KINDS)[number]
+
+export const ACTION_KINDS = ['create', 'approve', 'resume', 'cancel', 'settings'] as const
+export type ActionKind = (typeof ACTION_KINDS)[number]
+
+export const TOKEN_SOURCES = ['env', 'gh', 'none'] as const
+export type TokenSource = (typeof TOKEN_SOURCES)[number]
+
+export const MERGE_METHODS = ['merge', 'squash'] as const
+export type MergeMethod = (typeof MERGE_METHODS)[number]
+
+/** Epoch seconds, as the state file keeps every time. `now` in an answer is ISO 8601 UTC like the other routes. */
+export type Epoch = number
+
+export interface Labels {
+  trigger: string
+  approve: string
+  stop: string
+  state_prefix: string
+}
+
+export interface Settings {
+  repo: string
+  default_branch: string
+  merge_method: MergeMethod
+  labels: Labels
+  cost_ceiling_usd: number
+  stage_timeout_seconds: number
+  stage_retries: number
+  github_writes_per_hour: number
+  max_ci_red: number
+  max_not_ready: number
+  max_verify_failed: number
+  max_merge_failed: number
+  poll_seconds: number
+  max_parallel_runs: number
+  role_models: Record<string, string>
+}
+
+export interface Source {
+  kind: 'issue' | 'page'
+  repo: string
+  issue_number: number | null
+  url: string
+  created_by: string
+  trigger_event_id: number | null
+}
+
+export interface FrozenInput {
+  title: string
+  body_path: string
+  hash: string
+  taken_at: Epoch
+}
+
+export interface Approval {
+  by: string
+  via: 'label' | 'page'
+  at: Epoch
+  event_id: number | null
+  input_hash: string
+  plan_hash: string
+}
+
+export interface RunRef {
+  kind: 'subagent'
+  id: string
+}
+
+export interface StageRun {
+  id: string
+  stage: Stage
+  role: Role
+  model: string
+  unit_id: string | null
+  attempt: number
+  status: RunStatus
+  ref: RunRef | null
+  started_at: Epoch
+  ended_at: Epoch | null
+  outputs: string[]
+  note: string
+}
+
+export interface UnitSpec {
+  id: string
+  title: string
+  kind: UnitKind
+  slug: string
+  depends_on: string[]
+  files: string[]
+  done_when: string[]
+}
+
+export interface PullRequest {
+  number: number
+  url: string
+  head: string
+  draft: boolean
+  merged_sha: string | null
+}
+
+export interface Unit {
+  spec: UnitSpec
+  state: UnitState
+  branch: string
+  pr: PullRequest | null
+  ci_red_count: number
+  not_ready_count: number
+  verify_failed_count: number
+  merge_failed_count: number
+  stage_failures: number
+  resume_to: UnitState | null
+  /** When the unit entered its state; a stage run counts for this state only from then on. */
+  state_since: Epoch
+  started_at: Epoch | null
+  finished_at: Epoch | null
+}
+
+export interface Attention {
+  reason: AttentionReason
+  detail: string
+  since: Epoch
+  unit_id: string | null
+  resume_to: RequestState
+  actions: AttentionAction[]
+}
+
+export interface Event {
+  at: Epoch
+  kind: EventKind
+  /** `person:<login>`, `person:page`, `factory`, `role:<name>`, `github` or `clock`. */
+  who: string
+  unit_id: string | null
+  data: Record<string, unknown>
+}
+
+export interface Request {
+  id: string
+  source: Source
+  title: string
+  state: RequestState
+  created_at: Epoch
+  updated_at: Epoch
+  folder: string
+  input: FrozenInput | null
+  plan_units: UnitSpec[]
+  plan_hash: string | null
+  approval: Approval | null
+  frozen: FrozenInput | null
+  edited_after_approval: boolean
+  units: Unit[]
+  runs: StageRun[]
+  events: Event[]
+  attention: Attention | null
+  plan_not_ready_count: number
+  stage_failures: number
+  resume_to: RequestState | null
+  /** When the request entered its state. An approval older than this is of an earlier plan and does not count. */
+  state_since: Epoch
+}
+
+export interface Action {
+  id: string
+  kind: ActionKind
+  at: Epoch
+  by: string
+  request_id: string | null
+  data: Record<string, unknown>
+}
+
+export interface Outcome {
+  action_id: string
+  at: Epoch
+  ok: boolean
+  request_id: string | null
+  code: string
+}
+
+export interface FactoryStatus {
+  alive: boolean
+  pid: number | null
+  version: string
+  last_tick: Epoch | null
+  gateway_reachable: boolean | null
+  approval_mode: string
+  unattended_possible: boolean | null
+  token_source: TokenSource
+  github_writes_last_hour: number
+  default_branch_protected: boolean | null
+  warnings: string[]
+  inbox_pending: number
+}
+
+export interface Cost {
+  cost: number
+  estimated: number
+  credits: number
+  turns: number
+  unpriced: number
+  runs_counted: number
+  runs_pending: number
+}
+
+// --- the answers and bodies of the factory routes (see docs/factory.md, the pages section) ---
+// The answers are the same frozen dataclasses in backend/factory/model.py; part 1 builds them, part 5 reads them.
+
+/** What the factory is doing on a request right now: the stages of its state, the unit in flight, the mirror label. */
+export interface Current {
+  stages: Stage[]
+  unit_id: string | null
+  label: string
+}
+
+/** One line of the request list. */
+export interface RequestRow {
+  request: Request
+  cost: Cost
+  current: Current
+}
+
+/** GET /api/factory/requests */
+export interface RequestList {
+  now: string
+  requests: RequestRow[]
+}
+
+/** GET /api/factory/requests/detail?id= */
+export interface RequestDetail {
+  now: string
+  request: Request
+  cost: Cost
+  current: Current
+  /** The outcomes of the person's actions on this request, newest first. */
+  outcomes: Outcome[]
+}
+
+/** POST /api/factory/requests (create): the body. */
+export interface CreateBody {
+  title: string
+  body: string
+  repo: string
+}
+
+/** POST /api/factory/requests/approve, /resume, /cancel: the body. */
+export interface RequestBody {
+  id: string
+}
+
+/** POST /api/factory/settings: the fields that change. GET answers the whole `Settings`. */
+export type SettingsBody = Partial<Omit<Settings, 'repo'>>
+
+/** The answer to every POST that posts an action: the action as the inbox holds it. The outcome comes later. */
+export interface ActionAccepted {
+  action: Action
+}
+
+/** GET /api/factory/actions */
+export interface ActionList {
+  pending: Action[]
+  settled: Outcome[]
+}
+
+/** Every refusal, like the other routes: a short code the page has words for, and a message. */
+export interface FactoryError {
+  error: string
+  message: string
+}

@@ -1,0 +1,453 @@
+"""The state machine: the transition tables as data and the one pure function that applies an event.
+
+`apply(request, event, settings)` returns a new `Request` and changes nothing it
+was given. A pair of state and event with no row, a row whose guard does not
+hold, an event from the wrong kind of actor, or a head that is not the pull
+request's current head is `IllegalTransition`: the resident process records
+such an event as ignored and moves nothing.
+
+Two tables: `REQUEST_TRANSITIONS` for the request's own states and
+`UNIT_TRANSITIONS` for a unit's, read only while the request is `building`.
+`UNIT_CONSEQUENCES` says what a unit's new state does to the request: `failed`
+puts the request in `needs_attention`; `merged` ends the request when it was
+the last unit. The limits that turn a failure into `needs_attention` come from
+`Settings`, so the same table serves every team.
+
+Who may cause a transition is part of each row (`who`): a person, the factory's
+own code, one named role, GitHub, or the clock. An `approved` event from a
+role, or a `review_ready` from a person, is refused: a role's answer can never
+stand in for the person's approval, and the other way round.
+"""
+from __future__ import annotations
+
+import dataclasses
+from collections.abc import Callable
+from dataclasses import dataclass
+
+from .model import (
+    ATTENTION_ACTIONS,
+    REQUEST_STATES,
+    SEQUENTIAL_STATES,
+    STAGES,
+    STAGES_OF_STATE,
+    TERMINAL_REQUEST_STATES,
+    TERMINAL_UNIT_STATES,
+    UNIT_STATES,
+    Approval,
+    Attention,
+    Event,
+    FrozenInput,
+    Malformed,
+    PullRequest,
+    Request,
+    Settings,
+    Unit,
+    UnitSpec,
+    check_plan_order,
+    from_json,
+)
+
+SAME = "="  # the state does not change
+RESUME = "<"  # back to the state recorded in `resume_to`
+WHO_PERSON, WHO_FACTORY, WHO_GITHUB, WHO_CLOCK = "person", "factory", "github", "clock"
+
+
+class IllegalTransition(Exception):
+    """The event does not move this request from where it is."""
+
+
+@dataclass(frozen=True)
+class Transition:
+    """One row: in `state`, `event` from `who` takes the request or unit to `to` when `guard` holds.
+
+    `reason` names the attention a `needs_attention` or `failed` row records; `resume` the state a person's
+    `resume` goes back to (None: the state the row was in).
+    """
+
+    state: str
+    event: str
+    to: str
+    who: str
+    guard: str = "always"
+    reason: str | None = None
+    resume: str | None = None
+
+
+def _role(name: str) -> str:
+    return f"role:{name}"
+
+
+_REQUEST_STAGE_STATES = ("intake", "planning", "plan_check")
+_UNIT_STAGE_STATES = ("designing", "implementing", "fixing", "verifying", "preparing_pr", "reviewing")
+# A stage run that ended without a result: the factory saw it fail, or the clock ran out on it.
+_RUN_ENDINGS = (("run_failed", WHO_FACTORY), ("run_timed_out", WHO_CLOCK))
+
+REQUEST_TRANSITIONS: tuple[Transition, ...] = (
+    Transition("received", "intake_started", "intake", WHO_FACTORY),
+    Transition("intake", "intake_done", "planning", _role("ahk-product")),
+    Transition("planning", "plan_done", "plan_check", _role("ahk-delivery")),
+    # The factory emits the plan verdict after reading both reviewers' files: READY needs both.
+    Transition("plan_check", "plan_check_ready", "awaiting_approval", WHO_FACTORY),
+    Transition("plan_check", "plan_check_not_ready", "planning", WHO_FACTORY, "under_not_ready_limit"),
+    Transition("plan_check", "plan_check_not_ready", "needs_attention", WHO_FACTORY, "at_not_ready_limit", "plan_not_ready_twice", "planning"),
+    Transition("awaiting_approval", "approved", "building", WHO_PERSON),
+    # The issue text changed before approval: the plan is stale, so intake starts over on a fresh snapshot.
+    *(Transition(state, "input_changed", "intake", WHO_GITHUB) for state in (*_REQUEST_STAGE_STATES, "awaiting_approval")),
+    Transition("received", "input_changed", SAME, WHO_GITHUB),
+    # After approval the text is frozen: a change is flagged on the request and never followed.
+    *(Transition(state, "input_changed", SAME, WHO_GITHUB) for state in ("building", "done", "needs_attention", "cancelled")),
+    *(Transition(state, "cost_ceiling_reached", "needs_attention", WHO_FACTORY, "always", "cost_ceiling") for state in (*_REQUEST_STAGE_STATES, "awaiting_approval", "building")),
+    *(Transition(state, "cancelled", "cancelled", WHO_PERSON) for state in REQUEST_STATES if state not in TERMINAL_REQUEST_STATES),
+    Transition("needs_attention", "resumed", RESUME, WHO_PERSON),
+    # A request-level stage run that ended without a result.
+    *(Transition(state, event, SAME, who, "under_stage_retries") for state in _REQUEST_STAGE_STATES for event, who in _RUN_ENDINGS),
+    *(Transition(state, event, "needs_attention", who, "at_stage_retries", "run_failed_repeatedly") for state in _REQUEST_STAGE_STATES for event, who in _RUN_ENDINGS),
+    *(Transition(state, "run_blocked_on_approval", "needs_attention", WHO_FACTORY, "always", "awaiting_tool_approval") for state in _REQUEST_STAGE_STATES),
+    *(Transition(state, "unattended_not_possible", "needs_attention", WHO_FACTORY, "always", "unattended_not_possible") for state in _REQUEST_STAGE_STATES),
+)
+
+UNIT_TRANSITIONS: tuple[Transition, ...] = (
+    Transition("queued", "unit_started", "designing", WHO_FACTORY, "has_ui"),
+    Transition("queued", "unit_started", "implementing", WHO_FACTORY, "no_ui"),
+    Transition("designing", "design_done", "implementing", _role("ahk-design")),
+    Transition("implementing", "implement_done", "verifying", _role("ahk-developer")),
+    Transition("fixing", "fix_done", "verifying", _role("ahk-developer")),
+    # The factory emits the verdict after reading both files: ahk-quality passed and ahk-devsecops wrote APPROVE.
+    Transition("verifying", "verify_passed", "preparing_pr", WHO_FACTORY),
+    Transition("verifying", "verify_failed", "fixing", WHO_FACTORY, "under_verify_failed_limit"),
+    Transition("verifying", "verify_failed", "failed", WHO_FACTORY, "at_verify_failed_limit", "verify_failed_repeatedly", "fixing"),
+    # ahk-pipeline-deploy pushed the branch and wrote the text; the factory opened or updated the pull request.
+    Transition("preparing_pr", "pr_ready", "awaiting_ci", WHO_FACTORY),
+    Transition("awaiting_ci", "ci_green", "reviewing", WHO_GITHUB, "head_is_current"),
+    Transition("awaiting_ci", "ci_red", "fixing", WHO_GITHUB, "under_ci_red_limit"),
+    Transition("awaiting_ci", "ci_red", "failed", WHO_GITHUB, "at_ci_red_limit", "ci_red_repeatedly", "fixing"),
+    Transition("reviewing", "review_ready", "merging", _role("ahk-architecture-reviewer"), "head_is_current"),
+    Transition("reviewing", "review_not_ready", "fixing", _role("ahk-architecture-reviewer"), "under_not_ready_limit"),
+    Transition("reviewing", "review_not_ready", "failed", _role("ahk-architecture-reviewer"), "at_not_ready_limit", "review_not_ready_twice", "fixing"),
+    Transition("merging", "merged", "merged", WHO_GITHUB),
+    Transition("merging", "merge_failed", "preparing_pr", WHO_FACTORY, "under_merge_failed_limit"),
+    Transition("merging", "merge_failed", "failed", WHO_FACTORY, "at_merge_failed_limit", "merge_failed_repeatedly", "preparing_pr"),
+    *(Transition(state, event, SAME, who, "under_stage_retries") for state in _UNIT_STAGE_STATES for event, who in _RUN_ENDINGS),
+    *(Transition(state, event, "failed", who, "at_stage_retries", "run_failed_repeatedly") for state in _UNIT_STAGE_STATES for event, who in _RUN_ENDINGS),
+    *(Transition(state, "run_blocked_on_approval", "failed", WHO_FACTORY, "always", "awaiting_tool_approval") for state in _UNIT_STAGE_STATES),
+    *(Transition(state, "unattended_not_possible", "failed", WHO_FACTORY, "always", "unattended_not_possible") for state in _UNIT_STAGE_STATES),
+)
+
+# What a unit's new state does to its request.
+UNIT_CONSEQUENCES: dict[str, str] = {
+    "failed": "needs_attention",  # with the unit's reason
+    "merged": "done_when_last",  # `done` when every unit is merged, else the request stays `building`
+}
+
+Guard = Callable[[Request, Unit | None, Event, Settings], bool]
+
+
+def _counter(request: Request, unit: Unit | None, event: Event) -> int:
+    """The count the event's limit is measured against, before this event is added."""
+    if event.kind == "plan_check_not_ready":
+        return request.plan_not_ready_count
+    if unit is None:
+        return request.stage_failures
+    return {
+        "review_not_ready": unit.not_ready_count,
+        "ci_red": unit.ci_red_count,
+        "verify_failed": unit.verify_failed_count,
+        "merge_failed": unit.merge_failed_count,
+    }.get(event.kind, unit.stage_failures)
+
+
+def _limit(event: Event, settings: Settings) -> int:
+    return {
+        "plan_check_not_ready": settings.max_not_ready,
+        "review_not_ready": settings.max_not_ready,
+        "ci_red": settings.max_ci_red,
+        "verify_failed": settings.max_verify_failed,
+        "merge_failed": settings.max_merge_failed,
+    }.get(event.kind, settings.stage_retries)
+
+
+def _under(request: Request, unit: Unit | None, event: Event, settings: Settings) -> bool:
+    """Whether, this event counted, the limit is not yet reached. `stage_retries` is retries, so 0 means none."""
+    count = _counter(request, unit, event) + 1
+    limit = _limit(event, settings)
+    if event.kind in ("run_failed", "run_timed_out"):
+        return count <= limit
+    return count < limit
+
+
+def _head_is_current(request: Request, unit: Unit | None, event: Event, settings: Settings) -> bool:
+    return unit is not None and unit.pr is not None and event.data.get("head") == unit.pr.head
+
+
+GUARDS: dict[str, Guard] = {
+    "always": lambda request, unit, event, settings: True,
+    "has_ui": lambda request, unit, event, settings: unit is not None and unit.spec.kind == "ui",
+    "no_ui": lambda request, unit, event, settings: unit is not None and unit.spec.kind != "ui",
+    "under_not_ready_limit": _under,
+    "at_not_ready_limit": lambda *given: not _under(*given),
+    "under_ci_red_limit": _under,
+    "at_ci_red_limit": lambda *given: not _under(*given),
+    "under_verify_failed_limit": _under,
+    "at_verify_failed_limit": lambda *given: not _under(*given),
+    "under_merge_failed_limit": _under,
+    "at_merge_failed_limit": lambda *given: not _under(*given),
+    "under_stage_retries": _under,
+    "at_stage_retries": lambda *given: not _under(*given),
+    "head_is_current": _head_is_current,
+}
+
+
+def is_terminal(request: Request) -> bool:
+    return request.state in TERMINAL_REQUEST_STATES
+
+
+def stages_of(request: Request) -> tuple[tuple[str, str | None], ...]:
+    """The (stage, unit id) pairs the request's state runs, for the page (`Current.stages`).
+
+    A request-level state names its stages; `building` names the stages of the one unit in flight. States code
+    or a person moves (received, awaiting_approval, awaiting_ci, merging, the terminal ones) name none.
+    """
+    if request.state == "building":
+        unit = unit_in_flight(request)
+        if unit is None:
+            return ()
+        return tuple((stage, unit.spec.id) for stage in STAGES_OF_STATE.get(unit.state, ()))
+    return tuple((stage, None) for stage in STAGES_OF_STATE.get(request.state, ()) if not STAGES[stage]["unit"])
+
+
+def stages_due(request: Request) -> tuple[tuple[str, str | None], ...]:
+    """The (stage, unit id) pairs the resident process has to start now, read from `request.runs`.
+
+    A stage of the current state is due until a run of it that started since the state was entered (`state_since`)
+    is `finished`; a stage with a run that is `starting` or `running` is never started again, whenever it started.
+    In a state of `SEQUENTIAL_STATES` (planning: `split` reads what `design_plan` wrote) the stages come one at a
+    time, in `STAGES_OF_STATE` order, and nothing is due while one of them runs. The other states with two stages
+    (plan_check, verifying) run them side by side. A failed or timed-out run does not count, so the stage is due
+    again, which is the retry the `run_failed` rows allow.
+    """
+    if request.state == "building":
+        unit = unit_in_flight(request)
+        if unit is None:
+            return ()
+        since, sequential = unit.state_since, unit.state in SEQUENTIAL_STATES
+    else:
+        since, sequential = request.state_since, request.state in SEQUENTIAL_STATES
+    due = []
+    for stage, unit_id in stages_of(request):
+        runs = [run for run in request.runs if run.stage == stage and run.unit_id == unit_id]
+        if any(run.status in ("starting", "running") for run in runs):
+            if sequential:
+                return ()
+            continue
+        if any(run.status == "finished" and run.started_at >= since for run in runs):
+            continue
+        due.append((stage, unit_id))
+        if sequential:
+            break
+    return tuple(due)
+
+
+def unit_in_flight(request: Request) -> Unit | None:
+    """The unit between `queued` and a terminal state, if any. One unit moves at a time."""
+    for unit in request.units:
+        if unit.state != "queued" and unit.state not in TERMINAL_UNIT_STATES:
+            return unit
+    return None
+
+
+def next_unit(request: Request) -> Unit | None:
+    """The unit to start next: the first queued one, in id order, once every unit it depends on is merged.
+
+    None while a unit is in flight or when nothing is queued. Because `plan_done` refuses a plan whose units depend
+    on later ones (`check_plan_order`), and units run one at a time in id order, the first queued unit's
+    dependencies are always merged already: a plan can never leave the request waiting on itself.
+    """
+    if request.state != "building" or unit_in_flight(request) is not None:
+        return None
+    merged = {unit.spec.id for unit in request.units if unit.state == "merged"}
+    for unit in sorted((unit for unit in request.units if unit.state == "queued"), key=lambda unit: int(unit.spec.id[1:])):
+        return unit if set(unit.spec.depends_on) <= merged else None
+    return None
+
+
+def apply(request: Request, event: Event, settings: Settings) -> Request:
+    """The request after `event`, or IllegalTransition. Pure: the given request is not changed."""
+    unit = None
+    if event.unit_id is not None:
+        try:
+            unit = request.unit(event.unit_id)
+        except Malformed as error:
+            raise IllegalTransition(str(error)) from None
+    if unit is not None:
+        if request.state != "building":
+            raise IllegalTransition(f"unit event {event.kind} while the request is {request.state}")
+        row = _row(UNIT_TRANSITIONS, unit.state, request, unit, event, settings)
+        return _apply_unit(request, unit, row, event)
+    row = _row(REQUEST_TRANSITIONS, request.state, request, None, event, settings)
+    return _apply_request(request, row, event)
+
+
+def _row(table: tuple[Transition, ...], state: str, request: Request, unit: Unit | None, event: Event, settings: Settings) -> Transition:
+    candidates = [row for row in table if row.state == state and row.event == event.kind]
+    if not candidates:
+        raise IllegalTransition(f"no transition from {state} on {event.kind}")
+    for row in candidates:
+        if not _same_actor(row.who, event.who):
+            continue
+        if GUARDS[row.guard](request, unit, event, settings):
+            return row
+    if not any(_same_actor(row.who, event.who) for row in candidates):
+        raise IllegalTransition(f"{event.kind} in {state} is not caused by {event.who}")
+    raise IllegalTransition(f"{event.kind} in {state}: no guard holds")
+
+
+def _same_actor(expected: str, actual: str) -> bool:
+    """`role:ahk-x` needs that role; `person` accepts any `person:<login>`; the others match by kind."""
+    if expected.startswith("role:"):
+        return actual == expected
+    return actual.split(":", 1)[0] == expected
+
+
+def _apply_request(request: Request, row: Transition, event: Event) -> Request:
+    changes: dict = {"updated_at": event.at, "events": (*request.events, event)}
+    to = row.to
+    if to == RESUME:
+        if request.resume_to is None:
+            raise IllegalTransition("nothing to resume to")
+        to = request.resume_to
+        changes.update(attention=None, resume_to=None, plan_not_ready_count=0, stage_failures=0)
+        if request.attention is not None and request.attention.unit_id is not None:
+            changes["units"] = tuple(_resumed(unit, event.at) if unit.spec.id == request.attention.unit_id else unit for unit in request.units)
+    elif to == SAME:
+        to = request.state
+        if event.kind in ("run_failed", "run_timed_out"):
+            changes["stage_failures"] = request.stage_failures + 1
+    if event.kind == "input_changed":
+        if request.approval is not None:
+            changes["edited_after_approval"] = True
+        else:
+            changes.update(input=None, plan_units=(), plan_hash=None, plan_not_ready_count=0)
+    if event.kind == "plan_done":
+        try:
+            changes["plan_units"] = tuple(from_json(UnitSpec, spec, "plan_done.units[]") for spec in event.data.get("units", []))
+            changes["plan_hash"] = event.data["plan_hash"]
+            check_plan_order(changes["plan_units"])
+        except (KeyError, Malformed) as error:
+            # The resident process records a refused plan as a run that did not meet its form: `run_failed`.
+            raise IllegalTransition(f"plan_done carries no usable plan: {error}") from None
+        if not changes["plan_units"]:
+            raise IllegalTransition("plan_done with no unit")
+    if event.kind == "plan_check_not_ready":
+        changes["plan_not_ready_count"] = request.plan_not_ready_count + 1
+    if event.kind == "approved":
+        if not request.plan_units:
+            raise IllegalTransition("approved without a plan")
+        try:
+            approval = from_json(Approval, event.data["approval"], "approved.approval")
+            frozen = from_json(FrozenInput, event.data["frozen"], "approved.frozen")
+        except (KeyError, Malformed) as error:
+            raise IllegalTransition(f"approved carries no approval: {error}") from None
+        if approval.input_hash != frozen.hash or approval.plan_hash != request.plan_hash:
+            raise IllegalTransition("the approval is of another text or another plan than this request holds")
+        if approval.at < request.state_since:
+            # A label set before this plan came up for approval approved an earlier plan, or nothing: it does not count.
+            raise IllegalTransition("the approval is older than the plan it would approve")
+        changes.update(
+            approval=approval,
+            frozen=frozen,
+            units=tuple(
+                Unit(spec, "queued", f"factory/{request.id}-{spec.id}-{spec.slug}", None, 0, 0, 0, 0, 0, None, event.at, None, None)
+                for spec in request.plan_units
+            ),
+        )
+    if to == "needs_attention":
+        changes["attention"] = Attention(row.reason or "run_failed_repeatedly", _detail(event), event.at, None, row.resume or request.state, ATTENTION_ACTIONS)
+        changes["resume_to"] = row.resume or request.state
+    if to != request.state:
+        changes.setdefault("stage_failures", 0)
+        changes["state_since"] = event.at
+    return dataclasses.replace(request, state=to, **changes)
+
+
+def _apply_unit(request: Request, unit: Unit, row: Transition, event: Event) -> Request:
+    changes: dict = {}
+    to = row.to
+    if to == SAME:
+        to = unit.state
+        changes["stage_failures"] = unit.stage_failures + 1
+    else:
+        changes["stage_failures"] = 0
+    counters = {"ci_red": "ci_red_count", "review_not_ready": "not_ready_count", "verify_failed": "verify_failed_count", "merge_failed": "merge_failed_count"}
+    if event.kind in counters:
+        changes[counters[event.kind]] = getattr(unit, counters[event.kind]) + 1
+    if event.kind == "unit_started":
+        changes["started_at"] = event.at
+    if event.kind == "pr_ready":
+        try:
+            changes["pr"] = PullRequest(event.data["number"], event.data["url"], event.data["head"], bool(event.data.get("draft", True)), None)
+        except (KeyError, Malformed) as error:
+            raise IllegalTransition(f"pr_ready carries no pull request: {error}") from None
+    if event.kind == "merged":
+        if unit.pr is None or event.data.get("head") != unit.pr.head:
+            raise IllegalTransition("merged for another head than the one that was green and READY")
+        changes["pr"] = dataclasses.replace(unit.pr, merged_sha=event.data.get("sha", unit.pr.head), draft=False)
+        changes["finished_at"] = event.at
+    if to == "failed":
+        changes["resume_to"] = row.resume or unit.state
+        changes["finished_at"] = event.at
+    if to != unit.state:
+        changes["state_since"] = event.at
+    new_unit = dataclasses.replace(unit, state=to, **changes)
+    units = tuple(new_unit if one.spec.id == unit.spec.id else one for one in request.units)
+    request_changes: dict = {"units": units, "updated_at": event.at, "events": (*request.events, event)}
+    consequence = UNIT_CONSEQUENCES.get(to)
+    state = request.state
+    if consequence == "needs_attention":
+        state = "needs_attention"
+        request_changes["attention"] = Attention(row.reason or "run_failed_repeatedly", _detail(event), event.at, unit.spec.id, "building", ATTENTION_ACTIONS)
+        request_changes["resume_to"] = "building"
+    elif consequence == "done_when_last" and all(one.state == "merged" for one in units):
+        state = "done"
+    return dataclasses.replace(request, state=state, **request_changes)
+
+
+def _resumed(unit: Unit, at: float) -> Unit:
+    """The unit as `resume` puts it back: in its resume state from now, with a fresh budget of failures."""
+    if unit.state != "failed" or unit.resume_to is None:
+        return unit
+    return dataclasses.replace(
+        unit,
+        state=unit.resume_to,
+        resume_to=None,
+        finished_at=None,
+        state_since=at,
+        ci_red_count=0,
+        not_ready_count=0,
+        verify_failed_count=0,
+        merge_failed_count=0,
+        stage_failures=0,
+    )
+
+
+def _detail(event: Event) -> str:
+    """One short line from an event's data for the attention record: ids and counts, never text from an issue."""
+    detail = event.data.get("detail", "")
+    return detail if isinstance(detail, str) and len(detail) <= 512 else ""
+
+
+def check_tables() -> None:
+    """Every row names known states, events, guards and reasons; tested, and run by whoever renders the tables."""
+    from .model import ATTENTION_REASONS, EVENT_KINDS
+
+    for table, states in ((REQUEST_TRANSITIONS, REQUEST_STATES), (UNIT_TRANSITIONS, UNIT_STATES)):
+        for row in table:
+            if row.state not in states or (row.to not in states and row.to not in (SAME, RESUME)):
+                raise Malformed(f"row {row} names an unknown state")
+            if row.event not in EVENT_KINDS or row.guard not in GUARDS:
+                raise Malformed(f"row {row} names an unknown event or guard")
+            if row.reason is not None and row.reason not in ATTENTION_REASONS:
+                raise Malformed(f"row {row} names an unknown reason")
+            if row.resume is not None and row.resume not in states:
+                raise Malformed(f"row {row} resumes to an unknown state")
+            if (row.to in ("needs_attention", "failed")) != (row.reason is not None):
+                raise Malformed(f"row {row}: a stop names its reason, and only a stop does")

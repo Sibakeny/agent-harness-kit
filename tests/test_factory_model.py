@@ -1,0 +1,250 @@
+"""The factory's types, their strict JSON, the API examples, the TypeScript copy and the design document stay in step."""
+import dataclasses
+import json
+import re
+import unittest
+from pathlib import Path
+
+import backend_path  # noqa: F401
+import factory_sample as sample
+
+from factory import machine, model
+
+ROOT = Path(__file__).resolve().parent.parent
+EXAMPLES = ROOT / "tests" / "fixtures" / "factory" / "api"
+TYPESCRIPT = ROOT / "ui" / "src" / "factoryTypes.ts"
+DESIGN = ROOT / "docs" / "factory.md"
+
+
+class JsonTest(unittest.TestCase):
+    def test_a_state_goes_to_json_and_back_unchanged(self):
+        state = sample.sample_state()
+        data = model.to_json(state)
+        self.assertEqual(json.loads(json.dumps(data)), data)  # plain JSON data, nothing else
+        self.assertEqual(model.from_json(model.FactoryState, data), state)
+
+    def test_an_unknown_key_a_missing_key_and_a_wrong_type_are_refused(self):
+        data = model.to_json(sample.issue_request())
+        with self.assertRaises(model.Malformed):
+            model.from_json(model.Request, {**data, "extra": 1})
+        without = dict(data)
+        del without["title"]
+        with self.assertRaises(model.Malformed):
+            model.from_json(model.Request, without)
+        with self.assertRaises(model.Malformed):
+            model.from_json(model.Request, {**data, "created_at": "yesterday"})
+        with self.assertRaises(model.Malformed):
+            model.from_json(model.Request, {**data, "state": "sleeping"})
+        with self.assertRaises(model.Malformed):
+            model.from_json(model.Request, {**data, "units": {}})
+        with self.assertRaises(model.Malformed):
+            model.from_json(model.Request, {**data, "edited_after_approval": "no"})
+
+    def test_identifiers_that_reach_a_command_line_are_held_to_their_form(self):
+        for bad in ("Req-0123456789ab", "req-0123456789ab; rm -rf /", "req-0123", "issue 42"):
+            with self.subTest(id=bad), self.assertRaises(model.Malformed):
+                model.from_json(model.Request, {**model.to_json(sample.issue_request()), "id": bad})
+        spec = dict(sample.UNITS[0])
+        for bad in ("Request Store", "request_store", "-leading", "a" * 41, "ümlaut", "$(whoami)"):
+            with self.subTest(slug=bad), self.assertRaises(model.Malformed):
+                model.from_json(model.UnitSpec, {**spec, "slug": bad})
+        for bad in ("u0", "unit1", "u100", "U1"):
+            with self.subTest(unit=bad), self.assertRaises(model.Malformed):
+                model.from_json(model.UnitSpec, {**spec, "id": bad})
+        model.from_json(model.UnitSpec, {**spec, "slug": "a"})
+        model.from_json(model.UnitSpec, {**spec, "id": "u99"})
+
+    def test_a_stage_run_names_the_role_of_its_stage_and_a_unit_where_the_stage_needs_one(self):
+        run = model.to_json(sample.with_runs(sample.issue_request()).runs[0])
+        with self.assertRaises(model.Malformed):
+            model.from_json(model.StageRun, {**run, "role": "ahk-developer"})
+        with self.assertRaises(model.Malformed):
+            model.from_json(model.StageRun, {**run, "unit_id": "u1"})
+        with self.assertRaises(model.Malformed):
+            model.from_json(model.StageRun, {**run, "stage": "implement", "role": "ahk-developer"})  # needs a unit
+        with self.assertRaises(model.Malformed):
+            model.from_json(model.StageRun, {**run, "id": "wrong"})
+        with self.assertRaises(model.Malformed):
+            model.from_json(model.StageRun, {**run, "ref": {"kind": "session", "id": "chat-1"}})
+
+    def test_settings_are_bounded(self):
+        defaults = model.to_json(model.Settings())
+        for key, bad in (("cost_ceiling_usd", 0), ("stage_retries", 11), ("poll_seconds", 1), ("merge_method", "rebase"), ("repo", "just-a-name"), ("max_parallel_runs", 0)):
+            with self.subTest(key=key), self.assertRaises(model.Malformed):
+                model.from_json(model.Settings, {**defaults, key: bad})
+        with self.assertRaises(model.Malformed):
+            model.from_json(model.Settings, {**defaults, "role_models": {"ahk-nobody": "haiku"}})
+        with self.assertRaises(model.Malformed):
+            model.from_json(model.Settings, {**defaults, "labels": {**defaults["labels"], "approve": "factory"}})
+        self.assertEqual(model.Labels().of_state("awaiting_approval"), "factory:awaiting-approval")
+
+    def test_an_event_names_who_caused_it(self):
+        for who in ("person", "role:ahk-nobody", "factory:x", "someone", "github:1"):
+            with self.subTest(who=who), self.assertRaises(model.Malformed):
+                model.Event(sample.T0, "created", who, None, {})
+        for who in ("person:maintainer", "person:page", "role:ahk-product", "factory", "github", "clock"):
+            model.Event(sample.T0, "created", who, None, {})
+
+    def test_a_request_in_needs_attention_carries_its_attention_and_no_other_does(self):
+        data = model.to_json(sample.issue_request())
+        with self.assertRaises(model.Malformed):
+            model.from_json(model.Request, {**data, "state": "needs_attention"})
+        stopped = machine.apply(sample.to_approval(sample.issue_request()), sample.event("cost_ceiling_reached", "factory", sample.T0 + 5000), sample.SETTINGS)
+        with self.assertRaises(model.Malformed):
+            model.from_json(model.Request, {**model.to_json(stopped), "attention": None})
+
+    def test_a_plan_whose_unit_depends_on_an_unknown_or_a_later_unit_is_refused(self):
+        data = model.to_json(sample.to_approval(sample.issue_request()))
+        data["plan_units"][1]["depends_on"] = ["u7"]
+        with self.assertRaises(model.Malformed):
+            model.from_json(model.Request, data)
+        data["plan_units"][0]["depends_on"], data["plan_units"][1]["depends_on"] = ["u2"], []
+        with self.assertRaises(model.Malformed):
+            model.from_json(model.Request, data)  # u1 waits on u2, which comes after it
+
+
+class ExamplesTest(unittest.TestCase):
+    """Every example under tests/fixtures/factory/api/ reads as its type, strictly, and writes back the same."""
+
+    SHAPES = {
+        "requests.json": model.RequestList,
+        "request-detail.json": model.RequestDetail,
+        "settings.json": model.Settings,
+        "settings.body.json": None,  # a partial Settings: checked in test_settings_and_their_body
+        "status.json": model.FactoryStatus,
+        "actions.json": model.ActionList,
+        "create.body.json": None,  # the data of a `create` action: checked in test_status_actions_and_the_bodies_of_the_buttons
+        "approve.body.json": None,  # {id}
+        "resume.body.json": None,
+        "cancel.body.json": None,
+        "action-accepted.json": model.ActionAccepted,
+        "error.json": model.FactoryError,
+    }
+
+    def read(self, name: str):
+        text = (EXAMPLES / name).read_text(encoding="utf-8")
+        self.assertTrue(text.endswith("\n"), name)
+        return json.loads(text)
+
+    def test_every_example_file_is_listed_and_every_listed_file_exists(self):
+        self.assertEqual(sorted(path.name for path in EXAMPLES.glob("*.json")), sorted(self.SHAPES))
+
+    def test_every_typed_example_reads_as_its_type_strictly_and_writes_back_the_same(self):
+        for name, kind in self.SHAPES.items():
+            if kind is None:
+                continue
+            with self.subTest(file=name):
+                data = self.read(name)
+                value = model.from_json(kind, data)
+                self.assertEqual(model.to_json(value), data)
+
+    def test_the_request_list_rows_are_requests_with_their_cost_and_current_stage(self):
+        answer = model.from_json(model.RequestList, self.read("requests.json"))
+        self.assertRegex(answer.now, r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+        self.assertGreaterEqual(len(answer.requests), 2)
+        for row in answer.requests:
+            self.check_current(row.request, row.current)
+        states = {row.request.state for row in answer.requests}
+        self.assertEqual(states, {"received", "awaiting_approval", "building", "needs_attention", "done"})
+
+    def check_current(self, request: model.Request, current: model.Current) -> None:
+        self.assertEqual(current.stages, tuple(stage for stage, _unit in machine.stages_of(request)))
+        unit = machine.unit_in_flight(request)
+        self.assertEqual(current.unit_id, unit.spec.id if unit else None)
+        self.assertEqual(current.label, model.Labels().of_state(request.state))
+
+    def test_the_detail_is_one_request_with_its_cost_stages_and_outcomes(self):
+        answer = model.from_json(model.RequestDetail, self.read("request-detail.json"))
+        self.assertEqual(answer.request.state, "building")
+        self.assertTrue(answer.request.runs)
+        self.assertTrue(answer.request.approval)
+        self.assertGreater(answer.request.state_since, answer.request.created_at)
+        self.check_current(answer.request, answer.current)
+        self.assertTrue(answer.outcomes)
+
+    def test_settings_and_their_body(self):
+        settings = model.from_json(model.Settings, self.read("settings.json"))
+        self.assertEqual(settings.repo, sample.REPO)
+        body = self.read("settings.body.json")
+        self.assertTrue(set(body) <= set(model.to_json(model.Settings())))  # a body carries the fields that change
+        self.assertNotIn("repo", body)
+        model.from_json(model.Settings, {**model.to_json(settings), **body})
+
+    def test_status_actions_and_the_bodies_of_the_buttons(self):
+        status = model.from_json(model.FactoryStatus, self.read("status.json"))
+        self.assertTrue(status.alive)
+        actions = model.from_json(model.ActionList, self.read("actions.json"))
+        self.assertTrue(actions.pending and actions.settled)
+        create = self.read("create.body.json")
+        self.assertEqual(set(create), {"title", "body", "repo"})
+        model.Action("act-0000000000ff", "create", sample.T0, "owner-1", None, create)  # the backend wraps the body in an action
+        for name in ("approve.body.json", "resume.body.json", "cancel.body.json"):
+            self.assertEqual(set(self.read(name)), {"id"}, name)
+            model.Action("act-0000000000ff", name.split(".")[0], sample.T0, "owner-1", self.read(name)["id"], {})
+        accepted = model.from_json(model.ActionAccepted, self.read("action-accepted.json"))
+        self.assertEqual(accepted.action.kind, "approve")
+        error = model.from_json(model.FactoryError, self.read("error.json"))
+        self.assertEqual(error.error, "not_awaiting_approval")
+
+
+class TypeScriptTest(unittest.TestCase):
+    """The names in ui/src/factoryTypes.ts are the names here: the page and the backend cannot drift apart."""
+
+    def consts(self) -> dict[str, list[str]]:
+        text = TYPESCRIPT.read_text(encoding="utf-8")
+        found = {}
+        for name, body in re.findall(r"export const ([A-Z_]+) = \[([^\]]*)\] as const", text):
+            found[name] = re.findall(r"'([^']+)'", body)
+        return found
+
+    def test_the_name_lists_match(self):
+        consts = self.consts()
+        self.assertEqual(consts["REQUEST_STATES"], list(model.REQUEST_STATES))
+        self.assertEqual(consts["UNIT_STATES"], list(model.UNIT_STATES))
+        self.assertEqual(consts["STAGES"], list(model.STAGES))
+        self.assertEqual(consts["ROLES"], list(model.ROLES))
+        self.assertEqual(consts["EVENT_KINDS"], list(model.EVENT_KINDS))
+        self.assertEqual(consts["ATTENTION_REASONS"], list(model.ATTENTION_REASONS))
+        self.assertEqual(consts["ATTENTION_ACTIONS"], list(model.ATTENTION_ACTIONS))
+        self.assertEqual(consts["RUN_STATUSES"], list(model.RUN_STATUSES))
+        self.assertEqual(consts["UNIT_KINDS"], list(model.UNIT_KINDS))
+        self.assertEqual(consts["ACTION_KINDS"], list(model.ACTION_KINDS))
+        self.assertEqual(consts["TOKEN_SOURCES"], list(model.TOKEN_SOURCES))
+        self.assertEqual(consts["MERGE_METHODS"], list(model.MERGE_METHODS))
+
+    def test_every_field_of_every_type_is_in_the_typescript_file(self):
+        text = TYPESCRIPT.read_text(encoding="utf-8")
+        for kind in (
+            model.Settings, model.Labels, model.Source, model.FrozenInput, model.Approval, model.RunRef, model.StageRun, model.UnitSpec, model.PullRequest, model.Unit,
+            model.Attention, model.Event, model.Request, model.Action, model.Outcome, model.FactoryStatus, model.Cost,
+            model.Current, model.RequestRow, model.RequestList, model.RequestDetail, model.ActionAccepted, model.ActionList, model.FactoryError,
+        ):
+            block = re.search(rf"export interface {kind.__name__} \{{(.*?)\n\}}", text, re.S)
+            self.assertIsNotNone(block, kind.__name__)
+            fields = set(re.findall(r"^\s+(\w+)\??:", block.group(1), re.M))
+            self.assertEqual(fields, {one.name for one in dataclasses.fields(kind)}, kind.__name__)
+
+
+class DesignDocumentTest(unittest.TestCase):
+    """docs/factory.md names every state, stage, event kind, label and reason the code has, so the two cannot drift silently."""
+
+    def test_every_name_in_the_code_is_in_the_document(self):
+        text = DESIGN.read_text(encoding="utf-8")
+        for group in (model.REQUEST_STATES, model.UNIT_STATES, tuple(model.STAGES), model.EVENT_KINDS, model.ATTENTION_REASONS, model.ROLES):
+            for name in group:
+                self.assertIn(f"`{name}`", text, name)
+        labels = model.Labels()
+        for label in (labels.trigger, labels.approve, labels.stop):
+            self.assertIn(f"`{label}`", text, label)
+        self.assertIn("593e65e42ef515b439b1bab525af6ae4f058f38e", text)  # the Manual's commit
+
+    def test_every_transition_row_is_in_the_document(self):
+        text = DESIGN.read_text(encoding="utf-8")
+        for row in (*machine.REQUEST_TRANSITIONS, *machine.UNIT_TRANSITIONS):
+            to = {machine.SAME: "（同じ）", machine.RESUME: "（戻る）"}.get(row.to, f"`{row.to}`")
+            line = f"| `{row.state}` | `{row.event}` | {to} |"
+            self.assertIn(line, text, line)
+
+
+if __name__ == "__main__":
+    unittest.main()
