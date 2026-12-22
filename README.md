@@ -391,7 +391,11 @@ nothing below happens.
   your git login. Their instructions tell them not to stray; nothing on the
   machine stops them. A ruleset on GitHub can: require your CI checks on the
   default branch and block force pushes. The factory warns when it sees no
-  such rule.
+  such rule. GitHub gives a private repository on its free plan no rules at
+  all. The factory works there too, but then only its own checks guard the
+  default branch, and it says so on its status page and in its comment on the
+  issue. If you need GitHub's guard, make the repository public or take a plan
+  that has rulesets.
 - **It costs money.** Each request has a ceiling, 20 US dollars unless you
   change it. The factory looks at it before it starts a role and never cuts a
   role off, so the last one can carry the amount past it. Amounts billed in
@@ -420,11 +424,11 @@ nothing below happens.
    `ahk-product-lead` and `ahk-architecture-reviewer` judge the plan.
 3. The factory stops and waits for you to approve the plan.
 4. It takes the units one after the other, each on a branch of its own, in the
-   factory's own clone of the repository. `ahk-design` specifies the screen when there is one,
-   `ahk-developer` builds, `ahk-quality` and `ahk-devsecops` check, and
-   `ahk-pipeline-deploy` pushes the branch. The factory opens a draft pull
-   request and waits for its checks, `ahk-architecture-reviewer` reviews it,
-   and the factory merges the commit that was reviewed.
+   factory's own clone of the repository. `ahk-design` specifies the screen when
+   there is one, `ahk-developer` builds, `ahk-quality` and `ahk-devsecops`
+   check, and `ahk-pipeline-deploy` pushes the branch. The factory opens a draft
+   pull request and waits for its checks, `ahk-architecture-reviewer` reviews
+   it, and the factory merges the commit that was reviewed.
 5. After the last merge it writes a report on the issue. It does not close the
    issue.
 
@@ -443,7 +447,8 @@ request stops as "Needs attention", with the reason and what you can do.
   a password. `gh auth setup-git` sets that up.
 - Checks that run on pull requests, such as a GitHub Actions workflow. Without
   any, nothing is merged: the factory waits for one, 30 minutes by default, and
-  counts it as failed.
+  then counts the pull request as failed. Checks that did start get four times
+  as long to end.
 - A default branch that takes a pull request once its checks are green: no
   merge queue, and no rule that a person must review.
 - `main` as the default branch. If yours has another name, put it under
@@ -509,8 +514,8 @@ launchd and systemd do not know it. Again, `owner/name` is your repository:
 mkdir -p ~/.config/agent-harness-kit
 (umask 077 && cat > ~/.config/agent-harness-kit/factory.sh) <<EOF
 export PATH="$PATH"
-# export AHK_FACTORY_GITHUB_TOKEN="..."  (see "A token of its own")
-# export AHK_KIRO_HOME="/other/.kiro"    (only when the app reads that folder too)
+# export AHK_FACTORY_GITHUB_TOKEN="..."  # see "A token of its own"
+# export AHK_KIRO_HOME="/other/.kiro"    # only when the app reads that folder too
 cd "$HOME/.kiro/crew/apps/agent-harness-kit/backend" || exit 1
 exec python3 -m factory.resident --data "$HOME/.kiro/crew/apps/agent-harness-kit/data" --repo owner/name
 EOF
@@ -519,7 +524,8 @@ EOF
 Try it with `sh ~/.config/agent-harness-kit/factory.sh`, and stop it again with
 Ctrl-C.
 
-If you gave the app other folders with `AHK_KIRO_HOME` or `AHK_DATA_DIR`, the
+The two lines that begin with `#` do nothing until you take that sign away. If
+you gave the app other folders with `AHK_KIRO_HOME` or `AHK_DATA_DIR`, the
 factory needs the same ones: set the first in this file, and put the second
 after `--data`. Otherwise the page and the factory look at different files.
 
@@ -599,9 +605,10 @@ alone: `git`, and so the push, still uses your git login.
 GitHub does not let a fine-grained token
 [call the Checks API](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens#fine-grained-personal-access-tokens-limitations),
 so with one the factory reads your CI from GitHub Actions and from commit
-statuses. It does not see the checks of any other app. If you rely on such
-checks, stay with the `gh` login, or make them required in a ruleset. Nobody
-has run the factory with a real fine-grained token yet.
+statuses. It does not see the checks of any other app: one that fails does not
+stop a merge, and one that your ruleset requires never counts as green, so
+nothing is merged. If you have such checks, stay with the `gh` login. Nobody has
+run the factory with a real fine-grained token yet.
 
 ### What it does not do
 
