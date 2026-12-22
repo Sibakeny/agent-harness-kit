@@ -109,9 +109,10 @@ is in Japanese and in English and follows the dashboard's language.
   read: they have no file-writing tool and no shell. `ahk-devsecops` has no
   file-writing tool either, but it has the shell, to run scanners. A shell can
   change files, so its prompt tells it not to; nothing else stops it. The page
-  shows each as missing, unfinished, installed, or changed since
-  install, previews every file it would write, and writes only when you press
-  install; a file that already exists is overwritten only when you tick it.
+  shows each as missing, unfinished, installed, or changed (its file is not
+  what this version's kit holds), previews every file it would write, and
+  writes only when you press install; a file that already exists is overwritten
+  only when you tick it.
   Overwriting puts back what the kit defines; MCP servers and skills you added
   to that agent stay. No kit agent has a tool approved in advance. Each
   definition pins a model by its generic name: `opus` for the coordinator,
@@ -288,7 +289,8 @@ listing asks for, and prints it. It posts nothing.
 
 ## Install
 
-It needs Kiro Crew 0.15.0 or later.
+It needs Kiro Crew 0.15.0 or later. The factory, if you run it, needs 0.16.1 or
+later.
 
 1. Install the app:
 
@@ -308,6 +310,14 @@ It needs Kiro Crew 0.15.0 or later.
 In a terminal, `kirocrew app enable agent-harness-kit` enables an app that is
 already trusted. Before that it is refused with `app_execution_denied`.
 
+### After an update
+
+Your settings, tags and backups stay, and so do the kit's agents in your folder:
+an update of the app does not touch them. When the new version brings a newer
+kit, the Kit tab shows those agents as changed although you changed nothing.
+Tick Overwrite and install to bring them in line; the old file is backed up
+first. A factory that runs has to be [started anew](#keep-it-running).
+
 ### The app runs code on your machine
 
 The app has a backend, `backend/server.py`: a Python program (standard library
@@ -317,7 +327,9 @@ a second program in the same folder. Neither Kiro Crew nor the app starts it:
 it runs only when you start it yourself, and it does start others (`gh`, `git`
 and `kirocrew`, and through that the agents). What follows here is about the
 backend and the page; [Run the factory](#run-the-factory) says what the second
-program does.
+program does. Of the two programs, Kiro Crew's trust prompt and its app sandbox
+cover the backend only. The factory runs outside both, like any program you
+start in a terminal.
 
 It reads `~/.kiro/agents/`, the picked project's `.kiro/agents/`, the first
 line of each file under `~/.kiro/crew/sessions/`, each `state.json` under
@@ -391,16 +403,18 @@ nothing below happens.
 - **It merges without asking you.** You approve one thing, the plan. After
   that, pull requests are merged into your default branch when the checks are
   green and the reviewer role says READY. No person looks at them in between.
-- **It works with your rights.** The roles run on your machine as you. Those
-  with a shell can reach files outside their own folder, and they push with
-  your git login. Their instructions tell them not to stray; nothing on the
-  machine stops them. A ruleset on GitHub can: require your CI checks on the
-  default branch and block force pushes. The factory warns when it sees no
-  such rule. GitHub gives a private repository on its free plan no rules at
-  all. The factory works there too, but then only its own checks guard the
-  default branch, and it says so on its status page and in its comment on the
-  issue. If you need GitHub's guard, make the repository public or take a plan
-  that has rulesets.
+- **It works with your rights.** The roles run on your machine as you. All of
+  them can read files outside their own folder, and all but the two reviewers
+  can change them, with a shell or with the file-writing tool. Those with a
+  shell can also push with your git login. Their instructions tell them not to
+  stray; nothing on the machine stops them. A ruleset on GitHub can: on the
+  default branch, require your CI checks, require branches to be up to date
+  before merging, and block force pushes. The factory warns when it sees no
+  required check or no block on force pushes. GitHub gives a private repository
+  on its free plan no rules at all. The factory works there too, but then only
+  its own checks guard the default branch, and it says so on its status page and
+  in its comment on the issue. If you need GitHub's guard, make the repository
+  public or take a plan that has rulesets.
 - **It costs money.** Each request has a ceiling, 20 US dollars unless you
   change it. The factory looks at it before it starts a role and never cuts a
   role off, so the last one can carry the amount past it. Amounts billed in
@@ -415,10 +429,15 @@ nothing below happens.
   is as public as the repository.
 - **Each role waits for your OK to start.** By default a person has to approve
   once each time the factory starts a role. A request with one pull request and
-  no screen takes ten starts, more when something has to be fixed. Each waits
-  under Approvals in the dashboard. The factory waits with it, says so on its
-  status page, and never answers for you. Whether to change that on your
-  machine is your decision: see Kiro Crew's documentation.
+  no screen takes ten starts, more when something has to be fixed or the default
+  branch has moved on. Each waits under Approvals in the dashboard. The factory
+  waits with it, says so on its status page, and never answers for you. Whether
+  to change that on your machine is your decision: see Kiro Crew's documentation.
+  Keep a dashboard page open while it works. With none open, Kiro Crew refuses
+  a start at once, unless it sends approvals to your Slack. An approval that
+  nobody answers within two hours is refused as well. Either way the request
+  stops as "Needs attention" and nothing is lost: open the dashboard, press
+  "Resume", and answer the approval that appears.
 - **A role with a shell has to use it without being asked.** Where Kiro Crew
   is set to ask before an agent uses a tool, the factory stops the request at
   the first such role and says so. A role before it may already wait for an
@@ -436,7 +455,11 @@ nothing below happens.
    there is one, `ahk-developer` builds, `ahk-quality` and `ahk-devsecops`
    check, and `ahk-pipeline-deploy` pushes the branch. The factory opens a draft
    pull request and waits for its checks, `ahk-architecture-reviewer` reviews
-   it, and the factory merges the commit that was reviewed.
+   it, and the factory merges the commit that was reviewed. Right before the
+   merge it looks whether that commit holds the newest state of the default
+   branch. If it does not, nothing is merged: the branch is brought up to date,
+   and the checks and the review run again. The fifth time this happens to one
+   pull request, the request stops as "Needs attention".
 5. After the last merge it writes a report on the issue. It does not close the
    issue.
 
@@ -450,11 +473,20 @@ that is done, press "Resume" on the request's page.
 - macOS or Linux, with Kiro Crew running and this app installed and enabled.
   The factory needs Kiro Crew 0.16.1 or later.
 - The whole kit, installed from the app's Kit tab.
-- `python3` 3.12 or newer, `git`, `gh` 2.48 or newer, and `kirocrew`, all on
-  the `PATH` of your terminal. `command -v kirocrew` says whether it is there;
-  if not, add `~/.kiro/crew/kirocrew-bin` to the `PATH`. When `git`, `gh` or
-  `kirocrew` is missing there, the factory says which in one line and does not
-  start.
+- Claude Code as Kiro Crew's agent harness (Settings → Agent Harness). The kit
+  names its models `opus` and `sonnet`. Kiro's own harnesses, the default one
+  among them, use full names and may refuse the short ones; the role then ends
+  before it does anything, and the request stops as "Needs attention". On one of
+  those, write a full name for each role under "Model per role" in the factory's
+  settings, such as `claude-opus-5.5`, before the first request.
+  `kirocrew models` lists the names. An old `kiro-cli` also reads the model in
+  each agent's own file: update it with `kiro-cli update`, or change those
+  models on the Agents page as well. Nobody has tried that way yet.
+- `python3` 3.12 or newer, `git` 2.31 or newer, `gh` 2.48 or newer, and
+  `kirocrew`, all on the `PATH` of your terminal. `command -v kirocrew` says
+  whether it is there; if not, add `~/.kiro/crew/kirocrew-bin` to the `PATH`.
+  When `git`, `gh` or `kirocrew` is missing there, the factory says which in one
+  line and does not start.
 - `gh` signed in (`gh auth login`) as someone who can write to the repository.
 - `git` able to push to `https://github.com/owner/name.git` without asking for
   a password. `gh auth setup-git` sets that up.
@@ -467,8 +499,9 @@ that is done, press "Resume" on the request's page.
 - A repository that allows merge commits. If yours allows only squash merges,
   set "Merge method" to `squash` in the factory's settings.
 - `main` as the default branch. If yours has another name, put it under
-  "Default branch" in the factory's settings; it has to be the one GitHub calls
-  the default.
+  "Default branch" in the factory's settings. While that name is not the one
+  GitHub calls the default, the factory starts no role, opens no pull request
+  and merges nothing, and its status page shows a warning.
 
 ### Start it
 
@@ -549,8 +582,11 @@ When the page or the comment says that the plan's files have changed, that plan
 cannot be approved as it stands: cancel the request and ask again.
 
 Cancelling leaves the open pull requests and the branches as they are, and does
-not stop a role that is running: stop that one in the dashboard. Closing a pull
-request does not cancel its request.
+not stop a role that is running: stop that one in the dashboard. Closing the
+issue does not stop its request: cancel it as above. Closing a pull request does
+not cancel its request either. The factory does not open it again: the request
+stops as "Needs attention", and "Resume" makes a new pull request, unless you
+have opened the old one again.
 
 ### Keep it running
 
@@ -637,6 +673,11 @@ moment and run that line again.
 
 ### Stop it
 
+Disabling or uninstalling the app does not stop the factory, because Kiro Crew
+did not start it. Until you stop it, it goes on, merges included. Stop it first,
+in the way you started it. launchd and systemd would otherwise keep trying to
+start a program that is gone.
+
 - In a terminal: Ctrl-C. It finishes the round it is in and ends.
 - launchd: `launchctl bootout gui/$(id -u)/agent-harness-kit.factory`. Delete
   the plist as well, or it starts again at the next login.
@@ -705,3 +746,9 @@ How it works inside, with every state and limit, is in
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+The ten roles are adapted from
+[AI-DLC](https://github.com/awslabs/aidlc-workflows), and the factory takes
+ideas from Kiro's
+[sample factory manual](https://github.com/kirodotdev-labs/sample-kiro-factory-manual).
+Both are MIT-0.
