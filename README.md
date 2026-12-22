@@ -402,10 +402,12 @@ nothing below happens.
   credits are not in it: the ceiling is in dollars.
 - **Agents read the issue's text.** They are told that it is data and not an
   instruction. That is no guarantee, so read an issue before you label it.
-  GitHub's page does not show everything in it: a comment such as
-  `<!-- ... -->` and invisible characters stay hidden there, and the roles read
-  them too. To see the whole text, open the issue for editing. What the factory
-  writes back, the plan included, is as public as the repository.
+  GitHub's page does not show everything in it, and the roles read what it
+  hides. A comment such as `<!-- ... -->` shows when you open the issue for
+  editing. Invisible characters do not show there either: the request's page on
+  the Factory tab marks them in the issue's text, and you can read it there
+  before you approve the plan. What the factory writes back, the plan included,
+  is as public as the repository.
 - **Each role waits for your OK to start.** By default a person has to approve
   once each time the factory starts a role. A request with one pull request and
   no screen takes ten starts, more when something has to be fixed. Each waits
@@ -414,7 +416,8 @@ nothing below happens.
   machine is your decision: see Kiro Crew's documentation.
 - **A role with a shell has to use it without being asked.** Where Kiro Crew
   is set to ask before an agent uses a tool, the factory stops the request at
-  the first such role and says so.
+  the first such role and says so. A role before it may already wait for an
+  answer there, because it writes files.
 
 ### What happens
 
@@ -434,14 +437,18 @@ nothing below happens.
 
 A comment on the issue and a label such as `factory:building` say where the
 request is. When something keeps failing, takes too long or costs too much, the
-request stops as "Needs attention", with the reason and what you can do.
+request stops as "Needs attention", with the reason and what you can do. Once
+that is done, press "Resume" on the request's page.
 
 ### What it needs
 
 - macOS or Linux, with Kiro Crew running and this app installed and enabled.
-  It was built against Kiro Crew 0.16.1.
+  The factory needs Kiro Crew 0.16.1 or later.
 - The whole kit, installed from the app's Kit tab.
-- `python3` 3.12 or newer, `git`, and `gh` 2.48 or newer.
+- `python3` 3.12 or newer, `git`, `gh` 2.48 or newer, and `kirocrew`, all on
+  the `PATH` of your terminal. `command -v kirocrew` says whether it is there;
+  if not, add `~/.kiro/crew/kirocrew-bin` to the `PATH`. Without it no role
+  starts, and the status page says that Kiro Crew cannot be reached.
 - `gh` signed in (`gh auth login`) as someone who can write to the repository.
 - `git` able to push to `https://github.com/owner/name.git` without asking for
   a password. `gh auth setup-git` sets that up.
@@ -451,6 +458,8 @@ request stops as "Needs attention", with the reason and what you can do.
   as long to end.
 - A default branch that takes a pull request once its checks are green: no
   merge queue, and no rule that a person must review.
+- A repository that allows merge commits. If yours allows only squash merges,
+  set "Merge method" to `squash` in the factory's settings.
 - `main` as the default branch. If yours has another name, put it under
   "Default branch" in the factory's settings; it has to be the one GitHub calls
   the default.
@@ -476,19 +485,33 @@ with the other name.
 ### Ask, approve, cancel
 
 On GitHub these are labels. They count only when a person with write permission
-sets them.
+sets them. In the commands, 12 is the number of the issue.
+
+To start a request from an issue:
 
 ```bash
-# start a request from issue 12
 gh issue edit 12 --repo owner/name --add-label factory
-# approve its plan
+```
+
+To approve its plan, once the comment on the issue says that it waits for you:
+
+```bash
 gh issue edit 12 --repo owner/name --add-label factory:approved
-# cancel it
+```
+
+A label that was set before the plan was there does not count. Take it off with
+this, and set it again:
+
+```bash
+gh issue edit 12 --repo owner/name --remove-label factory:approved
+```
+
+To cancel the request:
+
+```bash
 gh issue edit 12 --repo owner/name --add-label factory:stop
 ```
 
-Set `factory:approved` once the comment on the issue says that the plan waits
-for you. One that was set earlier does not count: take it off and set it again.
 When the issue's text changes before the approval, the plan is made again. A
 change after the approval is not followed.
 
@@ -605,11 +628,13 @@ alone: `git`, and so the push, still uses your git login.
 
 GitHub does not let a fine-grained token
 [call the Checks API](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens#fine-grained-personal-access-tokens-limitations),
-so with one the factory reads your CI from GitHub Actions and from commit
-statuses. It does not see the checks of any other app: one that fails does not
-stop a merge, and one that your ruleset requires never counts as green, so
-nothing is merged. If you have such checks, stay with the `gh` login. Nobody has
-run the factory with a real fine-grained token yet.
+so with one the factory reads your CI from the jobs of GitHub Actions and from
+commit statuses. It does not see the checks of any other app, nor a check that a
+job adds itself, such as a test report. One of those that fails does not stop a
+merge, and one that your ruleset requires never counts as green, so nothing is
+merged. In a repository that does not use GitHub Actions the checks never turn
+green with such a token. If any of this is yours, stay with the `gh` login.
+Nobody has run the factory with a real fine-grained token yet.
 
 ### What it does not do
 
