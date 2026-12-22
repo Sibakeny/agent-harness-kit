@@ -311,6 +311,7 @@ class Server(ThreadingHTTPServer):
 
     allow_reuse_address = not sys.platform.startswith("win")
     daemon_threads = True
+    request_queue_size = 128  # connections that may wait to be accepted; with the default of 5, a page that asks for much at once loses some
 
     def __init__(self, address, handler=Handler, *, secret: str = "", clock=time.time, alive=None, ledger_every: float | None = None):
         """`ledger_every`: seconds between two writes of the run ledger; None (the default) starts no timer."""
