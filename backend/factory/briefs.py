@@ -179,7 +179,8 @@ def task(
     lines += [
         "",
         "Write in the language of the request. Keep the headings, keys and verdict words above as they are.",
-        "Never write a password, a token or another secret into a file or an answer.",
+        "Never write a password, a token or another secret into a file, an answer or a commit message. What goes to GitHub names no "
+        "e-mail address and no folder of this machine either.",
     ]
     return "\n".join(lines)
 

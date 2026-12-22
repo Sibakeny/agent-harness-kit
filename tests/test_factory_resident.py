@@ -1161,6 +1161,50 @@ class DataIsNotAnInstructionTests(unittest.TestCase):
             self.assertNotIn(secret, text)
 
 
+    def test_every_way_out_is_redacted(self):
+        """The pull request's title and text, the comments, the report, a run's note, a request's detail and the log."""
+        machine_path = "/private/var/folders/zz/T/work"
+        leak = f'DB_PASSWORD=hunt3r2 {{"api_key": "k3y"}} someone@mail.example.com {machine_path}/a.py'
+        gone = ("hunt3r2", "k3y", "mail.example", machine_path)
+        world = World(self, units=[{**UNITS[0], "title": leak, "done_when": [leak]}])
+        posted = {}
+        for name, texts in (("create_pr", (1, 2)), ("edit_pr", (1, 2)), ("upsert_status_comment", (1,)), ("final_report", (1,))):
+            def write(*args, name=name, texts=texts, real=getattr(world.hub, name)):
+                posted.setdefault(name, []).extend(Path(args[at]).read_text(encoding="utf-8") for at in texts)
+                return real(*args)
+            setattr(world.hub, name, write)
+        play = world.play
+
+        def leaky(run_id: str) -> None:
+            answer = play(run_id)
+            for name, text in (("plan.md", leak), ("units/u1/pr-title.txt", leak[:60]), ("units/u1/pr-body.md", leak)):
+                if (world.home / name).exists():
+                    (world.home / name).write_text(text + "\n", encoding="utf-8")
+            world.host.complete(run_id, answer)
+
+        world.ask()
+        world.host.scripts.update({"-/split": [leaky], "u1/prepare_pr": [leaky, leaky], "u1/implement": [f"it broke: {leak}"], "u1/review": [world.says("NOT-READY")]})
+        world.until_state("awaiting_approval")
+        world.tick()
+        world.approve()
+        with mock.patch.object(world.hub, "checks", side_effect=GitHubError(leak)):
+            world.until(lambda: "u1/prepare_pr/1" in world.host.labels())
+            for _ in range(3):
+                world.tick()
+        world.until_state("done")
+        self.assertEqual(set(posted), {"create_pr", "edit_pr", "upsert_status_comment", "final_report"})
+        notes = [run.note for run in world.request.runs]
+        details = [str(event.data.get("detail", "")) for event in world.request.events]
+        self.assertTrue(any("it broke" in note for note in notes))
+        self.assertTrue(any("DB_PASSWORD" in line for line in world.logged))
+        for where, texts in {**posted, "notes": notes, "details": details, "log": world.logged}.items():
+            self.assertTrue(texts, where)
+            for text in texts:
+                for secret in gone if where in posted else gone[:3]:  # the page and the log stay on this machine: a path may be there
+                    with self.subTest(where, secret=secret):
+                        self.assertNotIn(secret, text)
+
+
 class WriteBudgetTests(unittest.TestCase):
     def test_a_mirror_is_late_and_a_write_that_moves_the_state_waits(self):
         world = World(self)

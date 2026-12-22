@@ -67,7 +67,7 @@ from .model import (
     to_json,
 )
 from .ports import CostOf, GitHubApi, GitHubError, IssueInput, LabelEvent, WriteDeferred, input_hash
-from .redact import Redactor
+from .redact import Redactor, without_paths
 from .runner import Launcher, NotInForm, NotStarted, Unsure
 from .store import StaleState, Store
 from .worktree import Worktrees, WorktreeError
@@ -945,9 +945,7 @@ class Resident:
 
     def _public(self, text: str) -> str:
         """Text for GitHub: without secrets, without this machine's folders, and calling nobody."""
-        text = self.redact(text)
-        for path, shown in ((str(self.root), "<factory>"), (str(Path.home()), "~")):
-            text = text.replace(path, shown)
+        text = without_paths(self.redact(text), ((str(self.root), "<factory>"), (str(Path.home()), "~")))
         return re.sub(r"@(?=[A-Za-z0-9])", "@\u200b", text)
 
     def _comment(self, request: Request) -> str:

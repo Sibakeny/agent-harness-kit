@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -12,7 +14,7 @@ import backend_path  # noqa: F401
 
 from factory import runner
 from factory.model import STAGES
-from factory.redact import MASK, Redactor
+from factory.redact import MASK, Redactor, without_paths
 from factory.runner import (
     COMPLETED, ENDED, FAILED, GONE, MODEL_LIMIT, NOT_APPROVED, QUEUED, RUNNING, STOPPED, UNKNOWN, WAITING,
     Look, NotInForm, NotStarted, SpawnLauncher, Unsure,
@@ -267,6 +269,52 @@ class FormTests(unittest.TestCase):
         self.assertFalse((self.folder / "missing.md").exists())
 
 
+ORDINARY = """def read(token: str, secret: bytes | None = None, password: Optional[str] = None) -> str:
+token: string | null
+password?: string;
+token = get_token()
+token = self.token
+token = os.environ["GITHUB_TOKEN"]
+client(token=token, password=settings.db_password)
+class TokenError(Exception):
+if (token === undefined) {
+if token == other:
+const { token, secret } = props
+secret: Secret, authToken: accessToken,
+max_tokens: 4096, MAX_TOKENS=32_000, total_tokens = 1,234,567
+The token: it is read once and never written.
+Secrets: none are read. Passwords: they stay where they are.
+Authorization: only the owner may do this.
+Basic authentication works as before, and the secretary: Smith
+the `--token` flag is read; pass --token to the command
+tokenizer=bert-base-uncased
+token_source: environment
+"token_url": "https://auth.example.com/oauth/token"
+GITHUB_TOKEN=$GITHUB_TOKEN, TOKEN=${TOKEN}, TOKEN=${TOKEN:-}
+docker run -u 1000:1000 img
+tokens: [1, 2, 3], secrets: (see below)
+GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+PASSWORD=<your password>
+Authorization: Bearer <token>
+f"Bearer {token}"
+password: "string"
+password=
+OTHER=value-1
+credentials: "same-origin"
+https://github.com/owner/name/pull/21 and owner/name#21, https://example.com/a?page=2&tab=files
+git clone git@github.com:owner/name.git, ssh://git@github.com/owner/name.git
+commit 510729b35e92da9f1fec2cbc3bbf37749c2879c1 of owner/name
+actions/checkout@v4, react@18.2.0-rc.next, @types/node@20.1.0, @app.route("/x")
+Head: 510729b35e92da9f1fec2cbc3bbf37749c2879c1
+| token | what it is for |
+\u30d1\u30b9\u30ef\u30fc\u30c9: \u753b\u9762\u306b\u51fa\u3055\u306a\u3044"""
+
+
+def _filled(shape: str, secret: str) -> str:
+    """The shape with every `S` that stands alone replaced."""
+    return re.sub(r"(?<![A-Za-z])S(?![A-Za-z])", lambda _found: secret, shape)
+
+
 class RedactTests(unittest.TestCase):
     def test_secrets_do_not_get_through(self):
         redact = Redactor({"SOME_API_KEY": "abcd-efgh-ijkl", "HOME": "/home/someone", "SHORT_TOKEN": "abc"})
@@ -275,6 +323,74 @@ class RedactTests(unittest.TestCase):
                 self.assertIn(MASK, redact(text))
         self.assertNotIn("abcd-efgh-ijkl", redact("x abcd-efgh-ijkl y"))
         self.assertEqual(redact("nothing here, abc, /home/someone"), "nothing here, abc, /home/someone")
+
+    def test_a_value_after_a_secret_name_does_not_get_through(self):
+        """`S` stands for the secret. It is short, long, plain or full of signs, and nothing of it may be left."""
+        shapes = (
+            "AWS_SECRET_ACCESS_KEY=S", "GITHUB_TOKEN=S", "export X_PASSWORD=S", "export X_PASSWORD='S'", "docker run -e DB_PASSWORD=S img", "DB_PWD=S",
+            '"password": "S"', "'api_key': 'S'", '{"db": {"password":"S","port":5432}}', '{\\"password\\": \\"S\\"}', '"pwd": "S"', "client_secret: S", "clientSecret: 'S',",
+            "password: S", "Password : S", "  password: S # for tests", "**Password:** S", "`API_KEY`: `S`", "password: S is what it says", "JWT_SECRET: S\nnext: 1",
+            "Authorization: token S", "authorization: Bearer S", '"Authorization": "Basic S"', "curl -H 'Authorization: token S' https://example.com", 'headers["Authorization"] = "token S"', "X-Api-Key: S",
+            "https://example.com/a?token=S&page=2", "https://example.com/a?page=2&access_token=S", "https://user:S@example.com/x", "//registry.npmjs.org/:_authToken=S",
+            "--token S", "--password S --user bob", "--api-key=S", '--password "S"',
+            "password:\n  S\n", "Password:\n\nS\n", "passwords:\n  - S\n", "password: |\n  S\n  S\nnext: 1", 'token = \\\n  "S"', 'SECRET="S\nS\nS"', "TOKEN=S\\\nS",
+            'password: str = "S"', "api_key: Optional[str] = 'S'", 'os.environ["GITHUB_TOKEN"] = "S"', "token => 'S'", 'if token == "S":', 'password = """S"""', "token=None,password=S",
+            "TOKEN=${TOKEN:-S}", '"passwords": ["S", "S"]', "curl -u bob:S https://example.com", "<password>S</password>", "\u30d1\u30b9\u30ef\u30fc\u30c9: S\u3067\u3059", 'password: "S',
+        )
+        redact = Redactor({})
+        for shape in shapes:
+            for secret in ("hunt3r2", "x9", "wJalrXUt/K7MDENG+bPx", "P@ssw0rd-9", "0123456789abcdef" * 300):
+                if "://" in shape and "@" in secret:
+                    continue  # it would be written %40 there
+                with self.subTest(shape, secret=secret[:20]):
+                    text = redact(_filled(shape, secret))
+                    self.assertNotIn(secret, text)
+                    self.assertIn(MASK, text)
+        for text, secret in (("PASSWORD=hunter", "hunter"), ("password: correcthorse", "correcthorse"), ("password = 'correct horse battery'", "horse"), ("PASSWORD=ab,cd12;ef", "cd12"), ('password="ab\\"cd12"', "cd12")):
+            with self.subTest(text):
+                self.assertNotIn(secret, redact(text))
+        self.assertEqual(redact("a?token=abc123&page=2, then password: 'x1', then more"), f"a?token={MASK}&page=2, then password: '{MASK}', then more")
+
+    def test_an_e_mail_address_does_not_get_through(self):
+        redact = Redactor({})
+        for text in ("someone.real+x@mail.example.com", "Someone <someone@example.co.jp>", "mailto:someone@example.io?subject=x", "someone%40example.com", "\u5b9b\u5148someone@example.com\u3002"):
+            with self.subTest(text):
+                self.assertNotIn("example", redact(text))
+
+    def test_ordinary_text_and_code_stay_as_they_are(self):
+        redact, text = Redactor({}), ORDINARY
+        for line in text.split("\n"):
+            with self.subTest(line):
+                self.assertEqual(redact(line), line)
+        self.assertEqual(redact(text), text)
+        self.assertEqual(redact(redact("password=hunt3r2")), redact("password=hunt3r2"))
+
+    def test_folders_of_this_machine_are_named_by_what_they_are(self):
+        known = (("/private/var/x/factory", "<factory>"), ("/Users/someone", "~"))
+        for text, wanted in (
+            ("/private/var/x/factory/requests/r", "<factory>/requests/r"), ("(/Users/someone/work/a.py:12)", "(~/work/a.py:12)"), ("/Users/someone-else/x", "~/x"), ("file:///Users/someone/x", "file://~/x"),
+            ("/private/var/folders/fc/f_mk/T/tmp.x/a.py:3: E1", "<path>:3: E1"), ("see `/var/folders/fc/f_mk/T/x`.", "see `<path>`."), ("/private/tmp/a-1/b", "<path>"),
+            ("/tmp/a/-Users-someone-work-kit/b", "/tmp/a/<path>/b"), ("/home/other/work/x.py", "~/work/x.py"), ("C:\\Users\\other\\x", "~\\x"), ("/Volumes/Work/x", "<path>"),
+        ):
+            with self.subTest(text):
+                self.assertEqual(without_paths(text, known), wanted)
+        for text in ("https://example.com/Users/alice/x", "GET /home/settings", "/tmp/out.txt", "/usr/bin/env python3", "my-home-page", "src/Users/list.tsx", "GET /private/reports", "/Users/{id}"):
+            with self.subTest(text):
+                self.assertEqual(without_paths(text, known), text)
+
+    def test_a_long_text_made_to_be_slow_ends_soon(self):
+        redact = Redactor({})
+        pieces = (
+            "a", "a.", "x@", "a@a.", "%40", "-", "--token ", "eyJ-", "eyJ", "://", "x://a", "-----BEGIN ", "\\", 'token=\\"', "token", "token=", "token: ", "token:\n", "token: |\n x\n", 'token="', "token='\"", 'token="x\n',
+            "token='''", "token=None,", "token" + " " * 50, "token: str ", "x-token-", "password: a ", "?a", "?token=", "<token>", "bearer ", "/private/var/", "-Users-", "/home/a", "\n", " ", "9",
+        )
+        for piece in pieces:
+            for lead in ("", 'token="'):
+                with self.subTest(piece, lead=lead):
+                    text = lead + piece * (60_000 // len(piece))
+                    before = time.process_time()
+                    without_paths(redact(text), ())
+                    self.assertLess(time.process_time() - before, 3)  # it takes a tenth of a second; a pattern that goes back over it takes minutes
 
     def test_a_line_is_one_line_and_is_redacted_before_it_is_cut(self):
         redact = Redactor({"SOME_API_KEY": "abcd-efgh-ijkl"})
