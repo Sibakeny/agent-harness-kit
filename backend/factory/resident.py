@@ -633,7 +633,9 @@ class Resident:
             here = STAGES[one.stage]["state"] in (place.state, place.resume_to) and one.started_at >= place.state_since
             if here and one.status in (*LIVE, "finished"):
                 note = f"{UNANSWERED}; {why}" if one.note.startswith(UNANSWERED) else why
-                late = self._with(late, one, status="failed", ended_at=one.ended_at or self.now, note=note)
+                there = self._board.find(self._label(request, one))  # it may have come too, while nobody looked
+                ref = one.ref or (RunRef("subagent", there) if there else None)
+                late = self._with(late, one, ref=ref, status="failed", ended_at=one.ended_at or self.now, note=note)
                 given_up.append(one)
         self._save(late, cursor={"watch": self._watching(request, *given_up)})
 
