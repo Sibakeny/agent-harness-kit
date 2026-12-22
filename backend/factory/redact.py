@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping
 
 MASK = "[redacted]"
@@ -217,23 +218,29 @@ def _is_a_word(text: str, limit: int) -> bool:
 # --- what a person cannot see -----------------------------------------------------------------------------------------
 
 # Drawn as nothing or as a blank nobody would notice, or turning the direction of the text: controls, zero widths, joiners,
-# selectors, fillers, thin blanks, tags, and what has no picture of its own. When in doubt it is in here: a mark hides nothing.
-# The page marks in the same form (`ui/src/factory/marked.ts`).
+# selectors, fillers, thin blanks, tags, and what has no picture of its own. Numbers that are no character yet come on top
+# (`seen`). When in doubt it is in here: a mark too many stops nobody. The page has the same rule (`ui/src/factory/marked.ts`).
 _UNSEEN = (
     "\\x00-\\x08\\x0b-\\x1f\\x7f-\\x9f\u00ad\u034f\u061c\u115f\u1160\u1680\u17b4\u17b5\u180b-\u180f\u2000-\u200f\u2028-\u202f\u205f-\u206f"
-    "\u2800\u3164\ud800-\uf8ff\ufdd0-\ufdef\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffc\ufffe\uffff"
-    "\U00013430-\U0001343f\U0001bca0-\U0001bca3\U0001d159\U0001d173-\U0001d17a\U000e0000-\U0010ffff"
+    "\u2800\u3164\ud800-\uf8ff\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffc\U00013430-\U0001343f\U0001bca0-\U0001bca3\U0001d159\U0001d173-\U0001d17a\U000e0000-\U0010ffff"
 )
-_PICTURE = "\u00a9\u00ae\u203c\u2049\u2122\u2139\u2190-\u21ff\u2300-\u23ff\u2460-\u27bf\u2934\u2935\u2b00-\u2bff\u3030\u303d\u3297\u3299\U0001f000-\U0001faff"
-_JOINING = "\u0620-\u06dc\u06de-\u06ff\u0710-\u07bf\u0860-\u088f\u0898-\u08e1\u08e3-\u0dff\u1780-\u17b3\u17b6-\u17ff\ufb50-\ufdcf\ufdf0-\ufdff\ufe70-\ufefc"
-# Left alone, each only where plain writing puts it, and never a second one behind the first: a row of them can spell a text.
+_EMOJI = (  # Unicode's `Extended_Pictographic`, which Python has no name for
+    "\u00a9\u00ae\u203c\u2049\u2122\u2139\u2194-\u2199\u21a9\u21aa\u231a\u231b\u2328\u2388\u23cf\u23e9-\u23f3\u23f8-\u23fa\u24c2\u25aa"
+    "\u25ab\u25b6\u25c0\u25fb-\u25fe\u2600-\u2605\u2607-\u2612\u2614-\u2685\u2690-\u2705\u2708-\u2712\u2714\u2716\u271d\u2721\u2728"
+    "\u2733\u2734\u2744\u2747\u274c\u274e\u2753-\u2755\u2757\u2763-\u2767\u2795-\u2797\u27a1\u27b0\u27bf\u2934\u2935\u2b05-\u2b07\u2b1b"
+    "\u2b1c\u2b50\u2b55\u3030\u303d\u3297\u3299\U0001f000-\U0001f0ff\U0001f10d-\U0001f10f\U0001f12f\U0001f16c-\U0001f171\U0001f17e"
+    "\U0001f17f\U0001f18e\U0001f191-\U0001f19a\U0001f1ad-\U0001f1e5\U0001f201-\U0001f20f\U0001f21a\U0001f22f\U0001f232-\U0001f23a"
+    "\U0001f23c-\U0001f23f\U0001f249-\U0001f3fa\U0001f400-\U0001f53d\U0001f546-\U0001f64f\U0001f680-\U0001f6ff\U0001f774-\U0001f77f"
+    "\U0001f7d5-\U0001f7ff\U0001f80c-\U0001f80f\U0001f848-\U0001f84f\U0001f85a-\U0001f85f\U0001f888-\U0001f88f\U0001f8ae-\U0001f8ff"
+    "\U0001f90c-\U0001f93a\U0001f93c-\U0001f945\U0001f947-\U0001faff\U0001fc00-\U0001fffd"
+)
+# Left alone, each only in its one place, and never a second one behind the first. Nothing with a choice of many is among
+# them: the 240 variants of a kanji look alike, and one behind each character carries a whole hidden text.
 _ORDINARY = "|".join((
-    f"(?<=[{_PICTURE}])[\ufe0e\ufe0f]",  # the look of an emoji
+    f"(?<=[{_EMOJI}])\ufe0f",  # an emoji in its colours
     "(?<=[0-9#*])\ufe0f(?=\u20e3)",  # a digit in a box
-    f"(?:(?<=[{_PICTURE}])|(?<=[{_PICTURE}]\ufe0f))\u200d(?=[{_PICTURE}])",  # emoji joined into one, such as a family
+    f"(?:(?<=[{_EMOJI}\U0001f3fb-\U0001f3ff])|(?<=[{_EMOJI}]\ufe0f))\u200d(?=[{_EMOJI}])",  # emoji joined into one, such as a family
     "(?<=\U0001f3f4)\U000e0067\U000e0062(?:\U000e0065\U000e006e\U000e0067|\U000e0073\U000e0063\U000e0074|\U000e0077\U000e006c\U000e0073)\U000e007f",  # the flags of England, Scotland, Wales
-    "(?<=[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U000323af])[\ufe00-\ufe02\U000e0100-\U000e01ef]",  # the variant of a kanji, as in names
-    f"(?<=[{_JOINING}])[\u200c\u200d]",  # inside the words of Persian, Hindi and others that are spelled with them
 ))
 _HIDDEN = re.compile(f"(?=[{_UNSEEN}])(?:{_ORDINARY}|([{_UNSEEN}]))")
 _MARK_OR_ONE = re.compile(r"\[U\+[0-9A-F]{4,6}\]|.", re.DOTALL)
@@ -252,7 +259,9 @@ def seen(text: str) -> tuple[str, int]:
         hidden += 1
         return f"[U+{ord(found[1]):04X}]"
 
-    return _HIDDEN.sub(mark, text.replace("\r\n", "\n")), hidden
+    text = _HIDDEN.sub(mark, text.replace("\r\n", "\n"))
+    unassigned = {ord(one): count for one, count in Counter(text).items() if unicodedata.category(one) == "Cn"}
+    return text.translate({code: f"[U+{code:04X}]" for code in unassigned}), hidden + sum(unassigned.values())
 
 
 def block(text: str, limit: int | None = None) -> tuple[str, bool]:

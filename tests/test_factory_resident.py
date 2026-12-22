@@ -1951,7 +1951,7 @@ class ReadByAPersonTests(unittest.TestCase):
                     self.assertEqual((outside.count("<details>"), outside.count("</details>")), (1, 1))
 
     def test_a_character_nobody_sees_is_a_mark(self):
-        for code in (0x200B, 0x200D, 0x2060, 0xFEFF, 0x202E, 0x2066, 0x2069, 0x200F, 0x061C, 0xE0041, 0xE0100, 0xFE0F, 0x00AD, 0x3164, 0x2800, 0x2028, 0x2009, 0x0008, 0x001B, 0x000D, 0x0085, 0xE000):
+        for code in (0x200B, 0x200D, 0x2060, 0xFEFF, 0x202E, 0x2066, 0x2069, 0x200F, 0x061C, 0xE0041, 0xE0100, 0xFE0F, 0xFE0E, 0x200C, 0xFFFC, 0x0E00, 0x00AD, 0x3164, 0x2800, 0x2028, 0x2009, 0x0008, 0x001B, 0x000D, 0x0085, 0xE000):
             for where in ("plan", "title", "done_when", "files"):
                 if (code, where) == (0x000D, "plan"):
                     continue  # in a file it ends a line, and is drawn so
@@ -1966,7 +1966,7 @@ class ReadByAPersonTests(unittest.TestCase):
         text = self.comment("ask @someone\u200b and @other\u202e\n" + "x\n" * resident.PLAN_EXCERPT + "\u2066", done_when=["\u200b\u200b", "y"])
         self.assertIn("direction of the text: 5. Each", text)  # also the one that only the page shows
         self.assertIn("ask @\u200bsomeone[U+200B] and @\u200bother[U+202E]", text)
-        plain = self.comment("ask @someone\r\nand \u8fbb\U000e0100 \U0001f468\u200d\U0001f469\u200d\U0001f467 \u2764\ufe0f 1\ufe0f\u20e3\n")
+        plain = self.comment("ask @someone\r\nand \u8fbb \U0001f468\u200d\U0001f469\u200d\U0001f467 \u2764\ufe0f 1\ufe0f\u20e3\n")
         self.assertNotIn("direction of the text", plain)
         self.assertNotIn("[U+", plain)
         self.assertIn("ask @\u200bsomeone\nand ", plain)
