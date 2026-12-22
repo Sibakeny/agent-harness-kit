@@ -1989,7 +1989,7 @@ class ReadByAPersonTests(unittest.TestCase):
                 text = "the end \t\u00a0\u3000" + " " * 44
                 comment = self.comment(text + "\n    four in front\ntwo  \n") if where == "plan" else self.comment(**{where: text if where == "title" else [text, "LAST"]})
                 blocks, outside = self.drawn(comment)
-                self.assertIn("the end[48 blanks]\n", blocks[1 if where == "plan" else 0])
+                self.assertIn("the end[blank x48]\n", blocks[1 if where == "plan" else 0])
                 self.assertIn("at the end of a line: 1. Each", outside)
                 if where == "plan":
                     self.assertIn("\n    four in front\ntwo  ", blocks[1])

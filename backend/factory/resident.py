@@ -1123,7 +1123,7 @@ class Resident:
         lines = [""]
         if hidden + more:
             lines += ["Characters in this plan that are drawn as nothing or turn the direction of the text, and runs of blanks at the end of a line: "
-                      f"{hidden + more}. Each is shown as a mark, such as `[U+202E]` or `[448 blanks]`.", ""]
+                      f"{hidden + more}. Each is shown as a mark, such as `[U+202E]` or `[blank x448]`.", ""]
         whole, cut = block(plan, PLAN_EXCERPT)
         lines += [block(units)[0], "", "<details><summary>The plan</summary>", "", whole, "", "</details>", ""]
         if cut:

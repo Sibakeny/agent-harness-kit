@@ -246,13 +246,13 @@ _HIDDEN = re.compile(f"(?=[{_UNSEEN}])(?:{_ORDINARY}|([{_UNSEEN}]))")
 # At the end of a line, or all of it: nobody sees how many there are, and the number can spell a text. Two of them are a line
 # break in Markdown. In front of a word they are drawn as what they are.
 _BLANKS = re.compile("(?<![ \t\u00a0\u3000])[ \t\u00a0\u3000]{3,}+(?![^\n])")
-_MARK_OR_ONE = re.compile(r"\[U\+[0-9A-F]{4,6}\]|\[[0-9]{1,9} blanks\]|.", re.DOTALL)
+_MARK_OR_ONE = re.compile(r"\[U\+[0-9A-F]{4,6}\]|\[blank x[0-9]{1,9}\]|.", re.DOTALL)
 COLUMNS = 100  # as wide as a block of code on GitHub is before it has to be scrolled sideways
 EMPTY_LINES = 5  # more of them in a row are said in words: what comes after an empty screen is not looked for
 
 
 def seen(text: str) -> tuple[str, int]:
-    """The text with a mark such as `[U+202E]` for each character a person would not see, and one such as `[448 blanks]` for
+    """The text with a mark such as `[U+202E]` for each character a person would not see, and one such as `[blank x448]` for
     each run of blanks at the end of a line, and how many marks there are."""
     hidden = 0
 
@@ -264,7 +264,7 @@ def seen(text: str) -> tuple[str, int]:
         return f"[U+{ord(found[1]):04X}]"
 
     text = _HIDDEN.sub(mark, text.replace("\r\n", "\n"))
-    text, runs = _BLANKS.subn(lambda run: f"[{len(run[0])} blanks]", text)
+    text, runs = _BLANKS.subn(lambda run: f"[blank x{len(run[0])}]", text)
     unassigned = {ord(one): count for one, count in Counter(text).items() if unicodedata.category(one) == "Cn"}
     return text.translate({code: f"[U+{code:04X}]" for code in unassigned}), hidden + runs + sum(unassigned.values())
 

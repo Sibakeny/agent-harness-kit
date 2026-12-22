@@ -532,11 +532,11 @@ class SeenTests(unittest.TestCase):
 
     def test_blanks_at_the_end_of_a_line_are_counted(self):
         for text, shown in {
-            "a   ": "a[3 blanks]", "a" + " " * 448 + "\nb": "a[448 blanks]\nb", "a \t \t\nb": "a[4 blanks]\nb", "a\u3000\u3000\u3000\n": "a[3 blanks]\n", "a \u00a0\u3000\t": "a[4 blanks]",
-            "a\t\t\t\r\nb": "a[3 blanks]\nb", "   ": "[3 blanks]", "a\n    \n\t\t\t\nb": "a\n[4 blanks]\n[3 blanks]\nb", "    a    \n    b": "    a[4 blanks]\n    b",
+            "a   ": "a[blank x3]", "a" + " " * 448 + "\nb": "a[blank x448]\nb", "a \t \t\nb": "a[blank x4]\nb", "a\u3000\u3000\u3000\n": "a[blank x3]\n", "a \u00a0\u3000\t": "a[blank x4]",
+            "a\t\t\t\r\nb": "a[blank x3]\nb", "   ": "[blank x3]", "a\n    \n\t\t\t\nb": "a\n[blank x4]\n[blank x3]\nb", "    a    \n    b": "    a[blank x4]\n    b",
         }.items():
             with self.subTest(text[:12]):
-                self.assertEqual(redact.seen(text), (shown, shown.count(" blanks]")))
+                self.assertEqual(redact.seen(text), (shown, shown.count("[blank x")))
         for text in ("a  \nb", "a\u3000\u3000\n", "a \t", "  ", "    a", "\t\t\tdef x():\n\t\t\t\tpass", "a      b", "\u3000\u3000\u3000x", "a\n\n\n\n\nb", "a  \n  \n  \nb"):
             with self.subTest(text):
                 self.assertEqual(redact.seen(text), (text, 0))
@@ -544,7 +544,7 @@ class SeenTests(unittest.TestCase):
         self.assertEqual(redact.seen("\n".join("x" + " " * ord(one) for one in "SKIP"))[1], 4)
 
     def test_a_block_keeps_every_word_and_ends_where_it_should(self):
-        for text in ("a", "", "```", "x ```` y\n`````\n", "~~~\n```python\n", "word " * 300, "\u3042" * 500, "[U+202E]" * 100, "[448 blanks]" * 100, " " * 700 + "far to the right", "\t" * 90 + "far", "a" * 1000):
+        for text in ("a", "", "```", "x ```` y\n`````\n", "~~~\n```python\n", "word " * 300, "\u3042" * 500, "[U+202E]" * 100, "[blank x448]" * 100, " " * 700 + "far to the right", "\t" * 90 + "far", "a" * 1000):
             with self.subTest(text[:12]):
                 shown, cut = redact.block(text)
                 fence, *lines, end = shown.split("\n")
@@ -554,9 +554,9 @@ class SeenTests(unittest.TestCase):
                 self.assertEqual("".join("".join(lines).split()), "".join(text.split()) if "far" not in text else "".join("".join(lines).split()))
                 for line in lines:
                     self.assertLessEqual(sum(2 if one == "\u3042" else 1 for one in line), 100)
-                    self.assertNotRegex(line, r"\[U\+[0-9A-F]*\Z|\A[0-9A-F]+\]|\[[0-9]+( [a-z]*)?\Z|\A[a-z]*\]")
+                    self.assertNotRegex(line, r"\[U\+[0-9A-F]*\Z|\A[0-9A-F]+\]|\[[a-z]*( x?[0-9]*)?\Z|\A[a-z]*( ?x?[0-9]+)?\]")
         self.assertIn("far to the right", redact.block(" " * 700 + "far to the right")[0])
-        self.assertLessEqual(max(map(len, redact.block(f"[{'1' * 5000} blanks]")[0].split("\n"))), 100)  # looks like a mark, and is none
+        self.assertLessEqual(max(map(len, redact.block(f"[blank x{'1' * 5000}]")[0].split("\n"))), 100)  # looks like a mark, and is none
 
     def test_a_long_text_made_to_be_slow_ends_soon(self):
         for piece in ("a", "`", " ", "\n", "\t", "\u200d", "\ufe0f", "\U0001f468\u200d", "[U+", "[U+202E]", "\U0001f3f4\U000e0067\U000e0062", "\u3042", "a ", "   a", "a   \n", "\u3000\t\u00a0", "[1", "".join(map(chr, range(0x30000, 0x40000)))):
