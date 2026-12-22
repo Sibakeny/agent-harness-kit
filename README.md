@@ -220,8 +220,11 @@ can still be edited.
 ## Check
 
 One command says pass or fail. CI runs the same one on Ubuntu with Python
-3.12 and 3.14, and on macOS with Python 3.12 (3.12 is the Python Kiro Crew
-ships for app backends), and reports one result named `check`.
+3.12 and 3.14 (3.12 is the Python Kiro Crew ships for app backends), one
+job per Python. There is no macOS job: GitHub's macOS runners queued for
+minutes and were sometimes never acquired, and nothing under test is
+OS-specific. Run the command yourself on a Mac when a change touches paths
+or processes.
 
 ```bash
 bash scripts/check.sh
