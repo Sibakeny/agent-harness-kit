@@ -123,7 +123,7 @@ export function FactoryList({ client, words, base, shown, onOpen, onCreate }: Fa
                         <span className="ahk-f-sub">{words.list.page}</span>
                       )}
                     </td>
-                    <td>
+                    <td className="ahk-f-cell-text">
                       <button type="button" className="ahk-rowbtn ahk-f-title" onClick={() => onOpen(request.id)} title={request.title} aria-label={words.list.openTitle(request.title)} data-testid={`factory-open-${request.id}`}>
                         {request.title}
                       </button>
@@ -153,11 +153,11 @@ export function FactoryList({ client, words, base, shown, onOpen, onCreate }: Fa
                         </div>
                       ))}
                     </td>
-                    <td className="ahk-num" data-testid={`factory-cost-${request.id}`}>
+                    <td className="ahk-num ahk-f-cell-cost" data-testid={`factory-cost-${request.id}`}>
                       {costText(cost, base)}
                       {cost.runs_pending > 0 ? <div className="ahk-note">{words.cost.pending(cost.runs_pending)}</div> : null}
                     </td>
-                    <td data-testid={`factory-attention-${request.id}`}>
+                    <td className="ahk-f-cell-text" data-testid={`factory-attention-${request.id}`}>
                       {attention ? (
                         <>
                           <span className="ahk-warn">{known ? known.what : words.attentionUnknown.what}</span>

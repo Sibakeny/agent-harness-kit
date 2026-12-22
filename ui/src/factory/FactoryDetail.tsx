@@ -123,7 +123,7 @@ export function FactoryDetail({ client, words, base, id, shown, onBack }: Factor
   return (
     <div className="ahk-f-stack" data-testid="factory-detail">
       <div className="ahk-card">
-        <div className="ahk-f-head">
+        <div className="ahk-f-head ahk-f-headline">
           <Btn onClick={onBack} data-testid="factory-detail-back">
             {words.back}
           </Btn>
@@ -303,11 +303,11 @@ export function FactoryDetail({ client, words, base, id, shown, onBack }: Factor
                   {specs.map((spec) => (
                     <tr key={spec.id} data-testid={`factory-plan-${spec.id}`}>
                       <td className="ahk-mono">{spec.id}</td>
-                      <td>{spec.title}</td>
+                      <td className="ahk-f-cell-text">{spec.title}</td>
                       <td className="ahk-nowrap">{nameOf(words.unitKind, spec.kind)}</td>
                       <td className="ahk-mono">{spec.depends_on.join(', ') || words.now.nothing}</td>
-                      <td className="ahk-mono">{spec.files.join(', ')}</td>
-                      <td>{spec.done_when.join('; ')}</td>
+                      <td className="ahk-mono ahk-f-cell-text">{spec.files.join(', ')}</td>
+                      <td className="ahk-f-cell-text">{spec.done_when.join('; ')}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -325,7 +325,7 @@ export function FactoryDetail({ client, words, base, id, shown, onBack }: Factor
         <h2>{words.detail.units}</h2>
         {request.units.length ? (
           request.units.map((unit) => (
-            <div key={unit.spec.id} className="ahk-kitrow" data-testid={`factory-unit-${unit.spec.id}`}>
+            <div key={unit.spec.id} className="ahk-kitrow ahk-f-unitrow" data-testid={`factory-unit-${unit.spec.id}`}>
               <span className="ahk-mono">{unit.spec.id}</span>
               <div>
                 <div className="ahk-f-head" style={{ marginBottom: 6 }}>
@@ -356,7 +356,7 @@ export function FactoryDetail({ client, words, base, id, shown, onBack }: Factor
                   </p>
                 ) : null}
               </div>
-              <span className="ahk-f-sub ahk-nowrap" data-testid={`factory-unit-since-${unit.spec.id}`}>
+              <span className="ahk-f-sub ahk-nowrap ahk-f-since" data-testid={`factory-unit-since-${unit.spec.id}`}>
                 {unit.started_at ? at(unit.started_at, base) : words.time.notYet}
                 {inState(unit.state_since) ? <><br />{inState(unit.state_since)}</> : null}
               </span>
@@ -403,7 +403,7 @@ export function FactoryDetail({ client, words, base, id, shown, onBack }: Factor
                     <td className="ahk-nowrap">{at(run.started_at, base)}</td>
                     <td className="ahk-num">{run.ended_at === null && (run.status === 'running' || run.status === 'starting') ? words.time.running : words.time.duration(Math.max(0, seconds(run.started_at, run.ended_at)))}</td>
                     <td className="ahk-mono">{run.outputs.join(', ')}</td>
-                    <td className="ahk-mono">{run.note}</td>
+                    <td className="ahk-mono ahk-f-cell-text">{run.note}</td>
                   </tr>
                 ))}
               </tbody>
