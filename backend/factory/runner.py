@@ -455,24 +455,45 @@ def verdict(stage: str, folder: Path, unit_id: str | None) -> str:
     """The verdict of a review: one of the stage's two words, alone on the first line and alone again on the last one.
 
     Nobody reads the report before the factory acts on it. One that was cut off, that changed its mind on the way or that
-    goes on after its end does not end in the word it began with, so it has no verdict. Between the two lines only a line
-    that gives the other verdict counts: the word alone, or right behind "Verdict:" and the like. Sentences and tables are
-    not read, for a review of this very code speaks of both words.
+    goes on after its end does not end in the word it began with, so it has no verdict. Between two lines with the good word
+    a line that gives the other one counts too: the word alone, or right behind "Verdict:" and the like. Sentences and tables
+    are not read, for a review of this very code speaks of both words. Between two lines with the bad one nothing is read:
+    whatever stands there, nothing is merged.
     """
     path = outputs_of(stage, unit_id)[0]
+    return _verdict_in(stage, handed_text(folder / path), path)
+
+
+def _verdict_in(stage: str, text: str, path: str) -> str:
     good, bad = VERDICTS[stage]
-    lines = [line for line in _unmarked(handed_text(folder / path)).splitlines() if line.strip()]
+    lines = [line for line in _unmarked(text).splitlines() if line.strip()]
     word = _bare(lines[0]) if lines else ""
     if word not in (good, bad):
         raise NotInForm(f"the first line of {path} is not {good} or {bad}")
-    lines = [line for line in lines if line.strip(" \t`~*_-")]  # the edge of a block of code or a ruled line says nothing
+    lines = _with_words(lines)
     if len(lines) < 3 or _bare(lines[-1]) != word:
         raise NotInForm(f"{path} does not end in a line with the verdict of its first line, after what was found")
-    other = r"[\W_]{0,3}".join(re.split("[-_]", bad if word == good else good))
+    other = r"[\W_]{0,3}".join(re.split("[-_]", bad))
     against = re.compile(rf"[\W_]*{other}[\W_]*\Z|{_SAYS_IT}{other}(?!_{{0,2}}[A-Z0-9])", re.IGNORECASE)
-    if any(against.match(unicodedata.normalize("NFKC", line)) for line in lines[1:-1]):
+    if word == good and any(against.match(unicodedata.normalize("NFKC", line)) for line in lines[1:-1]):
         raise NotInForm(f"{path} has a line with the other verdict")
     return word
+
+
+def with_its_verdict(stage: str, report: str, redacted: str) -> str:
+    """A redacted report that still ends in the verdict the report had. What looks like a secret without an end, as the head
+    of a private key or a last "password:", is masked up to the end of the text, and the last line with it. Then the word is
+    put back: ours, not the line as the role wrote it, so nothing of the role gets around the redaction."""
+    try:
+        word = _verdict_in(stage, report, "") if stage in VERDICTS else ""
+    except NotInForm:
+        return redacted  # it had none
+    return redacted if not word or _bare(_with_words(redacted.splitlines())[-1]) == word else f"{redacted}\n{word}\n"
+
+
+def _with_words(lines: list[str]) -> list[str]:
+    """The lines without the empty ones, the edges of a block of code and the ruled ones: they say nothing."""
+    return [line for line in lines if line.strip().strip(" \t`~*_-")]
 
 
 def _bare(line: str) -> str:

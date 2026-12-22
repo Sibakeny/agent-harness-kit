@@ -191,8 +191,8 @@ def _is_no_secret(found: re.Match, kind: str) -> bool:
         return True
     if bare and re.fullmatch(r"(?i)tokens|トークン", found["word"]) and re.fullmatch(r"\d[\d.,_]*[kKmM]?", first):
         return True  # `max_tokens: 4096`
-    if found["word"].lower() == "pass" and re.fullmatch(r"\d{1,4}(?:[./]\d{1,4})?", first):
-        return True  # `test_pass: 12/12`
+    if found["word"].lower() == "pass" and re.fullmatch(r"\d{1,4}(?:[./]\d{1,4})?" + (r"[.,;:)\]}]{0,9}" if bare else ""), value):
+        return True  # `(test_pass: 12/12)`, and not `db_pass: 12;Xk9mmQ`
     if _ABOUT.search(found["rest"]) and not (len(first) >= 12 and re.search(r"\d", first) and re.search(r"[A-Za-z]", first)):
         return True  # `token_source: environment`
     if _IDENTIFIER.fullmatch(first) and _SAME_THING.search(first) and not (bare and _as_in_a_shell(found)):
