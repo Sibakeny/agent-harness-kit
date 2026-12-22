@@ -29,6 +29,8 @@ With a project, a row is placed by its `slot`: a chat by its session's project,
 a run by `_place_run`, one rule for a run Kiro Crew still has on disk and one
 this app's ledger remembers. What nothing places goes to `elsewhere`.
 
+`slots` adds up the rows of the slots it is given, whatever their project: what one factory request cost.
+
 A row holds no text of a chat. Nothing is written here; what a closed file adds
 up to is kept in memory, and a file is read again only when it changed.
 """
@@ -36,7 +38,7 @@ from __future__ import annotations
 
 import json
 import threading
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass, field, fields
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -147,6 +149,7 @@ class Amount:
 
 Key = tuple[str, str, str, str, bool]  # slot, agent, model, surface, whether the rows have no amount but have tokens
 _cache: dict[str, tuple[tuple[int, int], dict[Key, Sum], int]] = {}
+_rated: dict[date, tuple[list[dict[Key, Sum]], dict[tuple[str, str], Rate]]] = {}  # by the last day; see `_rates_to`
 _lock = threading.Lock()
 
 
@@ -186,6 +189,39 @@ def build(project: str | None, days: int, now: float, alive: Callable[[int], boo
         "elsewhere": elsewhere.as_dict(),
         "problems": problems,
     }
+
+
+def slots(wanted: Collection[str], since: float, until: float, now: float) -> tuple[dict[str, Amount], set[date]]:
+    """What the rows of exactly these slots add up to, by slot, over the days from `since` to `until`; and the doubtful days.
+
+    For a caller that knows its runs (`factory/cost.py`). A slot with no row is left out, so the caller can tell
+    "nothing found" from "cost nothing". A doubtful day is one whose file could not be read or has a broken line: any
+    slot may have a row there that is not in the sum. The days are the caller's, however long ago. The rate for a row with no
+    amount comes from the `max(DAYS)` days that end on the last of those days, or today: for runs of today the same
+    rate `build` uses, and for runs long over one that no longer moves.
+    """
+    first, last = datetime.fromtimestamp(since).date(), datetime.fromtimestamp(until).date()
+    rated_to = min(last, datetime.fromtimestamp(now).date())
+    rated_from = rated_to - timedelta(days=max(DAYS) - 1)
+    shards, _recorded, problems = _shards(paths.usage_dir(), min(first, rated_from), last)
+    rates = _rates_to(rated_to, [rows for day, rows in shards.items() if rated_from <= day <= rated_to])
+    found: dict[str, Amount] = {}
+    for day, rows in shards.items():
+        if day < first:
+            continue
+        for (slot, _agent, model, surface, _bare), row in rows.items():
+            if slot in wanted:
+                found.setdefault(slot, Amount()).add(row, rates.get((model, surface)))
+    doubtful = {day for one in problems if (day := _day(Path(one["name"]))) is not None and day >= first}
+    return found, doubtful
+
+
+def _rates_to(day: date, shards: list[dict[Key, Sum]]) -> dict[tuple[str, str], Rate]:
+    """`_rates` of the files up to `day`, worked out again only when one of them changed (`_shards` then gives a new object)."""
+    kept = _rated.get(day)
+    if kept is None or len(kept[0]) != len(shards) or any(old is not new for old, new in zip(kept[0], shards)):
+        kept = _rated[day] = (shards, _rates(shards))
+    return kept[1]
 
 
 def _parts(parts: dict[str, Amount]) -> list[dict]:
