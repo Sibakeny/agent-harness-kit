@@ -109,6 +109,22 @@ describe('the two factory word tables', () => {
     expect(Object.keys(FACTORY_TABLES.ja.phrases).filter((phrase) => !factory.includes(phrase))).toEqual([])
   })
 
+  it('ask for what the README asks for: the same versions, and the full name of a model', () => {
+    const readme = Object.values(import.meta.glob<string>('../../README.md', { query: '?raw', import: 'default', eager: true }))[0]
+    const [, git, gh] = /`git` (\d+\.\d+) or newer, `gh` (\d+\.\d+) or newer/.exec(readme)!
+    expect(readme).toContain('write a full name for each role')
+    const needs = (table: Map<string, string>) => [...table].filter(([where]) => where.startsWith('status.before.needs.')).map(([, text]) => text).join('\n')
+    for (const said of [`git ${git} 以上`, `gh ${gh} 以上`, 'モデルの正式な名前']) expect(needs(ja)).toContain(said)
+    for (const said of [`git ${git} or later`, `gh ${gh} or later`, 'the full name of a model']) expect(needs(en)).toContain(said)
+    expect(ja.get('attention.model_unavailable.before')).toContain('モデルの正式な名前')
+  })
+
+  it('call the branch the work goes into the default branch: its name need not be main', () => {
+    for (const table of [ja, en]) for (const [where, text] of table) expect(text, where).not.toMatch(/\bmain\b/)
+    expect(ja.get('attention.branch_behind_repeatedly.what')).toContain('既定ブランチが何度も先に進み')
+    expect(en.get('attention.branch_behind_repeatedly.what')).toContain('The default branch kept moving ahead')
+  })
+
   it('put the values a sentence is asked with into the sentence', () => {
     expect(FACTORY_TABLES.ja.list.issue(42)).toBe('#42')
     expect(FACTORY_TABLES.en.list.pr(101)).toBe('PR #101')

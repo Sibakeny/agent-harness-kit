@@ -367,7 +367,7 @@ export function startCommand(repo?: string): string {
 const TEMPLATE = '## What and why\n\n\n## Acceptance criteria\n- \n\n## Pointers\n- \n\n## Out of scope\n- \n'
 
 const JA: FactoryWords = {
-  intro: 'issue か、この画面から出した依頼を、10 の役が計画から作成、確認まで進めます。計画は、PR 1 本ぶんの仕事（unit）に分かれます。あなたが承認するのは計画の 1 回だけで、PR のマージに人の承認はありません。PR は、テストとレビューが通ると main に入ります。',
+  intro: 'issue か、この画面から出した依頼を、10 の役が計画から作成、確認まで進めます。計画は、PR 1 本ぶんの仕事（unit）に分かれます。あなたが承認するのは計画の 1 回だけで、PR のマージに人の承認はありません。PR は、テストとレビューが通ると既定ブランチに入ります。',
   pages: { list: '依頼の一覧', create: '依頼を作る', detail: '依頼の詳細', settings: '設定', status: '工場の状態' },
   pagesLabel: '工場のページ',
   back: '一覧へ戻る',
@@ -491,7 +491,7 @@ const JA: FactoryWords = {
       before: '続けるなら、「設定」で上限を上げてから再開します。やめるなら取り消します。',
     },
     merge_failed_repeatedly: {
-      what: 'main に入れられませんでした。',
+      what: 'PR を既定ブランチに入れられませんでした。',
       before: 'ほかの変更とぶつかったか、必須のチェックが通っていません。下の PR で理由を確かめ、直してから再開します。',
     },
     model_unavailable: {
@@ -503,8 +503,8 @@ const JA: FactoryWords = {
       before: '続けるなら「再開」を押します。工場が新しい PR を作ります。もう要らないなら、取り消します。',
     },
     branch_behind_repeatedly: {
-      what: 'main が何度も先に進み、取り込み直しが上限に達しました。',
-      before: 'main への変更が落ち着いてから「再開」を押すと、工場がもう一度取り込みます。',
+      what: '既定ブランチが何度も先に進み、取り込み直しが上限に達しました。',
+      before: '既定ブランチへの変更が落ち着いてから「再開」を押すと、工場がもう一度取り込みます。',
     },
   },
   attentionUnknown: {
@@ -528,6 +528,15 @@ const JA: FactoryWords = {
     'Kiro Crew does not take the model': 'この名前のモデルは、いまの Kiro Crew では使えません',
     'was closed without a merge': 'マージされないまま、閉じられました',
     'the default branch has commits that the pull request does not hold': '既定ブランチに、この PR がまだ取り込んでいない変更があります',
+    'waits for a person to approve its start': '人が、始める許可を出すのを待っています',
+    'the approval to start the run was not given': '始める許可が、出ませんでした',
+    'it never began': 'この実行は、始まりませんでした',
+    'it never started': '始まった跡が、見つかりませんでした',
+    'the start was not answered': '始めるように頼みましたが、Kiro Crew から答えがありませんでした',
+    'its answer was not used': 'この実行の答えは、使いませんでした',
+    'the run is gone and left no usable output': '実行が見当たらず、使える出力も残っていません',
+    'the folder for the run could not be made ready': '実行に使うフォルダを、用意できませんでした',
+    'GitHub does not say how the checks stand': 'PR のチェックの結果を、GitHub から聞けませんでした',
     'GitHub has no branch': 'その名前のブランチが、GitHub にありません。「設定」の「既定ブランチ」を直します',
   },
   warnings: {
@@ -687,7 +696,7 @@ const JA: FactoryWords = {
     toApproval: '承認の欄へ進む',
     approvePlan: '計画を承認',
     approving: '承認を送っています',
-    approveNote: (pulls) => `承認すると、上の計画のとおりに ${pulls} 本の PR を順に作り、テストとレビューが通れば自動で main に入れます。このあと、PR のマージに人の承認はありません。`,
+    approveNote: (pulls) => `承認すると、上の計画のとおりに ${pulls} 本の PR を順に作り、テストとレビューが通れば自動で既定ブランチに入れます。このあと、PR のマージに人の承認はありません。`,
     approveCeiling: (amount) => `費用の上限は ${amount} です（少し越えることがあります）。`,
     approveCeilingUnread: '費用の上限をいま読めません。「設定」で確かめてください。',
     planChanged: '見ている間に計画が変わりました。上の新しい計画を読んでから承認してください。',
@@ -727,7 +736,7 @@ const JA: FactoryWords = {
     attentionPr: '関わる PR',
     attentionFiles: '読むファイル',
     inState: (state, duration) => `「${state}」になって ${duration}`,
-    donePulls: (count) => `${count} 本の PR が main に入りました。`,
+    donePulls: (count) => `${count} 本の PR が既定ブランチに入りました。`,
     doneCost: (amount) => `費用は ${amount} です。`,
     doneTook: (duration) => `始めから ${duration}かかりました。`,
     resume: '再開',
@@ -805,13 +814,13 @@ const JA: FactoryWords = {
     neverNote: 'まだ一度も動かしていません。下の「始める前に」を読んでから、その下のコマンドで起動してください。',
     before: {
       heading: '始める前に',
-      what: '工場は、issue か画面からの依頼を、キットの役に計画させ、作らせ、PR にして main に入れる、別のプログラムです。始めるのも、止めるのも、あなたです。',
+      what: '工場は、issue か画面からの依頼を、キットの役に計画させ、作らせ、PR にして既定ブランチに入れる、別のプログラムです。始めるのも、止めるのも、あなたです。',
       needsLabel: '要る物',
-      needs: ['動いている Kiro Crew 0.16.1 以上、Python 3.12 以上、git 2.31 以上', 'Kiro Crew のエージェントのハーネスは Claude Code。ほかのハーネスなら、工場の「設定」の「役ごとのモデル」で、どの役にも、使えるモデルの名前を書きます', 'キット全部（「キット」のタブで入れます）', 'gh のログイン（リポジトリに書ける人）と、聞かれずに push できる git', 'PR で動くチェック（GitHub Actions など）。無いと、何も main に入りません'],
+      needs: ['動いている Kiro Crew 0.16.1 以上、Python 3.12 以上、git 2.31 以上', 'Kiro Crew のエージェントのハーネスは Claude Code。ほかのハーネスなら、工場の「設定」の「役ごとのモデル」で、どの役にも、使えるモデルの正式な名前を書きます', 'キット全部（「キット」のタブで入れます）', 'gh 2.48 以上（リポジトリに書ける人でログイン）と、聞かれずに push できる git', 'PR で動くチェック（GitHub Actions など）。無いと、何も既定ブランチに入りません'],
       careLabel: '気を付ける事',
       care: [
         '本物のリポジトリでは、まだ試していません。まちがって入っても困らないリポジトリで始めてください。',
-        '人が承認するのは、計画の 1 回だけです。そのあとは、だれも見ないまま main に入ります。',
+        '人が承認するのは、計画の 1 回だけです。そのあとは、だれも見ないまま既定ブランチに入ります。',
         '役は、あなたの権限で、この機械の上で動きます。どの役も、ほかのファイルを読めます。レビュー役 2 つのほかは、書き換えもできます。シェルを持つ役は、あなたの git のログインで push もできます。',
         '費用がかかります。上限は「設定」で、依頼ごとの額を決めます。',
         '初めの設定では、役が始まるたびに、Kiro Crew があなたに許可を聞きます。',
@@ -850,7 +859,7 @@ const JA: FactoryWords = {
     branchOurs: '設定の名前:',
     branchTheirs: 'GitHub の名前:',
     warningsLast: '最後の見回りでは、警告はありませんでした。いまの事は分かりません。',
-    warningsThen: '最後の見回りの時の警告です。いまは違うかもしれません。',
+    warningsThen: '下は、最後の見回りの時の警告です。いまは違うかもしれません。',
     warningsNever: 'まだ分かりません。工場を動かすと、ここに出ます。',
     inbox: '待っている操作',
     inboxCount: (count) => `${count} 件`,
@@ -994,8 +1003,8 @@ const EN: FactoryWords = {
       before: 'To go on, press Resume: the factory opens a new pull request. If you do not need this any more, cancel.',
     },
     branch_behind_repeatedly: {
-      what: 'main kept moving ahead, and the limit for taking it in again was reached.',
-      before: 'Wait until fewer changes go into main, then press Resume: the factory takes main in once more.',
+      what: 'The default branch kept moving ahead, and the limit for taking it in again was reached.',
+      before: 'Wait until fewer changes go into it, then press Resume: the factory takes it in once more.',
     },
   },
   attentionUnknown: {
@@ -1019,6 +1028,15 @@ const EN: FactoryWords = {
     'Kiro Crew does not take the model': 'No model of this name can be used here',
     'was closed without a merge': 'Somebody closed it before it was merged',
     'the default branch has commits that the pull request does not hold': 'Other changes went in first',
+    'waits for a person to approve its start': 'The role begins once somebody allows it',
+    'the approval to start the run was not given': 'Nobody allowed the role to begin',
+    'it never began': 'The role did no work in this run',
+    'it never started': 'No trace of this run was found',
+    'the start was not answered': 'Kiro Crew was asked to start the role and did not reply',
+    'its answer was not used': 'What this run wrote was left aside',
+    'the run is gone and left no usable output': 'Kiro Crew no longer knows the run, and its files cannot be used',
+    'the folder for the run could not be made ready': 'The role had no place to work in',
+    'GitHub does not say how the checks stand': 'GitHub gave no answer about the checks for too long',
     'GitHub has no branch': 'Correct "Default branch" in Settings',
   },
   warnings: {
@@ -1298,7 +1316,7 @@ const EN: FactoryWords = {
       heading: 'Before you start it',
       what: "The factory is a separate program. It has the kit's roles plan and build a request from an issue or from this page, opens pull requests and merges them. You start it, and you stop it.",
       needsLabel: 'What it needs',
-      needs: ['Kiro Crew 0.16.1 or later, running, Python 3.12 or later and git 2.31 or later', 'Claude Code as the agent harness in Kiro Crew. On another one, give every role the full name of a model it can use, under "Model per role" in the factory\'s Settings', 'The whole kit (install it from the Kit tab)', 'gh signed in as someone who can write to the repository, and a git that can push without asking', 'Checks that run on pull requests, such as GitHub Actions. Without any, nothing is merged'],
+      needs: ['Kiro Crew 0.16.1 or later, running, Python 3.12 or later and git 2.31 or later', 'Claude Code as the agent harness in Kiro Crew. On another one, give every role the full name of a model it can use, under "Model per role" in the factory\'s Settings', 'The whole kit (install it from the Kit tab)', 'gh 2.48 or later, signed in as someone who can write to the repository, and a git that can push without asking', 'Checks that run on pull requests, such as GitHub Actions. Without any, nothing is merged'],
       careLabel: 'What to look out for',
       care: [
         'It has not been tried on a real repository yet. Begin with one where a wrong merge does no harm.',
@@ -1341,7 +1359,7 @@ const EN: FactoryWords = {
     branchOurs: 'In Settings:',
     branchTheirs: 'On GitHub:',
     warningsLast: 'The last round had no warnings. How things are now is not known.',
-    warningsThen: 'These are the warnings of the last round. Things may be different now.',
+    warningsThen: 'Below are the warnings of the last round. Things may be different now.',
     warningsNever: 'Not known yet. They appear here once the factory runs.',
     inbox: 'Actions waiting',
     inboxCount: (count) => `${count}`,

@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import App from '../src/App'
 import { client } from '../src/api'
 import { SpendPanel } from '../src/SpendPanel'
+import { STYLES } from '../src/styles'
 import type { Spend } from '../src/types'
 import { compact, credits, dollars, percent, TABLES } from '../src/words'
 import { amount, fakeBackend, spend } from './sample'
@@ -50,6 +51,34 @@ describe('SpendPanel', () => {
     expect(screen.getByTestId('spend-open-my-helper').getAttribute('title')).toBeNull()
     expect(within(screen.getByTestId('spend-row-kirocrew')).getByTitle('一覧に無い名前です（消したものか、Kiro Crew の内部のもの）').textContent).toBe('kirocrew')
     expect(within(screen.getByTestId('spend-row-unnamed')).getByTitle(/一覧に無い名前/).textContent).toContain('Kiro Crew の裏の仕事')
+  })
+
+  it('tells the keyboard and a screen reader too why a name cannot be pressed', async () => {
+    show(spend)
+    await waitFor(() => screen.getByTestId('spend-table'))
+    const why = '一覧に無い名前です（消したものか、Kiro Crew の内部のもの）'
+    const summary = (name: string) => screen.getByTestId(`spend-row-${name}`).querySelector('summary')!
+    for (const name of ['kirocrew', 'kas-agent', 'unnamed']) {
+      const said = document.getElementById(summary(name).getAttribute('aria-describedby')!)!
+      expect(said.textContent).toBe(why)
+      expect(summary(name).parentElement!.contains(said)).toBe(true) // in what the keyboard opens there
+    }
+    expect(summary('my-helper').hasAttribute('aria-describedby')).toBe(false)
+    expect(screen.getByTestId('spend-row-my-helper').textContent).not.toContain(why)
+  })
+
+  it('keeps the names in place, on a ground of their own, while the table moves sideways', async () => {
+    show(spend)
+    render(<style>{STYLES}</style>)
+    await waitFor(() => screen.getByTestId('spend-table'))
+    const rows = [...screen.getByTestId('spend-table').querySelectorAll('tr')]
+    expect(rows).toHaveLength(5)
+    for (const row of rows) {
+      const [first, second] = [...row.children].map((cell) => getComputedStyle(cell))
+      expect([first.position, first.left]).toEqual(['sticky', '0px'])
+      expect(second.position).not.toBe('sticky')
+    }
+    expect(STYLES).toMatch(/\.ahk-table \.ahk-who \{[^}]*background: linear-gradient\(var\(--card\), var\(--card\)\)/) // the numbers pass under it
   })
 
   it('keeps credits in a column of their own, says so, and leaves the column and the sentence out when nobody was billed in them', async () => {

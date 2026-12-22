@@ -28,6 +28,7 @@ export const STYLES = `
 .ahk-note { font-size: 12px; color: var(--muted); }
 .ahk-request { color: var(--text); font-size: 13px; text-decoration: underline; text-underline-offset: 3px; }
 .ahk-request:hover { color: var(--text-strong, var(--text)); }
+.ahk-request:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }
 .ahk-ok { color: var(--ok, var(--text)); font-size: 13px; }
 .ahk-warn { color: var(--danger); font-size: 13px; }
 .ahk-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
@@ -58,6 +59,8 @@ export const STYLES = `
 .ahk-scroll:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .ahk-table th.ahk-num, .ahk-table td.ahk-num { text-align: right; padding-right: 16px; white-space: nowrap; overflow-wrap: normal; font-variant-numeric: tabular-nums; }
 .ahk-table td.ahk-who { min-width: 168px; }
+.ahk-apart { border-collapse: separate; border-spacing: 0; }
+.ahk-table .ahk-who { position: sticky; left: 0; z-index: 1; background: linear-gradient(var(--card), var(--card)) 0 1px no-repeat; box-shadow: 1px 0 0 var(--border); }
 .ahk-meter { display: inline-block; width: 72px; height: 6px; margin-right: 8px; border-radius: 999px; background: var(--bg-hover); vertical-align: middle; overflow: hidden; }
 .ahk-meter > span { display: block; height: 100%; border-radius: 999px; background: var(--accent); }
 .ahk-sums { display: flex; flex-wrap: wrap; gap: 8px 28px; margin: 12px 0 8px; }

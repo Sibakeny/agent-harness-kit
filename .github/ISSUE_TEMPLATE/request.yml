@@ -9,24 +9,24 @@ body:
   - type: dropdown
     id: kind
     attributes:
-      label: Kind
+      label: Kind (種類)
       options:
-        - A feature I want
-        - Something hard to use
-        - Something that does not work (a bug)
+        - A feature I want (欲しい機能)
+        - Something hard to use (使いにくい所)
+        - Something that does not work, a bug (動かない所、バグ)
     validations:
       required: true
   - type: textarea
     id: request
     attributes:
-      label: What happened, or what you want
+      label: What happened, or what you want (起きた事、欲しい物)
       description: When does it come up, and what would be better? For a bug, say what you did and what happened. Copy any words the page showed.
     validations:
       required: true
   - type: input
     id: version
     attributes:
-      label: App version
+      label: App version (アプリの版)
       description: Filled in for you when you open this form from the link at the top of the app's page. The App Store page of Agent Harness Kit shows it too. It can stay empty.
     validations:
       required: false

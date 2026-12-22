@@ -55,10 +55,26 @@ export function FactoryStatus({ client, words, base, shown }: FactoryStatusProps
   const command = startCommand(settings?.repo)
   // Nothing has looked at anything yet: what the answer holds then are blanks, not findings.
   const never = !!status && !status.alive && status.last_tick === null
+  const warnings = [...(status?.warnings ?? [])].sort((a, b) => rank(a) - rank(b))
   // The warnings of a factory that stopped are its last round's, but for the inbox: the backend looks at that itself.
-  const past = !!status && !status.alive && !never && status.warnings.some((warning) => warning !== 'inbox_unreadable')
+  const past = status && !status.alive && !never ? warnings.filter((warning) => warning !== 'inbox_unreadable') : []
+  const present = warnings.filter((warning) => !past.includes(warning))
   // Both names of a default branch that do not agree. A setting saved a moment ago may agree by now, before the next round says so.
   const [ours, theirs] = marked([settings?.default_branch, status?.github_default_branch]).value
+  const listed = (some: string[], testId: string) => (
+    <ul className="ahk-f-points" data-testid={testId}>
+      {some.map((warning) => (
+        <li key={warning} className={CALM.includes(warning) ? undefined : 'ahk-warn'}>
+          {Object.hasOwn(words.warnings, warning) ? words.warnings[warning] : <span className="ahk-mono">{warning}</span>}
+          {warning === 'default_branch_mismatch' && ours && theirs && ours !== theirs ? (
+            <div data-testid="factory-status-branches">
+              {words.status.branchOurs} <bdi className="ahk-mono">{ours}</bdi> · {words.status.branchTheirs} <bdi className="ahk-mono">{theirs}</bdi>
+            </div>
+          ) : null}
+        </li>
+      ))}
+    </ul>
+  )
   const yesNo = (value: boolean | null, yes: string, no: string) => (value === null ? words.status.unknown : value ? yes : no)
 
   return (
@@ -155,25 +171,16 @@ export function FactoryStatus({ client, words, base, shown }: FactoryStatusProps
             <dd data-testid="factory-status-inbox">{words.status.inboxCount(status.inbox_pending)}</dd>
           </dl>
           <h3>{words.status.warnings}</h3>
-          {past ? (
-            <p className="ahk-muted" data-testid="factory-status-warnings-then">
-              {words.status.warningsThen}
-            </p>
+          {present.length ? listed(present, 'factory-status-warnings') : null}
+          {past.length ? (
+            <>
+              <p className="ahk-muted" data-testid="factory-status-warnings-then">
+                {words.status.warningsThen}
+              </p>
+              {listed(past, 'factory-status-warnings-past')}
+            </>
           ) : null}
-          {status.warnings.length ? (
-            <ul className="ahk-f-points" data-testid="factory-status-warnings">
-              {[...status.warnings].sort((a, b) => rank(a) - rank(b)).map((warning) => (
-                <li key={warning} className={CALM.includes(warning) ? undefined : 'ahk-warn'}>
-                  {Object.hasOwn(words.warnings, warning) ? words.warnings[warning] : <span className="ahk-mono">{warning}</span>}
-                  {warning === 'default_branch_mismatch' && ours && theirs && ours !== theirs ? (
-                    <div data-testid="factory-status-branches">
-                      {words.status.branchOurs} <bdi className="ahk-mono">{ours}</bdi> · {words.status.branchTheirs} <bdi className="ahk-mono">{theirs}</bdi>
-                    </div>
-                  ) : null}
-                </li>
-              ))}
-            </ul>
-          ) : (
+          {warnings.length ? null : (
             <p className="ahk-muted" data-testid="factory-status-warnings">
               {never ? words.status.warningsNever : status.alive ? words.status.warningsNone : words.status.warningsLast}
             </p>
