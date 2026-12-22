@@ -94,6 +94,17 @@ describe('marked', () => {
     for (const text of ['a  \nb', 'a \t', `a${wide}${wide}\r\nb`, '  \n', '    code()\n\t\t\tdeep\n', 'a      | b\n', '\n\n\n\n', '\r\n\r\n\r\n']) expect(marked(text), JSON.stringify(text)).toEqual({ value: text, hidden: 0 })
   })
 
+  it('puts the same mark for 200 or more blanks anywhere in a line, and none for fewer', () => {
+    for (const blank of [' ', '\t', c(0xa0), c(0x3000)]) {
+      expect(marked(`a${blank.repeat(199)}b`)).toEqual({ value: `a${blank.repeat(199)}b`, hidden: 0 })
+      expect(marked(`a${blank.repeat(200)}b`)).toEqual({ value: 'a[blank x200]b', hidden: 1 })
+    }
+    expect(marked(`${' \t'.repeat(500)}b`)).toEqual({ value: '[blank x1000]b', hidden: 1 })
+    // One mark for a run, whichever of the two rules it meets, and one for each run of a line.
+    expect(marked(`a${' '.repeat(200)}\nb`)).toEqual({ value: 'a[blank x200]\nb', hidden: 1 })
+    expect(marked(`a${'\t'.repeat(300)}b${' '.repeat(199)}c   \r\n${' '.repeat(201)}d`)).toEqual({ value: `a[blank x300]b${' '.repeat(199)}c[blank x3]\r\n[blank x201]d`, hidden: 3 })
+  })
+
   it('goes through every text of an answer, and leaves the answer itself as it came', () => {
     const answer = { title: `a${c(0x200b)}`, units: [{ files: [`b${c(0x202e)}`, 'c'], count: 3, pr: null }], ok: true }
     const before = structuredClone(answer)

@@ -863,7 +863,7 @@ describe('hidden characters in what comes from outside', () => {
       [awaiting(), read(plan, { ...clean, body: ZERO }), 'The whole request (title and body)'],
     ] as const) {
       await show(detail, { text: answer }, 'en')
-      expect(text('factory-detail-hidden'), place).toBe(`There are hidden characters in 1 place (${place} 1). Check the marks. A mark looks like [U+202E]; [blank x9] stands for 9 blanks at the end of a line.`)
+      expect(text('factory-detail-hidden'), place).toBe(`There are hidden characters in 1 place (${place} 1). Check the marks. A mark looks like [U+202E]; [blank x9] stands for 9 blanks in a row.`)
       expect(screen.getByTestId('factory-detail-approve')).toBeTruthy()
       if (place === 'The whole plan') expect(text('factory-text-plan-plan.md')).toContain('Plan plan.md hidden characters in 1 place')
       cleanup()
@@ -877,7 +877,7 @@ describe('hidden characters in what comes from outside', () => {
   it('counts a run of blanks at the end of a line as one place, and still sends the hash of the text as it came', async () => {
     const plan = files({ 'plan.md': `1. Add a column.${' \t'.repeat(224)}\n2. Test it.  \n   indented\n` })
     const { calls } = await show(awaiting(), { text: read(plan, clean) })
-    expect(text('factory-detail-hidden')).toBe('見えない文字が 1 か所にあります（計画の全文 1）。印の所を確かめてください。印は [U+202E] のような形です。[blank x9] は、行の終わりに空白が 9 個ある印です。')
+    expect(text('factory-detail-hidden')).toBe('見えない文字が 1 か所にあります（計画の全文 1）。印の所を確かめてください。印は [U+202E] のような形です。[blank x9] は、空白が 9 個続く所の印です。')
     expect(screen.getByTestId('factory-text-plan-plan.md').querySelector('pre')!.textContent).toBe('1. Add a column.[blank x448]\n2. Test it.  \n   indented\n')
     await press('factory-detail-approve')
     expect(calls.find((call) => call.name === 'approve')?.args).toEqual([BUILDING, PLAN])

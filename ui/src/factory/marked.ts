@@ -12,9 +12,9 @@
 // Each says a few bits at most, but a long text has a place for one at every word and line, so an order in a code that its
 // reader knows still fits in. The marks stop what a reader takes in as plain text, not every code.
 //
-// Blanks between two words get no mark. The whole texts draw each of them (`break-spaces` in styles.ts), so a long run is a
-// wide gap; one that only fills the rest of a line, with a word behind it too long for that line, still looks like a line
-// end. A title or a table draws any run as one blank.
+// Fewer than 200 blanks between two words get no mark. The whole texts draw each of them (`break-spaces` in styles.ts), so
+// many are a wide gap; a run that only fills the rest of a line, with a word behind it too long for that line, still looks
+// like a line end. A title or a table draws such a run as one blank.
 
 /** Marked: what Unicode says is drawn as nothing (zero widths, joiners, tags, variation selectors, fillers, and every mark that turns direction), every other character that is there for a program and not for a reader, numbers that are no character yet, control characters, the blanks that plain writing has no need of, and U+1878, a Mongolian letter that many machines have no shape for and draw as nothing. */
 const UNSEEN = String.raw`[\p{Default_Ignorable_Code_Point}\p{Cf}\p{Cn}\0-\x08\x0B-\x1F\x7F-\x9F\u1680\u1878\u2000-\u200A\u2028\u2029\u202F\u205F\u2800\uFFFC]`
@@ -32,12 +32,16 @@ const ORDINARY = [
   String.raw`(?<=\u{1F3F4})\u{E0067}\u{E0062}(?:\u{E0065}\u{E006E}\u{E0067}|\u{E0073}\u{E0063}\u{E0074}|\u{E0077}\u{E006C}\u{E0073})\u{E007F}`,
 ].join('|')
 
-/** Three or more blanks where a line ends: one or two are how Markdown breaks a line. It starts only where the blanks do, so that a long run is gone through once. */
+/**
+ * Three or more blanks where a line ends: one or two are how Markdown breaks a line. Elsewhere 200 or more: no plain text
+ * has so many, and a browser takes minutes to draw 900,000 tabs in a row. It starts only where the blanks
+ * do, so that a long run is gone through once.
+ */
 const BLANK = String.raw`[ \t\u00A0\u3000]`
-const TRAILING = String.raw`(?<!${BLANK})(${BLANK}{3,})(?=\r?\n|$)`
+const RUN = String.raw`(?<!${BLANK})(${BLANK}{3,}(?=\r?\n|$)|${BLANK}{200,})`
 
 // The look ahead comes first, so that a long text is passed over quickly.
-const FOUND = new RegExp(`${TRAILING}|(?=${UNSEEN})(?:${ORDINARY}|(${UNSEEN}))`, 'gu')
+const FOUND = new RegExp(`${RUN}|(?=${UNSEEN})(?:${ORDINARY}|(${UNSEEN}))`, 'gu')
 
 /** A text, or every text in an answer, with its marks, and how many there are. A run of blanks is one mark, `[blank x448]`. */
 export function marked<T>(value: T): { value: T; hidden: number } {

@@ -1284,7 +1284,7 @@ var te = [
 	String.raw`(?<=[0-9#*])\uFE0F(?=\u20E3)`,
 	String.raw`(?<=[\p{Extended_Pictographic}\p{Emoji_Modifier}]\uFE0F?)\u200D(?=\p{Extended_Pictographic})`,
 	String.raw`(?<=\u{1F3F4})\u{E0067}\u{E0062}(?:\u{E0065}\u{E006E}\u{E0067}|\u{E0073}\u{E0063}\u{E0074}|\u{E0077}\u{E006C}\u{E0073})\u{E007F}`
-].join("|"), ie = String.raw`[ \t\u00A0\u3000]`, ae = String.raw`(?<!${ie})(${ie}{3,})(?=\r?\n|$)`, K = RegExp(`${ae}|(?=${W})(?:${G}|(${W}))`, "gu");
+].join("|"), ie = String.raw`[ \t\u00A0\u3000]`, ae = String.raw`(?<!${ie})(${ie}{3,}(?=\r?\n|$)|${ie}{200,})`, K = RegExp(`${ae}|(?=${W})(?:${G}|(${W}))`, "gu");
 function oe(e) {
 	let t = 0, n = (e) => typeof e == "string" ? e.replace(K, (e, n, r) => n === void 0 && r === void 0 ? e : (t += 1, n === void 0 ? `[U+${r.codePointAt(0).toString(16).toUpperCase().padStart(4, "0")}]` : `[blank x${n.length}]`)) : Array.isArray(e) ? e.map(n) : e && typeof e == "object" ? Object.fromEntries(Object.entries(e).map(([e, t]) => [e, n(t)])) : e;
 	return {
@@ -1653,7 +1653,7 @@ var se = "~/.kiro/crew/apps/agent-harness-kit", ce = "owner/name", le = "## What
 			working: "送っています"
 		},
 		hidden: {
-			found: (e, t) => `見えない文字が ${e} か所にあります（${t}）。印の所を確かめてください。印は [U+202E] のような形です。[blank x9] は、行の終わりに空白が 9 個ある印です。`,
+			found: (e, t) => `見えない文字が ${e} か所にあります（${t}）。印の所を確かめてください。印は [U+202E] のような形です。[blank x9] は、空白が 9 個続く所の印です。`,
 			and: "、",
 			table: "計画の表",
 			count: (e) => `見えない文字 ${e} か所`,
@@ -2112,7 +2112,7 @@ var se = "~/.kiro/crew/apps/agent-harness-kit", ce = "owner/name", le = "## What
 			working: "Sending"
 		},
 		hidden: {
-			found: (e, t) => `There are hidden characters in ${e} ${e === 1 ? "place" : "places"} (${t}). Check the marks. A mark looks like [U+202E]; [blank x9] stands for 9 blanks at the end of a line.`,
+			found: (e, t) => `There are hidden characters in ${e} ${e === 1 ? "place" : "places"} (${t}). Check the marks. A mark looks like [U+202E]; [blank x9] stands for 9 blanks in a row.`,
 			and: ", ",
 			table: "Plan table",
 			count: (e) => `hidden characters in ${e} ${e === 1 ? "place" : "places"}`,
