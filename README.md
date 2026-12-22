@@ -241,7 +241,9 @@ Japan time, by `.github/workflows/merge-dependabot.yml`: only one that
 Dependabot alone wrote, whose checks are all green, that has no conflict with
 `main`, and that is a minor or patch update or a pinned-action bump. A major
 update, a red or missing check, a conflict, or a branch with anyone else's
-commit keeps it open, and the run's log says why. The rules are in
+commit keeps it open, and the run's log says why. When GitHub refuses a
+merge or a call fails, that pull request stays open, the others are still
+judged, and the run ends red with the reason in its log. The rules are in
 `scripts/merge_dependabot.py`, tested by `tests/test_merge_dependabot.py`;
 from the Actions tab you can run it by hand with dry run on to see what it
 would do. Dependabot proposes a release a week after it came out (`cooldown`

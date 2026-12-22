@@ -16,8 +16,9 @@ a pull request. After a merge, the check workflow is started on main by hand: a 
 workflow's own token does not start it by itself.
 
 Standard library only. Needs GITHUB_TOKEN and GITHUB_REPOSITORY (owner/name) in the environment.
-Exit status 0 when every pull request was judged; 1 when GitHub refused a merge for a reason other
-than a moved head, or an API call failed.
+Exit status 0 when every pull request was judged and every merge went through; 1 when anything went
+wrong on the way: GitHub refused a merge for a reason other than a moved head, an API call failed,
+or the check workflow could not be started. A fault on one pull request never stops the others.
 """
 import json
 import os
@@ -170,65 +171,95 @@ def fetch_pull(github, number):
     return pull
 
 
-def merge(github, pull):
-    """Merge one pull request at the head that was judged. Returns (merged, message)."""
-    number, sha = pull["number"], pull["head"]["sha"]
-    try:
-        result = github.call("PUT", f"/pulls/{number}/merge", {"sha": sha, "merge_method": "merge"})
-    except urllib.error.HTTPError as error:
+def describe(error):
+    """One line saying what GitHub or the network answered."""
+    if isinstance(error, urllib.error.HTTPError):
         detail = error.read().decode("utf-8", "replace")
         try:
             detail = json.loads(detail).get("message", detail)
         except ValueError:
             pass
+        return f"{error.code} {detail}".strip()
+    if isinstance(error, urllib.error.URLError):
+        return f"no answer from GitHub ({error.reason})"
+    return f"{type(error).__name__}: {error}"
+
+
+def merge(github, pull):
+    """Merge one pull request at the head that was judged: ("merged" | "skip" | "error", message)."""
+    number, sha = pull["number"], pull["head"]["sha"]
+    try:
+        result = github.call("PUT", f"/pulls/{number}/merge", {"sha": sha, "merge_method": "merge"})
+    except urllib.error.HTTPError as error:
         if error.code == 409:
-            return False, f"skip: head moved after it was judged ({detail})"
-        return False, f"error: GitHub refused the merge ({error.code} {detail})"
-    return True, f"merged as {(result or {}).get('sha', '?')[:7]}"
+            return "skip", f"head moved after it was judged ({describe(error)})"
+        return "error", f"GitHub refused the merge ({describe(error)})"
+    return "merged", f"merged as {(result or {}).get('sha', '?')[:7]}"
+
+
+def judge(github, number, dry_run, log):
+    """Read one pull request as it is now and merge it when the rules allow: "merged", "skip" or "error"."""
+    pull = fetch_pull(github, number)  # read again: an earlier merge in this run may have changed it
+    if pull.get("state") != "open":
+        log(f"#{number} skip: no longer open")
+        return "skip"
+    sha = pull["head"]["sha"]
+    commits = github.call("GET", f"/pulls/{number}/commits?per_page=100") or []
+    if len(commits) >= 100:
+        log(f"#{number} skip: too many commits to check")
+        return "skip"
+    check_runs = github.call("GET", f"/commits/{sha}/check-runs?per_page=100") or {}
+    status = github.call("GET", f"/commits/{sha}/status") or {}
+    ok, reason = decide(pull, commits, check_runs, status, github.repo)
+    if not ok:
+        log(f"#{number} skip: {reason}")
+        return "skip"
+    if dry_run:
+        log(f"#{number} would merge ({reason}) at head {sha[:7]}")
+        return "skip"
+    outcome, message = merge(github, pull)
+    log(f"#{number} merge ({reason}) at head {sha[:7]}: {message}" if outcome == "merged" else f"#{number} {outcome}: {message}")
+    return outcome
+
+
+def start_check(github, log):
+    """Start the check workflow on main for what was merged. Returns the number of errors (0 or 1)."""
+    try:
+        github.call("POST", f"/actions/workflows/{CHECK_WORKFLOW}/dispatches", {"ref": BASE})
+    except (OSError, ValueError) as error:
+        log(f"error: could not start {CHECK_WORKFLOW} on {BASE} ({describe(error)})")
+        return 1
+    log(f"started {CHECK_WORKFLOW} on {BASE} for the merged result")
+    return 0
 
 
 def run(github, dry_run, log=print):
-    """Judge every open pull request against main, oldest first. Returns the number of failures."""
+    """Judge every open pull request against main, oldest first. Returns the number of errors.
+
+    A fault on one pull request (GitHub answered an error, the network failed, an answer was not the
+    shape expected) is logged against that pull request and the next one is still judged. Once
+    anything was merged, the check workflow is started on main whatever happens afterwards.
+    """
     pulls = github.call("GET", f"/pulls?state=open&base={BASE}&per_page=100&sort=created&direction=asc") or []
     if not pulls:
         log("no open pull request")
         return 0
-    failures = 0
+    errors = 0
     merged_any = False
-    for listed in pulls:
-        number = listed["number"]
-        pull = fetch_pull(github, number)  # read again: an earlier merge in this run may have changed it
-        if pull.get("state") != "open":
-            log(f"#{number} skip: no longer open")
-            continue
-        sha = pull["head"]["sha"]
-        commits = github.call("GET", f"/pulls/{number}/commits?per_page=100") or []
-        if len(commits) >= 100:
-            log(f"#{number} skip: too many commits to check")
-            continue
-        check_runs = github.call("GET", f"/commits/{sha}/check-runs?per_page=100") or {}
-        status = github.call("GET", f"/commits/{sha}/status") or {}
-        ok, reason = decide(pull, commits, check_runs, status, github.repo)
-        if not ok:
-            log(f"#{number} skip: {reason}")
-            continue
-        if dry_run:
-            log(f"#{number} would merge ({reason}) at head {sha[:7]}")
-            continue
-        merged, message = merge(github, pull)
-        log(f"#{number} {message}" if merged is False else f"#{number} merge ({reason}) at head {sha[:7]}: {message}")
-        if merged:
-            merged_any = True
-        elif message.startswith("error"):
-            failures += 1
-    if merged_any:
-        try:
-            github.call("POST", f"/actions/workflows/{CHECK_WORKFLOW}/dispatches", {"ref": BASE})
-            log(f"started {CHECK_WORKFLOW} on {BASE} for the merged result")
-        except urllib.error.HTTPError as error:
-            log(f"error: could not start {CHECK_WORKFLOW} on {BASE} ({error.code})")
-            failures += 1
-    return failures
+    try:
+        for listed in pulls:
+            number = listed["number"]
+            try:
+                outcome = judge(github, number, dry_run, log)
+            except (OSError, ValueError, KeyError, TypeError) as error:
+                log(f"#{number} error: {describe(error)}")
+                outcome = "error"
+            merged_any = merged_any or outcome == "merged"
+            errors += outcome == "error"
+    finally:
+        if merged_any:
+            errors += start_check(github, log)
+    return errors
 
 
 def main(argv):
@@ -241,11 +272,11 @@ def main(argv):
     if dry_run:
         print("dry run: nothing is merged")
     try:
-        failures = run(GitHub(token, repo), dry_run)
-    except urllib.error.HTTPError as error:
-        print(f"error: GitHub answered {error.code} for {error.url}", file=sys.stderr)
+        errors = run(GitHub(token, repo), dry_run)
+    except (OSError, ValueError) as error:
+        print(f"error: {describe(error)}", file=sys.stderr)
         return 1
-    return 1 if failures else 0
+    return 1 if errors else 0
 
 
 if __name__ == "__main__":

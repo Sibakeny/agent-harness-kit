@@ -1,10 +1,13 @@
 """The rules of scripts/merge_dependabot.py, on pull requests shaped like GitHub's REST answers. No network."""
+import contextlib
 import importlib.util
 import io
 import json
+import os
 import unittest
 import urllib.error
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 spec = importlib.util.spec_from_file_location("merge_dependabot", ROOT / "scripts" / "merge_dependabot.py")
@@ -67,6 +70,18 @@ def checks(*runs):
 
 GREEN = checks(("check (python 3.12)", "completed", "success"), ("check (python 3.14)", "completed", "success"))
 NO_STATUS = {"state": "pending", "total_count": 0}  # what GitHub answers for a commit with no commit status at all
+
+
+def two_pulls():
+    """Two green Dependabot pull requests, #10 (typescript) and #11 (vite), as the four tables a FakeGitHub takes."""
+    first, second = pull(number=10), pull(number=11, ref="dependabot/npm_and_yarn/ui/vite-7.3.0", sha="2" * 40)
+    second_message = updates_message(("vite", "7.3.0", "version-update:semver-minor"))
+    shas = (first["head"]["sha"], "2" * 40)
+    return [first, second], {10: [commit()], 11: [commit(sha="2" * 40, message=second_message)]}, {s: GREEN for s in shas}, {s: NO_STATUS for s in shas}
+
+
+def http_error(path, code, message):
+    return urllib.error.HTTPError(path, code, "", {}, io.BytesIO(json.dumps({"message": message}).encode()))
 
 
 class DecideTest(unittest.TestCase):
@@ -143,16 +158,20 @@ class DecideTest(unittest.TestCase):
 
 
 class FakeGitHub:
-    """Answers the REST calls run() makes from a table; records writes."""
+    """Answers the REST calls run() makes from a table; records writes. fail maps (method, path) to the error that call raises."""
 
-    def __init__(self, pulls, commits, check_runs, statuses, merge_error=None):
+    def __init__(self, pulls, commits, check_runs, statuses, fail=None):
         self.repo = REPO
         self.pulls = {p["number"]: p for p in pulls}
         self.commits, self.check_runs, self.statuses = commits, check_runs, statuses
-        self.merge_error = merge_error
+        self.fail = fail or {}
         self.writes = []
 
     def call(self, method, path, body=None):
+        if method != "GET":
+            self.writes.append((method, path, body))
+        if (method, path) in self.fail:
+            raise self.fail[(method, path)]
         if method == "GET" and path.startswith("/pulls?"):
             return [p for p in self.pulls.values() if p["state"] == "open"]
         if method == "GET" and path.startswith("/pulls/") and path.endswith("/commits?per_page=100"):
@@ -162,10 +181,7 @@ class FakeGitHub:
         if method == "GET" and path.startswith("/commits/"):
             sha = path.split("/")[2]
             return self.check_runs[sha] if path.endswith("check-runs?per_page=100") else self.statuses[sha]
-        self.writes.append((method, path, body))
         if method == "PUT":
-            if self.merge_error:
-                raise urllib.error.HTTPError(path, self.merge_error[0], "", {}, io.BytesIO(json.dumps({"message": self.merge_error[1]}).encode()))
             number = int(path.split("/")[2])
             self.pulls[number]["state"] = "closed"
             # The other open pull request now conflicts with main, as a second npm bump touching ui/dist would.
@@ -206,10 +222,7 @@ class RunTest(unittest.TestCase):
         self.assertEqual(lines, ["#10 merge (typescript 7.1.2 (minor)) at head 1ed73c4: merged as feedfac", "started check.yml on main for the merged result"])
 
     def test_the_second_of_two_is_read_again_after_the_first_merges_and_a_new_conflict_keeps_it_open(self):
-        first, second = pull(number=10), pull(number=11, ref="dependabot/npm_and_yarn/ui/vite-7.3.0", sha="2" * 40)
-        second_message = updates_message(("vite", "7.3.0", "version-update:semver-minor"))
-        github = FakeGitHub([first, second], {10: [commit()], 11: [commit(sha="2" * 40, message=second_message)]},
-                            {first["head"]["sha"]: GREEN, "2" * 40: GREEN}, {first["head"]["sha"]: NO_STATUS, "2" * 40: NO_STATUS})
+        github = FakeGitHub(*two_pulls())
         lines = []
         self.assertEqual(md.run(github, dry_run=False, log=lines.append), 0)
         self.assertEqual([w[1] for w in github.writes], ["/pulls/10/merge", "/actions/workflows/check.yml/dispatches"])
@@ -217,18 +230,61 @@ class RunTest(unittest.TestCase):
 
     def test_a_head_that_moved_between_the_read_and_the_merge_is_a_skip_not_a_failure(self):
         sha = pull()["head"]["sha"]
-        github = FakeGitHub([pull()], {10: [commit()]}, {sha: GREEN}, {sha: NO_STATUS}, merge_error=(409, "Head branch was modified. Review and try the merge again."))
+        moved = http_error("/pulls/10/merge", 409, "Head branch was modified. Review and try the merge again.")
+        github = FakeGitHub([pull()], {10: [commit()]}, {sha: GREEN}, {sha: NO_STATUS}, fail={("PUT", "/pulls/10/merge"): moved})
         lines = []
         self.assertEqual(md.run(github, dry_run=False, log=lines.append), 0)
-        self.assertEqual(lines, ["#10 skip: head moved after it was judged (Head branch was modified. Review and try the merge again.)"])
+        self.assertEqual(lines, ["#10 skip: head moved after it was judged (409 Head branch was modified. Review and try the merge again.)"])
         self.assertEqual([w[0] for w in github.writes], ["PUT"])
 
-    def test_a_merge_github_refuses_for_another_reason_fails_the_run(self):
-        sha = pull()["head"]["sha"]
-        github = FakeGitHub([pull()], {10: [commit()]}, {sha: GREEN}, {sha: NO_STATUS}, merge_error=(405, "Pull Request is not mergeable"))
+    def test_a_merge_github_refuses_for_another_reason_ends_the_run_red_but_the_next_is_still_judged(self):
+        refused = http_error("/pulls/10/merge", 405, "Pull Request is not mergeable")
+        github = FakeGitHub(*two_pulls(), fail={("PUT", "/pulls/10/merge"): refused})
         lines = []
         self.assertEqual(md.run(github, dry_run=False, log=lines.append), 1)
-        self.assertEqual(lines, ["#10 error: GitHub refused the merge (405 Pull Request is not mergeable)"])
+        self.assertEqual(lines, [
+            "#10 error: GitHub refused the merge (405 Pull Request is not mergeable)",
+            "#11 merge (vite 7.3.0 (minor)) at head 2222222: merged as feedfac",
+            "started check.yml on main for the merged result",
+        ])
+        self.assertEqual([w[1] for w in github.writes], ["/pulls/10/merge", "/pulls/11/merge", "/actions/workflows/check.yml/dispatches"])
+
+    def test_an_error_while_reading_one_pull_request_leaves_it_open_and_the_next_is_still_judged(self):
+        github = FakeGitHub(*two_pulls(), fail={("GET", "/pulls/10"): http_error("/pulls/10", 502, "Bad gateway")})
+        lines = []
+        self.assertEqual(md.run(github, dry_run=False, log=lines.append), 1)
+        self.assertEqual(lines, [
+            "#10 error: 502 Bad gateway",
+            "#11 merge (vite 7.3.0 (minor)) at head 2222222: merged as feedfac",
+            "started check.yml on main for the merged result",
+        ])
+        self.assertEqual([w[1] for w in github.writes], ["/pulls/11/merge", "/actions/workflows/check.yml/dispatches"])
+
+    def test_the_check_is_started_on_main_even_when_a_read_after_the_merge_fails(self):
+        github = FakeGitHub(*two_pulls(), fail={("GET", "/pulls/11/commits?per_page=100"): urllib.error.URLError("timed out")})
+        lines = []
+        self.assertEqual(md.run(github, dry_run=False, log=lines.append), 1)
+        self.assertEqual(lines, [
+            "#10 merge (typescript 7.1.2 (minor)) at head 1ed73c4: merged as feedfac",
+            "#11 error: no answer from GitHub (timed out)",
+            "started check.yml on main for the merged result",
+        ])
+        self.assertEqual([w[1] for w in github.writes], ["/pulls/10/merge", "/actions/workflows/check.yml/dispatches"])
+
+    def test_even_a_fault_nobody_expected_after_a_merge_does_not_lose_the_check_on_main(self):
+        github = FakeGitHub(*two_pulls(), fail={("GET", "/pulls/11"): RuntimeError("boom")})
+        lines = []
+        with self.assertRaises(RuntimeError):
+            md.run(github, dry_run=False, log=lines.append)
+        self.assertEqual([w[1] for w in github.writes], ["/pulls/10/merge", "/actions/workflows/check.yml/dispatches"])
+
+    def test_a_check_that_could_not_be_started_ends_the_run_red(self):
+        sha = pull()["head"]["sha"]
+        refused = http_error("/actions/workflows/check.yml/dispatches", 403, "Resource not accessible by integration")
+        github = FakeGitHub([pull()], {10: [commit()]}, {sha: GREEN}, {sha: NO_STATUS}, fail={("POST", "/actions/workflows/check.yml/dispatches"): refused})
+        lines = []
+        self.assertEqual(md.run(github, dry_run=False, log=lines.append), 1)
+        self.assertEqual(lines[1], "error: could not start check.yml on main (403 Resource not accessible by integration)")
 
     def test_a_skipped_pull_request_is_named_with_its_reason_and_nothing_is_written(self):
         sha = pull()["head"]["sha"]
@@ -238,6 +294,46 @@ class RunTest(unittest.TestCase):
         self.assertEqual(md.run(github, dry_run=False, log=lines.append), 0)
         self.assertEqual(lines, ["#10 skip: check 'check (python 3.12)' is still queued"])
         self.assertEqual(github.writes, [])
+
+
+class MainTest(unittest.TestCase):
+    """The exit status the workflow sees: 0 only when nothing went wrong."""
+
+    def run_main(self, github, *argv, env=None):
+        if env is None:
+            env = {"GITHUB_TOKEN": "token", "GITHUB_REPOSITORY": REPO}
+        md.sleep = lambda seconds: None
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(md, "GitHub", lambda token, repo: github), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = md.main(list(argv))
+        return code, out.getvalue(), err.getvalue()
+
+    def test_a_clean_run_exits_0(self):
+        code, out, err = self.run_main(FakeGitHub(*two_pulls()))
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("#10 merge", out)
+
+    def test_a_dry_run_exits_0_and_says_so(self):
+        code, out, _ = self.run_main(FakeGitHub(*two_pulls()), "--dry-run")
+        self.assertEqual(code, 0)
+        self.assertEqual(out.splitlines()[0], "dry run: nothing is merged")
+
+    def test_a_run_with_one_refused_merge_exits_1(self):
+        refused = http_error("/pulls/10/merge", 405, "Pull Request is not mergeable")
+        code, out, _ = self.run_main(FakeGitHub(*two_pulls(), fail={("PUT", "/pulls/10/merge"): refused}))
+        self.assertEqual(code, 1)
+        self.assertIn("#11 merge", out)
+
+    def test_a_run_that_cannot_even_list_the_pull_requests_exits_1_with_the_reason(self):
+        listing = "/pulls?state=open&base=main&per_page=100&sort=created&direction=asc"
+        code, _, err = self.run_main(FakeGitHub([], {}, {}, {}, fail={("GET", listing): urllib.error.URLError("no route to host")}))
+        self.assertEqual((code, err.strip()), (1, "error: no answer from GitHub (no route to host)"))
+
+    def test_missing_token_or_repository_exits_2(self):
+        code, _, err = self.run_main(FakeGitHub([], {}, {}, {}), env={"GITHUB_REPOSITORY": REPO})
+        self.assertEqual(code, 2)
+        self.assertIn("GITHUB_TOKEN", err)
 
 
 if __name__ == "__main__":
