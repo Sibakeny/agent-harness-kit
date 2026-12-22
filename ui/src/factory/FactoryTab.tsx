@@ -66,7 +66,7 @@ export function FactoryTab({ client, useWords, shown = true }: FactoryTabProps) 
         <span className="ahk-note ahk-grow">{words.intro}</span>
       </div>
       <div ref={panel} tabIndex={-1} className="ahk-f-panel" role="region" aria-label={words.pages[page]} data-testid="factory-panel">
-        {page === 'list' ? <FactoryList client={client} words={words} base={base} shown={shown} onOpen={open} onCreate={() => jump('create')} /> : null}
+        {page === 'list' ? <FactoryList client={client} words={words} base={base} shown={shown} onOpen={open} onCreate={() => jump('create')} onStatus={status} /> : null}
         {page === 'detail' && opened ? <FactoryDetail key={opened} client={client} words={words} base={base} id={opened} shown={shown} onBack={() => jump('list')} onStatus={status} /> : null}
         {created ? (
           <div hidden={page !== 'create'}>

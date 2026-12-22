@@ -4,22 +4,16 @@
 // reads it.
 
 import type { AppApi } from '@kirocrew/app-sdk'
-import type { ActionAccepted, ActionList, CreateBody, FactoryStatus, RequestDetail, RequestList, Settings, SettingsBody } from '../factoryTypes'
+import type { ActionAccepted, ActionList, ApproveBody, CreateBody, FactoryStatus, RequestDetail, RequestList, Settings, SettingsBody } from '../factoryTypes'
 
 const BASE = '/apps/agent-harness-kit/api/factory'
-
-/** POST /api/factory/requests/approve: which plan the person read, so the factory refuses the approval of another one (`plan_changed`). */
-interface ApproveBody {
-  id: string
-  plan_hash: string
-}
 
 export interface FactoryClient {
   requests(): Promise<RequestList>
   detail(id: string): Promise<RequestDetail>
   /** A request made on the page. The answer is the action as the inbox holds it; the outcome comes later, in `actions()`. */
   create(body: CreateBody): Promise<ActionAccepted>
-  /** `planHash` is the `plan_hash` of the plan on screen when the button was pressed. */
+  /** `planHash` is the `plan_hash` of the plan on screen when the button was pressed: the factory refuses the approval of another plan (`plan_changed`). */
   approve(id: string, planHash: string): Promise<ActionAccepted>
   resume(id: string): Promise<ActionAccepted>
   cancel(id: string): Promise<ActionAccepted>

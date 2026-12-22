@@ -30,7 +30,8 @@ export function FactoryCreate({ client, words, base, shown, onOpen, onStatus }: 
   const [title, setTitle] = useState('')
   const [body, setBody] = useState(words.create.template)
   const [repo, setRepo] = useState('')
-  const [repoFromSettings, setRepoFromSettings] = useState(false)
+  // The settings' own repository: null until read, empty for a factory that never ran.
+  const [settingsRepo, setSettingsRepo] = useState<string | null>(null)
   // What is wrong with the form, as the key of the sentence; what was thrown by the backend.
   const [missing, setMissing] = useState<'needTitle' | 'needBody' | 'needWords' | 'needRepo' | null>(null)
   const [thrown, setThrown] = useState<unknown>(null)
@@ -38,15 +39,17 @@ export function FactoryCreate({ client, words, base, shown, onOpen, onStatus }: 
   const [action, setAction] = useState<Action | null>(null)
   const [outcome, setOutcome] = useState<Outcome | null | undefined>(undefined)
 
-  // The target repository is the settings' default; the person may still type another.
+  // The target repository is the settings' default; the person may still type another. Read each time the page is
+  // shown: the factory may have been started, and so have its repository, since the last time.
   useEffect(() => {
+    if (!shown) return
     let stale = false
     client
       .settings()
       .then((settings) => {
         if (stale) return
         setRepo((typed) => typed || settings.repo)
-        setRepoFromSettings(true)
+        setSettingsRepo(settings.repo)
       })
       .catch(() => {
         // Settings could not be read: the field stays for the person to fill in.
@@ -54,7 +57,7 @@ export function FactoryCreate({ client, words, base, shown, onOpen, onStatus }: 
     return () => {
       stale = true
     }
-  }, [client])
+  }, [client, shown])
 
   const send = async (event: FormEvent) => {
     event.preventDefault()
@@ -117,7 +120,7 @@ export function FactoryCreate({ client, words, base, shown, onOpen, onStatus }: 
           <label className="ahk-field">
             {words.create.repo}
             <input type="text" value={repo} onChange={(event) => setRepo(event.target.value)} data-testid="factory-create-repo" />
-            <span className="ahk-note">{repoFromSettings ? words.create.repoHint : ''}</span>
+            <span className="ahk-note">{settingsRepo === null ? '' : settingsRepo ? words.create.repoHint : words.settings.repoUnset}</span>
           </label>
           {missing ? (
             <p className="ahk-notice" data-tone="error" role="alert" data-testid="factory-create-missing">

@@ -5,7 +5,7 @@ import { FactoryDetail } from '../src/factory/FactoryDetail'
 import { FACTORY_TABLES } from '../src/factory/words'
 import { ATTENTION_REASONS, REQUEST_STATES, type ActionList, type FactoryStatus, type RequestDetail, type RequestList, type Settings } from '../src/factoryTypes'
 import { TABLES } from '../src/words'
-import { example, fakeFactory, later, NO_ACTIONS, refusal, settledAs } from './factorySample'
+import { example, fakeFactory, later, NO_ACTIONS, refusal, settledAs, running } from './factorySample'
 
 const ja = FACTORY_TABLES.ja
 const BUILDING = 'req-0123456789ab'
@@ -487,11 +487,64 @@ describe('FactoryDetail', () => {
     cleanup()
     await show(starting)
     expect(text('factory-detail-start')).toContain('Approvals に、始める許可が来ていないか見てください。')
+    // No run of this request is waiting to start, one going included: the factory's warning is about another request.
+    for (const run of ['finished', 'running'] as const) {
+      cleanup()
+      const other = detailOf(BUILDING, (one) => {
+        one.request.runs[5].status = run
+      })
+      await show(other, { status: async () => status })
+      expect(screen.queryByTestId('factory-detail-start'), run).toBeNull()
+    }
+  })
+
+  it('says at the top that the factory is not running, with the way to its status, and nothing while it runs or cannot be asked', async () => {
+    const { onStatus } = await show(detailOf(BUILDING), { status: async () => running(false) })
+    expect(text('factory-not-running')).toContain('工場が動いていません。起動するまで、どの依頼も進みません。')
+    fireEvent.click(screen.getByTestId('factory-not-running-status'))
+    expect(onStatus).toHaveBeenCalledTimes(1)
     cleanup()
-    // Nothing going: the factory's warning is about another request.
-    const { calls } = await show(detailOf(BUILDING), { status: async () => status })
-    expect(screen.queryByTestId('factory-detail-start')).toBeNull()
-    expect(calls.some((call) => call.name === 'status')).toBe(false)
+    await show(detailOf(BUILDING), { status: async () => running(true) })
+    expect(screen.queryByTestId('factory-not-running')).toBeNull()
+    cleanup()
+    await show(detailOf(BUILDING), { status: async () => Promise.reject(refusal(500, 'server_error', 'x')) })
+    expect(screen.queryByTestId('factory-not-running')).toBeNull()
+  })
+
+  it('leaves it to the waiting box to say the factory is not running while there is one', async () => {
+    await show(awaiting(), { status: async () => running(false), actions: async () => example<ActionList>('actions.json') })
+    expect(text('factory-waiting')).toContain('工場が動いていません')
+    expect(screen.queryByTestId('factory-not-running')).toBeNull()
+  })
+
+  it('never lets a press begun on one plan land on the button of the next', async () => {
+    vi.useFakeTimers()
+    let plan_hash = PLAN
+    const { calls } = await show(awaiting(), { detail: async () => awaiting((one) => Object.assign(one.request, { plan_hash })) })
+    const begun = screen.getByTestId('factory-detail-approve')
+    await pass(5000)
+    expect(screen.getByTestId('factory-detail-approve')).toBe(begun) // the same plan keeps its button
+    plan_hash = 'd'.repeat(64)
+    await pass(5000)
+    expect(begun.isConnected).toBe(false)
+    await act(async () => {
+      fireEvent.click(begun)
+    })
+    expect(calls.some((call) => call.name === 'approve')).toBe(false)
+  })
+
+  it('takes back "could not be sent" when the press turns out to be in the inbox', async () => {
+    vi.useFakeTimers()
+    let actions = NO_ACTIONS
+    await show(awaiting(), { actions: async () => actions, approve: async () => Promise.reject(new TypeError('Failed to fetch')) })
+    await press('factory-detail-approve')
+    expect(screen.getByTestId('factory-detail-press-error')).toBeTruthy()
+    await pass(5000)
+    expect(screen.getByTestId('factory-detail-press-error')).toBeTruthy() // nothing arrived: the words stay
+    actions = example<ActionList>('actions.json')
+    await pass(5000)
+    expect(screen.getByTestId('factory-waiting')).toBeTruthy()
+    expect(screen.queryByTestId('factory-detail-press-error')).toBeNull()
   })
 
   it('says what the amount leaves out: so far, runs with no record, answers with no amount', async () => {

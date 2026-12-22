@@ -8,7 +8,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { Action, Event as FactoryEvent, Outcome, RequestDetail, Unit, UnitSpec } from '../factoryTypes'
 import { dollars, type Words } from '../words'
 import type { FactoryClient } from './api'
-import { at, costNotes, costText, filled, isLive, nowOf, Outward, RequestSteps, requestTone, said, short, StateBadge, UnitSteps, unitTone, useEvery, useInOrder, Waiting } from './parts'
+import { at, costNotes, costText, filled, isLive, NotRunning, nowOf, Outward, RequestSteps, requestTone, said, short, StateBadge, UnitSteps, unitTone, useEvery, useInOrder, useStatus, Waiting } from './parts'
 import { nameOf, type FactoryWords } from './words'
 
 export interface FactoryDetailProps {
@@ -52,7 +52,6 @@ export function FactoryDetail({ client, words, base, id, shown, onBack, onStatus
   const [pressFailed, setPressFailed] = useState<unknown>(null)
   // The ceiling in the approve box: undefined until read, null when it cannot be.
   const [ceiling, setCeiling] = useState<number | null | undefined>(undefined)
-  const [warnings, setWarnings] = useState<string[]>([])
   // The plan last shown for approval, to say so when a read brings another.
   const planShown = useRef<string | null>(null)
   const [planChanged, setPlanChanged] = useState(false)
@@ -71,7 +70,11 @@ export function FactoryDetail({ client, words, base, id, shown, onBack, onStatus
         planShown.current = plan_hash
       }
       const pending = list?.pending.find((one) => one.request_id === id)
-      if (pending) setHeld((now) => (!now || (now.outcome !== undefined && now.action.id !== pending.id) ? { action: pending } : now))
+      if (pending) {
+        setHeld((now) => (!now || (now.outcome !== undefined && now.action.id !== pending.id) ? { action: pending } : now))
+        // It reached the factory after all: only the answer to the press was lost.
+        setPressFailed(null)
+      }
       setDetail(next)
       setThrown(null)
       setFailures(0)
@@ -85,9 +88,7 @@ export function FactoryDetail({ client, words, base, id, shown, onBack, onStatus
 
   const awaiting = detail?.request.state === 'awaiting_approval'
   useEvery(shown && awaiting, async () => setCeiling(await client.settings().then((settings) => settings.cost_ceiling_usd, () => null)), [client])
-  // A run may wait for the person's permission to start: only the factory's status says so.
-  const live = detail?.request.runs.some(isLive) ?? false
-  useEvery(shown && live, async () => setWarnings(await client.status().then((status) => status.warnings ?? [], () => [])), [client])
+  const status = useStatus(client, shown)
 
   // The question takes the focus; "keep it" gives it back to the button that asked.
   const question = useRef<HTMLDivElement>(null)
@@ -145,6 +146,8 @@ export function FactoryDetail({ client, words, base, id, shown, onBack, onStatus
   const stoppedPr = request.units.find((unit) => unit.spec.id === attention?.unit_id)?.pr
   // Buttons are offered while no press waits for its answer.
   const free = !held || held.outcome !== undefined
+  // The warning is the whole factory's: it is about this request only while a run of it has yet to start.
+  const starting = request.runs.some((run) => run.status === 'starting')
   // The plan's units as the person approved them, or as they were planned before approval.
   const specs: UnitSpec[] = request.units.length ? request.units.map((unit) => unit.spec) : request.plan_units
   const taken = request.frozen ?? request.input
@@ -169,6 +172,8 @@ export function FactoryDetail({ client, words, base, id, shown, onBack, onStatus
   return (
     <div className="ahk-f-stack" data-testid="factory-detail">
       <div className="ahk-card">
+        {/* The waiting box says the same of the press it waits for, so the line gives way to it. */}
+        {free ? <NotRunning status={status} words={words} onStatus={onStatus} /> : null}
         <div className="ahk-f-head ahk-f-headline">
           <Btn onClick={onBack} data-testid="factory-detail-back">
             {words.back}
@@ -197,11 +202,11 @@ export function FactoryDetail({ client, words, base, id, shown, onBack, onStatus
           {words.list.now}: {nowOf(request, current.stages, current.unit_id, words)}
           {inState(requestSince) ? ` · ${inState(requestSince)}` : ''}
         </p>
-        {live && warnings.includes('runs_waiting_for_start_approval') ? (
+        {starting && status?.warnings?.includes('runs_waiting_for_start_approval') ? (
           <p className="ahk-f-wait" role="status" data-testid="factory-detail-start">
             {words.warnings.runs_waiting_for_start_approval}
           </p>
-        ) : request.runs.some((run) => run.status === 'starting') ? (
+        ) : starting ? (
           <p className="ahk-note" data-testid="factory-detail-start">
             {words.now.startHint}
           </p>
@@ -268,7 +273,8 @@ export function FactoryDetail({ client, words, base, id, shown, onBack, onStatus
               {free ? (
                 <div className="ahk-foot">
                   {request.plan_hash && failures < UNREAD ? (
-                    <Btn primary busy={busy === 'approve'} onClick={() => void press('approve', () => client.approve(id, request.plan_hash!))} data-testid="factory-detail-approve">
+                    // Keyed by the plan: a press begun on one plan never lands on the button of the next.
+                    <Btn key={request.plan_hash} primary busy={busy === 'approve'} onClick={() => void press('approve', () => client.approve(id, request.plan_hash!))} data-testid="factory-detail-approve">
                       {busy === 'approve' ? words.detail.approving : words.detail.approvePlan}
                     </Btn>
                   ) : null}

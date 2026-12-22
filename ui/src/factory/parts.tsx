@@ -6,7 +6,7 @@
 import { Btn } from '@kirocrew/app-sdk/ui'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { failure } from '../api'
-import { REQUEST_STATES, UNIT_STATES, type Action, type Cost, type Current, type Outcome, type Request, type RequestState, type Stage, type StageRun, type Unit, type UnitState } from '../factoryTypes'
+import { REQUEST_STATES, UNIT_STATES, type Action, type Cost, type Current, type FactoryStatus, type Outcome, type Request, type RequestState, type Stage, type StageRun, type Unit, type UnitState } from '../factoryTypes'
 import { dollars, credits, when, type Words } from '../words'
 import type { FactoryClient } from './api'
 import { nameOf, type FactoryWords } from './words'
@@ -268,6 +268,35 @@ export function useInOrder(): () => () => boolean {
   }, [])
 }
 
+/** What the factory says of itself, read while `on`. Null until read and while it cannot be: a page then says nothing of it. */
+export function useStatus(client: FactoryClient, on: boolean): FactoryStatus | null {
+  const [status, setStatus] = useState<FactoryStatus | null>(null)
+  const begin = useInOrder()
+  useEvery(
+    on,
+    async () => {
+      const lands = begin()
+      const next = await client.status().catch(() => null)
+      if (lands()) setStatus(next)
+    },
+    [client],
+  )
+  return status
+}
+
+/** The line at the top of a page while the factory is not running: it is started by hand, and until then nothing on the page moves. */
+export function NotRunning({ status, words, onStatus }: { status: FactoryStatus | null; words: FactoryWords; onStatus: () => void }) {
+  if (!status || status.alive) return null
+  return (
+    <div className="ahk-notice ahk-f-stopped" data-tone="error" role="status" data-testid="factory-not-running">
+      <span className="ahk-grow">{words.waiting.notRunning}</span>
+      <Btn onClick={onStatus} data-testid="factory-not-running-status">
+        {words.pages.status}
+      </Btn>
+    </div>
+  )
+}
+
 export interface WaitingProps {
   client: FactoryClient
   action: Action
@@ -293,8 +322,10 @@ export interface WaitingProps {
 export function Waiting({ client, action, words, base, shown = true, onStatus, onSettled, children }: WaitingProps) {
   const [outcome, setOutcome] = useState<Outcome | null | undefined>(undefined)
   const [thrown, setThrown] = useState<unknown>(null)
-  const [dead, setDead] = useState(false)
   const settled = outcome !== undefined
+  const status = useStatus(client, shown && !settled)
+  // While it is not known whether the factory runs, the box says no more than that it waits.
+  const dead = status !== null && !status.alive
   const told = useRef(false)
   useEvery(
     shown && !settled,
@@ -307,18 +338,6 @@ export function Waiting({ client, action, words, base, shown = true, onStatus, o
         setThrown(null)
       } catch (error) {
         setThrown(error ?? new Error('unknown'))
-      }
-    },
-    [client, action.id],
-  )
-  useEvery(
-    shown && !settled,
-    async () => {
-      try {
-        setDead(!(await client.status()).alive)
-      } catch {
-        // Whether it runs is not known: the box says no more than that it waits.
-        setDead(false)
       }
     },
     [client, action.id],

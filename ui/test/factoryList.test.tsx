@@ -6,7 +6,7 @@ import { STAGE_ROLE } from '../src/factory/parts'
 import { FACTORY_TABLES } from '../src/factory/words'
 import type { Event, RequestList, RequestState, StageRun, UnitState } from '../src/factoryTypes'
 import { TABLES } from '../src/words'
-import { example, fakeFactory, later, refusal } from './factorySample'
+import { example, fakeFactory, later, refusal, running } from './factorySample'
 
 const ja = FACTORY_TABLES.ja
 const list = () => example<RequestList>('requests.json')
@@ -16,10 +16,11 @@ async function show(over: Parameters<typeof fakeFactory>[0] = {}, props: Partial
   const fake = fakeFactory(over)
   const onOpen = vi.fn()
   const onCreate = vi.fn()
+  const onStatus = vi.fn()
   await act(async () => {
-    render(<FactoryList client={fake.client} words={props.words ?? ja} base={props.base ?? TABLES.ja} shown={props.shown ?? true} onOpen={onOpen} onCreate={onCreate} />)
+    render(<FactoryList client={fake.client} words={props.words ?? ja} base={props.base ?? TABLES.ja} shown={props.shown ?? true} onOpen={onOpen} onCreate={onCreate} onStatus={onStatus} />)
   })
-  return { ...fake, onOpen, onCreate }
+  return { ...fake, onOpen, onCreate, onStatus }
 }
 const rows = () => [...screen.getByTestId('factory-table').querySelectorAll('tbody tr')].map((row) => row.getAttribute('data-testid'))
 const cell = (id: string, part: string) => screen.getAllByTestId(`factory-${part}-${id}`)
@@ -54,8 +55,8 @@ describe('FactoryList', () => {
   it('says what each request is doing now and by which role', async () => {
     const answer = list()
     // One request with a run going: the running stage and its role.
-    const running: StageRun = { id: 'u1:implement:1', stage: 'implement', role: 'ahk-developer', model: 'opus', unit_id: 'u1', attempt: 1, status: 'running', ref: { kind: 'subagent', id: 'abc' }, started_at: 1798007600, ended_at: null, outputs: [], note: '' }
-    rowOf(answer, 'done').request.runs = [running]
+    const going: StageRun = { id: 'u1:implement:1', stage: 'implement', role: 'ahk-developer', model: 'opus', unit_id: 'u1', attempt: 1, status: 'running', ref: { kind: 'subagent', id: 'abc' }, started_at: 1798007600, ended_at: null, outputs: [], note: '' }
+    rowOf(answer, 'done').request.runs = [going]
     // One whose stage is due and not started: the role that will run it.
     rowOf(answer, 'received').current.stages = ['intake']
     await show({ requests: async () => answer })
@@ -132,9 +133,53 @@ describe('FactoryList', () => {
     expect(screen.queryByTestId('factory-table')).toBeNull()
   })
 
+  it('says at the top that the factory is not running, with the way to its status, on a full list and on an empty one', async () => {
+    for (const requests of [list(), { now: '2026-12-23T00:00:00Z', requests: [] }]) {
+      const { onStatus } = await show({ requests: async () => requests, status: async () => running(false) })
+      expect(screen.getByTestId('factory-not-running').textContent).toContain('工場が動いていません。起動するまで、どの依頼も進みません。')
+      fireEvent.click(screen.getByTestId('factory-not-running-status'))
+      expect(onStatus).toHaveBeenCalledTimes(1)
+      cleanup()
+    }
+  })
+
+  it('says nothing of the factory while it runs or when that cannot be read, and follows it when it stops', async () => {
+    vi.useFakeTimers()
+    let alive = true
+    await show({ status: async () => running(alive) })
+    expect(screen.queryByTestId('factory-not-running')).toBeNull()
+    alive = false
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000)
+    })
+    expect(screen.getByTestId('factory-not-running')).toBeTruthy()
+    cleanup()
+    await show({ status: async () => Promise.reject(refusal(500, 'server_error', 'x')) })
+    expect(screen.queryByTestId('factory-not-running')).toBeNull()
+    expect(screen.getByTestId('factory-table')).toBeTruthy()
+  })
+
+  it('counts the units of a plan that waits for its check or its approval, and says "not planned" only without one', async () => {
+    const answer = list()
+    const awaiting = rowOf(answer, 'awaiting_approval')
+    awaiting.request.id = 'req-000000000a11'
+    const checked = structuredClone(awaiting)
+    Object.assign(checked.request, { id: 'req-000000000a12', state: 'plan_check', plan_units: awaiting.request.plan_units.slice(0, 1) })
+    answer.requests.push(checked)
+    await show({ requests: async () => answer })
+    expect(awaiting.request.units).toHaveLength(0)
+    expect(cell('req-000000000a11', 'units')[0].textContent).toBe('unit 2 件の計画')
+    expect(cell('req-000000000a12', 'units')[0].textContent).toBe('unit 1 件の計画')
+    expect(cell('req-ba9876543210', 'units')[0].textContent).toBe('計画前')
+  })
+
   it('shows the backend’s refusal in words', async () => {
     await show({ requests: async () => Promise.reject(refusal(500, 'server_error', 'boom')) })
     expect(screen.getByTestId('factory-list-error').textContent).toBe('バックエンドで問題が起きました。もう一度試してください。')
+    cleanup()
+    // The factory's record is there and cannot be read: what to look at, and none of the backend's own English.
+    await show({ requests: async () => Promise.reject(refusal(500, 'state_unreadable', "the factory's state file cannot be read: version 2")) })
+    expect(screen.getByTestId('factory-list-error').textContent).toBe('工場の記録を読めません。工場とアプリの版が同じか確かめてください。')
   })
 
   it('draws a state, a unit state or a reason a newer backend sends without falling over', async () => {

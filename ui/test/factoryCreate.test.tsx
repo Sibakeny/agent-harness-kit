@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { FactoryCreate } from '../src/factory/FactoryCreate'
 import { FACTORY_TABLES } from '../src/factory/words'
-import type { ActionList, FactoryStatus } from '../src/factoryTypes'
+import type { ActionList, FactoryStatus, Settings } from '../src/factoryTypes'
 import { TABLES } from '../src/words'
 import { example, fakeFactory, refusal, settledAs } from './factorySample'
 
@@ -130,6 +130,23 @@ describe('FactoryCreate', () => {
     })
     expect(text('factory-create-error')).toBe('送る内容が大きすぎます。')
     expect(field('title').value).toBe('A')
+  })
+
+  it('says when the repository is set, for a factory that has none yet, and fills it in once there is one', async () => {
+    const settings = { ...example<Settings>('settings.json'), repo: '' }
+    const { client } = fakeFactory({ settings: async () => ({ ...settings }) })
+    const page = (shown: boolean) => <FactoryCreate client={client} words={ja} base={TABLES.ja} shown={shown} onOpen={() => undefined} onStatus={() => undefined} />
+    const { rerender } = render(page(true))
+    await act(async () => undefined)
+    expect(text('factory-create-form')).toContain('工場を起動する時に決めます。')
+    expect(text('factory-create-form')).not.toContain('設定の既定が入っています。')
+    // The factory is started while another page is shown.
+    settings.repo = 'example-org/example-app'
+    await act(async () => rerender(page(false)))
+    expect(field('repo').value).toBe('')
+    await act(async () => rerender(page(true)))
+    expect(field('repo').value).toBe('example-org/example-app')
+    expect(text('factory-create-form')).toContain('設定の既定が入っています。')
   })
 
   it('leaves the repository blank when the settings cannot be read, and still sends what is typed', async () => {

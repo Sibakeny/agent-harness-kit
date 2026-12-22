@@ -128,6 +128,19 @@ describe('FactoryTab', () => {
     expect(screen.getByTestId('factory-status-dead')).toBeTruthy()
   })
 
+  it('goes from the list and from a request to the status page when the factory is not running', async () => {
+    const status = example<FactoryStatus>('status.json')
+    status.alive = false
+    await show({ status: async () => status })
+    await press('factory-not-running-status')
+    expect(screen.getByTestId('factory-status-dead')).toBeTruthy()
+    expect(document.activeElement).toBe(screen.getByTestId('factory-panel'))
+    await press('factory-page-list')
+    await press('factory-open-req-00000000cafe')
+    await press('factory-not-running-status')
+    expect(screen.getByTestId('factory-status-dead')).toBeTruthy()
+  })
+
   it('wins over the page’s own rules where it means to: big amounts, inputs in line, large steps that wrap', async () => {
     const page = document.createElement('div')
     page.className = 'ahk-page'
@@ -143,6 +156,8 @@ describe('FactoryTab', () => {
       )
     })
     const style = (id: string) => getComputedStyle(screen.getByTestId(id))
+    // The words only a screen reader reads are placed absolutely: the table's own scroll box has to hold them, or a narrow page scrolls sideways.
+    expect(getComputedStyle(screen.getByTestId('factory-table').closest('.ahk-scroll')!).position).toBe('relative')
     await press('factory-open-req-00000000cafe')
     expect(style('factory-detail-cost').fontSize).toBe('22px')
     expect(style('factory-detail-steps').flexWrap).toBe('wrap')

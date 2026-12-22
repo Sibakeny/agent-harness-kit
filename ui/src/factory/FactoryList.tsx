@@ -9,7 +9,7 @@ import { useState } from 'react'
 import { REQUEST_STATES, type RequestList, type RequestRow } from '../factoryTypes'
 import { clock, type Words } from '../words'
 import type { FactoryClient } from './api'
-import { costNotes, costText, filled, nowOf, Outward, RequestSteps, requestTone, said, StateBadge, UnitSteps, useEvery, useInOrder } from './parts'
+import { costNotes, costText, filled, NotRunning, nowOf, Outward, RequestSteps, requestTone, said, StateBadge, UnitSteps, useEvery, useInOrder, useStatus } from './parts'
 import { nameOf, type FactoryWords } from './words'
 
 export interface FactoryListProps {
@@ -20,6 +20,8 @@ export interface FactoryListProps {
   shown: boolean
   onOpen: (id: string) => void
   onCreate: () => void
+  /** Open the factory status page. */
+  onStatus: () => void
 }
 
 /** Needs attention first, then waiting for approval, then the newest first. */
@@ -28,7 +30,7 @@ export function order(rows: RequestRow[]): RequestRow[] {
   return [...rows].sort((a, b) => rank(a) - rank(b) || b.request.updated_at - a.request.updated_at)
 }
 
-export function FactoryList({ client, words, base, shown, onOpen, onCreate }: FactoryListProps) {
+export function FactoryList({ client, words, base, shown, onOpen, onCreate, onStatus }: FactoryListProps) {
   const [list, setList] = useState<RequestList | null>(null)
   const [thrown, setThrown] = useState<unknown>(null)
   const [filter, setFilter] = useState('')
@@ -50,6 +52,7 @@ export function FactoryList({ client, words, base, shown, onOpen, onCreate }: Fa
     }
   }
   useEvery(shown, read, [client])
+  const status = useStatus(client, shown)
 
   const rows = list ? order(list.requests) : []
   // A state the page does not know is still offered in the filter, by its own name.
@@ -81,6 +84,7 @@ export function FactoryList({ client, words, base, shown, onOpen, onCreate }: Fa
           {words.list.create}
         </Btn>
       </div>
+      <NotRunning status={status} words={words} onStatus={onStatus} />
       {thrown ? (
         <p className="ahk-notice" data-tone="error" role="alert" data-testid="factory-list-error">
           {said(thrown, words, base)}
@@ -142,7 +146,7 @@ export function FactoryList({ client, words, base, shown, onOpen, onCreate }: Fa
                       {nowOf(request, current.stages, current.unit_id, words)}
                     </td>
                     <td data-testid={`factory-units-${request.id}`}>
-                      {request.units.length === 0 ? <span className="ahk-f-sub">{words.list.noUnits}</span> : null}
+                      {request.units.length === 0 ? <span className="ahk-f-sub">{request.plan_units.length ? words.list.planned(request.plan_units.length) : words.list.noUnits}</span> : null}
                       {request.units.map((unit) => (
                         <div key={unit.spec.id} className="ahk-f-unit" title={`${unit.spec.id}: ${nameOf(words.unitState, unit.state)}`}>
                           <span className="ahk-mono">{unit.spec.id}</span>

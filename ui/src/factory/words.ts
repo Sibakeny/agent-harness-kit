@@ -90,6 +90,8 @@ export interface FactoryWords {
     now: string
     units: string
     noUnits: string
+    /** A plan whose units start after the approval. */
+    planned: (count: number) => string
     cost: string
     attention: string
     openTitle: (title: string) => string
@@ -122,6 +124,8 @@ export interface FactoryWords {
   waiting: {
     heading: string
     text: string
+    /** On the list and a request, when the factory is not running. */
+    notRunning: string
     /** The same box when the factory is not running, so nothing would come. */
     deadHeading: string
     dead: string
@@ -204,6 +208,8 @@ export interface FactoryWords {
     intro: string
     repo: string
     repoNote: string
+    /** Under an empty repository, here and in a new request: a factory that never ran has none. */
+    repoUnset: string
     default_branch: string
     merge_method: string
     labels: string
@@ -407,6 +413,9 @@ const JA: FactoryWords = {
     gateway_unreachable: 'Kiro Crew に届きません。Kiro Crew を起動してください。',
     timed_out_run_still_alive: '時間切れにした実行がまだ動いています。ダッシュボードで止めてください。',
     runs_waiting_for_start_approval: '役の実行が、始める許可を待っています。Kiro Crew のダッシュボードの Approvals で答えてください。',
+    inbox_unreadable: '読めない操作のファイルがあるので、画面からの操作が進まない事があります。アプリのデータの factory/inbox フォルダで、ファイルの権限と中身を確かめてください。',
+    github_unreachable: 'GitHub に届かないか、断られました。次の見回りでやり直します。続く時は、ネットと、この機械の gh のログインを確かめてください。',
+    request_step_failed: 'ある依頼の手順が、思わぬ形で失敗しました。次の見回りでやり直します。続く時は、常駐プロセスのログ（起動した端末か、launchd や systemd のログ）を見てください。',
   },
   outcomes: {
     taken: '工場が受け取りました。',
@@ -428,6 +437,7 @@ const JA: FactoryWords = {
     terminal: '終わった依頼には何もできません。',
     factory_not_running: '工場が動いていません。「工場の状態」を見てください。',
     inbox_full: '工場への操作が溜まりすぎています。工場が動いているか「工場の状態」で確かめてください。',
+    state_unreadable: '工場の記録を読めません。工場とアプリの版が同じか確かめてください。',
   },
   now: {
     running: (stage, role) => `${stage}（${role} が動作中）`,
@@ -479,6 +489,7 @@ const JA: FactoryWords = {
     now: 'いま',
     units: 'unit（PR）',
     noUnits: '計画前',
+    planned: (count) => `unit ${count} 件の計画`,
     cost: '費用',
     attention: '要注意',
     openTitle: (title) => `「${title}」の詳細を開く`,
@@ -510,6 +521,7 @@ const JA: FactoryWords = {
   waiting: {
     heading: '工場が受け取るまで待っています',
     text: '操作は書き込みました。工場が次の回（既定で 60 秒ごと）に読んで、結果をここに出します。',
+    notRunning: '工場が動いていません。起動するまで、どの依頼も進みません。',
     deadHeading: '工場が動いていません',
     dead: '送った内容は預かっています。工場を起動すると続きが進みます。',
     actionId: (id) => `操作 ${id}`,
@@ -590,6 +602,7 @@ const JA: FactoryWords = {
     intro: '保存は工場への操作として届きます。工場が受け取ると反映されます。',
     repo: '対象のリポジトリ',
     repoNote: 'ここでは変えられません。',
+    repoUnset: '工場を起動する時に決めます。',
     default_branch: '既定ブランチ',
     merge_method: 'マージの方式',
     labels: 'ラベル',
@@ -787,6 +800,9 @@ const EN: FactoryWords = {
     gateway_unreachable: 'Kiro Crew cannot be reached. Start Kiro Crew.',
     timed_out_run_still_alive: 'A run that timed out is still alive. Stop it from the dashboard.',
     runs_waiting_for_start_approval: 'A run is waiting for permission to start. Answer it under Approvals in the Kiro Crew dashboard.',
+    inbox_unreadable: "An action file cannot be read, so buttons pressed on this page may not take effect. Check the permissions and contents of the files in the factory/inbox folder of the app's data.",
+    github_unreachable: "GitHub could not be reached, or refused. The factory tries again on its next round. If this stays, check the network and this machine's gh login.",
+    request_step_failed: 'A step of a request failed in an unexpected way. The factory tries again on its next round. If this stays, read the log of the factory process (the terminal it was started in, or the launchd or systemd log).',
   },
   outcomes: {
     taken: 'The factory accepted it.',
@@ -808,6 +824,7 @@ const EN: FactoryWords = {
     terminal: 'A finished request cannot be changed.',
     factory_not_running: 'The factory process is not running. See Factory status.',
     inbox_full: 'Too many actions are waiting for the factory. Check on Factory status that it is running.',
+    state_unreadable: "The factory's record cannot be read. Check that the factory and the app are the same version.",
   },
   now: {
     running: (stage, role) => `${stage} (${role} running)`,
@@ -859,6 +876,7 @@ const EN: FactoryWords = {
     now: 'Now',
     units: 'Units (PRs)',
     noUnits: 'Not planned yet',
+    planned: (count) => `${count} ${count === 1 ? 'unit' : 'units'} planned`,
     cost: 'Cost',
     attention: 'Attention',
     openTitle: (title) => `Open the details of "${title}"`,
@@ -890,6 +908,7 @@ const EN: FactoryWords = {
   waiting: {
     heading: 'Waiting for the factory to accept it',
     text: 'The action is written. The factory reads it on its next round (every 60 seconds by default) and the result is shown here.',
+    notRunning: 'The factory is not running. No request moves until you start it.',
     deadHeading: 'The factory is not running',
     dead: 'What you sent is saved. It will be handled once you start the factory.',
     actionId: (id) => `Action ${id}`,
@@ -970,6 +989,7 @@ const EN: FactoryWords = {
     intro: 'Saving sends an action to the factory. It takes effect when the factory accepts it.',
     repo: 'Target repository',
     repoNote: 'Cannot be changed here.',
+    repoUnset: 'Set when the factory is started.',
     default_branch: 'Default branch',
     merge_method: 'Merge method',
     labels: 'Labels',

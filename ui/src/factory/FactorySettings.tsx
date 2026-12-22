@@ -100,7 +100,13 @@ export function FactorySettings({ client, words, base, onStatus }: FactorySettin
 
   const read = async () => {
     try {
-      const next = await client.settings()
+      // Both together: a save made before this page was opened must not show the old values as if nothing was sent.
+      const [next, list] = await Promise.all([client.settings(), client.actions().catch(() => null)])
+      const waiting = list?.pending.filter((one) => one.kind === 'settings' && !list.settled.some((done) => done.action_id === one.id)).at(-1)
+      if (waiting) {
+        setAction(waiting)
+        setOutcome(undefined)
+      }
       setSettings(next)
       setDraft(draftOf(next))
       setThrown(null)
@@ -156,7 +162,7 @@ export function FactorySettings({ client, words, base, onStatus }: FactorySettin
       ) : null}
       {!settings && !thrown ? <p className="ahk-muted">{base.loading}</p> : null}
       {action ? (
-        <Waiting client={client} action={action} words={words} base={base} onStatus={onStatus} onSettled={settled}>
+        <Waiting key={action.id} client={client} action={action} words={words} base={base} onStatus={onStatus} onSettled={settled}>
           {outcome !== undefined ? (
             <div className="ahk-foot">
               {outcome?.ok ? <span data-testid="factory-settings-saved">{words.settings.saved}</span> : null}
@@ -176,7 +182,7 @@ export function FactorySettings({ client, words, base, onStatus }: FactorySettin
               <span className="ahk-mono" data-testid="factory-settings-repo">
                 {settings.repo}
               </span>
-              <span className="ahk-note">{words.settings.repoNote}</span>
+              <span className="ahk-note">{settings.repo ? words.settings.repoNote : words.settings.repoUnset}</span>
             </div>
             <label className="ahk-field">
               {words.settings.default_branch}

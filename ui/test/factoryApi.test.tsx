@@ -1,6 +1,7 @@
 // The factory client calls the routes of docs/factory.md, with the bodies the types describe.
 import { describe, expect, it } from 'vitest'
 import { factoryClient } from '../src/factory/api'
+import type { ApproveBody } from '../src/factoryTypes'
 import { example } from './factorySample'
 
 const BASE = '/apps/agent-harness-kit/api/factory'
@@ -39,14 +40,16 @@ describe('factoryClient', () => {
     const client = factoryClient(api)
     const create = example<{ title: string; body: string; repo: string }>('create.body.json')
     await client.create(create)
-    await client.approve('req-0123456789ab', 'c'.repeat(64))
+    const approve = example<ApproveBody>('approve.body.json')
+    expect(approve.plan_hash).toMatch(/^[0-9a-f]{64}$/)
+    await client.approve(approve.id, approve.plan_hash)
     await client.resume('req-0123456789ab')
     await client.cancel('req-0123456789ab')
     const settings = example<object>('settings.body.json')
     await client.saveSettings(settings)
     expect(posts).toEqual([
       { path: `${BASE}/requests`, body: create },
-      { path: `${BASE}/requests/approve`, body: { ...example<{ id: string }>('approve.body.json'), plan_hash: 'c'.repeat(64) } },
+      { path: `${BASE}/requests/approve`, body: approve },
       { path: `${BASE}/requests/resume`, body: example('resume.body.json') },
       { path: `${BASE}/requests/cancel`, body: example('cancel.body.json') },
       { path: `${BASE}/settings`, body: settings },

@@ -67,6 +67,8 @@ li[data-current="true"] > .ahk-f-stepname { color: var(--text-strong, var(--text
 .ahk-f-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 4px 20px; }
 .ahk-f-form .ahk-field { margin-top: 8px; }
 .ahk-f-tab .ahk-field > input[type="text"], .ahk-f-tab .ahk-field > input[type="number"] { margin-left: 0; }
+.ahk-f-tab .ahk-scroll { position: relative; }
+.ahk-f-stopped { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 0 0 12px; }
 .ahk-f-panel:focus { outline: none; }
 .ahk-f-tab > .ahk-bar > .ahk-grow { flex-basis: 320px; }
 .ahk-card .ahk-f-big { font-size: 22px; font-weight: 600; color: var(--text-strong, var(--text)); }

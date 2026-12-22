@@ -1,5 +1,5 @@
 // The settings form: the values as read, only the changes sent, the wait for the factory, and what it refuses.
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { changes, FactorySettings } from '../src/factory/FactorySettings'
 import { FACTORY_TABLES } from '../src/factory/words'
@@ -92,6 +92,45 @@ describe('FactorySettings', () => {
     expect(calls.filter((call) => call.name === 'settings')).toHaveLength(2)
     fireEvent.click(screen.getByTestId('factory-settings-again'))
     expect(screen.getByTestId('factory-settings-form')).toBeTruthy()
+  })
+
+  it('shows a save made before the page was opened as waiting, not the old values as if nothing was sent', async () => {
+    vi.useFakeTimers()
+    const before = example<ActionList>('actions.json')
+    const saved = { ...before.pending[0], id: 'act-0000000000cc', kind: 'settings' as const, request_id: null, data: { cost_ceiling_usd: 50 } }
+    let actions: ActionList = { ...before, pending: [...before.pending, saved] }
+    const settings = example<Settings>('settings.json')
+    await show({ actions: async () => actions, settings: async () => ({ ...settings }) })
+    expect(text('factory-waiting')).toContain('act-0000000000cc')
+    expect(screen.queryByTestId('factory-settings-form')).toBeNull()
+    // Taken; for a moment the inbox still holds it too, and it is not waited for again.
+    settings.cost_ceiling_usd = 50
+    actions = { pending: [saved], settled: [{ action_id: saved.id, at: saved.at + 60, ok: true, request_id: null, code: 'taken' }] }
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000)
+    })
+    expect(text('factory-settings-saved')).toBe('工場が設定を受け取りました。')
+    fireEvent.click(screen.getByTestId('factory-settings-again'))
+    expect(field('cost_ceiling_usd').value).toBe('50')
+  })
+
+  it('shows the form when only another kind of action waits, or when the inbox cannot be read', async () => {
+    await show()
+    expect(example<ActionList>('actions.json').pending.map((one) => one.kind)).toEqual(['approve'])
+    expect(screen.getByTestId('factory-settings-form')).toBeTruthy()
+    cleanup()
+    await show({ actions: async () => Promise.reject(refusal(500, 'server_error', 'x')) })
+    expect(screen.getByTestId('factory-settings-form')).toBeTruthy()
+  })
+
+  it('says when the repository is set, for a factory that has none yet', async () => {
+    await show()
+    expect(text('factory-settings-form')).toContain('ここでは変えられません。')
+    expect(text('factory-settings-form')).not.toContain('工場を起動する時に決めます。')
+    cleanup()
+    await show({ settings: async () => ({ ...example<Settings>('settings.json'), repo: '' }) })
+    expect(text('factory-settings-form')).toContain('工場を起動する時に決めます。')
+    expect(text('factory-settings-form')).not.toContain('ここでは変えられません。')
   })
 
   it('works out the example body from the example settings', () => {

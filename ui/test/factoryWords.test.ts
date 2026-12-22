@@ -2,7 +2,7 @@
 // The factory's pages speak Japanese and English from one file, as the page does.
 import { describe, expect, it } from 'vitest'
 import { FACTORY_TABLES, factoryWordsFor, nameOf, START_COMMAND } from '../src/factory/words'
-import { ATTENTION_REASONS, EVENT_KINDS, MERGE_METHODS, REQUEST_STATES, RUN_STATUSES, STAGES, TOKEN_SOURCES, UNIT_KINDS, UNIT_STATES } from '../src/factoryTypes'
+import { ATTENTION_REASONS, EVENT_KINDS, MERGE_METHODS, OUTCOME_CODES, REQUEST_STATES, RUN_STATUSES, STAGES, TOKEN_SOURCES, UNIT_KINDS, UNIT_STATES, WARNINGS } from '../src/factoryTypes'
 import { TABLES } from '../src/words'
 
 const JAPANESE = /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uff00-\uffef\u3000-\u303f]/
@@ -48,6 +48,9 @@ describe('the two factory word tables', () => {
       expect(Object.keys(table.unitKind).sort()).toEqual([...UNIT_KINDS].sort())
       expect(Object.keys(table.tokenSource).sort()).toEqual([...TOKEN_SOURCES].sort())
       expect(Object.keys(table.mergeMethod).sort()).toEqual([...MERGE_METHODS].sort())
+      // The last three are ahead of the list in the types: the factory's process sends them before the types name them.
+      for (const name of [...WARNINGS, 'inbox_unreadable', 'github_unreachable', 'request_step_failed']) expect(table.warnings[name], name).toBeTruthy()
+      for (const code of OUTCOME_CODES) expect(table.outcomes[code], code).toBeTruthy()
       // Every reason has what happened and what to do before resuming, and the two differ.
       expect(Object.keys(table.attention).sort()).toEqual([...ATTENTION_REASONS].sort())
       for (const reason of ATTENTION_REASONS) {
@@ -80,6 +83,8 @@ describe('the two factory word tables', () => {
     expect(FACTORY_TABLES.ja.time.duration(5400)).toBe('1 時間 30 分')
     expect(FACTORY_TABLES.en.time.duration(7190)).toBe('2 h 0 min') // 59.8 minutes round up into the hour, never to "1 h 60 min"
     expect(FACTORY_TABLES.ja.time.duration(0)).toBe('0 秒')
+    expect(FACTORY_TABLES.en.list.planned(1)).toBe('1 unit planned')
+    expect(FACTORY_TABLES.en.list.planned(2)).toBe('2 units planned')
     expect(FACTORY_TABLES.en.cost.pending(1)).toBe('1 run still going')
     expect(FACTORY_TABLES.en.cost.pending(2)).toContain('2 runs')
     expect(FACTORY_TABLES.en.detail.approveNote(1)).toContain('as 1 pull request, and merges')
