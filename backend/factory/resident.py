@@ -25,11 +25,13 @@ The roles can write in a request's folder, so what is in it is read, written
 and removed only where it is what it says: `_folder`, `_write` and `_clear`
 here, `handed` in `runner.py`.
 
-What it writes, all under `<data>/factory/`: the state through its `Store`;
-`lease.lock` and `lease.json`; and per request `requests/<id>/` with the
-snapshot of the input, the files the roles leave, the approved copies
-(`frozen/`), the findings a stage is sent back with, and `mirror.json` (the
-status comment's id and what was last written to the issue).
+What it writes, all under `<data>/factory/`: the state through its `Store`, with
+the times of the last hour's writes to GitHub, so that starting it again and
+again gets nobody past the limit; `lease.lock` and `lease.json`; and per
+request `requests/<id>/` with the snapshot of the input, the files the roles
+leave, the approved copies (`frozen/`), the findings a stage is sent back with,
+and `mirror.json` (the status comment's id and what was last written to the
+issue).
 """
 from __future__ import annotations
 
@@ -41,6 +43,7 @@ import json
 import math
 import os
 import re
+import shutil
 import signal
 import sys
 import time
@@ -51,11 +54,13 @@ import kit
 import store as app_store
 
 from . import briefs, machine, runner
+from .cost import unknown_of
 from .model import (
     STAGES,
     REQUEST_STATES,
     TERMINAL_REQUEST_STATES,
     Action,
+    Cost,
     Event,
     FactoryState,
     FactoryStatus,
@@ -72,7 +77,7 @@ from .model import (
     from_json,
     to_json,
 )
-from .ports import CheckResult, CostOf, GitHubApi, GitHubError, IssueInput, LabelEvent, WriteDeferred, input_hash
+from .ports import CheckResult, CostOf, GitHubApi, GitHubError, IssueInput, LabelEvent, WriteBudget, WriteDeferred, input_hash
 from .redact import Redactor, block, literal, seen
 from .runner import Launcher, NotInForm, NotStarted, Unsure
 from .store import StaleState, Store
@@ -87,6 +92,7 @@ PROTECTION_EVERY = 86400
 BEAT_EVERY = 30  # seconds inside one tick after which it says again that it lives; the page takes 180 silent ones for the end
 PLAN_EXCERPT = 6000
 LIVE = ("starting", "running")
+TOOLS = ("kirocrew", "gh", "git")  # the programs it calls
 
 # What a person can do before pressing resume, by the reason the factory stopped.
 BEFORE_RESUMING = {
@@ -104,6 +110,20 @@ BEFORE_RESUMING = {
 
 class Later(Exception):
     """This step has to wait for the next tick; nothing changed."""
+
+
+class KeptBudget(WriteBudget):
+    """A `WriteBudget` whose times are written down before each write is sent, so a process that comes after this one never has
+    less to count than there was. `keep` raises when it cannot: that write is not counted and not sent."""
+
+    def __init__(self, per_hour: int, keep: Callable[[list[float]], None]):
+        super().__init__(per_hour)
+        self._keep = keep
+
+    def take(self, now: float) -> bool:
+        if self.used(now) < self.per_hour:
+            self._keep([*self.times(now), now])
+        return super().take(now)
 
 
 class Resident:
@@ -134,6 +154,7 @@ class Resident:
         self._log = log
         self.state: FactoryState = store.load()
         self.github: GitHubApi | None = None
+        self._budget: KeptBudget | None = None
         self.now = clock()
         self._board = runner.Board(False, False)
         self._mode = ""
@@ -168,9 +189,9 @@ class Resident:
         self._warnings = {"request_step_failed"} if self._behind else set()
         self._notes = {}
         self._heard = set()
-        self.github = self._hub(self.settings) if self.settings.repo else None
+        self._connect()
         self._inbox()
-        self.github = self._hub(self.settings) if self.settings.repo else None  # the settings may have changed
+        self._connect()  # the settings may have changed
         self._board = self.launcher.board()
         self._mode = self.launcher.approval_mode()
         if not self._board.reachable:
@@ -187,6 +208,24 @@ class Resident:
             self._each(self._mirror)
         self._guard("the finished worktrees", self._tidy)
         self._status(alive=True)
+
+    def _connect(self) -> None:
+        """GitHub as the settings name it. Its count of writes goes on from the one on record: a new process is no new hour."""
+        self.github = self._hub(self.settings) if self.settings.repo else None
+        if self.github is not None and self.github.budget is not self._budget:
+            self._budget = KeptBudget(self.github.budget.per_hour, self._keep_writes)
+            self._budget.restore(self.state.cursor.get("writes", []), self.clock())
+            self.github.budget = self._budget
+
+    def _keep_writes(self, times: list[float]) -> None:
+        try:
+            self._save(cursor={"writes": times})
+        except StaleState:
+            raise
+        except Exception as error:  # noqa: BLE001 - whatever it is, the write was surely not made and waits like any other
+            self._warnings.add("request_step_failed")
+            self._say(f"a write to GitHub could not be counted, so it is not made: {type(error).__name__}: {error}")
+            raise WriteDeferred("not counted") from error
 
     def beat(self) -> None:
         """Say in the middle of a long tick (a clone, a slow GitHub) that the process lives. Every step calls it first, and
@@ -1158,11 +1197,9 @@ class Resident:
         return literal(self._shown(text)[0])
 
     def _report(self, request: Request) -> str:
-        cost = self.cost_of(request, self.now)
-        about = "about " if cost.estimated else ""
         lines = [_origin(request.id, "report", 1), "Every pull request of this request is merged.", ""]
         lines += [f"- {unit.spec.id}: {self._cell(unit.spec.title)}: {unit.pr.url}" for unit in request.units]
-        lines += ["", f"Runs: {len(request.runs)}. Cost: {about}{cost.cost + cost.estimated:.2f} US dollars.", ""]
+        lines += ["", f"Runs: {len(request.runs)}. {_cost_to_read(request, self.cost_of(request, self.now))}", ""]
         lines += ["| Stage | Unit | Role | Model | Runs |", "|---|---|---|---|---|"]
         seen: dict[tuple, int] = {}
         for run in request.runs:
@@ -1206,7 +1243,8 @@ class Resident:
             self._warnings.add("default_branch_unprotected")
         if self.token_source == "gh":
             self._warnings.add("token_is_owner_login")
-        self._save(status=FactoryStatus(
+        writes = {} if self._budget is None else {"writes": self._budget.times(self.clock())}
+        self._save(cursor=writes, status=FactoryStatus(
             alive=alive, pid=os.getpid() if alive else None, version=self.version, last_tick=self.clock(), gateway_reachable=self._board.reachable,
             approval_mode=self._mode, unattended_possible=self._unattended(), token_source=self.token_source,
             github_writes_last_hour=self.github.writes_last_hour(self.clock()) if self.github is not None else 0,
@@ -1264,6 +1302,34 @@ def _unit_to_read(spec: UnitSpec) -> str:
     files = "".join(f"\n    - {line(path)}" for path in spec.files) or " none named"
     done = "".join(f"\n    - {line(one)}" for one in spec.done_when) or " nothing named"
     return f"{spec.id} ({spec.kind}): {line(spec.title)}{after}\n  files:{files}\n  done when:{done}"
+
+
+def _cost_to_read(request: Request, cost: Cost) -> str:
+    """What a request cost, in the words of the factory's page (`costText` and `costNotes` in `ui/src/factory/parts.tsx`). An
+    amount that is not known is said to be that, and never shown as 0.00."""
+    def amount(value: float, unit: str, about: str = "") -> str:
+        return f"less than 0.01 {unit}" if value < 0.01 else f"{about}{value:.2f} {unit}"
+
+    unknown, dollars, amounts, missing = unknown_of(request, cost), cost.cost + cost.estimated, [], []
+    if dollars > 0:
+        amounts.append(amount(dollars, "US dollars", "about " if cost.estimated else ""))
+    if cost.credits > 0:
+        amounts.append(amount(cost.credits, "credits"))
+    if cost.runs_pending:
+        missing.append(f"{_many(cost.runs_pending, 'run is', 'runs are')} still going")
+    if unknown.runs:
+        missing.append(f"the cost of {_many(unknown.runs, 'run', 'runs')} is not known")
+    if unknown.turns:
+        missing.append(f"{_many(unknown.turns, 'answer has', 'answers have')} no known amount")
+    known = " and ".join(amounts) or "no amount is on record"
+    if missing and amounts and "less than" not in known:
+        known = f"at least {known}"
+    ceiling = " Credits do not count toward the cost ceiling." if unknown.credits_not_in_ceiling else ""
+    return f"Cost: {'; '.join([known, *missing])}.{ceiling}"
+
+
+def _many(count: int, one: str, more: str) -> str:
+    return f"{count} {one if count == 1 else more}"
 
 
 _CLOSING = re.compile(r"(?i)\b(?:fix(?:e[sd])?|close[sd]?|resolve[sd]?)(:?\s+)(?=(?:[\w.-]+/[\w.-]+)?#\d|https?://\S+/issues/\d|GH-\d)")
@@ -1385,6 +1451,10 @@ def main(argv: list[str] | None = None) -> int:
 
     if runner.inside_a_session():
         log("start this from a terminal or a login service, not from inside an agent session")
+        return 2
+    missing = [name for name in TOOLS if shutil.which(name) is None]
+    if missing:
+        log(f"cannot start: not found on this process's PATH: {', '.join(missing)}")
         return 2
     root = args.data.expanduser().resolve() / "factory"
     if not in_place(root):

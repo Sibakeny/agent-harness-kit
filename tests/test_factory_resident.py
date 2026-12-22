@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import dataclasses
 import html
+import io
 import json
 import os
 import re
@@ -24,9 +25,9 @@ import kit
 from factory import api, resident, runner
 from factory.disk_store import DiskStore
 from factory.model import STAGES, Action, Cost, Settings, empty_state
-from factory.ports import MIRROR_WRITES, STATE_MOVING_WRITES, BranchProtection, FakeGitHub, GitHubError, MergeResult, zero_cost
+from factory.ports import MIRROR_WRITES, STATE_MOVING_WRITES, BranchProtection, FakeGitHub, GitHubError, WriteBudget, WriteDeferred, zero_cost
 from factory.redact import Redactor
-from factory.store import MemoryStore
+from factory.store import MemoryStore, StaleState
 from factory.worktree import BEAT_SECONDS, Worktrees, WorktreeError
 
 T0 = 1798000000.0
@@ -229,11 +230,6 @@ class Hub(FakeGitHub):
         super()._write(what, target, detail)
 
     def merge(self, number, head, method):
-        # The real one answers this about a pull request that is merged already: `merged` with its sha, without a write.
-        # `FakeGitHub` writes and counts it once more; once it does not, these three lines can go.
-        known = self.prs.get(number)
-        if known is not None and known.merged_sha is not None and known.head == head and number not in self.merge_answers:
-            return MergeResult(number, "merged", known.merged_sha)
         result = super().merge(number, head, method)
         if result.result == "merged":
             self.world.trees.merged(number) if hasattr(self.world.trees, "merged") else None
@@ -284,7 +280,8 @@ class World:
             raise Crash(name)
 
     def start(self) -> None:
-        """A new resident process over the same world."""
+        """A new resident process over the same world. Its GitHub has counted no write yet, like every new one."""
+        self.hub.budget = WriteBudget(self.hub.budget.per_hour)
         self.process = resident.Resident(
             self.store, lambda settings: self.hub, lambda request, now: self.cost_of(request, now),
             runner.SpawnLauncher(self.host, self.host.records, lambda pid: True), lambda settings, beat: self.trees, self.root,
@@ -2460,6 +2457,159 @@ class DataIsNotAnInstructionTests(unittest.TestCase):
 
 
 class WriteBudgetTests(unittest.TestCase):
+    @staticmethod
+    def on_record(world: World, writes) -> None:
+        state = world.store.load()
+        world.store.save(dataclasses.replace(state, revision=state.revision + 1, cursor={**state.cursor, "writes": writes}))
+
+    @staticmethod
+    def many_issues(world: World) -> None:
+        for number in range(1, 9):
+            world.hub.add_issue(number, f"TITLE-{number}", "B")
+            world.hub.label(number, "factory", "maintainer", at=world.now)
+
+    def sent(self, world: World) -> list[float]:
+        """The times of the writes that reach GitHub from now on. Each of them is on record by then."""
+        times, write = [], world.hub._write
+
+        def noted(*args) -> None:
+            write(*args)
+            times.append(world.now)
+            hour = [at for at in times if at > world.now - 3600]
+            self.assertGreaterEqual(len(world.store.load().cursor["writes"]), len(hour))
+
+        world.hub._write = noted
+        return times
+
+    def test_starting_again_and_again_is_no_new_hour(self):
+        """A new process every half minute, for two hours. In the second round each dies at another place of its tick."""
+        for dies in (False, True):
+            with self.subTest(dies=dies):
+                world = World(self)
+                world.hub.budget.per_hour = 5
+                sent = self.sent(world)
+                self.many_issues(world)
+                for number in range(240):
+                    world.start()
+                    world.die_at = len(world.points) + 1 + number % 17 if dies else None
+                    try:
+                        world.tick(seconds=0)
+                    except Crash:
+                        pass
+                    world.now += 30
+                for at in sent:
+                    self.assertLessEqual(len([one for one in sent if at - 3600 < one <= at]), 5)
+                self.assertGreater(len(sent), 5)  # and the next hour is a new one
+
+    def test_a_write_that_cannot_be_written_down_is_not_sent(self):
+        world = World(self)
+        world.tick()
+        sent, save = self.sent(world), world.store.save
+        world.hub.budget.per_hour = 3 + len(world.store.load().cursor["writes"])
+
+        def full(state) -> None:
+            if len(state.cursor["writes"]) > len(world.store.load().cursor["writes"]):
+                raise OSError("no space")
+            save(state)
+
+        world.store.save = full
+        self.many_issues(world)
+        for _ in range(10):
+            world.tick(work=False)
+        self.assertEqual(sent, [])
+        self.assertIn("request_step_failed", world.status.warnings)
+        self.assertTrue(any("OSError: no space" in line for line in world.logged))
+        world.store.save = save
+        world.tick(work=False)
+        self.assertEqual(len(sent), 3)  # those that were not sent took no place
+
+    def test_a_report_that_could_not_be_counted_is_sent_later(self):
+        world = World(self)
+        world.ask()
+        world.until_state("awaiting_approval")
+        world.approve()
+        save, report = world.store.save, world.hub.final_report
+
+        def without_room(*args) -> None:
+            world.store.save = mock.Mock(side_effect=OSError("no space"))
+            try:
+                report(*args)
+            finally:
+                world.store.save = save
+
+        world.hub.final_report = without_room
+        world.until_state("done")
+        world.hub.final_report = report
+        self.assertEqual([what for what, _target, _detail in world.hub.writes if what == "final_report"], [])
+        for _ in range(3):
+            world.tick()
+        self.assertEqual([what for what, _target, _detail in world.hub.writes if what == "final_report"], ["final_report"])
+
+    def test_a_count_under_another_writers_state_ends_the_tick(self):
+        world = World(self)
+        self.many_issues(world)
+        self.on_record(world, [])
+        world.process._connect()  # it holds this state, and then somebody else writes
+        self.on_record(world, [])
+        with self.assertRaises(StaleState):
+            world.process._guard("the labels", world.process._labels)
+        self.assertEqual(world.hub.writes, [])
+
+    def test_a_count_from_a_clock_that_was_ahead_is_over_in_an_hour(self):
+        """Also when no process lives that long."""
+        world = World(self)
+        world.hub.budget.per_hour = 1
+        self.on_record(world, [world.now + 86400])
+        sent, begin = self.sent(world), world.now
+        self.many_issues(world)
+        for _ in range(8):
+            world.start()
+            world.tick(work=False, seconds=600)
+        self.assertEqual(sent, [begin + 3600])
+
+    def test_a_count_nobody_can_read_is_a_full_hour(self):
+        for damaged in ("x", None, {}, ["x"]):
+            with self.subTest(damaged):
+                world = World(self)
+                world.hub.budget.per_hour = 1
+                self.on_record(world, damaged)
+                self.many_issues(world)
+                world.tick(work=False)
+                self.assertEqual((world.hub.writes, world.status.github_writes_last_hour), ([], 1))
+                world.now += 3600
+                world.tick(work=False)
+                self.assertEqual(len(world.hub.writes), 1)
+
+    def test_the_real_parts_count_on_after_a_new_start(self):
+        """`build` gives a new `GitHub` each time. The second goes on where the first was, by the limit the settings name."""
+        calls = []
+
+        def run_gh(args, stdin, env):
+            calls.append(args[2])
+            return 0, b'{"login": "factory-bot"}' if args[-1] == "user" else b"[[]]", b""
+
+        world = World(self)
+        disk = DiskStore(world.root)
+        disk.save(dataclasses.replace(empty_state(), revision=1, settings=dataclasses.replace(world.settings, github_writes_per_hour=2)))
+
+        def write(process) -> None:
+            process._connect()
+            process.github.set_state_label(42, "factory:done")
+
+        with mock.patch("factory.github.run_gh", run_gh):
+            for wanted in (1, 2, 2, 2):
+                process = resident.build(world.root, REPO, world.logged.append)
+                try:
+                    write(process)
+                except WriteDeferred:
+                    pass
+                self.assertEqual((calls.count("POST"), len(disk.load().cursor["writes"])), (wanted, wanted))
+            process._save(settings=dataclasses.replace(process.settings, github_writes_per_hour=3))
+            write(process)
+            with self.assertRaises(WriteDeferred):
+                write(process)
+        self.assertEqual(calls.count("POST"), 3)
+
     def test_a_mirror_is_late_and_a_write_that_moves_the_state_waits(self):
         world = World(self)
         world.ask()
@@ -2480,7 +2630,7 @@ class WriteBudgetTests(unittest.TestCase):
     def test_the_state_moves_on_while_the_mirror_waits(self):
         world = World(self)
         world.hub.budget.per_hour = 1
-        world.hub.budget.take(world.now)
+        self.on_record(world, [world.now])
         world.now += 1
         world.ask()
         world.until_state("awaiting_approval", 12)
@@ -2522,7 +2672,17 @@ class WriteBudgetTests(unittest.TestCase):
         for _ in range(5):
             world.tick()
         self.assertEqual(world.hub.writes, before)
+        self.assertEqual(len(world.store.load().cursor["writes"]), len(before))
+        world.now += 3600
+        world.tick()
+        self.assertEqual(world.store.load().cursor["writes"], [])  # the record does not grow
 
+    def test_new_settings_count_in_the_tick_that_takes_them(self):
+        world, asked = World(self), []
+        world.process._hub = lambda settings: asked.append(settings.github_writes_per_hour) or world.hub
+        world.press("settings", github_writes_per_hour=7)
+        world.tick()
+        self.assertEqual(asked, [60, 7])
 
     def test_the_report_is_written_once_or_when_that_is_not_sure_not_at_all(self):
         world = World(self)
@@ -2539,6 +2699,50 @@ class WriteBudgetTests(unittest.TestCase):
         text = Path(path).read_text(encoding="utf-8")
         self.assertIn("/pull/100", text)
         self.assertIn("/pull/101", text)
+
+
+class CostTests(unittest.TestCase):
+    """What the report says a request cost."""
+
+    def test_an_amount_that_is_not_known_is_never_a_nought(self):
+        world = World(self)
+        world.ask()
+        world.until_state("awaiting_approval")
+        request = world.request  # five runs
+        cases = {  # cost, estimated, credits, turns, unpriced, runs counted, runs pending
+            (1.234, 0, 0, 9, 0, 5, 0): "Cost: 1.23 US dollars.",
+            (1, 0.5, 0, 9, 0, 5, 0): "Cost: about 1.50 US dollars.",
+            (1.23, 0, 0, 9, 0, 2, 0): "Cost: at least 1.23 US dollars; the cost of 3 runs is not known.",
+            (1, 0.5, 0, 9, 2, 4, 0): "Cost: at least about 1.50 US dollars; the cost of 1 run is not known; 2 answers have no known amount.",
+            (1.23, 0, 0, 9, 1, 5, 0): "Cost: at least 1.23 US dollars; 1 answer has no known amount.",
+            (1.23, 0, 0, 9, 0, 4, 1): "Cost: at least 1.23 US dollars; 1 run is still going.",
+            (1.23, 0, 0, 9, 0, 3, 2): "Cost: at least 1.23 US dollars; 2 runs are still going.",
+            (0, 0, 0, 0, 0, 0, 0): "Cost: no amount is on record; the cost of 5 runs is not known.",
+            (0, 0, 0, 9, 9, 5, 0): "Cost: no amount is on record; 9 answers have no known amount.",
+            (0, 0, 0, 0, 0, 5, 0): "Cost: no amount is on record.",
+            (0.004, 0, 0, 1, 0, 5, 0): "Cost: less than 0.01 US dollars.",
+            (0, 0.004, 0, 1, 0, 4, 0): "Cost: less than 0.01 US dollars; the cost of 1 run is not known.",
+            (0.01, 0, 0, 1, 0, 5, 0): "Cost: 0.01 US dollars.",
+            (0, 0, 4.5, 9, 0, 5, 0): "Cost: 4.50 credits. Credits do not count toward the cost ceiling.",
+            (1.23, 0, 4.5, 9, 0, 5, 0): "Cost: 1.23 US dollars and 4.50 credits. Credits do not count toward the cost ceiling.",
+            (0, 0, 4.5, 9, 0, 3, 0): "Cost: at least 4.50 credits; the cost of 2 runs is not known. Credits do not count toward the cost ceiling.",
+            (0, 0, 0.001, 9, 0, 5, 0): "Cost: less than 0.01 credits. Credits do not count toward the cost ceiling.",
+        }
+        self.assertEqual(len(request.runs), 5)
+        for amounts, wanted in cases.items():
+            with self.subTest(amounts):
+                self.assertEqual(resident._cost_to_read(request, Cost(*amounts)), wanted)
+                self.assertNotIn(" 0.00", wanted)
+
+    def test_the_report_says_it(self):
+        world = World(self)
+        world.cost_of = lambda request, now: Cost(1.23, 0.0, 0.0, 9, 0, max(len(request.runs) - 3, 0), 0)
+        world.ask()
+        world.until_state("awaiting_approval")
+        world.approve()
+        world.until_state("done")
+        (path,) = [path for path in world.hub.comments[42].values() if path.endswith("final-report.md")]
+        self.assertIn("\nRuns: 16. Cost: at least 1.23 US dollars; the cost of 3 runs is not known.\n", Path(path).read_text(encoding="utf-8"))
 
 
 class ActionTests(unittest.TestCase):
@@ -2655,7 +2859,10 @@ class CrashTests(unittest.TestCase):
                 comments = [Path(path).name for path in world.hub.comments[42].values()]
                 self.assertEqual(comments.count("status-comment.md"), 1)
                 # The report is written at most once: a death between "sending" and the write leaves it out, and only that one.
-                self.assertEqual(comments.count("final-report.md"), 0 if place == "before final_report" else 1)
+                # In between the write is counted, which is a save.
+                sending = places.index("before final_report") + 1
+                self.assertEqual(places[sending:sending + 2], ["before a save", "after a save"])
+                self.assertEqual(comments.count("final-report.md"), 0 if sending <= at <= sending + 2 else 1)
                 self.assertEqual(world.kinds(), straight.kinds())
                 outcome = world.outcome(self.pressed)
                 self.assertEqual((outcome.ok, outcome.code), (True, "taken"))
@@ -2711,6 +2918,31 @@ class CrashTests(unittest.TestCase):
 
 
 class ProcessTests(unittest.TestCase):
+    def setUp(self):
+        self.tools(*resident.TOOLS, beside=os.environ["PATH"])
+
+    def tools(self, *names: str, beside: str = "") -> None:
+        """A PATH on which these programs are, and what is on `beside`."""
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        for name in names:
+            (Path(folder.name) / name).touch(mode=0o755)
+        path = mock.patch.dict(os.environ, {"PATH": os.pathsep.join(filter(None, (folder.name, beside)))})
+        path.start()
+        self.addCleanup(path.stop)
+
+    def test_a_program_that_is_missing_is_named_and_nothing_starts(self):
+        for there, missing in (((), "kirocrew, gh, git"), (("gh", "git"), "kirocrew"), (("kirocrew", "git"), "gh"), (("kirocrew", "gh"), "git"), (("git",), "kirocrew, gh")):
+            with self.subTest(missing), tempfile.TemporaryDirectory() as folder, mock.patch.object(resident, "build") as build, mock.patch("sys.stderr", io.StringIO()) as said:
+                self.tools(*there)
+                with mock.patch.dict(os.environ) as environ:
+                    environ.pop("KIROCREW_SESSION_KEY", None)
+                    self.assertEqual(resident.main(["--data", folder, "--repo", REPO]), 2)
+                build.assert_not_called()
+                self.assertEqual(os.listdir(folder), [])
+                (line,) = said.getvalue().splitlines()
+                self.assertEqual(line.partition(" ")[2], f"cannot start: not found on this process's PATH: {missing}")
+
     def test_one_process_per_data_folder(self):
         world = World(self)
         first, second = resident.Lease(world.root), resident.Lease(world.root)
