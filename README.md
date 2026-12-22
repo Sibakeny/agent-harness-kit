@@ -6,7 +6,9 @@ agent definitions, one of them a coordinator you talk to, lists every agent
 definition with where it came from and when it
 last ran, shows what each agent cost, lets you read and change what each agent
 may do, and draws the running
-sessions and the subagents they started as a live graph. What it is for, and
+sessions and the subagents they started as a live graph. A second program,
+which you start yourself, can take a request to merged pull requests with
+those agents: [the factory](#run-the-factory). What the app is for, and
 the conditions it has to meet, are in [docs/spec.md](docs/spec.md). The page
 is in Japanese and in English and follows the dashboard's language.
 
@@ -135,7 +137,9 @@ is in Japanese and in English and follows the dashboard's language.
   icon to `ahk-design`, a new part to `ahk-architect`, the review of a change
   to `ahk-architecture-reviewer`. Your word goes first: name an agent for a
   job, or tell it to do the job itself. It says who does what before it
-  starts, and tells you when an agent waits for your approval. It hands work, by
+  starts, and tells you when an agent waits for your approval. Asked about a
+  request of the factory, it reads the factory's file and tells you; its prompt
+  says never to approve a plan for you. It hands work, by
   name, to the ten roles and to Kiro Crew's own agents: `kirocrew-worker`,
   `kirocrew-conductor`, `kirocrew-team-lead`, `kirocrew-pipeline-conductor`
   and `kirocrew-security-conductor`. Its prompt says what to hand each role
@@ -182,7 +186,14 @@ is in Japanese and in English and follows the dashboard's language.
   agent selector. To make it the default for new chats, open Customize →
   Custom agents and pick it in "New sessions use" (this writes
   `agent.default_agent`).
-- **Requests.** A link at the top of the page, on every tab and before a
+- **Factory.** The tab shows each request of the factory: where it stands, its
+  plan, its pull requests, what it cost so far, and what waits for you. You can
+  send a request, approve its plan, resume or cancel it, and change the
+  factory's settings. The tab does none of the work: it reads what the
+  factory's own program wrote and leaves your presses in a folder for it. As
+  long as that program does not run, the tab says so and gives the command
+  that starts it. See [Run the factory](#run-the-factory).
+- **Requests to us.** A link at the top of the page, on every tab and before a
   project is picked, opens this repository's request form on GitHub in a new
   window, with the app's version filled in when the dashboard says it. The app
   sends nothing itself: you post the issue with your own GitHub account. The
@@ -193,7 +204,7 @@ is in Japanese and in English and follows the dashboard's language.
 
 | Part | Where | Job |
 |---|---|---|
-| Page | `ui/src/` | React. `api.ts` holds every call the page makes, with the two that have the dashboard save an agent. Built to `ui/dist/index.mjs`, which is committed: Kiro Crew loads that file. `LiveGraph.tsx` and `layout.ts` (the picture and where its cards go), `AgentList.tsx`, `AgentDetail.tsx`, `SpendPanel.tsx`, `KitPanel.tsx`. Every sentence is in `words.ts`, in a Japanese and an English table of the same shape; the page uses the dashboard's language (`activeLocale()`), or the browser's on an older dashboard, and is drawn again when the language is switched. |
+| Page | `ui/src/` | React. `api.ts` holds every call the page makes, with the two that have the dashboard save an agent. Built to `ui/dist/index.mjs`, which is committed: Kiro Crew loads that file. `LiveGraph.tsx` and `layout.ts` (the picture and where its cards go), `AgentList.tsx`, `AgentDetail.tsx`, `SpendPanel.tsx`, `KitPanel.tsx`; the factory's tab is in `factory/`, with its own `api.ts` and `words.ts`. Every sentence is in the two `words.ts`, in a Japanese and an English table of the same shape; the page uses the dashboard's language (`activeLocale()`), or the browser's on an older dashboard, and is drawn again when the language is switched. |
 | Backend | `backend/server.py` | Listens on `127.0.0.1` only. Kiro Crew forwards `/apps/agent-harness-kit/api/<path>` to it as `/api/<path>`. Bodies over 64 KB are refused; every failure is a JSON answer: a method the app does not use (405), a malformed length (400), and a request the HTTP library itself turns away. None of them repeats what was sent. |
 | Paths | `backend/paths.py` | The folders the app may read and write, and the check that a requested path stays inside them (no `..`, no symlink out). The home folder and its parents are refused as a project, by whatever spelling they are reached (other capitals, another path to the same folder). A project whose agents folder is the machine's own `~/.kiro/agents` is refused as well, so the backend never writes there. A project whose `.kiro` or `.kiro/agents` is itself a symbolic link is not followed: a project that came from somewhere else could point it at any folder. |
 | Definitions | `backend/agents.py` | Reads JSON and Markdown agent definitions into one shape and records what could not be read, with the reason. A file over 4 MB or nested deeper than 64 levels is such a file; the rest of the list still shows. From one folder it reads at most 16 MB and 2,000 definitions, and looks at no more than 20,000 files of any kind; what is past that is listed as not read. It keeps a digest of each file, not the file. |
@@ -204,13 +215,16 @@ is in Japanese and in English and follows the dashboard's language.
 | Edits | `backend/edits.py` | Changes description, model, prompt and tools in a project's definition file; for one in `~/.kiro/agents` it makes the same checks and the backup, and the page has the dashboard save it. The dashboard finds an agent by name, so the edit is refused when the name is not a plain one, when another entry in the folder answers to it (a hidden file and a link count), or when the file is one the dashboard would not read by that name (a link, one file under two names, a file in a folder below, a file the disk spells another way than it was asked for: the dashboard compares names letter for letter). After the save the page reads the agent again and reports a difference. There is a version check so a stale page cannot overwrite a newer file (409). Before anything is written the result is read back: it must be the file as it was plus exactly what was asked. A value with a line break in a Markdown definition is written quoted on one line, so it cannot become a second field. A Markdown definition whose frontmatter is not one field a line (YAML allows more) is shown but not edited here. |
 | Kit | `backend/kit.py`, `kit/agents/` | The eleven specs, their install state, the preview plan, and what to ask the dashboard to save. A kit agent that is there already is handed to the dashboard only when its name means that one file; otherwise it is reported and left as it is. The state is judged on the file without what the dashboard writes into the two `mcpServers` entries for `@kirocrew-core` and `@kirocrew-cron` and Kiro Crew rebuilds at every session start (`agents.comparable`); a restriction written there by hand still counts. |
 | App data | `backend/store.py` | `settings.json`, `tags.json` and `backups/` under the app's data folder; atomic writes that keep the replaced file's permissions. A backup is the whole file as it was, so it holds whatever the definition held, a key in an MCP server's settings included. It can be read by you alone, and the app makes the `backups` folder yours alone as well (where the system does not allow that, the copy is still made and is still yours alone); the next backup of the same file replaces it, and it is removed after 30 days, while the app is enabled (see below). Backups are made one at a time, so two saves at once do not remove each other's copy. Only files named the way the app names a backup are removed; a `backups` folder that is a link is not used. |
+| Factory, the page's side | `backend/factory/api.py`, `disk_store.py`, `texts.py` | Answers `/api/factory/...` from the files the factory wrote under `data/factory/`. A press on the page becomes one file in `data/factory/inbox/`, which the factory takes and settles; the backend itself never changes a request, calls GitHub or starts an agent. A plan is shown only when it matches the hash that was recorded for it, and an approval names that hash. |
+| Factory, the second program | `backend/factory/resident.py` and the rest of `backend/factory/` | The program you start with `python3 -m factory.resident`. `machine.py` holds every state and what may follow it, `runner.py` starts the roles, `worktree.py` keeps the clone and the worktrees, `github.py` is the only part that writes to GitHub. The design is [docs/factory.md](docs/factory.md). |
 | Caller check | `backend/proxy_auth.py` | Accepts only requests Kiro Crew signed. Every route but `/api/status` (the app's name and version) also needs the person's own dashboard session, to read as much as to write: an agent, a cron job or another app can neither read the agents and records through the app nor edit or install. |
 
 The page gets `@kirocrew/app-sdk` and React from the dashboard at run time; they are not installed from npm.
 
 Two environment variables exist for tests and for trying the app against other
 records: `AHK_KIRO_HOME` (default `~/.kiro`) and `AHK_DATA_DIR` (default
-`<app>/data`). The app reads `~/.kiro`: if you moved Kiro's folders with
+`<app>/data`). The factory's own program reads the first as well and takes the
+data folder as `--data`; give it the same two. The app reads `~/.kiro`: if you moved Kiro's folders with
 `KIRO_HOME` or `KIROCREW_HOME`, this version does not follow them. A Kiro
 Crew started with `KIRO_HOME` saves agents under that folder, so there the
 app refuses to save or install an agent of the machine and says why: the
@@ -298,16 +312,21 @@ already trusted. Before that it is refused with `app_execution_denied`.
 
 The app has a backend, `backend/server.py`: a Python program (standard library
 only) that Kiro Crew starts on your machine. It listens on `127.0.0.1` only,
-starts no other program, and has no install script and no hook.
+starts no other program, and has no install script and no hook. The factory is
+a second program in the same folder. Neither Kiro Crew nor the app starts it:
+it runs only when you start it yourself, and it does start others (`gh`, `git`
+and `kirocrew`, and through that the agents). What follows here is about the
+backend and the page; [Run the factory](#run-the-factory) says what the second
+program does.
 
 It reads `~/.kiro/agents/`, the picked project's `.kiro/agents/`, the first
 line of each file under `~/.kiro/crew/sessions/`, each `state.json` under
 `~/.kiro/crew/subagents/`, and the usage files under
 `~/.kiro/crew/usage/tokens/` (agent, model, tokens and amount per answer; no
-chat text). It writes only when you press save or install on the
+chat text). It writes only when you press a button on the
 page, and only to `~/.kiro/agents/`, the picked project's `.kiro/agents/`, and
 its own data folder (tags, the dormancy threshold, one backup per edited
-file). A backup is a whole copy of the definition as it was: if the definition
+file, and what you pressed on the Factory tab). A backup is a whole copy of the definition as it was: if the definition
 holds a key, in an MCP server's settings for one, the copy holds it too. The
 copy can be read by you alone and is removed after 30 days. That removal
 runs only while the app is enabled: the backend does it when it starts, every
@@ -353,6 +372,250 @@ Kiro Crew runs no code of a third-party app until you trust the app. Trusting
 this one app is enough. The setting "Trust every third-party app" (Settings →
 Security → Third-party apps, `agent.apps_allow_third_party`) admits it as
 well, and every other app with it; this app does not need it.
+
+## Run the factory
+
+The factory takes a request, from a label on a GitHub issue or from the page,
+to merged pull requests. The kit's ten roles do the thinking and the building;
+plain code decides what comes next, opens the pull requests and merges them.
+It is a second program, and you start it yourself. As long as you do not,
+nothing below happens.
+
+### Before you start it
+
+- **It merges without asking you.** You approve one thing, the plan. After
+  that, pull requests are merged into your default branch when the checks are
+  green and the reviewer role says READY. No person looks at them in between.
+- **It works with your rights.** The roles run on your machine as you. Those
+  with a shell can reach files outside their own folder, and they push with
+  your git login. Their instructions tell them not to stray; nothing on the
+  machine stops them. A ruleset on GitHub can: require your CI checks on the
+  default branch and block force pushes. The factory warns when it sees no
+  such rule.
+- **It costs money.** Each request has a ceiling, 20 US dollars unless you
+  change it. The factory looks at it before it starts a role and never cuts a
+  role off, so the last one can carry the amount past it. Amounts billed in
+  credits are not in it: the ceiling is in dollars.
+- **Agents read the issue's text.** They are told that it is data and not an
+  instruction. That is no guarantee, so read an issue before you label it.
+  GitHub's page does not show everything in it: a comment such as
+  `<!-- ... -->` and invisible characters stay hidden there, and the roles read
+  them too. To see the whole text, open the issue for editing. What the factory
+  writes back, the plan included, is as public as the repository.
+- **Each role waits for your OK to start.** By default a person has to approve
+  once each time the factory starts a role. A request with one pull request and
+  no screen takes ten starts, more when something has to be fixed. Each waits
+  under Approvals in the dashboard. The factory waits with it, says so on its
+  status page, and never answers for you. Whether to change that on your
+  machine is your decision: see Kiro Crew's documentation.
+- **A role with a shell has to use it without being asked.** Where Kiro Crew
+  is set to ask before an agent uses a tool, the factory stops the request at
+  the first such role and says so.
+
+### What happens
+
+1. You put the label `factory` on an issue, or send a request from the page.
+2. `ahk-product` writes the requirements, `ahk-architect` the design, and
+   `ahk-delivery` splits the work into units, one pull request each.
+   `ahk-product-lead` and `ahk-architecture-reviewer` judge the plan.
+3. The factory stops and waits for you to approve the plan.
+4. It takes the units one after the other, each on a branch of its own, in the
+   factory's own clone of the repository. `ahk-design` specifies the screen when there is one,
+   `ahk-developer` builds, `ahk-quality` and `ahk-devsecops` check, and
+   `ahk-pipeline-deploy` pushes the branch. The factory opens a draft pull
+   request and waits for its checks, `ahk-architecture-reviewer` reviews it,
+   and the factory merges the commit that was reviewed.
+5. After the last merge it writes a report on the issue. It does not close the
+   issue.
+
+A comment on the issue and a label such as `factory:building` say where the
+request is. When something keeps failing, takes too long or costs too much, the
+request stops as "Needs attention", with the reason and what you can do.
+
+### What it needs
+
+- macOS or Linux, with Kiro Crew running and this app installed and enabled.
+  It was built against Kiro Crew 0.16.1.
+- The whole kit, installed from the app's Kit tab.
+- `python3` 3.12 or newer, `git`, and `gh` 2.48 or newer.
+- `gh` signed in (`gh auth login`) as someone who can write to the repository.
+- `git` able to push to `https://github.com/owner/name.git` without asking for
+  a password. `gh auth setup-git` sets that up.
+- Checks that run on pull requests, such as a GitHub Actions workflow. Without
+  any, nothing is merged: the factory waits for one, 30 minutes by default, and
+  counts it as failed.
+- A default branch that takes a pull request once its checks are green: no
+  merge queue, and no rule that a person must review.
+- `main` as the default branch. If yours has another name, put it under
+  "Default branch" in the factory's settings; it has to be the one GitHub calls
+  the default.
+
+### Start it
+
+In a terminal, not from an agent's chat, with your repository in place of
+`owner/name`:
+
+```bash
+cd ~/.kiro/crew/apps/agent-harness-kit/backend
+python3 -m factory.resident --data ~/.kiro/crew/apps/agent-harness-kit/data --repo owner/name
+```
+
+It prints `working on owner/name` and then looks around once a minute. In its
+first round it makes its labels in the repository. "Factory status" on the
+Factory tab shows that it runs, and its warnings.
+
+Only one runs per data folder; a second one says so and ends. To give it
+another repository, finish or cancel the open requests, stop it, and start it
+with the other name.
+
+### Ask, approve, cancel
+
+On GitHub these are labels. They count only when a person with write permission
+sets them.
+
+```bash
+# start a request from issue 12
+gh issue edit 12 --repo owner/name --add-label factory
+# approve its plan
+gh issue edit 12 --repo owner/name --add-label factory:approved
+# cancel it
+gh issue edit 12 --repo owner/name --add-label factory:stop
+```
+
+Set `factory:approved` once the comment on the issue says that the plan waits
+for you. One that was set earlier does not count: take it off and set it again.
+When the issue's text changes before the approval, the plan is made again. A
+change after the approval is not followed.
+
+On the page, open the Factory tab. "New request" sends a request without an
+issue; such a request can be approved only on the page. A request's own page
+has "Approve the plan" and "Cancel the request".
+
+Read the plan on that page before you approve it, by the button or by the
+label: it shows all five files of it, whole. The comment on the issue holds
+only the list of units and the beginning of one file, `plan.md`. In both, a
+character that would be invisible is written out as a mark such as `[U+202E]`.
+
+Cancelling leaves the open pull requests and the branches as they are, and does
+not stop a role that is running: stop that one in the dashboard. Closing a pull
+request does not cancel its request.
+
+### Keep it running
+
+Put the start into a file. The file keeps the `PATH` of your terminal, because
+launchd and systemd do not know it. Again, `owner/name` is your repository:
+
+```bash
+mkdir -p ~/.config/agent-harness-kit
+(umask 077 && cat > ~/.config/agent-harness-kit/factory.sh) <<EOF
+export PATH="$PATH"
+# export AHK_FACTORY_GITHUB_TOKEN="..."  (see "A token of its own")
+# export AHK_KIRO_HOME="/other/.kiro"    (only when the app reads that folder too)
+cd "$HOME/.kiro/crew/apps/agent-harness-kit/backend" || exit 1
+exec python3 -m factory.resident --data "$HOME/.kiro/crew/apps/agent-harness-kit/data" --repo owner/name
+EOF
+```
+
+Try it with `sh ~/.config/agent-harness-kit/factory.sh`, and stop it again with
+Ctrl-C.
+
+If you gave the app other folders with `AHK_KIRO_HOME` or `AHK_DATA_DIR`, the
+factory needs the same ones: set the first in this file, and put the second
+after `--data`. Otherwise the page and the factory look at different files.
+
+**macOS (launchd).** This starts it now and at every login, and again a minute
+after it failed:
+
+```bash
+mkdir -p ~/Library/LaunchAgents ~/Library/Logs
+cat > ~/Library/LaunchAgents/agent-harness-kit.factory.plist <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>agent-harness-kit.factory</string>
+  <key>ProgramArguments</key>
+  <array><string>/bin/sh</string><string>$HOME/.config/agent-harness-kit/factory.sh</string></array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+  <key>ThrottleInterval</key><integer>60</integer>
+  <key>StandardErrorPath</key><string>$HOME/Library/Logs/agent-harness-kit-factory.log</string>
+</dict>
+</plist>
+EOF
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/agent-harness-kit.factory.plist
+```
+
+**Linux (systemd).** The same as a user service. It runs while you are logged
+in:
+
+```bash
+mkdir -p ~/.config/systemd/user
+cat > ~/.config/systemd/user/agent-harness-kit-factory.service <<'EOF'
+[Unit]
+Description=Agent Harness Kit software factory
+
+[Service]
+ExecStart=/bin/sh %h/.config/agent-harness-kit/factory.sh
+Restart=on-failure
+RestartSec=60
+
+[Install]
+WantedBy=default.target
+EOF
+systemctl --user daemon-reload
+systemctl --user enable --now agent-harness-kit-factory
+```
+
+What it says is in `~/Library/Logs/agent-harness-kit-factory.log`, or in
+`journalctl --user -u agent-harness-kit-factory`. After an update of the app,
+stop the factory and start it again.
+
+### Stop it
+
+- In a terminal: Ctrl-C. It finishes the round it is in and ends.
+- launchd: `launchctl bootout gui/$(id -u)/agent-harness-kit.factory`. Delete
+  the plist as well, or it starts again at the next login.
+- systemd: `systemctl --user disable --now agent-harness-kit-factory`.
+
+Roles that were started already run on, because Kiro Crew runs them. Started
+again, the factory goes on where it was.
+
+What it made stays until you remove it: its files under `data/factory/` in the
+app's folder, its labels, branches and pull requests on GitHub.
+
+### A token of its own
+
+Without anything else the factory uses the login of `gh`, with all of your
+rights, and its status page says so. `AHK_FACTORY_GITHUB_TOKEN` gives it a
+fine-grained token limited to the one repository. The factory hands it to `gh`
+alone: `git`, and so the push, still uses your git login.
+
+| Permission | Access |
+|---|---|
+| Contents, Pull requests, Issues | Read and write |
+| Actions, Commit statuses, Metadata | Read |
+
+GitHub does not let a fine-grained token
+[call the Checks API](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens#fine-grained-personal-access-tokens-limitations),
+so with one the factory reads your CI from GitHub Actions and from commit
+statuses. It does not see the checks of any other app. If you rely on such
+checks, stay with the `gh` login, or make them required in a ruleset. Nobody
+has run the factory with a real fine-grained token yet.
+
+### What it does not do
+
+- Close the issue, or notice that a merged pull request was reverted.
+- Build two units of a request at the same time.
+- Stop a run. One that takes longer than its time, 30 minutes by default, is
+  counted as failed, and its place is not used again while it lives. The status
+  page asks you to stop it in the dashboard.
+- Tell what each run cost. The page shows the total of a request, and says when
+  part of it is not known.
+- Work on pull requests it did not open.
+
+How it works inside, with every state and limit, is in
+[docs/factory.md](docs/factory.md), in Japanese.
 
 ## Store art
 
