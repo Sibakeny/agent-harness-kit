@@ -5,6 +5,8 @@ Times are fixed so the examples under `tests/fixtures/factory/api/` do not chang
 """
 from __future__ import annotations
 
+import dataclasses
+
 import backend_path  # noqa: F401
 
 from factory import machine
@@ -18,6 +20,7 @@ HEAD_1 = "1" * 40
 HEAD_2 = "2" * 40
 MERGE_SHA = "3" * 40
 REPO = "example-org/example-app"
+TITLE = "Show each request's cost on the list"
 
 SETTINGS = Settings(repo=REPO)
 
@@ -32,12 +35,12 @@ def issue_request(at: float = T0) -> Request:
     return Request(
         id="req-0123456789ab",
         source=Source("issue", REPO, 42, f"https://github.com/{REPO}/issues/42", "maintainer", 9001),
-        title="Show each request's cost on the list",
+        title=TITLE,
         state="received",
         created_at=at,
         updated_at=at,
         folder="requests/req-0123456789ab",
-        input=None,
+        input=frozen_input(at),
         plan_units=(),
         plan_hash=None,
         approval=None,
@@ -63,7 +66,7 @@ def page_request(at: float = T0 + 10) -> Request:
         created_at=at,
         updated_at=at,
         folder="requests/req-ba9876543210",
-        input=None,
+        input=FrozenInput("Rename the dormant setting", "input/input.md", HASH_B, at),
         plan_units=(),
         plan_hash=None,
         approval=None,
@@ -87,7 +90,7 @@ def event(kind: str, who: str, at: float, unit_id: str | None = None, **data) ->
 def approval_data(at: float, by: str = "maintainer", via: str = "label", event_id: int | None = 9002, input_hash: str = HASH_A) -> dict:
     return {
         "approval": {"by": by, "via": via, "at": at, "event_id": event_id, "input_hash": input_hash, "plan_hash": PLAN_HASH},
-        "frozen": {"title": "Show each request's cost on the list", "body_path": "frozen/input.md", "hash": input_hash, "taken_at": at},
+        "frozen": {"title": TITLE, "body_path": "frozen/input.md", "hash": input_hash, "taken_at": at},
     }
 
 
@@ -105,6 +108,12 @@ def to_approval(request: Request, settings: Settings = SETTINGS) -> Request:
     for step in steps:
         request = machine.apply(request, step, settings)
     return request
+
+
+def with_new_text(request: Request, at: float) -> Request:
+    """The request after its issue was edited before the approval: back at intake, with the new text taken."""
+    changed = machine.apply(request, event("input_changed", "github", at, hash=HASH_B), SETTINGS)
+    return dataclasses.replace(changed, input=dataclasses.replace(frozen_input(at), hash=HASH_B))
 
 
 def to_building(request: Request, settings: Settings = SETTINGS) -> Request:
@@ -186,4 +195,5 @@ def sample_actions() -> tuple[list[Action], list[Outcome]]:
 
 
 def frozen_input(at: float = T0 + 1) -> FrozenInput:
-    return FrozenInput("Show each request's cost on the list", "input/input.md", HASH_A, at)
+    """The text the request is planned from, as the resident process records it with the request."""
+    return FrozenInput(TITLE, "input/input.md", HASH_A, at)

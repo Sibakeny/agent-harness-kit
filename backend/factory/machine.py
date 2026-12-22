@@ -378,6 +378,8 @@ def _apply_request(request: Request, row: Transition, event: Event) -> Request:
             raise IllegalTransition(f"approved carries no approval: {error}") from None
         if approval.input_hash != frozen.hash or approval.plan_hash != request.plan_hash:
             raise IllegalTransition("the approval is of another text or another plan than this request holds")
+        if request.input is None or approval.input_hash != request.input.hash:
+            raise IllegalTransition("the approval is of another text than the one the plan was made from")
         if not approval_at_or_after(approval.at, request.state_since):
             # A label set before this plan came up for approval approved an earlier plan, or nothing: it does not count.
             raise IllegalTransition("the approval is older than the plan it would approve")

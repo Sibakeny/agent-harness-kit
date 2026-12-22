@@ -182,6 +182,19 @@ class PlanTest(unittest.TestCase):
         with self.assertRaises(machine.IllegalTransition):
             machine.apply(request, event("approved", "person:maintainer", t + 1), SETTINGS)  # no approval at all
 
+    def test_the_approval_must_be_of_the_text_the_request_was_planned_from(self):
+        """An approval and a frozen copy that agree with each other can still both be of another text."""
+        request = sample.to_approval(sample.issue_request())
+        t = request.updated_at
+        other = sample.approval_data(t + 1, input_hash=sample.HASH_B)
+        self.assertEqual(other["approval"]["input_hash"], other["frozen"]["hash"])
+        with self.assertRaises(machine.IllegalTransition):
+            machine.apply(request, event("approved", "person:maintainer", t + 1, **other), SETTINGS)
+        nothing_taken = dataclasses.replace(request, input=None)
+        with self.assertRaises(machine.IllegalTransition):
+            machine.apply(nothing_taken, event("approved", "person:maintainer", t + 1, **sample.approval_data(t + 1)), SETTINGS)
+        self.assertEqual(machine.apply(request, event("approved", "person:maintainer", t + 1, **sample.approval_data(t + 1)), SETTINGS).state, "building")
+
     def test_an_approval_label_set_before_the_plan_came_up_for_approval_does_not_count(self):
         request = sample.to_approval(sample.issue_request())
         came_up = request.state_since
@@ -218,7 +231,7 @@ class PlanTest(unittest.TestCase):
     def test_a_page_approval_is_recorded_with_its_channel(self):
         request = sample.to_approval(sample.page_request())
         t = request.updated_at
-        data = sample.approval_data(t + 1, by="owner-1", via="page", event_id=None)
+        data = sample.approval_data(t + 1, by="owner-1", via="page", event_id=None, input_hash=request.input.hash)
         approved = machine.apply(request, event("approved", "person:page", t + 1, **data), SETTINGS)
         self.assertEqual((approved.approval.via, approved.approval.by, approved.approval.event_id), ("page", "owner-1", None))
 
@@ -228,7 +241,7 @@ class PlanTest(unittest.TestCase):
         shown = request.plan_hash
 
         def approve(on, plan_hash, at):
-            data = sample.approval_data(at, by="owner-1", via="page", event_id=None)
+            data = sample.approval_data(at, by="owner-1", via="page", event_id=None, input_hash=on.input.hash)
             data["approval"]["plan_hash"] = plan_hash
             return machine.apply(on, event("approved", "person:page", at, **data), SETTINGS)
 
@@ -239,7 +252,7 @@ class PlanTest(unittest.TestCase):
         # The text changed while the page was open and another plan came up: the old page's button does not approve it.
         issue = sample.to_approval(sample.issue_request())
         t = issue.updated_at
-        remade = machine.apply(issue, event("input_changed", "github", t + 1, hash=sample.HASH_B), SETTINGS)
+        remade = sample.with_new_text(issue, t + 1)
         for step in (
             event("intake_done", "role:ahk-product", t + 2),
             event("plan_done", "role:ahk-delivery", t + 3, units=sample.UNITS, plan_hash="d" * 64),
