@@ -139,9 +139,9 @@ Kiro Crew は、正常に終わったサブエージェントの記録（`subage
 | FR7.2 記録の置き場 | 読み手は書きかけを見ない。同じ操作は 1 回だけ置ける。版が古い保存は断る。壊れたファイルは上書きしない | `tests/test_factory_disk_store.py`、`tests/test_factory_store.py` |
 | FR7.3 口 | 上の表の口が見本と同じ形で答える。本人のセッションだけに答える。読むだけの要求は何も作らない。記録と違う計画や依頼の文は出さない | `tests/test_factory_api.py`、`tests/test_factory_server.py` |
 | FR7.4 画面 | 一覧、新しい依頼、詳細、設定、状態。承認は見せている計画の hash を送る。常駐プロセスが止まっていれば、そう出して起動のコマンドを見せる。日本語と英語 | `ui/test/factoryList.test.tsx`、`factoryCreate`、`factoryDetail`、`factorySettings`、`factoryStatus`、`factoryTab`、`factoryApi`、`factoryMarked`、`factoryWords`（同じフォルダ） |
-| FR7.5 GitHub | ラベルは、write 以上の権限を持つ人が付けたものだけが効く。マージは、同じ commit でチェックが緑、かつレビュー役が READY のときだけ | `tests/test_factory_github.py`、`tests/test_factory_resident.py` |
-| FR7.6 常駐プロセス | 依頼 1 つを、偽の GitHub と偽の役で、取り込みからマージと報告まで進める。途中で落ちても続きから進み、動いている実行があると分かるうちは、同じ工程を 2 度始めない。1 つのデータ領域に 1 つだけ動く。セッションの中からは起動できない | `tests/test_factory_resident.py`、`tests/test_factory_runner.py`、`tests/test_factory_worktree.py` |
-| FR7.7 費用 | 依頼の実行の額だけを足す。上限に達したら新しい役を始めない。額の分からない実行は警告になる | `tests/test_factory_cost.py`、`tests/test_factory_resident.py` |
+| FR7.5 GitHub | ラベルは、write 以上の権限を持つ人が付けたものだけが効く。マージは、同じ commit でチェックが緑、かつレビュー役が READY のときだけ。止める操作を読めないか当てられない回は、マージしない。1 時間の書き込みの上限は、起動し直しても数えが続く | `tests/test_factory_github.py`、`tests/test_factory_resident.py` |
+| FR7.6 常駐プロセス | 依頼 1 つを、偽の GitHub と偽の役で、取り込みからマージと報告まで進める。途中で落ちても続きから進み、動いている実行があると分かるうちは、同じ工程を 2 度始めない。あきらめた起動が後から来たら、その答えも、並んで動いたかもしれない今の工程の答えも使わず、工程をやり直す。`kirocrew`・`gh`・`git` のどれかが無ければ、1 文で言って、番号 2 で終わる。1 つのデータ領域に 1 つだけ動く。セッションの中からは起動できない | `tests/test_factory_resident.py`、`tests/test_factory_runner.py`、`tests/test_factory_worktree.py` |
+| FR7.7 費用 | 依頼の実行の額だけを足す。上限に達したら新しい役を始めない。額の分からない実行は警告になる。最終報告は画面と同じ言い方で合計を書き、分からない額を 0.00 と書かない | `tests/test_factory_cost.py`、`tests/test_factory_resident.py` |
 | FR7.8 使い方の文 | README の「Run the factory」だけを読んで、起動、依頼、承認、停止ができる。書いてあるコマンドを、書いてあるとおりに試した | 手動（偽の `gh` と一時フォルダ） |
 | FR5.1 形 | aidlc-board と同じ構成。`check.sh` が通る | `bash scripts/check.sh` |
 | FR5.2 登録簿 | 公開リポジトリと README。掲載依頼は本人の確認のあと | 手動 |

@@ -447,8 +447,9 @@ that is done, press "Resume" on the request's page.
 - The whole kit, installed from the app's Kit tab.
 - `python3` 3.12 or newer, `git`, `gh` 2.48 or newer, and `kirocrew`, all on
   the `PATH` of your terminal. `command -v kirocrew` says whether it is there;
-  if not, add `~/.kiro/crew/kirocrew-bin` to the `PATH`. Without it no role
-  starts, and the status page says that Kiro Crew cannot be reached.
+  if not, add `~/.kiro/crew/kirocrew-bin` to the `PATH`. When `git`, `gh` or
+  `kirocrew` is missing there, the factory says which in one line and does not
+  start.
 - `gh` signed in (`gh auth login`) as someone who can write to the repository.
 - `git` able to push to `https://github.com/owner/name.git` without asking for
   a password. `gh auth setup-git` sets that up.
@@ -610,7 +611,8 @@ stop the factory and start it again.
 - systemd: `systemctl --user disable --now agent-harness-kit-factory`.
 
 Roles that were started already run on, because Kiro Crew runs them. Started
-again, the factory goes on where it was.
+again, the factory goes on where it was. That includes its count of writes to
+GitHub, at most 60 an hour by default: a restart does not begin a new one.
 
 What it made stays until you remove it: its files under `data/factory/` in the
 app's folder, its labels, branches and pull requests on GitHub.
@@ -632,9 +634,12 @@ GitHub does not let a fine-grained token
 so with one the factory reads your CI from the jobs of GitHub Actions and from
 commit statuses. It does not see the checks of any other app, nor a check that a
 job adds itself, such as a test report. One of those that fails does not stop a
-merge, and one that your ruleset requires never counts as green, so nothing is
-merged. In a repository that does not use GitHub Actions the checks never turn
-green with such a token. If any of this is yours, stay with the `gh` login.
+merge, and one that your default branch requires never counts as green, so
+nothing is merged. In a repository that does not use GitHub Actions the checks
+never turn green with such a token. If any of this is yours, stay with the `gh`
+login. Nor can such a token read whether an older branch protection rule blocks
+force pushes, so the warning about the default branch stays until a ruleset
+blocks them.
 Nobody has run the factory with a real fine-grained token yet.
 
 ### What it does not do
@@ -643,9 +648,10 @@ Nobody has run the factory with a real fine-grained token yet.
 - Build two units of a request at the same time.
 - Stop a run. One that takes longer than its time, 30 minutes by default, is
   counted as failed, and its place is not used again while it lives. The status
-  page asks you to stop it in the dashboard.
-- Tell what each run cost. The page shows the total of a request, and says when
-  part of it is not known.
+  page asks you to stop it in the dashboard. The same goes for a role whose
+  start got no answer, was given up, and turns up later: its answer is not used.
+- Tell what each run cost. The page and the report on the issue show the total
+  of a request, and say when part of it is not known.
 - Work on pull requests it did not open.
 
 How it works inside, with every state and limit, is in
