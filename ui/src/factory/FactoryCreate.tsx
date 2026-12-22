@@ -1,6 +1,6 @@
 // A new request from the page, with no issue: a title, a body that starts with
-// the headings the intake role reads, and the target repository from the
-// settings. Sending writes an action; the box then waits for the factory to
+// the headings the intake role reads, and the factory's repository, asked for
+// only while the factory has none. Sending writes an action; the box then waits for the factory to
 // take it and says the result.
 
 import { Btn } from '@kirocrew/app-sdk/ui'
@@ -8,8 +8,8 @@ import { useEffect, useState, type FormEvent } from 'react'
 import type { Action, Outcome } from '../factoryTypes'
 import type { Words } from '../words'
 import { MAX_SENT_BYTES, sentBytes, type FactoryClient } from './api'
-import { said, Waiting } from './parts'
-import type { FactoryWords } from './words'
+import { NotRunning, said, useStatus, Waiting } from './parts'
+import { isRepo, type FactoryWords } from './words'
 
 export interface FactoryCreateProps {
   client: FactoryClient
@@ -33,16 +33,17 @@ export function FactoryCreate({ client, words, base, shown, onOpen, onStatus }: 
   // The settings' own repository: null until read, empty for a factory that never ran.
   const [settingsRepo, setSettingsRepo] = useState<string | null>(null)
   // What is wrong with the form, as the key of the sentence; what was thrown by the backend.
-  const [missing, setMissing] = useState<'needTitle' | 'needBody' | 'needWords' | 'needRepo' | null>(null)
+  const [missing, setMissing] = useState<'needTitle' | 'needBody' | 'needWords' | 'needRepo' | 'needRepoForm' | null>(null)
   const [thrown, setThrown] = useState<unknown>(null)
   // Why the settings could not be read, said before anything is typed: the same will meet what is sent.
   const [unread, setUnread] = useState<unknown>(null)
   const [busy, setBusy] = useState(false)
   const [action, setAction] = useState<Action | null>(null)
   const [outcome, setOutcome] = useState<Outcome | null | undefined>(undefined)
+  const status = useStatus(client, shown)
 
-  // The target repository is the settings' default; the person may still type another. Read each time the page is
-  // shown: the factory may have been started, and so have its repository, since the last time.
+  // The factory works on one repository and refuses a request for another, so a known one is not asked for. Read each
+  // time the page is shown: the factory may have been started, and so have its repository, since the last time.
   useEffect(() => {
     if (!shown) return
     let stale = false
@@ -50,7 +51,6 @@ export function FactoryCreate({ client, words, base, shown, onOpen, onStatus }: 
       .settings()
       .then((settings) => {
         if (stale) return
-        setRepo((typed) => typed || settings.repo)
         setSettingsRepo(settings.repo)
         setUnread(null)
       })
@@ -63,7 +63,7 @@ export function FactoryCreate({ client, words, base, shown, onOpen, onStatus }: 
     }
   }, [client, shown])
 
-  const whole = { title: title.trim(), body, repo: repo.trim() }
+  const whole = { title: title.trim(), body, repo: settingsRepo || repo.trim() }
   // Rounded up, so that the number shown is past the limit exactly when the backend would refuse.
   const inKb = (bytes: number) => Math.ceil(bytes / 1024)
   const size = sentBytes(whole)
@@ -75,7 +75,8 @@ export function FactoryCreate({ client, words, base, shown, onOpen, onStatus }: 
     if (!title.trim()) return setMissing('needTitle')
     if (!body.trim()) return setMissing('needBody')
     if (onlyHeadings(body, words.create.template)) return setMissing('needWords')
-    if (!repo.trim()) return setMissing('needRepo')
+    if (!whole.repo) return setMissing('needRepo')
+    if (!isRepo(whole.repo)) return setMissing('needRepoForm')
     setMissing(null)
     // Said beside the button for as long as it is so.
     if (over > 0) return
@@ -102,6 +103,8 @@ export function FactoryCreate({ client, words, base, shown, onOpen, onStatus }: 
     <div className="ahk-card" data-testid="factory-create">
       <h2>{words.create.heading}</h2>
       <p className="ahk-muted">{words.create.intro}</p>
+      {/* Once something is sent, the waiting box says the same of it. */}
+      {action ? null : <NotRunning status={status} words={words} onStatus={onStatus} />}
       {unread ? (
         <p className="ahk-notice" data-tone="error" role="alert" data-testid="factory-create-unread">
           {said(unread, words, base)}
@@ -136,11 +139,21 @@ export function FactoryCreate({ client, words, base, shown, onOpen, onStatus }: 
               {words.create.bodyHint} <span data-testid="factory-create-size">{words.create.size(inKb(size), inKb(MAX_SENT_BYTES))}</span>
             </span>
           </label>
-          <label className="ahk-field">
-            {words.create.repo}
-            <input type="text" value={repo} onChange={(event) => setRepo(event.target.value)} data-testid="factory-create-repo" />
-            <span className="ahk-note">{settingsRepo === null ? '' : settingsRepo ? words.create.repoHint : words.settings.repoUnset}</span>
-          </label>
+          {settingsRepo ? (
+            <div className="ahk-field">
+              {words.create.repo}
+              <span className="ahk-mono ahk-f-fixed" data-testid="factory-create-repo">
+                {settingsRepo}
+              </span>
+              <span className="ahk-note">{words.create.repoHint}</span>
+            </div>
+          ) : (
+            <label className="ahk-field">
+              {words.create.repo}
+              <input type="text" value={repo} onChange={(event) => setRepo(event.target.value)} data-testid="factory-create-repo" />
+              <span className="ahk-note">{words.create.repoForm}</span>
+            </label>
+          )}
           {missing ? (
             <p className="ahk-notice" data-tone="error" role="alert" data-testid="factory-create-missing">
               {words.create[missing]}

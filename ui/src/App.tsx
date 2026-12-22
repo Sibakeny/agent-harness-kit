@@ -8,6 +8,7 @@ import { AgentList } from './AgentList'
 import { client as makeClient, failure } from './api'
 import { factoryClient } from './factory/api'
 import { FactoryTab } from './factory/FactoryTab'
+import { useWaitingCount } from './factory/parts'
 import { KitPanel } from './KitPanel'
 import { LiveGraph } from './LiveGraph'
 import { hostPart } from './hostParts'
@@ -41,6 +42,7 @@ export default function AgentHarnessKit() {
   const [typed, setTyped] = useState('')
   const browse = useRef<HTMLButtonElement>(null)
   const [tab, setTab] = useState<Tab>('live')
+  const waiting = useWaitingCount(factory, tab === 'factory')
   const tabs = useRef<HTMLDivElement>(null)
   const [inventory, setInventory] = useState<Inventory | null>(null)
   // What was thrown, not a sentence: the sentence is made when drawing, in the language of that moment.
@@ -207,6 +209,15 @@ export default function AgentHarnessKit() {
               data-testid={`tab-${name}`}
             >
               {words.tabs[name]}
+              {name === 'factory' && waiting > 0 ? (
+                <>
+                  {' '}
+                  <span className="ahk-tabcount" data-testid="tab-factory-waiting">
+                    {waiting}
+                    <span className="ahk-hidden"> {words.tabWaiting}</span>
+                  </span>
+                </>
+              ) : null}
             </button>
           ))}
         </div>

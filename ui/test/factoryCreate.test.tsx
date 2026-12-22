@@ -6,7 +6,7 @@ import { FactoryCreate } from '../src/factory/FactoryCreate'
 import { FACTORY_TABLES } from '../src/factory/words'
 import type { ActionList, FactoryStatus, Settings } from '../src/factoryTypes'
 import { TABLES } from '../src/words'
-import { example, fakeFactory, refusal, settledAs } from './factorySample'
+import { example, fakeFactory, refusal, running, settledAs } from './factorySample'
 
 const ja = FACTORY_TABLES.ja
 
@@ -22,6 +22,8 @@ async function show(over: Parameters<typeof fakeFactory>[0] = {}) {
 const field = (name: string) => screen.getByTestId(`factory-create-${name}`) as HTMLInputElement
 const type = (name: string, value: string) => fireEvent.change(field(name), { target: { value } })
 const text = (id: string) => screen.getByTestId(id).textContent ?? ''
+/** A factory that has no repository yet: the only one the page asks for its name. */
+const noRepo = async () => ({ ...example<Settings>('settings.json'), repo: '' })
 
 describe('FactoryCreate', () => {
   afterEach(() => vi.useRealTimers())
@@ -30,12 +32,17 @@ describe('FactoryCreate', () => {
     await show()
     expect(field('body').value).toBe(ja.create.template)
     for (const heading of ['## What and why', '## Acceptance criteria', '## Pointers', '## Out of scope']) expect(field('body').value).toContain(heading)
-    expect(field('repo').value).toBe('example-org/example-app')
+    // Said, not asked: the factory refuses a request for any other.
+    expect(text('factory-create-repo')).toBe('example-org/example-app')
+    expect(field('repo').tagName).toBe('SPAN')
+    expect(text('factory-create-form')).toContain('工場が受け持つリポジトリです。ここでは変えられません。')
     expect(field('title').value).toBe('')
+    // The headings are in English in both languages, so what each is for is said.
+    for (const said of ['What and why = 何を、なぜ。', 'Acceptance criteria = できたと言える条件。', 'Pointers = 手がかりのファイルや URL。', 'Out of scope = やらない事。']) expect(text('factory-create-form')).toContain(said)
   })
 
   it('refuses an empty title, body or repository without sending', async () => {
-    const { calls } = await show()
+    const { calls } = await show({ settings: noRepo })
     await act(async () => {
       fireEvent.click(screen.getByTestId('factory-create-send'))
     })
@@ -52,7 +59,37 @@ describe('FactoryCreate', () => {
       fireEvent.click(screen.getByTestId('factory-create-send'))
     })
     expect(text('factory-create-missing')).toBe('対象のリポジトリを書いてください。')
+    // Said here, where it can name the field: the backend's refusal does not.
+    for (const odd of ['my-app', 'https://github.com/me/app', 'github.com/me/app', 'me/app/', 'me/ app']) {
+      type('repo', odd)
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('factory-create-send'))
+      })
+      expect(text('factory-create-missing'), odd).toBe('リポジトリは owner/name の形で書いてください。URL や、名前だけでは送れません。')
+    }
     expect(calls.some((call) => call.name === 'create')).toBe(false)
+    type('repo', ' me/app ')
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('factory-create-send'))
+    })
+    expect(calls.find((call) => call.name === 'create')?.args).toEqual([{ title: 'Rename the dormant setting', body: 'x', repo: 'me/app' }])
+  })
+
+  it('says before anything is sent that the factory is not running, and says it once after', async () => {
+    const { onStatus } = await show({ status: async () => running(false) })
+    expect(text('factory-not-running')).toContain('工場が動いていません。')
+    fireEvent.click(screen.getByTestId('factory-not-running-status'))
+    expect(onStatus).toHaveBeenCalledTimes(1)
+    type('title', 'A')
+    type('body', 'A dark theme')
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('factory-create-send'))
+    })
+    expect(screen.queryByTestId('factory-not-running')).toBeNull()
+    expect(text('factory-waiting')).toContain('工場が動いていません')
+    cleanup()
+    await show()
+    expect(screen.queryByTestId('factory-not-running')).toBeNull()
   })
 
   it('counts the size as the backend does, in bytes of what is sent, and says so before sending', async () => {
@@ -92,11 +129,10 @@ describe('FactoryCreate', () => {
     const body = example<{ title: string; body: string; repo: string }>('create.body.json')
     type('title', body.title)
     type('body', body.body)
-    type('repo', body.repo)
     await act(async () => {
       fireEvent.click(screen.getByTestId('factory-create-send'))
     })
-    expect(calls.find((call) => call.name === 'create')?.args).toEqual([body])
+    expect(calls.find((call) => call.name === 'create')?.args).toEqual([{ ...body, repo: 'example-org/example-app' }])
     expect(screen.queryByTestId('factory-create-form')).toBeNull()
     expect(text('factory-waiting')).toContain('工場が受け取るまで待っています')
     expect(text('factory-waiting')).toContain('操作 act-0000000000bb')
@@ -116,7 +152,7 @@ describe('FactoryCreate', () => {
     fireEvent.click(screen.getByTestId('factory-create-another'))
     expect(field('title').value).toBe('')
     expect(field('body').value).toBe(ja.create.template)
-    expect(field('repo').value).toBe(body.repo) // the repository is kept
+    expect(text('factory-create-repo')).toBe('example-org/example-app')
   })
 
   it('says a refusal from the factory in words, with no way to a request', async () => {
@@ -163,21 +199,20 @@ describe('FactoryCreate', () => {
     expect(field('title').value).toBe('A')
   })
 
-  it('says when the repository is set, for a factory that has none yet, and fills it in once there is one', async () => {
+  it('asks for the repository while the factory has none, and says it once there is one', async () => {
     const settings = { ...example<Settings>('settings.json'), repo: '' }
     const { client } = fakeFactory({ settings: async () => ({ ...settings }) })
     const page = (shown: boolean) => <FactoryCreate client={client} words={ja} base={TABLES.ja} shown={shown} onOpen={() => undefined} onStatus={() => undefined} />
     const { rerender } = render(page(true))
     await act(async () => undefined)
-    expect(text('factory-create-form')).toContain('工場を起動する時に決めます。')
-    expect(text('factory-create-form')).not.toContain('設定の既定が入っています。')
+    expect(text('factory-create-form')).toContain('owner/name の形で書きます。工場を起動する時も、同じ名前にします。')
+    type('repo', 'me/typed')
     // The factory is started while another page is shown.
     settings.repo = 'example-org/example-app'
     await act(async () => rerender(page(false)))
-    expect(field('repo').value).toBe('')
+    expect(field('repo').value).toBe('me/typed')
     await act(async () => rerender(page(true)))
-    expect(field('repo').value).toBe('example-org/example-app')
-    expect(text('factory-create-form')).toContain('設定の既定が入っています。')
+    expect(text('factory-create-repo')).toBe('example-org/example-app')
   })
 
   it('leaves the repository blank when the settings cannot be read, and still sends what is typed', async () => {

@@ -168,6 +168,18 @@ describe('KitPanel', () => {
     expect(posts.map((p) => p.path)).toEqual([PREPARE])
   })
 
+  it('says why agents show as changed after an update, once over the list, and only while one does', async () => {
+    const row = (name: string, state: string) => ({ name, description: 'x', state, path: `/x/${name}.json`, tools: ['fs_read'] })
+    for (const [states, said] of [[['changed', 'changed', 'installed'], 1], [['installed', 'missing', 'unfinished'], 0]] as const) {
+      const { api } = fakeBackend({ '/apps/agent-harness-kit/api/kit': () => ({ agents: states.map((state, index) => row(`ahk-${index}`, state)) }) })
+      const { unmount } = render(<KitPanel client={client(api)} onInstalled={() => undefined} />)
+      await waitFor(() => screen.getByTestId('kit-row-ahk-0'))
+      expect(screen.queryAllByTestId('kit-changed-why')).toHaveLength(said)
+      if (said) expect(screen.getByTestId('kit-changed-why').textContent).toContain('アプリの更新でキットが新しくなったか')
+      unmount()
+    }
+  })
+
   it('names the other file when two files answer to one name, and does not say to install again as it is', async () => {
     // The kit's file is there and changed; a second file declares the same name. Installing again would be refused again.
     const changed = [{ name: 'ahk-architect', description: 'Solutions architect', state: 'changed', path: '/x/ahk-architect.json', tools: ['fs_read'] }]

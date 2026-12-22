@@ -68,8 +68,9 @@ describe('FactoryDetail', () => {
     const detail = detailOf(BUILDING)
     // The example's `now` is a little before one unit's state_since: the page never says a negative time.
     const since = (epoch: number) => ja.time.duration(Math.max(0, Date.parse(detail.now) / 1000 - epoch))
-    expect(text('factory-detail-now')).toBe(`いま: u1: CI 待ち · この状態になって ${since(detail.request.state_since)}`)
-    expect(text('factory-unit-since-u1')).toContain(`この状態になって ${since(detail.request.units[0].state_since)}`)
+    expect(text('factory-detail-now')).toBe('いま: u1: CI 待ち')
+    expect(text('factory-detail-since')).toBe(`「製作中」になって ${since(detail.request.state_since)}`)
+    expect(text('factory-unit-since-u1')).toContain(`「CI 待ち」になって ${since(detail.request.units[0].state_since)}`)
     expect(text('factory-unit-since-u2')).toContain('まだ')
     expect(text('factory-detail-approval')).toMatch(/^maintainer が issue のラベルから、.+ に承認$/)
     expect(text('factory-detail-input')).toContain('requests/req-0123456789ab/frozen/input.md')
@@ -214,8 +215,9 @@ describe('FactoryDetail', () => {
       Object.assign(one.request.units[0], { state: 'failed', state_since: now - 8 * 3600, finished_at: now - 1800 })
     })
     await show(detail)
-    expect(text('factory-detail-now')).toBe(`いま: 止まっています · この状態になって ${ja.time.duration(1200)}`)
-    expect(text('factory-unit-since-u1')).toContain(`この状態になって ${ja.time.duration(1800)}`)
+    expect(text('factory-detail-now')).toBe('いま: 止まっています')
+    expect(text('factory-detail-since')).toBe(`「要注意」になって ${ja.time.duration(1200)}`)
+    expect(text('factory-unit-since-u1')).toContain(`「失敗」になって ${ja.time.duration(1800)}`)
   })
 
   it('has "what to do next" words of its own for each of the nine reasons, and a fallback for a tenth', async () => {
@@ -274,7 +276,8 @@ describe('FactoryDetail', () => {
     expect(screen.getByTestId('factory-detail-events').querySelectorAll('li')).toHaveLength(1)
     expect(text('factory-detail-outcomes')).toBe('まだ操作していません。')
     expect(text('factory-detail-cost')).toBe('–')
-    expect(text('factory-detail-now')).toContain('いま: 工場の取り込みを待っています · この状態になって ')
+    expect(text('factory-detail-now')).toBe('いま: 工場の取り込みを待っています')
+    expect(text('factory-detail-since')).toContain('「受け取り済み」になって ')
   })
 
   it('offers neither approve nor cancel on a finished request', async () => {
@@ -283,6 +286,125 @@ describe('FactoryDetail', () => {
     expect(screen.queryByTestId('factory-detail-cancel')).toBeNull()
     expect(text('factory-detail-state')).toBe('完了')
     expect(text('factory-unit-pr-u2')).toContain('マージ済み')
+  })
+
+  it('sums a finished request up: how many pull requests went in, what it cost, how long it took, and the links', async () => {
+    const done = (change: (one: RequestDetail) => void = () => undefined) =>
+      detailOf(DONE, (one) => {
+        Object.assign(one.request, { created_at: 1000, state_since: 1000 + 168 * 60 })
+        one.cost = { ...one.cost, cost: 12.17, estimated: 0, credits: 0 }
+        change(one)
+      })
+    const merged = done().request.units.filter((unit) => unit.state === 'merged')
+    await show(done())
+    expect(text('factory-detail-summary')).toContain(`${merged.length} 本の PR が main に入りました。 費用は $12.17 です。 始めから 2 時間 48 分かかりました。`)
+    expect(within(screen.getByTestId('factory-detail-summary')).getAllByRole('link').map((one) => one.getAttribute('href'))).toEqual(merged.map((unit) => unit.pr!.url))
+    expect(screen.queryByTestId('factory-detail-now')).toBeNull()
+    expect(screen.queryByTestId('factory-detail-since')).toBeNull()
+    cleanup()
+    // Nothing is said of a cost or a time that is not known.
+    await show(done((one) => {
+      one.cost = { ...one.cost, cost: 0 }
+      delete (one.request as { state_since?: number }).state_since
+    }), {}, 'en')
+    expect(text('factory-detail-summary')).toMatch(/^\d pull requests? (was|were) merged\./)
+    expect(text('factory-detail-summary')).not.toMatch(/It cost|It took/)
+    cleanup()
+    // A cancelled one does nothing "now".
+    await show(detailOf(DONE, (one) => {
+      one.request.state = 'cancelled'
+    }))
+    expect(screen.queryByTestId('factory-detail-now')).toBeNull()
+    expect(text('factory-detail-since')).toContain('「取り消し」になって ')
+  })
+
+  it('says how long the running role has been at it, apart from how long the request has been in its state', async () => {
+    const detail = detailOf(BUILDING, (one) => {
+      const now = Date.parse(one.now) / 1000
+      one.request.state_since = now - 258 * 60
+      Object.assign(one.request.runs[5], { status: 'running', started_at: now - 360, ended_at: null })
+    })
+    await show(detail)
+    expect(text('factory-detail-now')).toBe('いま: u1: 実装（ahk-developer、始めてから 6 分）')
+    expect(text('factory-detail-since')).toBe('「製作中」になって 4 時間 18 分')
+    expect(text('factory-run-u1:implement:1')).toContain('6 分経過')
+    cleanup()
+    await show(detail, {}, 'en')
+    expect(text('factory-detail-now')).toBe('Now: u1: Implement (ahk-developer, started 6 min ago)')
+    expect(text('factory-detail-since')).toBe('"Building" for 4 h 18 min')
+  })
+
+  it('leaves the note of a run that went well out, and says what the others mean', async () => {
+    await show(detailOf(BUILDING, (one) => {
+      const [first, second, third, fourth] = one.request.runs
+      Object.assign(first, { status: 'finished', note: 'ended with its outputs in form' })
+      Object.assign(second, { status: 'finished', note: 'its answer was not used: the request had moved on' })
+      Object.assign(third, { status: 'timed_out', note: 'it did not end in time' })
+      Object.assign(fourth, { status: 'failed', note: 'constructor' })
+    }))
+    const notes = [...screen.getByTestId('factory-detail-runs').querySelectorAll('tbody tr')].slice(0, 4).map((row) => row.lastElementChild!.textContent)
+    expect(notes).toEqual(['', 'its answer was not used: the request had moved on', 'it did not end in time · 時間内に終わりませんでした', 'constructor'])
+  })
+
+  describe('the files a stop tells the person to read', () => {
+    const FOLDER = '/data/factory/requests/req-00000000cafe'
+    const run = (stage: string, attempt: number, unit_id: string | null, outputs: string[]) => ({ ...example<RequestDetail>('request-detail.json').request.runs[0], id: `${unit_id ?? '-'}:${stage}:${attempt}`, stage: stage as never, attempt, unit_id, outputs })
+    const stopped = (reason: string, unit_id: string | null, runs: RequestDetail['request']['runs'], folder_path?: unknown) =>
+      detailOf(STOPPED, (one) => {
+        Object.assign(one.request.attention!, { reason, unit_id })
+        one.request.runs = runs
+        if (folder_path !== undefined) Object.assign(one, { folder_path })
+      })
+    const shown = () => [...screen.getByTestId('factory-detail-files').querySelectorAll('.ahk-mono')].map((one) => one.textContent)
+
+    it('are named by their whole paths, from the last run of the stages that judged', async () => {
+      const review = [run('review', 1, 'u1', ['units/u1/old.md']), run('review', 2, 'u1', ['units/u1/review.md']), run('review', 1, 'u2', ['units/u2/review.md'])]
+      await show(stopped('review_not_ready_twice', 'u1', review, FOLDER))
+      expect(shown()).toEqual([`${FOLDER}/units/u1/review.md`])
+      expect(text('factory-detail-runs-folder')).toContain(FOLDER)
+      cleanup()
+      await show(stopped('plan_not_ready_twice', null, [run('plan_check_product', 2, null, ['plan-check/product.md']), run('plan_check_architecture', 2, null, ['plan-check/architecture.md'])], FOLDER))
+      expect(shown()).toEqual([`${FOLDER}/plan-check/product.md`, `${FOLDER}/plan-check/architecture.md`])
+      cleanup()
+      // A run that left nothing does not hide the files of the one before it.
+      await show(stopped('verify_failed_repeatedly', 'u1', [run('verify', 1, 'u1', ['units/u1/verification.md', 'units/u1/verification.json']), run('verify', 2, 'u1', []), run('security', 1, 'u1', ['units/u1/security.md'])], FOLDER), {}, 'en')
+      expect(shown()).toEqual([`${FOLDER}/units/u1/verification.md`, `${FOLDER}/units/u1/verification.json`, `${FOLDER}/units/u1/security.md`])
+      expect(text('factory-detail-files')).toContain('Files to read:')
+    })
+
+    it('can be pasted into a shell when the folder has a blank or a quote in its name', async () => {
+      await show(stopped('review_not_ready_twice', 'u1', [run('review', 1, 'u1', ['units/u1/review.md'])], "/my data/it's/req"))
+      expect(shown()).toEqual(["'/my data/it'\\''s/req/units/u1/review.md'"])
+    })
+
+    it('are not named without the whole path, where no run left any, or for a stop that is not about them: the page is as it was', async () => {
+      const review = [run('review', 1, 'u1', ['units/u1/review.md'])]
+      for (const detail of [stopped('review_not_ready_twice', 'u1', review), stopped('review_not_ready_twice', 'u1', review, null), stopped('review_not_ready_twice', 'u1', review, ''), stopped('review_not_ready_twice', 'u1', [], FOLDER), stopped('ci_red_repeatedly', 'u1', review, FOLDER), stopped('constructor', 'u1', review, FOLDER)]) {
+        await show(detail)
+        expect(screen.queryByTestId('factory-detail-files')).toBeNull()
+        expect(text('factory-detail-before').length).toBeGreaterThan(10)
+        expect(text('factory-detail-runs-folder')).toContain('requests/req-00000000cafe')
+        cleanup()
+      }
+    })
+  })
+
+  it('has words for the stops a newer backend may send, and draws one it has no words for by its name', async () => {
+    const stopped = (reason: string) =>
+      detailOf(STOPPED, (one) => {
+        one.request.attention!.reason = reason as never
+      })
+    for (const [reason, said] of [['model_unavailable', '「設定」の「役ごとのモデル」'], ['pr_closed_by_person', '工場が新しい PR を作ります。'], ['branch_behind_repeatedly', '工場がもう一度取り込みます。']]) {
+      await show(stopped(reason))
+      expect(text('factory-detail-before'), reason).toContain(said)
+      expect(text('factory-detail-attention')).not.toContain('知らない理由')
+      expect(screen.getByTestId('factory-detail-resume')).toBeTruthy()
+      cleanup()
+    }
+    await show(stopped('moon_phase'))
+    expect(text('factory-detail-attention')).toContain('この版の画面が知らない理由で止まりました。')
+    expect(text('factory-detail-attention')).toContain('moon_phase')
+    expect(screen.getByTestId('factory-detail-resume')).toBeTruthy()
   })
 
   it('says "about" and the estimate when part of the cost is one, and the ceiling note always', async () => {
@@ -313,6 +435,7 @@ describe('FactoryDetail', () => {
       delete (one.request as { state_since?: number }).state_since
     }))
     expect(text('factory-detail-now')).toBe('いま: u1: CI 待ち')
+    expect(screen.queryByTestId('factory-detail-since')).toBeNull()
     expect(text('factory-run--:intake:1')).toContain('paused')
     expect(text('factory-unit-state-u2')).toBe('polishing')
     expect(screen.getByTestId('factory-unit-steps-u2').querySelector('li[data-current="true"]')).toBeNull()
@@ -547,7 +670,7 @@ describe('FactoryDetail', () => {
     const status = example<FactoryStatus>('status.json')
     status.warnings = ['runs_waiting_for_start_approval']
     await show(starting, { status: async () => status })
-    expect(text('factory-detail-now')).toContain('実装（ahk-developer が始まるのを待っています）')
+    expect(text('factory-detail-now')).toBe('いま: u1: 実装（ahk-developer、あなたの許可待ち）')
     expect(text('factory-detail-start')).toBe('役の実行が、始める許可を待っています。Kiro Crew のダッシュボードの Approvals で答えてください。')
     expect(text('factory-run-u1:implement:1')).toContain('開始待ち')
     expect(text('factory-run-u1:implement:1')).not.toContain('動作中')

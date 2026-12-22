@@ -121,6 +121,11 @@ export function KitPanel({ client, onInstalled }: KitPanelProps) {
               {rows.some((r) => r.state === 'unfinished') ? words.kit.selectToInstall : words.kit.selectMissing}
             </Btn>
           </div>
+          {rows.some((r) => r.state === 'changed') ? (
+            <p className="ahk-note" data-testid="kit-changed-why">
+              {words.kit.changedWhy}
+            </p>
+          ) : null}
           {rows.map((row) => (
             <div key={row.name} className="ahk-kitrow" data-picked={picked.includes(row.name) ? 'true' : 'false'} data-testid={`kit-row-${row.name}`}>
               <input type="checkbox" checked={picked.includes(row.name)} onChange={(event) => toggle(row.name, event.target.checked)} aria-label={`${words.kit.select} ${row.name}`} data-testid={`kit-pick-${row.name}`} />

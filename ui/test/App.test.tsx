@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import App from '../src/App'
-import type { FactoryStatus, RequestList, Settings } from '../src/factoryTypes'
+import type { FactoryStatus, RequestDetail, RequestList, Settings } from '../src/factoryTypes'
 import { example, NO_ACTIONS, refusal, textOf } from './factorySample'
 import { fakeBackend, setApi } from './sample-app'
 import { setAppInfo, setLocale } from './sdk-stub'
@@ -157,14 +157,20 @@ describe('the factory tab', () => {
     [`${FACTORY}/actions`]: () => NO_ACTIONS,
   }
 
-  it('reads the factory only while its tab is open, on every page of it', async () => {
+  it('reads the factory’s pages only while its tab is open; from the other tabs only what the number on the tab needs, and seldom', async () => {
     vi.useFakeTimers()
     const { api, gets } = fakeBackend({ ...never, [`${FACTORY}/actions`]: () => ({ pending: [{ id: 'act-1', kind: 'settings', at: 1, by: 'me', request_id: null, data: {} }], settled: [] }) })
     setApi(api)
     render(<App />)
     const asked = () => gets.filter((path) => path.startsWith(FACTORY)).length
-    await later(11000)
-    expect(asked()).toBe(0)
+    await later(29000)
+    expect(gets.filter((path) => path.startsWith(FACTORY))).toEqual([`${FACTORY}/requests`])
+    await later(1000)
+    expect(asked()).toBe(2)
+    const hidden = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    await later(90000)
+    expect(asked()).toBe(2) // nobody sees the page
+    hidden.mockRestore()
     // The settings page waits for a save that is in the inbox: it asks again and again.
     for (const page of ['list', 'create', 'settings', 'status']) {
       fireEvent.click(screen.getByTestId('tab-factory'))
@@ -191,10 +197,39 @@ describe('the factory tab', () => {
     await waitFor(() => expect(screen.getByTestId('factory-status-alive').textContent).toBe('動いていません'))
     expect(screen.getByTestId('factory-status-command').textContent).toMatch(/--repo owner\/name$/)
     expect(screen.getByTestId('factory-status-command-repo').textContent).toContain('書き換えてください')
-    for (const page of ['create', 'settings']) {
+    expect((screen.getByTestId('factory-status-before') as HTMLDetailsElement).open).toBe(true)
+    for (const [page, said] of [['create', '工場を起動する時も、同じ名前にします。'], ['settings', '工場を起動する時に決めます。']]) {
       fireEvent.click(screen.getByTestId(`factory-page-${page}`))
-      await waitFor(() => expect(screen.getByTestId(`factory-${page}`).textContent).toContain('工場を起動する時に決めます。'))
+      await waitFor(() => expect(screen.getByTestId(`factory-${page}`).textContent).toContain(said))
     }
+    expect(screen.queryByTestId('tab-factory-waiting')).toBeNull()
+  })
+
+  it('says on the tab, from any other, how many requests wait for the person, and nothing when none does or it cannot be read', async () => {
+    vi.useFakeTimers()
+    const list = example<RequestList>('requests.json')
+    const states = (...names: string[]) => names.map((state, index) => ({ ...structuredClone(list.requests[0]), request: { ...structuredClone(list.requests[0].request), id: `req-00000000000${index}`, state: state as never, runs: [] } }))
+    let requests: RequestList['requests'] | null = states('needs_attention', 'awaiting_approval', 'building', 'done', 'cancelled')
+    const status = example<FactoryStatus>('status.json')
+    const { api } = fakeBackend({ ...never, [`${FACTORY}/requests`]: () => (requests ? { now: list.now, requests } : Promise.reject(refusal(500, 'server_error', 'x'))), [`${FACTORY}/status`]: () => status })
+    setApi(api)
+    render(<App />)
+    await later(0)
+    expect(screen.getByTestId('tab-live').getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByTestId('tab-factory').textContent).toBe('工場 2 件の依頼があなたを待っています')
+    // A role that may not start before the person allows it waits for the person too; the same run of a finished request does not.
+    const starting = { ...example<RequestDetail>('request-detail.json').request.runs[0], status: 'starting' as const, ended_at: null }
+    requests[2].request.runs = [starting]
+    requests[3].request.runs = [starting]
+    status.warnings = ['runs_waiting_for_start_approval']
+    await later(30000)
+    expect(screen.getByTestId('tab-factory-waiting').textContent).toContain('3')
+    requests = states('building', 'done')
+    await later(30000)
+    expect(screen.getByTestId('tab-factory').textContent).toBe('工場')
+    requests = null
+    await later(30000)
+    expect(screen.getByTestId('tab-factory').textContent).toBe('工場')
   })
 
   it('says what to do when the running app is older than the page and knows no factory route', async () => {
