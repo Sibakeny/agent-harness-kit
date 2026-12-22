@@ -558,6 +558,17 @@ describe('FactoryDetail', () => {
     expect(notes()).toEqual([])
   })
 
+  it('says that credits are outside the ceiling when some were spent, dollars beside them or not', async () => {
+    for (const lang of ['ja', 'en'] as const) {
+      const said = FACTORY_TABLES[lang].cost.creditsNotInCeiling
+      for (const [cost, credits] of [[0, 500], [1.2, 0.5], [1.2, 0]] as const) {
+        await show(detailOf(BUILDING, (one) => void Object.assign(one.cost, { cost, credits })), {}, lang)
+        expect(screen.queryAllByTestId('factory-detail-cost-note').some((one) => one.textContent === said), `${cost} ${credits}`).toBe(credits > 0)
+        cleanup()
+      }
+    }
+  })
+
   it('gives the cancel question the focus, and gives it back when the request is kept', async () => {
     await show(detailOf(BUILDING))
     await press('factory-detail-cancel')
@@ -636,6 +647,7 @@ describe('the whole text on a request', () => {
         [without('unreadable'), words.plan.unreadable],
         [without('none'), words.plan.none],
         [without('half_eaten'), words.plan.unreadable],
+        [plan({ status: 'changed' }), words.plan.changed],
         [plan({ parts: {} }), words.plan.unreadable],
         [plan({ parts: { 'plan.md': null as never } }), words.plan.unreadable],
       ] as const) {

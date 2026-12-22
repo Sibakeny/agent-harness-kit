@@ -8,6 +8,12 @@ import type { ActionAccepted, ActionList, ApproveBody, CreateBody, FactoryStatus
 
 const BASE = '/apps/agent-harness-kit/api/factory'
 
+/** The most the backend takes in one call (`MAX_BODY_BYTES` in backend/server.py). */
+export const MAX_SENT_BYTES = 64 * 1024
+
+/** How large a body is as the backend counts it: the bytes of the whole JSON that is sent, not letters. A Japanese letter is three, a line break two. */
+export const sentBytes = (body: object) => new TextEncoder().encode(JSON.stringify(body)).length
+
 export interface FactoryClient {
   requests(): Promise<RequestList>
   detail(id: string): Promise<RequestDetail>

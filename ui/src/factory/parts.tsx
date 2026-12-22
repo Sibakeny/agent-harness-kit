@@ -171,7 +171,7 @@ export function costText(cost: Cost, base: Words): string {
   return inDollars || inCredits || base.spend.noAmount
 }
 
-/** What the amount does not say by itself, one short sentence each: that it is so far, runs still going, runs and answers whose cost is not known. */
+/** What the amount does not say by itself, one short sentence each: that it is so far, runs still going, runs and answers whose cost is not known, credits the ceiling does not see. */
 export function costNotes(request: Request, cost: Cost, words: FactoryWords): string[] {
   const over = request.state === 'done' || request.state === 'cancelled'
   // A run is over and counted, still going, or over with no usage row found (docs/factory.md, the cost section).
@@ -181,6 +181,8 @@ export function costNotes(request: Request, cost: Cost, words: FactoryWords): st
     cost.runs_pending > 0 ? words.cost.pending(cost.runs_pending) : '',
     unknown > 0 ? words.cost.unknownRuns(unknown) : '',
     cost.unpriced > 0 ? words.cost.unpriced(cost.unpriced) : '',
+    // `credits_not_in_ceiling` of backend/factory/cost.py, worked out the same way: no route sends it.
+    cost.credits > 0 ? words.cost.creditsNotInCeiling : '',
   ].filter(Boolean)
 }
 

@@ -1,6 +1,7 @@
 // Making a request from the page: the form, what it refuses, the wait for the factory, and the result.
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { MAX_SENT_BYTES, sentBytes } from '../src/factory/api'
 import { FactoryCreate } from '../src/factory/FactoryCreate'
 import { FACTORY_TABLES } from '../src/factory/words'
 import type { ActionList, FactoryStatus, Settings } from '../src/factoryTypes'
@@ -52,6 +53,36 @@ describe('FactoryCreate', () => {
     })
     expect(text('factory-create-missing')).toBe('対象のリポジトリを書いてください。')
     expect(calls.some((call) => call.name === 'create')).toBe(false)
+  })
+
+  it('counts the size as the backend does, in bytes of what is sent, and says so before sending', async () => {
+    const { calls } = await show()
+    type('title', '費用')
+    const rest = sentBytes({ title: '費用', body: '', repo: 'example-org/example-app' })
+    const send = () =>
+      act(async () => {
+        fireEvent.click(screen.getByTestId('factory-create-send'))
+      })
+    // 21,000 Japanese letters fit; the same number of letters more does not, far below 65,536 letters.
+    type('body', '費'.repeat(21000))
+    expect(text('factory-create-size')).toBe('大きさ: 62 / 64 KB')
+    expect(screen.queryByTestId('factory-create-too-big')).toBeNull()
+    type('body', '費'.repeat(22000))
+    expect(text('factory-create-size')).toBe('大きさ: 65 / 64 KB')
+    expect(text('factory-create-too-big')).toContain('約 1 KB 越えている')
+    await send()
+    expect(calls.some((call) => call.name === 'create')).toBe(false)
+    // A line break is two bytes in what is sent. One byte over is refused, and exactly the limit is sent.
+    const fits = '\n'.repeat(100) + 'a'.repeat(MAX_SENT_BYTES - rest - 200)
+    type('body', `${fits}a`)
+    await send()
+    expect(screen.getByTestId('factory-create-too-big')).toBeTruthy()
+    expect(calls.some((call) => call.name === 'create')).toBe(false)
+    type('body', fits)
+    expect(text('factory-create-size')).toBe('大きさ: 64 / 64 KB')
+    expect(screen.queryByTestId('factory-create-too-big')).toBeNull()
+    await send()
+    expect(calls.find((call) => call.name === 'create')?.args).toEqual([{ title: '費用', body: fits, repo: 'example-org/example-app' }])
   })
 
   it('sends the example body, shows the wait, then the result with a way to the new request', async () => {

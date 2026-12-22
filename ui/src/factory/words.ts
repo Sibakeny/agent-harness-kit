@@ -60,6 +60,7 @@ export interface FactoryWords {
     pending: (count: number) => string
     unknownRuns: (count: number) => string
     unpriced: (count: number) => string
+    creditsNotInCeiling: string
     turns: (count: number) => string
     runs: (count: number) => string
     ceilingNote: string
@@ -118,6 +119,9 @@ export interface FactoryWords {
     needBody: string
     needWords: string
     needRepo: string
+    /** How much of what can be sent at once is used, in KB. */
+    size: (used: number, limit: number) => string
+    tooBig: (over: number) => string
     openNew: string
     another: string
   }
@@ -481,6 +485,7 @@ const JA: FactoryWords = {
     pending: (count) => `動いている実行 ${count} 件`,
     unknownRuns: (count) => `${count} 件の実行の費用は分かりません`,
     unpriced: (count) => `額の分からない応答 ${count} 回`,
+    creditsNotInCeiling: 'クレジットの分は、費用の上限に入りません',
     turns: (count) => `応答 ${count} 回`,
     runs: (count) => `実行 ${count} 件`,
     ceilingNote: '上限は工程の起動の前に見ます。1 回の実行の途中では見ないので、少し越えることがあります。',
@@ -540,6 +545,8 @@ const JA: FactoryWords = {
     needBody: '本文を書いてください。',
     needWords: '見出しの下に、作りたい物を書いてください。',
     needRepo: '対象のリポジトリを書いてください。',
+    size: (used, limit) => `大きさ: ${used} / ${limit} KB`,
+    tooBig: (over) => `一度に送れる大きさを約 ${over} KB 越えているので、送れません。本文を短くしてください。上限は 64 KB で、日本語だと約 21,000 字です。`,
     openNew: 'この依頼を開く',
     another: 'もう 1 件作る',
   },
@@ -888,6 +895,7 @@ const EN: FactoryWords = {
     pending: (count) => `${count} run${count === 1 ? '' : 's'} still going`,
     unknownRuns: (count) => `The cost of ${count} run${count === 1 ? '' : 's'} is not known`,
     unpriced: (count) => `${count} answer${count === 1 ? '' : 's'} with no known amount`,
+    creditsNotInCeiling: 'Credits do not count toward the cost ceiling',
     turns: (count) => `${count} turn${count === 1 ? '' : 's'}`,
     runs: (count) => `${count} run${count === 1 ? '' : 's'}`,
     ceilingNote: 'The ceiling is checked before a stage starts, not during a run, so it can be passed by a little.',
@@ -947,6 +955,8 @@ const EN: FactoryWords = {
     needBody: 'Write a body.',
     needWords: 'Write what you want under the headings.',
     needRepo: 'Name the target repository.',
+    size: (used, limit) => `Size: ${used} of ${limit} KB`,
+    tooBig: (over) => `This is about ${over} KB over what can be sent at once, so it cannot be sent. Shorten the body. The limit is 64 KB, about 65,000 English letters.`,
     openNew: 'Open this request',
     another: 'Make another',
   },

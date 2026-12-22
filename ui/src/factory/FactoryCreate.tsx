@@ -7,7 +7,7 @@ import { Btn } from '@kirocrew/app-sdk/ui'
 import { useEffect, useState, type FormEvent } from 'react'
 import type { Action, Outcome } from '../factoryTypes'
 import type { Words } from '../words'
-import type { FactoryClient } from './api'
+import { MAX_SENT_BYTES, sentBytes, type FactoryClient } from './api'
 import { said, Waiting } from './parts'
 import type { FactoryWords } from './words'
 
@@ -59,6 +59,12 @@ export function FactoryCreate({ client, words, base, shown, onOpen, onStatus }: 
     }
   }, [client, shown])
 
+  const whole = { title: title.trim(), body, repo: repo.trim() }
+  // Rounded up, so that the number shown is past the limit exactly when the backend would refuse.
+  const inKb = (bytes: number) => Math.ceil(bytes / 1024)
+  const size = sentBytes(whole)
+  const over = size - MAX_SENT_BYTES
+
   const send = async (event: FormEvent) => {
     event.preventDefault()
     setThrown(null)
@@ -67,9 +73,11 @@ export function FactoryCreate({ client, words, base, shown, onOpen, onStatus }: 
     if (onlyHeadings(body, words.create.template)) return setMissing('needWords')
     if (!repo.trim()) return setMissing('needRepo')
     setMissing(null)
+    // Said beside the button for as long as it is so.
+    if (over > 0) return
     setBusy(true)
     try {
-      const accepted = await client.create({ title: title.trim(), body, repo: repo.trim() })
+      const accepted = await client.create(whole)
       setAction(accepted.action)
       setOutcome(undefined)
     } catch (error) {
@@ -115,7 +123,9 @@ export function FactoryCreate({ client, words, base, shown, onOpen, onStatus }: 
           <label className="ahk-field">
             {words.create.body}
             <textarea value={body} onChange={(event) => setBody(event.target.value)} rows={14} data-testid="factory-create-body" />
-            <span className="ahk-note">{words.create.bodyHint}</span>
+            <span className="ahk-note">
+              {words.create.bodyHint} <span data-testid="factory-create-size">{words.create.size(inKb(size), inKb(MAX_SENT_BYTES))}</span>
+            </span>
           </label>
           <label className="ahk-field">
             {words.create.repo}
@@ -125,6 +135,11 @@ export function FactoryCreate({ client, words, base, shown, onOpen, onStatus }: 
           {missing ? (
             <p className="ahk-notice" data-tone="error" role="alert" data-testid="factory-create-missing">
               {words.create[missing]}
+            </p>
+          ) : null}
+          {over > 0 ? (
+            <p className="ahk-notice" data-tone="error" role="alert" data-testid="factory-create-too-big">
+              {words.create.tooBig(inKb(over))}
             </p>
           ) : null}
           {thrown ? (
