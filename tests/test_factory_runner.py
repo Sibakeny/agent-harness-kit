@@ -19,7 +19,7 @@ from factory import redact, runner
 from factory.model import STAGES
 from factory.redact import MASK, Redactor, without_paths
 from factory.runner import (
-    COMPLETED, ENDED, FAILED, GONE, MODEL_LIMIT, NOT_APPROVED, QUEUED, RUNNING, STOPPED, UNKNOWN, WAITING,
+    COMPLETED, ENDED, FAILED, GONE, MODEL_LIMIT, MODEL_UNAVAILABLE, NOT_APPROVED, NOT_TAKEN, QUEUED, RUNNING, STOPPED, UNKNOWN, WAITING,
     Look, NotInForm, NotStarted, SpawnLauncher, Unsure,
 )
 
@@ -98,6 +98,23 @@ class StartTests(LauncherCase):
             self.launcher(spawn_run=(1, "", "a line\nError: 503\n")).start("ahk-product", "haiku", LABEL)
         self.assertEqual(raised.exception.note, "Error: 503")
 
+    def test_a_refusal_that_passes_is_told_from_every_other_one(self):
+        for said in (  # as Kiro Crew 0.16.1 words its answers 429, 503, 503 and 400
+            "capacity reached (4 subagents running); retry later", "subagents not available", "The durable work queue is unavailable.",
+            "spawn refused: gateway admission is closed", "429 Too Many Requests",
+        ):
+            with self.subTest(said), self.assertRaises(runner.Busy) as raised:
+                self.launcher(spawn_run=(1, "", f"a line before\nError: {said}\n")).start("ahk-product", "haiku", LABEL)
+            self.assertEqual(str(raised.exception), f"Error: {said}")
+        for said, kind in (
+            ("spawn refused: agent 'x' may not be started here", NotStarted), ("unknown agent 'capacity reached (4)'", NotStarted), ("429th agent is unknown", NotStarted),
+            ("500 Internal Server Error", Unsure), ("503", Unsure), ("the spawn may have started", Unsure),  # these may have reached it
+        ):
+            with self.subTest(said), self.assertRaises(kind):
+                self.launcher(spawn_run=(1, "", f"Error: {said}\n")).start("ahk-product", "haiku", LABEL)
+        with self.assertRaises(NotStarted):  # words of another line are not the refusal
+            self.launcher(spawn_run=(1, "", "subagents not available\nError: unknown agent\n")).start("ahk-product", "haiku", LABEL)
+
     def test_the_command_runs_without_a_shell_and_without_the_github_token(self):
         with mock.patch.object(subprocess, "run", return_value=mock.Mock(returncode=0, stdout="", stderr="")) as started:
             runner.execute({"PATH": "/bin", "AHK_FACTORY_GITHUB_TOKEN": "x"})(["kirocrew", "spawn", "list"])
@@ -128,6 +145,8 @@ class BoardTests(LauncherCase):
         for icon, text, state, ending in (
             ("⏳", "x", RUNNING, None), ("🕒", "x", QUEUED, None), ("🕒", "x (resuming)", RUNNING, None), ("✅", "x", ENDED, COMPLETED),
             ("⏹️", "x", ENDED, STOPPED), ("❌", "x (failed: spawn rejected)", ENDED, NOT_APPROVED), ("❌", "x (failed: broke)", ENDED, FAILED),
+            ("❌", "x (failed: spawn rejected: the gateway closed admission before the run began)", ENDED, NOT_TAKEN), ("❌", "x (failed: spawn refused: gateway admission is closed)", ENDED, NOT_TAKEN),
+            ("❌", "x (failed: model_unavailable: model 'opus' is not served to this account on this backend)", ENDED, MODEL_UNAVAILABLE),
             ("❌", "x (failed: You've hit your session limit)", ENDED, MODEL_LIMIT), ("🦄", "x", UNKNOWN, None),
         ):
             with self.subTest(icon=icon, text=text):
@@ -817,7 +836,7 @@ class RedactTests(unittest.TestCase):
         known = (("/private/var/x/factory", "<factory>"), ("/Users/someone", "~"))
         for text, wanted in (
             ("/private/var/x/factory/requests/r", "<factory>/requests/r"), ("(/Users/someone/work/a.py:12)", "(~/work/a.py:12)"), ("/Users/someone-else/x", "~/x"), ("file:///Users/someone/x", "file://~/x"),
-            ("/private/var/folders/fc/f_mk/T/tmp.x/a.py:3: E1", "<path>:3: E1"), ("see `/var/folders/fc/f_mk/T/x`.", "see `<path>`."), ("/private/tmp/a-1/b", "<path>"),
+            ("/private/var/folders/zz/zz_zz/T/tmp.x/a.py:3: E1", "<path>:3: E1"), ("see `/var/folders/zz/zz_zz/T/x`.", "see `<path>`."), ("/private/tmp/a-1/b", "<path>"),
             ("/tmp/a/-Users-someone-work-kit/b", "/tmp/a/<path>/b"), ("/home/other/work/x.py", "~/work/x.py"), ("C:\\Users\\other\\x", "~\\x"), ("/Volumes/Work/x", "<path>"),
         ):
             with self.subTest(text):

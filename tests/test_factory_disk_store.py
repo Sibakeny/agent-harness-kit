@@ -122,6 +122,22 @@ class StateFileTest(Folder):
             self.put("state.json", newer)
             self.store.load()
 
+    def test_a_state_from_before_the_status_named_githubs_default_branch_is_read(self):
+        self.store.save(dataclasses.replace(sample.sample_state(), revision=1))
+        data = json.loads((self.folder / "state.json").read_bytes())
+        self.assertEqual(data["status"].pop("github_default_branch"), "main")
+        self.put("state.json", json.dumps(data))
+        state = self.again().load()
+        self.assertIsNone(state.status.github_default_branch)
+        self.assertEqual(state.requests, sample.sample_state().requests)
+        store = self.again()
+        store.save(dataclasses.replace(store.load(), revision=2))
+        self.assertIn("github_default_branch", json.loads((self.folder / "state.json").read_bytes())["status"])
+        for broken in ({**data, "status": None}, {**data, "status": []}, {**data, "status": {**data["status"], "github_default_branch": 1}}):
+            self.put("state.json", json.dumps(broken))
+            with self.assertRaises(disk_store.UnreadableState):
+                self.again().load()
+
     def test_a_link_a_folder_or_a_pipe_in_place_of_the_state_is_not_read(self):
         elsewhere = self.put("elsewhere.json", json.dumps({"version": 1}))
         state = self.folder / "state.json"

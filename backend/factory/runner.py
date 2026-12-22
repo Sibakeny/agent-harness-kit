@@ -3,7 +3,7 @@
 `Launcher` is the port the resident process uses. It says nothing about how a
 run is started, so another way can take the place of this one:
 
-    start(role, model, task) -> run id     or NotStarted / Unsure
+    start(role, model, task) -> run id     or NotStarted / Busy / Unsure
     board() -> Board                       one look at every run, once per tick
     answer(run_id) -> str | None           what the role said, while it is kept
     approval_mode() -> str                 how the machine treats a tool a role wants to use; read, never changed
@@ -54,6 +54,8 @@ FAILED = "failed"
 STOPPED = "stopped"  # a person stopped it
 NOT_APPROVED = "not_approved"  # the approval to start it was refused or ran out
 MODEL_LIMIT = "model_limit"  # the model's usage limit
+MODEL_UNAVAILABLE = "model_unavailable"  # Kiro Crew does not take the name of the model; the run ended before its task was read
+NOT_TAKEN = "not_taken"  # Kiro Crew was closing: the run never began, and that says nothing about it
 
 
 @dataclass(frozen=True)
@@ -85,6 +87,11 @@ class NotStarted(Exception):
     def __init__(self, message: str, note: str = ""):
         super().__init__(message)
         self.note = note
+
+
+class Busy(Exception):
+    """Nothing was started, for a reason that passes by itself: no free place, or Kiro Crew is starting or closing. The message
+    is what the machine said."""
 
 
 class Unsure(Exception):
@@ -137,6 +144,13 @@ _STARTED = re.compile(r"(?:Spawned|Queued) subagent ([0-9a-f]{16})\b")
 _RUN_ID = re.compile(r"[0-9a-f]{16}\Z")
 _MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,63}\Z")
 _NOT_APPROVED = re.compile(r"unanswered spawn approval|spawn rejected", re.IGNORECASE)
+# How Kiro Crew 0.16.1 words a refusal that passes: 429 and 503 come as these words, without the number.
+_BUSY = re.compile(
+    r"Error: (?:capacity reached \(|subagents not available\b|The durable work queue is unavailable\b|spawn refused: gateway admission is closed\b|429\b)"
+)
+# The gateway closed after a start was accepted, before the run began.
+_CLOSED = re.compile(r"spawn refused: gateway admission is closed|spawn rejected: the gateway closed admission", re.IGNORECASE)
+_NO_SUCH_MODEL = re.compile(r"\bmodel_unavailable:")
 # The phrases Kiro Crew itself reads as a spent allowance, and the ones Claude Code answers with.
 _LIMIT = re.compile(
     r"\b(?:monthly|daily|weekly|session|usage|(?:5|five)[\s-]?hour|overage)\s+(?:usage\s+)?limit\b"
@@ -193,6 +207,8 @@ class SpawnLauncher(Launcher):
         said = " ".join(line for line in err.splitlines() if line.startswith("Error"))
         if "ownership not verified" in said:  # looked at before anything is sent
             raise NotStarted("the Kiro Crew gateway does not answer", said)
+        if _BUSY.match(said):
+            raise Busy(said)
         if not said or re.search(r"not running|may have started|lost connection|busy|Error: 5\d\d", said):
             # The request may have reached the gateway: starting it again could make two. "gateway not running" is said of
             # every broken connection, also of one that broke after the gateway took the request.
@@ -297,6 +313,10 @@ def _read_record(folder: Path, alive: Callable[[int], bool]) -> tuple[Look, str]
 
 
 def _why(reason: str) -> str:
+    if _NO_SUCH_MODEL.search(reason):
+        return MODEL_UNAVAILABLE
+    if _CLOSED.search(reason):
+        return NOT_TAKEN
     if _NOT_APPROVED.search(reason):
         return NOT_APPROVED
     return MODEL_LIMIT if says_model_limit(reason) else FAILED

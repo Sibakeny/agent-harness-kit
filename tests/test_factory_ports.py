@@ -12,7 +12,7 @@ from factory.model import Labels, Malformed
 class PortTest(unittest.TestCase):
     def test_the_port_itself_does_nothing(self):
         api = ports.GitHubApi()
-        for call in (lambda: api.trigger_events(0.0), lambda: api.checks(sample.HEAD_1), lambda: api.default_branch_protection()):
+        for call in (lambda: api.trigger_events(0.0), lambda: api.checks(sample.HEAD_1), lambda: api.default_branch_protection(), lambda: api.default_branch(), lambda: api.up_to_date(sample.HEAD_1)):
             with self.assertRaises(NotImplementedError):
                 call()
 
@@ -153,6 +153,38 @@ class FakeGitHubTest(unittest.TestCase):
         self.assertEqual((self.gh.writes, self.gh.writes_last_hour(sample.T0)), (writes, 2))
         self.assertTrue(self.gh.budget.take(sample.T0))
         self.assertEqual(self.gh.merge(opened.number, sample.HEAD_1, "squash"), merged)  # also with the budget spent
+
+    def left_behind(self, head):
+        self.gh.behind.add(head)
+
+    def test_a_head_without_the_newest_commit_of_the_default_branch_is_not_merged(self):
+        opened = self.gh.create_pr("factory/req-0123456789ab-u1-request-store", "pr-title.txt", "pr-body.md", draft=False)
+        self.gh.push(opened.number, sample.HEAD_1)
+        self.assertTrue(self.gh.up_to_date(sample.HEAD_1))
+        self.left_behind(sample.HEAD_1)  # another pull request was merged since
+        self.assertFalse(self.gh.up_to_date(sample.HEAD_1))
+        writes = list(self.gh.writes)
+        self.assertEqual(self.gh.merge(opened.number, sample.HEAD_1, "merge"), ports.MergeResult(opened.number, "behind", None))
+        self.assertEqual((self.gh.writes, self.gh.writes_last_hour(sample.T0)), (writes, 1))
+        self.gh.push(opened.number, sample.HEAD_2)  # it took the default branch in
+        merged = self.gh.merge(opened.number, sample.HEAD_2, "merge")
+        self.assertEqual(merged.result, "merged")
+        self.left_behind(sample.HEAD_2)  # a merged one is merged, whatever came after it
+        self.assertEqual(self.gh.merge(opened.number, sample.HEAD_2, "merge"), merged)
+
+    def test_a_pull_request_a_person_closed_is_found_as_closed_and_not_merged(self):
+        branch = "factory/req-0123456789ab-u1-request-store"
+        first = self.gh.create_pr(branch, "pr-title.txt", "pr-body.md", draft=False)
+        self.gh.push(first.number, sample.HEAD_1)
+        self.assertFalse(self.gh.find_pr(branch).closed)
+        self.gh.close(first.number)
+        self.assertTrue(self.gh.pr(first.number).closed)
+        self.assertEqual(self.gh.find_pr(branch), self.gh.pr(first.number))
+        self.assertEqual(self.gh.merge(first.number, sample.HEAD_1, "merge"), ports.MergeResult(first.number, "not_mergeable", None))
+        second = self.gh.create_pr(branch, "pr-title.txt", "pr-body.md", draft=False)  # what a person's resume leads to
+        self.assertEqual(self.gh.find_pr(branch).number, second.number)  # the open one comes before the closed one
+        self.gh.close(second.number)
+        self.assertEqual(self.gh.find_pr(branch).number, second.number)  # and of two closed ones the newest
 
     def into_another_branch(self, number):
         self.gh.merge_answers[number] = "not_mergeable"
