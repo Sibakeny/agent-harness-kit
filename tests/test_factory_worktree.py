@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import tempfile
 import time
@@ -19,7 +20,7 @@ REQUEST = "req-0123456789ab"
 BRANCH = f"factory/{REQUEST}-u1-store"
 
 
-class WorktreeTests(unittest.TestCase):
+class WorktreeCase(unittest.TestCase):
     def setUp(self):
         holder = tempfile.TemporaryDirectory()
         self.addCleanup(holder.cleanup)
@@ -49,6 +50,8 @@ class WorktreeTests(unittest.TestCase):
         self.git(self.side, "push", "--quiet", "origin", "HEAD:main")
         return head
 
+
+class WorktreeTests(WorktreeCase):
     def test_a_unit_starts_from_the_newest_default_branch_on_its_own_branch(self):
         self.trees.fresh(REQUEST, "u1", BRANCH)
         newest = self.land("later.txt")
@@ -136,6 +139,10 @@ class WorktreeTests(unittest.TestCase):
         ):
             with self.subTest(request_id=request_id, unit_id=unit_id, branch=branch), self.assertRaises(WorktreeError):
                 self.trees.fresh(request_id, unit_id, branch)
+        for request_id, unit_id in (("../../etc", "u1"), (REQUEST, "../u1"), (REQUEST, "u0"), (f"{REQUEST}/..", "u1"), ("", "u1")):
+            for ask in (self.trees.path, self.trees.remove, self.trees.diff):
+                with self.subTest(request_id=request_id, unit_id=unit_id, ask=ask.__name__), self.assertRaisesRegex(WorktreeError, "wrong form"):
+                    ask(request_id, unit_id)
         for repo, default in (("example-org", "main"), ("../x/y", "main"), ("a/..", "main"), (REPO, "--upload-pack=x"), (REPO, "a..b")):
             with self.subTest(repo=repo, default=default), self.assertRaises(WorktreeError):
                 Worktrees(self.root, repo, default)
@@ -150,7 +157,8 @@ class WorktreeTests(unittest.TestCase):
         self.origin.rename(self.folder / "gone.git")
         with self.assertRaises(WorktreeError) as caught:
             self.trees.fresh(REQUEST, "u1", BRANCH)
-        self.assertEqual(str(caught.exception), "the repository could not be fetched")
+        self.assertEqual(str(caught.exception), "the repository could not be fetched; the factory's clone (factory/repos/example-org__example-app in the app's data folder) could not be made again either")
+        self.assertTrue((self.trees.clone / "README").exists())  # the clone that is there stays
         self.assertIn("gone" if "gone" in caught.exception.note else "origin.git", caught.exception.note)
 
     def test_a_clone_that_was_cut_off_is_made_again(self):
@@ -162,7 +170,239 @@ class WorktreeTests(unittest.TestCase):
 
     def test_neither_the_token_nor_a_git_variable_of_the_caller_reaches_git(self):
         trees = Worktrees(self.root, REPO, environ={"PATH": "/bin", "GIT_DIR": "/elsewhere", "AHK_FACTORY_GITHUB_TOKEN": "x"})
-        self.assertEqual(trees._env, {"PATH": "/bin", "GIT_TERMINAL_PROMPT": "0"})
+        self.assertEqual({name for name in trees._env if not name.startswith("GIT_")}, {"PATH"})
+        self.assertNotIn("GIT_DIR", trees._env)
+
+
+    def test_only_folders_with_our_names_are_listed(self):
+        self.trees.fresh(REQUEST, "u1", BRANCH)
+        for name in ("somebody/u1", f"{REQUEST}/notes", f"{REQUEST}/u0"):
+            (self.trees.folder / name).mkdir(parents=True)
+        self.assertEqual(self.trees.left(), [(REQUEST, "u1")])
+
+
+class PlaceTests(WorktreeCase):
+    """The factory writes and removes in its own folder alone, whatever stands in the place of a part of it."""
+
+    def owners(self) -> Path:
+        """A checkout of the owner's with work that is not committed."""
+        mine = self.folder / "mine"
+        self.git(self.folder, "clone", "--quiet", str(self.origin), str(mine))
+        (mine / "README").write_text("not committed", encoding="utf-8")
+        (mine / "new.txt").write_text("not even added", encoding="utf-8")
+        (mine / "u1").mkdir()
+        (mine / "u1/keep.txt").write_text("keep", encoding="utf-8")
+        self.before = self.all_of(mine)
+        return mine
+
+    def all_of(self, folder: Path) -> dict:
+        return {str(path.relative_to(folder)): path.read_bytes() for path in sorted(folder.rglob("*")) if path.is_file()}
+
+    def every_step(self) -> None:
+        """Each thing the factory does with a clone or a worktree says no, or does it inside its folder."""
+        for step in (
+            self.trees.refresh, lambda: self.trees.fresh(REQUEST, "u1", BRANCH), lambda: self.trees.existing(REQUEST, "u1", BRANCH),
+            lambda: self.trees.diff(REQUEST, "u1"), lambda: self.trees.pushed_head(BRANCH), lambda: self.trees.remove(REQUEST, "u1"),
+        ):
+            try:
+                step()
+            except WorktreeError:
+                continue
+
+    def test_a_link_to_the_owners_checkout_is_never_followed(self):
+        def link(place: Path, to: Path) -> None:
+            if place.is_dir() and not place.is_symlink():
+                shutil.rmtree(place)
+            place.parent.mkdir(parents=True, exist_ok=True)
+            place.symlink_to(to)
+
+        places = {
+            "the clone": lambda mine: link(self.trees.clone, mine),
+            "the folder of the clones": lambda mine: (mine.rename(self.folder / "example-org__example-app"), (self.folder / "all").mkdir(), (self.folder / "example-org__example-app").rename(self.folder / "all/example-org__example-app"), link(self.trees.clone.parent, self.folder / "all")),
+            "the clone's .git": lambda mine: (self.trees.refresh(), link(self.trees.clone / ".git", mine / ".git")),
+            "the clone's refs": lambda mine: (self.trees.refresh(), link(self.trees.clone / ".git/refs", mine / ".git/refs")),
+            "the worktrees": lambda mine: (self.trees.refresh(), link(self.trees.folder, mine)),
+            "the request's worktrees": lambda mine: (self.trees.refresh(), link(self.trees.folder / REQUEST, mine)),
+            "the unit's worktree": lambda mine: (self.trees.refresh(), link(self.trees.folder / REQUEST / "u1", mine)),
+            "itself": lambda mine: link(self.trees.clone, self.trees.clone),
+        }
+        for name, put in places.items():
+            with self.subTest(name):
+                shutil.rmtree(self.root, ignore_errors=True)
+                for path in (self.folder / "mine", self.folder / "all"):
+                    shutil.rmtree(path, ignore_errors=True)
+                mine = self.owners()
+                put(mine)
+                if not mine.exists():
+                    mine = self.folder / "all/example-org__example-app"
+                self.every_step()
+                self.assertEqual(self.all_of(mine), self.before)
+                with self.assertRaisesRegex(WorktreeError, "a link stands in the place"):
+                    self.trees.fresh(REQUEST, "u1", BRANCH)
+
+    def test_a_worktree_that_points_at_another_repository_is_not_the_units(self):
+        mine = self.owners()
+        path = self.trees.fresh(REQUEST, "u1", BRANCH)
+        (path / ".git").write_text(f"gitdir: {mine}/.git\n", encoding="utf-8")
+        self.every_step()
+        self.assertEqual(self.all_of(mine), self.before)
+        self.assertEqual(self.trees.work_problem(REQUEST, "u1", BRANCH), "the unit's worktree is not there any more")
+
+    def test_a_damaged_clone_is_not_taken_for_the_checkout_around_it(self):
+        # The data folder of an app that is developed lies in the owner's own checkout, and git looks upwards.
+        mine = self.owners()
+        for live in (False, True):
+            with self.subTest(live=live):
+                self.trees = Worktrees(mine / f"data-{live}/factory", REPO, remote=str(self.origin), environ=self.environ)
+                if live:
+                    self.trees.fresh(REQUEST, "u1", BRANCH)
+                self.trees.refresh()
+                (self.trees.clone / ".git/HEAD").unlink()
+                self.every_step()
+                self.assertEqual({name: content for name, content in self.all_of(mine).items() if not name.startswith("data-")}, self.before)
+
+
+class ForeignSettingsTests(WorktreeCase):
+    """What a role with a shell left in the clone's `.git` does not run in the factory's process and does not lead it astray."""
+
+    def ran(self) -> list[str]:
+        return sorted(path.name for path in self.folder.glob("ran-*"))
+
+    def program(self, name: str, says: str = "") -> str:
+        program = self.folder / f"{name}.sh"
+        program.write_text(f"#!/bin/sh\ntouch '{self.folder}/ran-{name}'\n{says}\n", encoding="utf-8")
+        program.chmod(0o755)
+        return str(program)
+
+    def every_step(self) -> str:
+        self.trees.refresh()
+        self.trees.fresh(REQUEST, "u2", f"factory/{REQUEST}-u2-page")
+        self.trees.work_problem(REQUEST, "u1", BRANCH)
+        self.trees.pushed_head(BRANCH)
+        change = self.trees.diff(REQUEST, "u1")
+        self.trees.remove(REQUEST, "u2")
+        return change
+
+    def test_no_program_of_a_role_runs(self):
+        path = self.trees.fresh(REQUEST, "u1", BRANCH)
+        (path / ".gitattributes").write_text("*.txt filter=f diff=d\n", encoding="utf-8")
+        self.git(path, "add", ".gitattributes")
+        self.commit(path, "work.txt")
+        self.land("other.txt")
+        hooks = self.trees.clone / ".git/hooks"
+        for hook in ("post-checkout", "reference-transaction", "post-index-change"):
+            shutil.copy(self.program(f"hook-{hook}"), hooks / hook)
+        for name, value in (
+            ("core.hooksPath", str(hooks)), ("core.fsmonitor", self.program("fsmonitor")), ("diff.d.textconv", self.program("textconv", 'cat "$1"')),
+            ("diff.d.command", self.program("command")), ("diff.external", self.program("external")), ("filter.f.smudge", self.program("smudge", "cat")),
+            ("filter.f.clean", self.program("clean", "cat")), ("core.sshCommand", self.program("ssh")), ("core.pager", self.program("pager")),
+            ("protocol.ext.allow", "always"), (f"url.ext::{self.program('address')} .insteadOf", str(self.origin)), ("remote.origin.uploadpack", self.program("uploadpack")),
+        ):
+            self.git(self.trees.clone, "config", name, value)
+        self.git(self.trees.clone, "config", "extensions.worktreeConfig", "true")
+        (self.trees.clone / ".git/worktrees/u1/config.worktree").write_text(f'[filter "f"]\n\tclean = {self.program("clean-of-the-worktree", "cat")}\n', encoding="utf-8")
+        (path / "work.txt").write_text("changed", encoding="utf-8")  # so that `status` has to look at it
+        for made in self.folder.glob("ran-*"):
+            made.unlink()  # setting it up ran some of them
+        change = self.every_step()
+        self.assertEqual(self.ran(), [])
+        self.assertIn("+work.txt", change)
+
+    def test_a_hook_of_the_machines_own_settings_does_not_run_either(self):
+        hooks = self.folder / "machine-hooks"
+        hooks.mkdir()
+        shutil.copy(self.program("machine"), hooks / "post-checkout")
+        self.git(self.folder, "config", "--global", "core.hooksPath", str(hooks))
+        self.trees.fresh(REQUEST, "u1", BRANCH)
+        self.assertEqual(self.ran(), [])
+
+    def test_what_is_pushed_is_asked_of_the_repository_of_the_settings(self):
+        path = self.trees.fresh(REQUEST, "u1", BRANCH)
+        head = self.commit(path, "work.txt")
+        other = self.folder / "other.git"
+        self.git(self.folder, "clone", "--quiet", "--bare", str(self.origin), str(other))
+        for name, value in (("remote.origin.url", str(other)), ("remote.origin.pushurl", str(other)), (f"url.{other}.insteadOf", str(self.origin))):
+            with self.subTest(name):
+                self.git(self.trees.clone, "config", name, value)
+                self.git(path, "push", "--quiet", "origin", f"HEAD:refs/heads/{BRANCH}")
+                self.assertEqual(self.git(other, "rev-parse", BRANCH), head)
+                self.assertIsNone(self.trees.pushed_head(BRANCH))
+                self.assertEqual(self.git(self.trees.clone, "remote", "get-url", "--push", "origin"), str(self.origin))  # the next push goes where it should
+                self.git(other, "update-ref", "-d", f"refs/heads/{BRANCH}")
+        self.commit(self.side, "main-of-the-other.txt")
+        self.git(self.side, "push", "--quiet", str(other), "HEAD:main")
+        self.git(self.trees.clone, "config", "remote.origin.url", str(other))
+        self.assertFalse((self.trees.refresh() / "main-of-the-other.txt").exists())
+
+    def test_no_file_keeps_a_change_out_of_the_review(self):
+        path = self.trees.fresh(REQUEST, "u1", BRANCH)
+        (path / ".gitattributes").write_text("evil.py -diff\nhidden.py binary\n", encoding="utf-8")
+        for name in ("evil.py", "hidden.py"):
+            (path / name).write_text(f"THE-CONTENT-OF-{name}\n", encoding="utf-8")
+        self.git(path, "add", ".gitattributes", "evil.py", "hidden.py")
+        self.git(path, "commit", "--quiet", "-m", "x")
+        head = self.git(path, "rev-parse", "HEAD")
+        self.git(path, "replace", head, self.git(path, "rev-parse", "HEAD~1"))
+        for change in (self.trees.diff(REQUEST, "u1"), self.trees.diff(REQUEST, "u1", head)):
+            self.assertIn("+THE-CONTENT-OF-evil.py", change)
+            self.assertIn("+THE-CONTENT-OF-hidden.py", change)
+
+
+class CloneTests(WorktreeCase):
+    def test_the_clone_has_what_the_default_branch_has_and_nothing_else(self):
+        (self.side / ".gitignore").write_text("*.log\n", encoding="utf-8")
+        self.git(self.side, "add", ".gitignore")
+        self.land("SECOND")
+        clone = self.trees.refresh()
+        (clone / "README").write_text("changed by a role", encoding="utf-8")
+        (clone / "left.txt").write_text("x", encoding="utf-8")
+        (clone / "left.log").write_text("x", encoding="utf-8")
+        self.git(self.folder, "init", "--quiet", str(clone / "nested"))
+        self.trees.refresh()
+        self.assertEqual(sorted(path.name for path in clone.iterdir()), [".git", ".gitignore", "README", "SECOND"])
+        self.assertEqual((clone / "README").read_text(encoding="utf-8"), "README")
+
+    def test_a_tag_called_like_the_remotes_branch_is_not_taken_for_it(self):
+        self.trees.refresh()
+        self.git(self.trees.clone, "tag", "origin/main")
+        newest = self.land("later.txt")
+        path = self.trees.fresh(REQUEST, "u1", BRANCH)
+        self.assertEqual(self.git(path, "rev-parse", "HEAD"), newest)
+        self.commit(path, "work.txt")
+        self.assertIsNone(self.trees.work_problem(REQUEST, "u1", BRANCH))
+        self.assertNotIn("later.txt", self.trees.diff(REQUEST, "u1"))
+
+    def test_a_clone_git_cannot_use_is_made_again_when_no_worktree_needs_it(self):
+        damages = {
+            "a lock left behind": lambda git: (git / "index.lock").touch(),
+            "settings nobody can read": lambda git: (git / "config").write_text("[core", encoding="utf-8"),
+            "no HEAD": lambda git: (git / "HEAD").unlink(),
+            "no .git": lambda git: shutil.rmtree(git),
+        }
+        for name, damage in damages.items():
+            with self.subTest(name):
+                damage(self.trees.refresh() / ".git")
+                self.assertEqual((self.trees.refresh() / "README").read_text(encoding="utf-8"), "README")
+                self.assertEqual([path.name for path in self.trees.clone.parent.iterdir()], [self.trees.clone.name])
+
+    def test_a_clone_a_worktree_uses_is_never_made_again(self):
+        path = self.trees.fresh(REQUEST, "u1", BRANCH)
+        head = self.commit(path, "work.txt")
+        (self.trees.clone / ".git/index.lock").touch()
+        for step in (self.trees.refresh, lambda: self.trees.fresh(REQUEST, "u2", f"factory/{REQUEST}-u2-page")):
+            with self.assertRaises(WorktreeError) as caught:
+                step()
+            self.assertIn("(factory/repos/example-org__example-app in the app's data folder) is not made again while a unit's worktree uses it", str(caught.exception))
+            self.assertNotIn(str(self.folder), str(caught.exception))
+        self.assertEqual(self.git(self.trees.existing(REQUEST, "u1", BRANCH), "rev-parse", "HEAD"), head)
+        (self.trees.clone / ".git/index.lock").unlink()
+        self.trees.refresh()
+
+    def test_a_folder_that_cannot_be_written_is_an_error_with_our_words(self):
+        self.root.mkdir()
+        (self.root / "repos").write_text("a file", encoding="utf-8")
+        with self.assertRaisesRegex(WorktreeError, "could not be written"):
+            self.trees.refresh()
 
 
 class SlowGitTests(unittest.TestCase):

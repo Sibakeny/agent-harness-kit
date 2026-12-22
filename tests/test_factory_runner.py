@@ -2,17 +2,20 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+import shutil
 import subprocess
 import tempfile
 import time
+import unicodedata
 import unittest
 from pathlib import Path
 from unittest import mock
 
 import backend_path  # noqa: F401
 
-from factory import runner
+from factory import redact, runner
 from factory.model import STAGES
 from factory.redact import MASK, Redactor, without_paths
 from factory.runner import (
@@ -71,8 +74,12 @@ class StartTests(LauncherCase):
     def test_what_did_not_start_and_what_may_have(self):
         cases = {
             (127, "", ""): NotStarted,
-            (1, "", "Error: gateway not running\n"): NotStarted,
+            (1, "", "Error: gateway ownership not verified: x\n"): NotStarted,
             (1, "", "Error: unknown agent\n"): NotStarted,
+            (1, "", "Error: gateway not running (cannot reach dashboard on port 5476)\n"): Unsure,  # also said when the line broke after the request
+            (1, "", "Error: gateway on port 5476 is up but busy; the spawn may have started -- check `kirocrew spawn list` before re-running\n"): Unsure,
+            (1, "", "Error: the spawn may have started\n"): Unsure,
+            (1, "", "Error: busy\n"): Unsure,
             (124, "", ""): Unsure,  # it did not come back in time
             (1, "", ""): Unsure,
             (1, "", "Error: lost connection to the gateway\n"): Unsure,
@@ -91,7 +98,17 @@ class StartTests(LauncherCase):
         self.assertNotIn("shell", options)
         self.assertEqual(options["env"], {"PATH": "/bin", "PYTHONUTF8": "1"})
         self.assertTrue(options["start_new_session"])
-        self.assertEqual(runner.execute({"PATH": ""})(["no-such-program-anywhere"])[0], 127)
+
+    def test_a_program_that_cannot_be_started_or_does_not_end_is_an_answer_too(self):
+        run = runner.execute({"PATH": f"{self.records}:/bin:/usr/bin"})
+        self.assertEqual(run(["no-such-program-anywhere"])[0], 127)
+        for name, content, mode in (("forbidden", "#!/bin/sh\n", 0o644), ("no-program", "\x00\x01", 0o755)):
+            (self.records / name).write_text(content, encoding="utf-8")
+            (self.records / name).chmod(mode)
+            with self.subTest(name):
+                self.assertEqual(run([str(self.records / name)])[0], 127)
+        with mock.patch.object(runner, "COMMAND_SECONDS", 0.1):
+            self.assertEqual(run(["sleep", "30"]), (124, "", ""))
 
 
 class BoardTests(LauncherCase):
@@ -121,6 +138,26 @@ class BoardTests(LauncherCase):
             shown = f"{label}\\x0aRead"[:60]
             board = self.launcher(spawn_list=(0, f"  ⏳ {A}  {shown}\n", "")).board()
             self.assertEqual(board.find(label), A, shown)
+
+    def test_the_task_of_another_run_cannot_make_a_row(self):
+        for sign in ("\u2028", "\u2029", "\x85", "\x0b", "\x0c", "\x1c"):
+            with self.subTest(repr(sign)):
+                board = self.launcher(spawn_list=(0, f"  ⏳ {B}  x{sign}  ✅ {A}  {LABEL}\n", "")).board()
+                self.assertEqual((board.of(A).state, board.find(LABEL), board.of(B).state, board.complete), (GONE, None, RUNNING, True))
+
+    def test_of_two_runs_with_one_label_the_one_that_lives_is_followed(self):
+        for rows in ((f"  ❌ {A}  {LABEL} (failed: x)", f"  ⏳ {B}  {LABEL}"), (f"  ⏳ {B}  {LABEL}", f"  ❌ {A}  {LABEL} (failed: x)")):
+            with self.subTest(rows):
+                self.assertEqual(self.launcher(spawn_list=(0, "\n".join(rows) + "\n", "")).board().find(LABEL), B)
+
+    def test_only_a_run_id_names_a_record(self):
+        for name in (A[:-1], f"{A}0", A.upper(), "g" * 16):
+            (self.records / name).mkdir()
+            (self.records / name / "state.json").write_text(json.dumps({"task": LABEL, "pid": 1}), encoding="utf-8")
+            (self.records / name / "result.txt").write_text("x", encoding="utf-8")
+        launcher = self.launcher(spawn_list=(0, "", ""))
+        self.assertEqual(launcher.board().runs, {})
+        self.assertEqual([launcher.answer(name) for name in (A[:-1], f"{A}0", A.upper(), "", ".", f"{A}\n")], [None] * 6)
 
     def test_attempt_1_is_not_found_as_attempt_12(self):
         row = f"  ⏳ {A}  {LABEL}2\\x0aRepl\n"
@@ -179,7 +216,7 @@ class FormTests(unittest.TestCase):
     def setUp(self):
         holder = tempfile.TemporaryDirectory()
         self.addCleanup(holder.cleanup)
-        self.folder = Path(holder.name)
+        self.folder = Path(holder.name).resolve()
         (self.folder / "units/u1").mkdir(parents=True)
 
     def put(self, name: str, content) -> None:
@@ -222,7 +259,105 @@ class FormTests(unittest.TestCase):
                 self.put("plan-check-product.md", f"{text}\n\nmore")
                 self.assertEqual(runner.verdict("plan_check_product", self.folder, None), word)
 
+    def test_a_report_that_can_be_read_in_two_ways_has_no_verdict(self):
+        line = runner.report_line(LABEL)
+        twice = lambda one, two: runner.report_in(f"{line}\n{one}\n\ndraft\n{line}\n{two}\n\nfinal\n", LABEL)  # noqa: E731
+        for stage, unit_id in (("plan_check_product", None), ("plan_check_architecture", None), ("review", "u1"), ("security", "u1")):
+            good, bad = runner.VERDICTS[stage]
+            spoken = bad.replace("-", " ").replace("_", " ").lower()
+            for text in (
+                f"{good}\n{bad}", f"{good}\n\n| 1 | x |\n\n{bad}", f"{bad}\n\nmore\n{good}", f"{good}\nmore\n{good}", f"{bad}\n{bad}",
+                twice(good, bad), twice(bad, good), twice(good, good), f"{good}\nx\u2028{bad}", f"{good}\rx\r{bad}", f"{good}\n**{bad}**", f"{good}\n> {bad}.",
+                f"{good}\n- `{bad}`", f"{good}\n{spoken}", f"{good}\nVerdict: {bad}", f"{good}\n**Final verdict:** {spoken}!", f"{good}\n{bad}: finding 2 has to be fixed",
+                f"{good}\n| {bad} | 1 |", f"{good}\n2. {bad} because of x", f"{good}\nThis change is still {spoken}.", f"{bad}\nVerdict: {good}",
+            ):
+                with self.subTest(stage, text=text):
+                    self.put(runner.outputs_of(stage, unit_id)[0], text)
+                    self.refused(stage, "more than one line with a verdict", unit_id)
+            for text, word in (
+                (f"{good}\n\nIt was {bad} the last time; that is fixed.", good), (f"{good}\n\nVerdict: {good}", good), (f"{bad}\n\n{bad}: finding 1", bad),
+                (f"{good}\n\n| 1 | note | a.py | the word {bad} is misspelt | |", good), (f"{bad}\n\nReady to merge once 1 is fixed. Approve it then.", bad),
+            ):
+                with self.subTest(stage, text=text):
+                    self.put(runner.outputs_of(stage, unit_id)[0], text)
+                    runner.check_form(stage, self.folder, unit_id)
+                    self.assertEqual(runner.verdict(stage, self.folder, unit_id), word)
+
+    def test_the_head_a_review_read_is_named_once(self):
+        one, two = "1" * 40, "2" * 40
+        for text, head in (
+            (f"READY\nHead: {one}\n\nx", one), (f"READY\n**Head:** `{one}`", one), (f"READY\nHead: {one}\nHead: {two}", None), (f"READY\nHead: {one}\nhead: {one}", None),
+            (f"READY\nHead: {one} (was {two})", None), (f"READY\nHead: {one}\nHead: the one I was handed", None), (f"READY\nHead: {one[:12]}", None), (f"READY\nHead: {one}0", None),
+            (f"READY\nThe Head: {one}", None), ("READY\n", None), (f"READY\nHeadline: x\nHead: {one}", one), (f"READY\nHead\n{one}", None),
+        ):
+            with self.subTest(text):
+                self.put("units/u1/review.md", text)
+                self.assertEqual(runner.reviewed_head(self.folder, "u1"), head)
+
+    def test_a_long_text_made_to_be_slow_ends_soon(self):
+        for piece in ("\n", " ", "Head", "Head:", ":", "Head: ", "Head ", "- ", "NOT-", "READY ", "## Summary ", "\u2028"):
+            with self.subTest(piece):
+                self.put("units/u1/review.md", "READY\nHead" + piece * (1_000_000 // len(piece.encode())))
+                before = time.process_time()
+                try:
+                    runner.verdict("review", self.folder, "u1")
+                except NotInForm:
+                    pass
+                runner.reviewed_head(self.folder, "u1")
+                self.assertLess(time.process_time() - before, 5)
+
+    def test_json_nobody_could_write_down_again_is_none(self):
+        self.put("units/u1/verification.md", "x")
+        good = {"passed": True, "command": "x", "summary": "x", "failures": []}
+        self.put("units/u1/verification.json", good)
+        runner.check_form("verify", self.folder, "u1")
+        deep = lambda depth: json.dumps(good)[:-1] + ', "more": ' + "[" * depth + "]" * depth + "}"  # noqa: E731
+        for text in (
+            "[" * 200_000, deep(200_000), deep(900), deep(runner.MAX_DEPTH), json.dumps(good)[:-1] + ', "more": ' + '{"a":' * 5000 + "1" + "}" * 5001,
+            json.dumps({**good, "summary": "\ud800"}), json.dumps({**good, "\udfff": 1}), json.dumps({**good, "summary": "x" * runner.MAX_FILE}), "[]", "null", "{", "",
+        ):
+            with self.subTest(text[:80], length=len(text)):
+                self.put("units/u1/verification.json", text)
+                self.refused("verify", "verification.json")
+                before = (self.folder / "units/u1/verification.json").read_bytes()
+                runner.mark_as_data(self.folder / "units/u1/verification.json", lambda path, text: path.write_text(text, encoding="utf-8"))
+                self.assertEqual((self.folder / "units/u1/verification.json").read_bytes(), before)
+        self.put("units/u1/verification.json", deep(runner.MAX_DEPTH - 2))
+        runner.check_form("verify", self.folder, "u1")
+
+    def test_what_stands_behind_a_link_was_not_handed_in(self):
+        outside = self.folder / "outside"
+        outside.mkdir()
+        (outside / "security.md").write_text("APPROVE\n", encoding="utf-8")
+        here = self.folder / "units/u1"
+        here.rmdir()
+
+        def the_file() -> None:
+            here.mkdir()
+            (here / "security.md").symlink_to(outside / "security.md")
+
+        def a_pipe() -> None:
+            here.mkdir()
+            os.mkfifo(here / "security.md")
+
+        def a_folder() -> None:
+            (here / "security.md").mkdir(parents=True)
+
+        for name, put in {"the folder": lambda: here.symlink_to(outside), "itself": lambda: here.symlink_to(here), "the file": the_file, "a pipe": a_pipe, "a folder": a_folder}.items():
+            with self.subTest(name):
+                put()
+                with self.assertRaises(NotInForm):
+                    runner.check_form("security", self.folder, "u1")
+                for read in (lambda: runner.verdict("security", self.folder, "u1"), lambda: runner.handed(here / "security.md"), lambda: runner.handed_text(here / "security.md")):
+                    with self.assertRaises(NotInForm):
+                        read()
+                runner.mark_as_data(here / "security.md", lambda path, text: path.write_text(text, encoding="utf-8"))
+                self.assertEqual((outside / "security.md").read_text(encoding="utf-8"), "APPROVE\n")
+                here.unlink() if here.is_symlink() else shutil.rmtree(here)
+
     def test_a_missing_heading_key_or_file(self):
+        self.refused("design", "units/u1/design.md is missing or empty")
+        self.put("units/u1/design.md", f"<!-- {runner.DATA_MARK} -->\n \n")
         self.refused("design", "units/u1/design.md is missing or empty")
         self.put("units/u1/design.md", "## Screens\nx\n## States\nx\n")
         self.refused("design", "no heading ## Accessibility")
@@ -237,7 +372,9 @@ class FormTests(unittest.TestCase):
         self.put("units/u1/pr.json", {"branch": "b", "head": "HEAD"})
         self.put("units/u1/pr-title.txt", "one\ntwo")
         self.refused("prepare_pr", "one line")
-        self.put("units/u1/pr-title.txt", "one")
+        self.put("units/u1/pr-title.txt", "t" * (runner.PR_TITLE_LIMIT + 1))
+        self.refused("prepare_pr", "one line")
+        self.put("units/u1/pr-title.txt", "t" * runner.PR_TITLE_LIMIT + "\n")
         self.refused("prepare_pr", "no commit as its head")
 
     def test_a_complaint_never_quotes_a_role(self):
@@ -254,6 +391,9 @@ class FormTests(unittest.TestCase):
         self.assertEqual(runner.report_in(f"I look around.\nREADY?\n{line}\nNOT-READY\nx\n", LABEL), "NOT-READY\nx\n")
         self.assertEqual(runner.report_in(f"**{line}**\nREADY", LABEL), "READY\n")
         self.assertEqual(runner.report_in("READY\nx", LABEL), "READY\nx\n")  # it left the line out: the form decides
+        for other in (runner.report_line(f"{LABEL}2"), runner.report_line(LABEL.replace("0123456789ab", "ba9876543210")), f"{line} as follows"):
+            with self.subTest(other):  # another run's line is not this one's
+                self.assertEqual(runner.report_in(f"{other}\nREADY\n", LABEL), f"{other}\nREADY\n")
 
     def test_marking_as_data_once_and_for_all(self):
         write = lambda path, text: path.write_text(text, encoding="utf-8")  # noqa: E731
@@ -286,6 +426,11 @@ The token: it is read once and never written.
 Secrets: none are read. Passwords: they stay where they are.
 Authorization: only the owner may do this.
 Basic authentication works as before, and the secretary: Smith
+The basic structure stays; use basic authentication; the bearer of this
+Authorization is checked on every route, and the Authorization: header is sent once.
+secret = load_secret(name)
+GIT_AUTHOR_NAME=Taro and the author: Smith
+http://localhost:8080/a?x=b@c, https://example.com/a:b/c, https://example.com:443/u@v, https://example.com/@someone/a
 the `--token` flag is read; pass --token to the command
 tokenizer=bert-base-uncased
 token_source: environment
@@ -315,6 +460,56 @@ def _filled(shape: str, secret: str) -> str:
     return re.sub(r"(?<![A-Za-z])S(?![A-Za-z])", lambda _found: secret, shape)
 
 
+class SeenTests(unittest.TestCase):
+    """What a person would not see in a text they approve."""
+
+    def test_every_character_without_a_picture_is_marked(self):
+        drawn = {*range(0x0600, 0x0606), 0x06DD, 0x070F, 0x0890, 0x0891, 0x08E2, 0x110BD, 0x110CD}  # signs around a number or a word: "Cf" by their use, and seen
+        for code in range(0x110000):
+            one = chr(code)
+            if unicodedata.category(one) in ("Cc", "Cf", "Zl", "Zp", "Co", "Cs") and one not in "\t\n" and code not in drawn:
+                self.assertEqual(redact.seen(f"a{one}b"), (f"a[U+{code:04X}]b", 1))
+
+    def test_plain_writing_keeps_its_characters(self):
+        for text in (
+            "tabs\tand\nlines", "caf\u00e9 e\u0301 \u3000\u5168\u89d2\u00a0x", "\u2764\ufe0f \u26a0\ufe0f \u2714\ufe0e \u00a9\ufe0f", "1\ufe0f\u20e3 #\ufe0f\u20e3",
+            "\U0001f468\u200d\U0001f469\u200d\U0001f467 \U0001f9d1\U0001f3fd\u200d\U0001f4bb \U0001f3f3\ufe0f\u200d\U0001f308 \u2764\ufe0f\u200d\U0001f525", "\U0001f1ef\U0001f1f5",
+            "\U0001f3f4\U000e0067\U000e0062\U000e0073\U000e0063\U000e0074\U000e007f", "\u8fbb\U000e0100 \u8fbb\ufe00", "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645", "\u0915\u094d\u200d\u0937", "<!-- --> [x](y)",
+        ):
+            with self.subTest(text):
+                self.assertEqual(redact.seen(text), (text, 0))
+        self.assertEqual(redact.seen("a\r\nb"), ("a\nb", 0))
+
+    def test_a_row_of_them_is_marked_from_the_second_on(self):
+        for first, one in (("\u2764", "\ufe0f"), ("\u8fbb", "\U000e0100"), ("\u0645", "\u200c")):
+            with self.subTest(first):
+                mark = f"[U+{ord(one):04X}]"
+                self.assertEqual(redact.seen(first + one * 4), (first + one + mark * 3, 3))
+        flag = "\U0001f3f4\U000e0067\U000e0062\U000e0073\U000e0063\U000e0074\U000e007f"
+        self.assertEqual(redact.seen(flag + "\U000e0041")[1], 1)
+        self.assertEqual(redact.seen("\U0001f3f4\U000e0067\U000e0062\U000e0064\U000e0065\U000e007f")[1], 5)  # no such flag
+        self.assertEqual(redact.seen("a\u200db \U0001f468\u200d. .\u200d\U0001f468 a\ufe0f 1\ufe0f")[1], 5)
+
+    def test_a_block_keeps_every_word_and_ends_where_it_should(self):
+        for text in ("a", "", "```", "x ```` y\n`````\n", "~~~\n```python\n", "word " * 300, "\u3042" * 500, "[U+202E]" * 100, " " * 700 + "far to the right", "\t" * 90 + "far", "a" * 1000):
+            with self.subTest(text[:12]):
+                shown, cut = redact.block(text)
+                fence, *lines, end = shown.split("\n")
+                self.assertEqual((fence, set(fence), cut), (end, {"`"}, False))
+                self.assertGreaterEqual(len(fence), 3)
+                self.assertFalse(any(set(line.strip()) == {"`"} and len(line.strip()) >= len(fence) for line in lines))
+                self.assertEqual("".join("".join(lines).split()), "".join(text.split()) if "far" not in text else "".join("".join(lines).split()))
+                for line in lines:
+                    self.assertLessEqual(sum(2 if one == "\u3042" else 1 for one in line), 100)
+                    self.assertNotRegex(line, r"\[U\+[0-9A-F]*\Z|\A[0-9A-F]+\]")
+        self.assertIn("far to the right", redact.block(" " * 700 + "far to the right")[0])
+
+    def test_an_empty_screen_is_said_in_words(self):
+        self.assertEqual(redact.block("a\n\n\nb")[0], "```\na\n\n\nb\n```")
+        self.assertEqual(redact.block("a" + "\n \t" * 400 + "\nb")[0], "```\na\n[400 empty lines]\nb\n```")
+        self.assertIn("empty lines]", redact.block("a" + " " * 5000 + "b")[0])
+
+
 class RedactTests(unittest.TestCase):
     def test_secrets_do_not_get_through(self):
         redact = Redactor({"SOME_API_KEY": "abcd-efgh-ijkl", "HOME": "/home/someone", "SHORT_TOKEN": "abc"})
@@ -322,7 +517,52 @@ class RedactTests(unittest.TestCase):
             with self.subTest(text):
                 self.assertIn(MASK, redact(text))
         self.assertNotIn("abcd-efgh-ijkl", redact("x abcd-efgh-ijkl y"))
-        self.assertEqual(redact("nothing here, abc, /home/someone"), "nothing here, abc, /home/someone")
+        self.assertEqual(redact("nothing here, abc, SHORT_TOKEN"), "nothing here, abc, SHORT_TOKEN")
+
+    def test_what_a_reader_found_left_over(self):
+        """The made-up values of the second review, and some that stand next to them."""
+        redact = Redactor({})
+        aws, jwt = "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY", "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.abc_DEF-123"
+        for text, *gone in (
+            (f"AWS_SECRET_ACCESS_KEY={aws}", aws), (f'aws_secret_access_key = "{aws}"', aws), (f'"SecretAccessKey": "{aws}"', aws), (f"AWS_SESSION_TOKEN={aws}", aws),
+            ("Authorization: token abc123def456", "abc123"), ("Authorization: abc123def456", "abc123"), ("Authorization: abcdefghijkl", "abcdefghijkl"),
+            ('Authorization: Digest username="bob", nonce="dcd98b71", response="6629fae49393"', "bob", "dcd98b71", "6629fae49393"),
+            ("Authorization: AWS4-HMAC-SHA256 Credential=AKID/2015/iam, SignedHeaders=host, Signature=5d672d79c15b", "AKID", "5d672d79c15b"),
+            ("https://example.com/a?access_token=abcd1234", "abcd1234"), ("npm_" + "aB3" * 12, "aB3"), ("glpat-" + "aB3_" * 5, "aB3"), ("sk_live_" + "4eC39Hq" * 3, "4eC39Hq"), ("ya29." + "a0AfH6SM-x_" * 4, "a0AfH6"),
+            ("-----BEGIN PGP PRIVATE KEY BLOCK-----\n\nlQOYBF\n-----END PGP PRIVATE KEY BLOCK-----\nafter", "lQOYBF"), ("-----BEGIN RSA PRIVATE KEY-----\nMIIEpA", "MIIEpA"),
+            ("-----BEGIN OPENSSH PRIVATE KEY-----\nb3Blbn\n-----END OPENSSH PRIVATE KEY-----", "b3Blbn"), ("-----BEGIN PRIVATE KEY-----\nMIIEpA\n-----END PRIVATE KEY-----", "MIIEpA"),
+            ("https://user:p@ssw0rd@example.com/x", "ssw0rd"), ("postgres://user:pa/ss9@db.example.com/x", "ss9"), ("https://u:a/b@c9@h.example.com/", "c9"),
+            (f"x {jwt} y", "eyJ", "abc_DEF"), (f"ghs_123456_{jwt}", "eyJ", "abc_DEF"), (f"-{jwt}", "eyJ"), ("AKIAIOSFODNN7EXAMPLE", "AKIA"), ("sk-ant-api03-" + "abc1" * 6, "abc1"),
+        ):
+            for one in gone:
+                with self.subTest(text[:60], gone=one):
+                    self.assertNotIn(one, redact(text))
+                    self.assertIn(MASK, redact(text))
+        self.assertTrue(redact("-----BEGIN PGP PRIVATE KEY BLOCK-----\nlQOYBF\n-----END PGP PRIVATE KEY BLOCK-----\nafter").endswith("\nafter"))
+
+    def test_a_value_that_holds_another_is_taken_whole(self):
+        redact = Redactor({"A_TOKEN": "abcdefgh", "B_TOKEN": "abcdefgh-ijklmnop", "C_SECRET": "xx-abcdefgh"})
+        self.assertEqual(redact("abcdefgh-ijklmnop and xx-abcdefgh and abcdefgh"), f"{MASK} and {MASK} and {MASK}")
+
+    def test_the_account_and_the_folders_of_this_machine_do_not_get_through(self):
+        redact = Redactor({"USER": "kentaro", "LOGNAME": "kentaro", "HOME": "/Users/kentaro"}, (("/Users/kentaro/app/factory", "<factory>"), ("/Users/kentaro", "~")))
+        for text, wanted in (
+            ("built by kentaro here", f"built by {MASK} here"), ("Kentaro's change", f"{MASK}'s change"), ("kentaro@mac-mini:~ $", f"{MASK}@mac-mini:~ $"), ("drwxr-xr-x 3 kentaro staff", f"drwxr-xr-x 3 {MASK} staff"),
+            ("/Users/kentaro/app/factory/requests/r", "<factory>/requests/r"), ("/Users/kentaro/x", "~/x"), ("/private/var/folders/zz/T/x: E1", "<path>: E1"), ("kentaro2 and akentaro", "kentaro2 and akentaro"),
+        ):
+            with self.subTest(text):
+                self.assertEqual(redact(text), wanted)
+                self.assertEqual(redact.line(text), wanted)
+        for account in ("dev", "root", "admin", "Runner"):  # a short name or a word would be taken out of every other sentence
+            self.assertEqual(Redactor({"USER": account})(f"the {account.lower()} server"), f"the {account.lower()} server")
+        url = "https://github.com/Kentaro/app/pull/21"
+        self.assertEqual(Redactor({"USER": "kentaro"}, keep="Kentaro/app")(url), url)  # the owner of the repository is called like the account
+
+    def test_the_name_of_an_author_in_the_environment_is_no_secret(self):
+        redact = Redactor({"GIT_AUTHOR_NAME": "Sibakeny-x", "GIT_COMMITTER_NAME": "Sibakeny-y", "PROXY_AUTHORIZATION": "abcdefgh1", "BASIC_AUTH": "abcdefgh2", "NPM_AUTH_TOKEN": "abcdefgh3"})
+        url = "https://github.com/Sibakeny-x/app/pull/21 and Sibakeny-y"
+        self.assertEqual(redact(url), url)
+        self.assertEqual(redact("abcdefgh1 abcdefgh2 abcdefgh3"), " ".join([MASK] * 3))
 
     def test_a_value_after_a_secret_name_does_not_get_through(self):
         """`S` stands for the secret. It is short, long, plain or full of signs, and nothing of it may be left."""
@@ -379,10 +619,11 @@ class RedactTests(unittest.TestCase):
                 self.assertEqual(without_paths(text, known), text)
 
     def test_a_long_text_made_to_be_slow_ends_soon(self):
-        redact = Redactor({})
+        redact = Redactor({"USER": "kentaro"}, (("/Users/kentaro", "~"),))
         pieces = (
             "a", "a.", "x@", "a@a.", "%40", "-", "--token ", "eyJ-", "eyJ", "://", "x://a", "-----BEGIN ", "\\", 'token=\\"', "token", "token=", "token: ", "token:\n", "token: |\n x\n", 'token="', "token='\"", 'token="x\n',
             "token='''", "token=None,", "token" + " " * 50, "token: str ", "x-token-", "password: a ", "?a", "?token=", "<token>", "bearer ", "/private/var/", "-Users-", "/home/a", "\n", " ", "9",
+            "eyJaaaaaaaaaa-", "eyJaaaaaaaaaa.", "://a:", "://a:b/", "x://a:b@", "Authorization: Digest ", "Authorization: Digest =", "kentaro", "ya29.",
         )
         for piece in pieces:
             for lead in ("", 'token="'):

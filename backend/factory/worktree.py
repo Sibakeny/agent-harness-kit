@@ -5,10 +5,17 @@
 
 `git` runs with an argument list, never through a shell; every id and branch
 name is checked before it becomes a path or an argument. Nothing here pushes,
-and nothing here touches a checkout the factory did not make: a worktree is
-removed only when its path is the one this module builds, inside the worktrees
-folder, no symbolic link on the way, and `git worktree list` of the factory's
-own clone names it.
+and nothing here touches a checkout the factory did not make: the clone and a
+worktree are used, written and removed only when no symbolic link stands on
+the way to them (`in_place`), and a worktree only when `git worktree list` of
+the factory's own clone names it. Before anything is written there git has to
+say that it works on this clone's `.git`, so a damaged clone is never taken
+for the checkout the data folder may lie in.
+
+The roles that build have a shell and share the clone's `.git`. This process
+is not theirs: no hook, no file system monitor and no program out of the
+clone's own settings runs in it, and what is fetched comes from the address
+this module builds out of the repository's name, whatever `origin` says.
 """
 from __future__ import annotations
 
@@ -25,6 +32,14 @@ from .model import _REPO, _REQUEST_ID, _SHA, _UNIT_ID
 
 _BRANCH = re.compile(r"factory/req-[0-9a-f]{12}-u[1-9][0-9]?-[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?\Z")
 _DEFAULT_BRANCH = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,99}\Z")
+# The settings `git clone`, `git worktree` and `git push` write themselves. Every other one in the clone's own file is not the
+# factory's: a filter, another address (`url.*.insteadOf`), a program for ssh.
+_OWN_SETTINGS = re.compile(
+    r"core\.(?:repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|precomposeunicode|symlinks)|extensions\.(?:objectformat|refstorage)"
+    r"|remote\.origin\.(?:url|fetch)|branch\..*\.(?:remote|merge|rebase)|user\.(?:name|email)",
+    re.DOTALL,
+)
+_NOTHING_RUNS = ("-c", f"core.hooksPath={os.devnull}", "-c", "core.fsmonitor=false")  # also what the machine's own settings name
 GIT_SECONDS = 600
 BEAT_SECONDS = 20  # between two calls of `beat` while git works
 
@@ -35,6 +50,15 @@ class WorktreeError(Exception):
     def __init__(self, message: str, note: str = ""):
         super().__init__(message)
         self.note = note
+
+
+def in_place(path: Path) -> bool:
+    """Whether a path is where it says: no symbolic link stands on the way to it, nor in its place. Asked before the
+    factory reads, writes or removes anything in a folder a role can write in. A path that is not there yet can be in place."""
+    try:
+        return path.resolve() == path
+    except (OSError, RuntimeError):  # a link that points at itself
+        return False
 
 
 class Worktrees:
@@ -51,12 +75,18 @@ class Worktrees:
         self.root = root.resolve()
         self.clone = self.root / "repos" / repo.replace("/", "__")
         self.folder = self.root / "worktrees"
-        self.base = f"origin/{default_branch}"
+        self.base = f"refs/remotes/origin/{default_branch}"  # whole: a tag may be called `origin/main`
         self._beat = beat
         self._remote = remote or f"https://github.com/{repo}.git"
+        self._where = f"the factory's clone (factory/repos/{self.clone.name} in the app's data folder)"
         env = {name: value for name, value in (os.environ if environ is None else environ).items() if not name.startswith("GIT_")}
         env.pop("AHK_FACTORY_GITHUB_TOKEN", None)
-        self._env = {**env, "GIT_TERMINAL_PROMPT": "0"}  # a missing login is an error, not a question nobody sees
+        self._env = {
+            **env,
+            "GIT_TERMINAL_PROMPT": "0",  # a missing login is an error, not a question nobody sees
+            "GIT_CEILING_DIRECTORIES": os.pathsep.join(map(str, (self.root, self.clone.parent, self.folder))),  # no repository above is found
+            "GIT_NO_REPLACE_OBJECTS": "1",  # a commit is read as it is, not as `git replace` in the clone says
+        }
 
     def path(self, request_id: str, unit_id: str) -> Path:
         if not _REQUEST_ID.match(request_id) or not _UNIT_ID.match(unit_id):
@@ -64,16 +94,72 @@ class Worktrees:
         return self.folder / request_id / unit_id
 
     def refresh(self) -> Path:
-        """The clone, made if it is not there, with the newest default branch checked out for reading."""
-        if not (self.clone / ".git").is_dir():
-            half = self.clone.with_name(self.clone.name + ".new")
-            shutil.rmtree(half, ignore_errors=True)  # a clone that was cut off; the name is ours
-            half.parent.mkdir(parents=True, exist_ok=True)
-            self._git(half.parent, "clone", "--quiet", "--", self._remote, str(half), failed="the repository could not be cloned")
-            os.replace(half, self.clone)
-        self._git(self.clone, "fetch", "--quiet", "--prune", "origin", failed="the repository could not be fetched")
-        self._git(self.clone, "checkout", "--quiet", "--force", "--detach", self.base, failed="the default branch could not be checked out")
+        """The clone, made if it is not there, with the newest default branch checked out for reading and nothing else in it.
+
+        A clone git cannot use any more (a lock left by a git that was killed) is made again, once, when no worktree is
+        there: a unit's worktree is part of the clone it was made from.
+        """
+        self._check_places()
+        try:
+            if not (self.clone / ".git").is_dir():
+                self._clone()
+            try:
+                self._bring_up_to_date()
+            except WorktreeError as error:
+                if self.left():
+                    raise WorktreeError(f"{error}; {self._where} is not made again while a unit's worktree uses it", error.note) from None
+                try:
+                    self._clone()
+                    self._bring_up_to_date()
+                except WorktreeError as again:
+                    raise WorktreeError(f"{error}; {self._where} could not be made again either", again.note or error.note) from None
+        except OSError as error:
+            raise WorktreeError(f"{self._where} could not be written", str(error)) from None
         return self.clone
+
+    def _clone(self) -> None:
+        """A new clone in the place of the old one. It is made beside it first: an old one is better than none."""
+        half, old = (self.clone.with_name(self.clone.name + end) for end in (".new", ".old"))
+        for path in (half, old):  # what an earlier try left; the names are ours
+            drop(path)
+        half.parent.mkdir(parents=True, exist_ok=True)
+        self._git(half.parent, "clone", "--quiet", "--", self._remote, str(half), failed="the repository could not be cloned")
+        if os.path.lexists(self.clone):
+            os.replace(self.clone, old)
+        os.replace(half, self.clone)
+        drop(old)
+
+    def _bring_up_to_date(self) -> None:
+        self._own_settings()
+        if not self._belongs(self.clone):
+            raise WorktreeError("the clone is damaged")
+        self._fetch(self.clone)
+        self._git(self.clone, "checkout", "--quiet", "--force", "--detach", self.base, failed="the default branch could not be checked out")
+        self._git(self.clone, "clean", "--quiet", "-ffdx", failed="the clone could not be cleaned")
+
+    def _fetch(self, where: Path) -> None:
+        self._git(where, "fetch", "--quiet", "--prune", "--", self._remote, "+refs/heads/*:refs/remotes/origin/*", failed="the repository could not be fetched")
+
+    def _own_settings(self) -> None:
+        """Put the clone's own settings back to what the factory's git writes there, before a git that would follow them runs."""
+        config = ("config", "--file", str(self.clone / ".git/config"))
+        failed = "the settings of the factory's clone could not be read or cleaned"
+        listed = self._git(self.clone.parent, *config, "--list", "-z", failed=failed, strip=False)
+        found = [entry.partition("\n") for entry in listed.split("\0") if entry]
+        for name in sorted({name for name, _, _value in found if not _OWN_SETTINGS.fullmatch(name)}):
+            self._git(self.clone.parent, *config, "--unset-all", name, failed=failed)
+        if [value for name, _, value in found if name == "remote.origin.url"] != [self._remote]:
+            self._git(self.clone.parent, *config, "--replace-all", "remote.origin.url", self._remote, failed=failed)
+
+    def _belongs(self, where: Path) -> bool:
+        """Whether git in this folder works on the factory's clone, and on nothing a `.git` there may point at instead."""
+        return self._try(where, "rev-parse", "--path-format=absolute", "--git-common-dir") == str(self.clone / ".git")
+
+    def _check_places(self) -> None:
+        """Raises `WorktreeError` when a link stands where the factory's clone or its worktrees folder is."""
+        git = self.clone / ".git"
+        if not all(in_place(path) for path in (self.clone, git, self.folder)) or any(entry.is_symlink() for entry in git.glob("*")):
+            raise WorktreeError(f"a link stands in the place of {self._where}, of a part of it, or of the worktrees folder beside it")
 
     def fresh(self, request_id: str, unit_id: str, branch: str) -> Path:
         """A new worktree on a new branch from the newest default branch. Called before the unit's first role starts;
@@ -81,12 +167,14 @@ class Worktrees:
         path = self.path(request_id, unit_id)
         self._check_branch(request_id, unit_id, branch)
         self.refresh()
+        if not in_place(path):
+            raise WorktreeError("a link stands in the place of the unit's worktree")
         self.remove(request_id, unit_id)
         if self._try(self.clone, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}") is not None:
             self._git(self.clone, "branch", "--quiet", "-D", branch, failed="the branch of an earlier try could not be replaced")
         path.parent.mkdir(parents=True, exist_ok=True)
         # `--no-track`: a plain `git push` in this worktree has nowhere to go, least of all the default branch.
-        self._git(self.clone, "worktree", "add", "--quiet", "--no-track", "-b", branch, str(path), self.base, failed="the worktree could not be made")
+        self._git(self.clone, "worktree", "add", "--quiet", "--no-track", "-b", branch, "--", str(path), self.base, failed="the worktree could not be made")
         return path
 
     def existing(self, request_id: str, unit_id: str, branch: str) -> Path:
@@ -105,7 +193,7 @@ class Worktrees:
             path = self.existing(request_id, unit_id, branch)
         except WorktreeError as error:
             return str(error)
-        if self._git(path, "status", "--porcelain", failed="the worktree could not be read"):
+        if self._git(path, "status", "--porcelain", "--ignore-submodules=dirty", failed="the worktree could not be read"):
             return "the worktree has changes that are not committed"
         if self._git(path, "rev-list", "--count", f"{self.base}..HEAD", failed="the worktree could not be read") == "0":
             return "the branch has no commit of its own"
@@ -115,24 +203,30 @@ class Worktrees:
         """The commit the branch points at on GitHub now, or None when it was not pushed."""
         if not _BRANCH.match(branch):
             raise WorktreeError("the branch has a wrong form")
-        answer = self._git(self.clone, "ls-remote", "origin", f"refs/heads/{branch}", failed="the pushed branch could not be read")
+        self._check_places()
+        self._own_settings()
+        answer = self._git(self.clone, "ls-remote", "--", self._remote, f"refs/heads/{branch}", failed="the pushed branch could not be read")
         head = answer.split("\t", 1)[0]
         return head if _SHA.match(head) else None
 
     def diff(self, request_id: str, unit_id: str, head: str | None = None) -> str:
-        """The unit's change against the default branch it started from: of `head`, a pushed commit, or of the worktree's."""
+        """The unit's change against the default branch it started from: of `head`, a pushed commit, or of the worktree's.
+        Every changed line is in it: neither `.gitattributes` (`-diff`, a textconv) nor `.gitmodules` can keep one out."""
         path = self.path(request_id, unit_id)
         if head is None:
             head = "HEAD"
         elif not _SHA.match(head):
             raise WorktreeError("the head is not a commit")
-        self._git(path, "fetch", "--quiet", "origin", failed="the repository could not be fetched")
-        return self._git(path, "diff", "--no-color", "--no-ext-diff", f"{self.base}...{head}", "--", failed="the change could not be read", strip=False)
+        if not self._ours(path):
+            raise WorktreeError("the unit's worktree is not there any more")
+        self._fetch(path)
+        whole = ("--no-color", "--no-ext-diff", "--no-textconv", "--text", "--ignore-submodules=none")
+        return self._git(path, "diff", *whole, f"{self.base}...{head}", "--", failed="the change could not be read", strip=False)
 
     def remove(self, request_id: str, unit_id: str) -> bool:
         """Take the unit's worktree away; True when there was one. The branch stays in the clone."""
         path = self.path(request_id, unit_id)
-        if not os.path.lexists(path):
+        if not os.path.lexists(path) and in_place(path):
             if self._registered(path):
                 self._git(self.clone, "worktree", "prune", failed="a removed worktree could not be forgotten")
             return False
@@ -154,12 +248,13 @@ class Worktrees:
         )
 
     def _ours(self, path: Path) -> bool:
-        inside = not path.is_symlink() and not path.parent.is_symlink() and path.resolve() == path and path.is_relative_to(self.folder)
-        return inside and path.is_dir() and self._registered(path)
+        return in_place(path) and path.is_dir() and self._registered(path) and self._belongs(path)
 
     def _registered(self, path: Path) -> bool:
         if not (self.clone / ".git").is_dir():
             return False
+        self._check_places()
+        self._own_settings()
         listed = self._git(self.clone, "worktree", "list", "--porcelain", failed="the worktrees could not be listed").splitlines()
         return f"worktree {path}" in listed
 
@@ -181,11 +276,11 @@ class Worktrees:
     def _run(self, where: Path, args: tuple[str, ...]) -> tuple[int, str, str]:
         try:
             git = subprocess.Popen(
-                ["git", "-C", str(where), *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, text=True,
+                ["git", *_NOTHING_RUNS, "-C", str(where), *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, text=True,
                 encoding="utf-8", errors="replace", env=self._env, start_new_session=True,
             )
-        except FileNotFoundError:
-            return 127, "", "git is not on PATH"
+        except OSError as error:  # no such program, or not allowed; or the folder is not there
+            return 127, "", f"git could not be started: {error.strerror or type(error).__name__}"
         until = time.monotonic() + GIT_SECONDS
         try:
             while True:
@@ -200,6 +295,14 @@ class Worktrees:
             if git.poll() is None:  # out of time, or `beat` could not write: git and what it started end here
                 os.killpg(git.pid, signal.SIGKILL)
                 git.communicate()
+
+
+def drop(path: Path) -> None:
+    """Take a folder of ours away, or the link or file in its place. The caller has looked at the way to it (`in_place`)."""
+    if path.is_symlink() or path.is_file():
+        path.unlink()
+    elif path.exists():
+        shutil.rmtree(path)
 
 
 def _folders(folder: Path) -> list[Path]:
