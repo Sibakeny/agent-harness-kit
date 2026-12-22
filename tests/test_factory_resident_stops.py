@@ -667,6 +667,75 @@ class BusyTests(Case):
         self.assertEqual(world.request.runs[0].status, "running")
         self.assertIs(world.status.unattended_possible, False)  # it did not start without a person
 
+    def let_start_after(self, minutes: int) -> World:
+        """A person lets the first run start after so long, and Kiro Crew has no free place for it."""
+        world = World(self)
+        world.host.asks_to_start = True
+        world.ask()
+        self.ticks(world, minutes)
+        self.assertEqual((world.request.runs[0].status, world.request.runs[0].note), ("starting", resident.WAITS))
+        world.host.asks_to_start = False
+        world.host.runs[world.host.last()]["state"] = "queued"
+        return world
+
+    def given_up_after(self, world: World, since: float, seconds: float) -> None:
+        """The first run is still waited for a second before that time, and given up at it."""
+        world.now = since + seconds - 1
+        world.tick(work=False, seconds=1)
+        self.assertNotIn("run_timed_out", world.kinds())
+        self.assertIn(world.request.runs[0].status, ("starting", "running"))
+        world.tick(work=False)
+        self.assertEqual((world.request.runs[0].status, world.kinds().count("run_timed_out")), ("timed_out", 1))
+
+    def test_the_time_a_person_took_is_not_in_the_wait_for_a_free_place(self):
+        for restarted in ("never", "before the wait for a place is seen", "after it"):
+            with self.subTest(restarted=restarted):
+                world = self.let_start_after(40)
+                if restarted.startswith("before"):
+                    world.start()
+                seen = world.now
+                world.tick()
+                if restarted.startswith("after"):
+                    world.start()
+                self.assertEqual(world.request.runs[0].status, "starting")
+                self.given_up_after(world, seen, 1800 + resident.START_GRACE)
+                self.assertIn("free place", world.request.runs[0].note)
+
+    def test_a_start_that_waited_for_a_place_from_the_first_is_timed_from_when_it_was_asked_for(self):
+        for restarted in (False, True):
+            with self.subTest(restarted=restarted):
+                world = World(self)
+                world.host.queues = True
+                world.ask()
+                world.tick()
+                asked = world.request.runs[0].started_at
+                self.ticks(world, 10)
+                if restarted:
+                    world.start()
+                self.given_up_after(world, asked, 1800 + resident.START_GRACE)
+
+    def test_the_clock_of_a_stage_starts_when_it_runs_also_after_both_waits(self):
+        world = self.let_start_after(40)
+        self.ticks(world, 20)
+        world.host.runs[world.host.last()]["state"] = "running"
+        seen = world.now
+        world.tick(work=False)
+        self.assertEqual((world.request.runs[0].status, world.request.runs[0].started_at), ("running", seen))
+        self.given_up_after(world, seen, 1800)
+
+    def test_a_run_for_an_older_text_does_not_count_for_the_new_one_after_it_waited_for_a_place(self):
+        world = self.let_start_after(5)
+        asked = world.request.runs[0].started_at
+        world.hub.edit_issue(42, "TITLE", "ANOTHER BODY")
+        self.ticks(world, 3)
+        self.assertEqual((world.request.runs[0].status, world.request.runs[0].started_at), ("starting", asked))
+        world.host.runs[world.host.last()]["state"] = "running"
+        self.ticks(world, 2)
+        self.assertEqual((world.request.runs[0].status, world.request.runs[0].started_at), ("finished", asked))
+        self.assertIn("not used", world.request.runs[0].note)
+        world.until_state("awaiting_approval")
+        self.assertEqual([run.attempt for run in world.runs("intake")], [1, 2])
+
     def test_a_start_that_is_never_ended_is_given_up(self):
         world = World(self)
         world.host.queues = True

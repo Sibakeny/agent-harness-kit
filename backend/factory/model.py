@@ -408,7 +408,8 @@ class StageRun:
     `starting` with a `ref` is a run the person has not let start yet (the start approval on the dashboard). When it
     really starts it becomes `running` and `started_at` is set to that moment, which is what the timeout counts from. A
     run launched before the request (or unit) entered its state keeps the `started_at` it has: moving it would make an
-    answer about an older text count for the new one. `machine.run_started` does both.
+    answer about an older text count for the new one. `machine.run_started` does both. When a person let it start and it
+    has to wait for a free place first, `started_at` is set in the same way to when that wait was seen.
     """
 
     id: str  # `<unit or ->:<stage>:<attempt>`

@@ -729,7 +729,10 @@ class Resident:
             self._warnings.add("kiro_crew_busy")
             if run.note == WAITS:  # not for a person any more, and the page would still say so
                 self._let_start.add((request.id, run.id))
-                run = dataclasses.replace(run, note="")
+                # The wait for a place is timed from here: how long the person took is not in it. As in `machine.run_started`,
+                # a run launched for an older text or visit keeps its time, or its answer would count.
+                since = self._since(request, run.unit_id)
+                run = dataclasses.replace(run, note="", started_at=run.started_at if run.started_at < since else self.now)
                 request = self._with(request, run)
                 self._save(request)
             # Kiro Crew ends a start that no memory came free for by itself, after 1800 seconds unless it is set otherwise. That is
