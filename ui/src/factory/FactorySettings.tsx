@@ -15,6 +15,8 @@ export interface FactorySettingsProps {
   client: FactoryClient
   words: FactoryWords
   base: Words
+  /** Read while the page is the one on screen; defaults to always. */
+  shown?: boolean
   /** Open the factory status page. */
   onStatus: () => void
 }
@@ -89,7 +91,7 @@ export function changes(settings: Settings, draft: Draft): { body: SettingsBody;
   return { body, bad: null }
 }
 
-export function FactorySettings({ client, words, base, onStatus }: FactorySettingsProps) {
+export function FactorySettings({ client, words, base, shown = true, onStatus }: FactorySettingsProps) {
   const [settings, setSettings] = useState<Settings | null>(null)
   const [draft, setDraft] = useState<Draft | null>(null)
   const [thrown, setThrown] = useState<unknown>(null)
@@ -162,7 +164,7 @@ export function FactorySettings({ client, words, base, onStatus }: FactorySettin
       ) : null}
       {!settings && !thrown ? <p className="ahk-muted">{base.loading}</p> : null}
       {action ? (
-        <Waiting key={action.id} client={client} action={action} words={words} base={base} onStatus={onStatus} onSettled={settled}>
+        <Waiting key={action.id} client={client} action={action} words={words} base={base} shown={shown} onStatus={onStatus} onSettled={settled}>
           {outcome !== undefined ? (
             <div className="ahk-foot">
               {outcome?.ok ? <span data-testid="factory-settings-saved">{words.settings.saved}</span> : null}

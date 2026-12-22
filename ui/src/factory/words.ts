@@ -9,7 +9,7 @@
 // Names the backend may send that this table has no word for (a state a newer
 // backend added, a reason, a warning) are shown as they are: `nameOf` below.
 
-import type { AttentionReason, EventKind, MergeMethod, RequestState, RunStatus, Stage, TokenSource, UnitKind, UnitState } from '../factoryTypes'
+import type { AttentionReason, EventKind, MergeMethod, RequestState, RunStatus, Stage, TextOf, TextStatus, TokenSource, UnitKind, UnitState } from '../factoryTypes'
 import { languageOf, type Language, type Words } from '../words'
 
 export interface Attention {
@@ -144,7 +144,6 @@ export interface FactoryWords {
     frozen: string
     hash: string
     plan: string
-    planFile: string
     planNone: string
     planId: string
     planTitle: string
@@ -155,6 +154,8 @@ export interface FactoryWords {
     approval: string
     approvalNone: string
     approvedBy: (who: string, via: string, time: string) => string
+    /** The button beside the plan's heading that leads down to the approve box. */
+    toApproval: string
     approvePlan: string
     approving: string
     approveNote: (pulls: number) => string
@@ -162,6 +163,8 @@ export interface FactoryWords {
     approveCeilingUnread: string
     planChanged: string
     planUnread: string
+    /** In the approve box while the whole text is not on screen. */
+    textFirst: string
     editedAfterApproval: string
     units: string
     unitsNone: string
@@ -202,6 +205,14 @@ export interface FactoryWords {
     cancelYes: string
     cancelNo: string
     working: string
+  }
+  /** The whole text of the plan and of the request. */
+  text: Record<TextOf, { heading: string } & Record<Exclude<TextStatus, 'recorded'>, string>> & {
+    reading: string
+    /** After the reason a text could not be read. */
+    again: string
+    /** A part by its name: a file of the plan, or `title` and `body`. */
+    parts: Record<string, string>
   }
   settings: {
     heading: string
@@ -246,6 +257,8 @@ export interface FactoryWords {
     deadNote: string
     startCommand: string
     startNote: string
+    /** Beside a command that still has `owner/name` in it. */
+    startRepo: string
     pid: string
     version: string
     lastTick: string
@@ -271,8 +284,19 @@ export interface FactoryWords {
   }
 }
 
-/** Where the installed app lives and the command that starts the resident process there (docs/factory.md, the tick section). Not a sentence: the same in both languages. */
-export const START_COMMAND = 'python3 -I ~/.kiro/crew/apps/agent-harness-kit/backend/factory/resident.py --data ~/.kiro/crew/apps/agent-harness-kit/data'
+const APP = '~/.kiro/crew/apps/agent-harness-kit'
+/** Stands in the start command until the factory's repository is known. */
+export const ANY_REPO = 'owner/name'
+
+/**
+ * The command that starts the resident process of the installed app (docs/factory.md, the tick section), with the
+ * factory's repository in it. Not a sentence: the same in both languages. It is made to be pasted into a shell, so a
+ * repository that has not the form of one on GitHub is left out of it.
+ */
+export function startCommand(repo?: string): string {
+  const named = repo && /^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9._-]+$/.test(repo) ? repo : ANY_REPO
+  return `cd ${APP}/backend && python3 -m factory.resident --data ${APP}/data --repo ${named}`
+}
 
 /** The headings the factory's intake reads, as the body of a new request starts. The same in both languages. */
 const TEMPLATE = '## What and why\n\n\n## Acceptance criteria\n- \n\n## Pointers\n- \n\n## Out of scope\n- \n'
@@ -413,7 +437,7 @@ const JA: FactoryWords = {
     gateway_unreachable: 'Kiro Crew に届きません。Kiro Crew を起動してください。',
     timed_out_run_still_alive: '時間切れにした実行がまだ動いています。ダッシュボードで止めてください。',
     runs_waiting_for_start_approval: '役の実行が、始める許可を待っています。Kiro Crew のダッシュボードの Approvals で答えてください。',
-    inbox_unreadable: '読めない操作のファイルがあるので、画面からの操作が進まない事があります。アプリのデータの factory/inbox フォルダで、ファイルの権限と中身を確かめてください。',
+    inbox_unreadable: '読めない操作のファイルがあります。直すまで、画面からの操作は進みません。アプリのデータの factory/inbox フォルダで、ファイルの権限と中身を確かめてください。',
     github_unreachable: 'GitHub に届かないか、断られました。次の見回りでやり直します。続く時は、ネットと、この機械の gh のログインを確かめてください。',
     request_step_failed: 'ある依頼の手順が、思わぬ形で失敗しました。次の見回りでやり直します。続く時は、常駐プロセスのログ（起動した端末か、launchd や systemd のログ）を見てください。',
   },
@@ -437,6 +461,7 @@ const JA: FactoryWords = {
     terminal: '終わった依頼には何もできません。',
     factory_not_running: '工場が動いていません。「工場の状態」を見てください。',
     inbox_full: '工場への操作が溜まりすぎています。工場が動いているか「工場の状態」で確かめてください。',
+    backend_too_old: '動いているアプリが、この画面より古い版です。Kiro Crew を再起動してください。',
     state_unreadable: '工場の記録を読めません。工場とアプリの版が同じか確かめてください。',
   },
   now: {
@@ -539,7 +564,6 @@ const JA: FactoryWords = {
     frozen: '承認時の写し',
     hash: 'ハッシュ',
     plan: '計画',
-    planFile: '計画の文: plan.md（記録のフォルダの中）',
     planNone: '計画はまだありません。',
     planId: 'unit',
     planTitle: '題名',
@@ -550,6 +574,7 @@ const JA: FactoryWords = {
     approval: '承認',
     approvalNone: 'まだ承認されていません。',
     approvedBy: (who, via, time) => `${who} が ${via}から、${time} に承認`,
+    toApproval: '承認の欄へ進む',
     approvePlan: '計画を承認',
     approving: '承認を送っています',
     approveNote: (pulls) => `承認すると、上の計画のとおりに ${pulls} 本の PR を順に作り、テストとレビューが通れば自動で main に入れます。このあと、PR のマージに人の承認はありません。`,
@@ -557,6 +582,7 @@ const JA: FactoryWords = {
     approveCeilingUnread: '費用の上限をいま読めません。「設定」で確かめてください。',
     planChanged: '見ている間に計画が変わりました。上の新しい計画を読んでから承認してください。',
     planUnread: 'いま計画を読み直せないので、承認を止めています。読めるようになると、ボタンが戻ります。',
+    textFirst: '計画の全文が上に出ていないので、承認のボタンは出していません。全文が出ると、ボタンも出ます。',
     editedAfterApproval: '承認のあとに issue の本文が変わりました。工場は承認時の写しで進めています。変えた内容を入れるには、取り消してから issue にラベルを付け直してください。',
     units: 'unit と PR',
     unitsNone: '承認のあとに unit ができます。',
@@ -596,6 +622,23 @@ const JA: FactoryWords = {
     cancelYes: '取り消す',
     cancelNo: 'やめる',
     working: '送っています',
+  },
+  text: {
+    plan: {
+      heading: '計画の全文',
+      changed: '計画のファイルが、工場が記録した計画と違うか、足りません。記録のフォルダのファイルを元に戻すか、この依頼を取り消して出し直してください。',
+      unreadable: '計画のファイルを画面に出せません。記録のフォルダで、ファイルの権限、文字コード（UTF-8）、大きさ（合わせて 1 MB まで）を確かめてください。',
+      none: '工場の記録に、この依頼の計画がありません。「工場の状態」に警告が無いか確かめ、続く時は、この依頼を取り消して出し直してください。',
+    },
+    input: {
+      heading: '依頼の全文（題名と本文）',
+      changed: '依頼のファイルが、工場が記録した物と違うか、足りません。もとの文は、issue か、記録のフォルダで確かめてください。',
+      unreadable: '依頼のファイルを画面に出せません。記録のフォルダで、ファイルの権限、文字コード（UTF-8）、大きさ（合わせて 1 MB まで）を確かめてください。',
+      none: '工場はまだこの依頼の文を取り込んでいません。取り込むと、ここに出ます。',
+    },
+    reading: '全文を読んでいます',
+    again: '5 秒ごとに読み直しています。',
+    parts: { 'requirements.md': '要件', 'design.md': '設計', 'design.json': '設計（プログラム用）', 'plan.md': '計画', 'units.json': 'unit の一覧（プログラム用）', title: '題名', body: '本文' },
   },
   settings: {
     heading: '設定',
@@ -639,6 +682,7 @@ const JA: FactoryWords = {
     deadNote: '常駐プロセスが動いていないので、依頼は進みません。下のコマンドで起動してください。',
     startCommand: '起動コマンド',
     startNote: 'Kiro Crew のエージェントの子としては起動しないでください。常駐させるには launchd か systemd の user unit を使います。',
+    startRepo: 'owner/name は、工場に任せるリポジトリの名前に書き換えてください。',
     pid: 'プロセス id',
     version: '版',
     lastTick: '最後の見回り',
@@ -800,7 +844,7 @@ const EN: FactoryWords = {
     gateway_unreachable: 'Kiro Crew cannot be reached. Start Kiro Crew.',
     timed_out_run_still_alive: 'A run that timed out is still alive. Stop it from the dashboard.',
     runs_waiting_for_start_approval: 'A run is waiting for permission to start. Answer it under Approvals in the Kiro Crew dashboard.',
-    inbox_unreadable: "An action file cannot be read, so buttons pressed on this page may not take effect. Check the permissions and contents of the files in the factory/inbox folder of the app's data.",
+    inbox_unreadable: "An action file cannot be read, so no button pressed on this page takes effect until it is fixed. Check the permissions and contents of the files in the factory/inbox folder of the app's data.",
     github_unreachable: "GitHub could not be reached, or refused. The factory tries again on its next round. If this stays, check the network and this machine's gh login.",
     request_step_failed: 'A step of a request failed in an unexpected way. The factory tries again on its next round. If this stays, read the log of the factory process (the terminal it was started in, or the launchd or systemd log).',
   },
@@ -824,6 +868,7 @@ const EN: FactoryWords = {
     terminal: 'A finished request cannot be changed.',
     factory_not_running: 'The factory process is not running. See Factory status.',
     inbox_full: 'Too many actions are waiting for the factory. Check on Factory status that it is running.',
+    backend_too_old: 'The running app is older than this page. Restart Kiro Crew.',
     state_unreadable: "The factory's record cannot be read. Check that the factory and the app are the same version.",
   },
   now: {
@@ -926,7 +971,6 @@ const EN: FactoryWords = {
     frozen: 'Copy frozen at approval',
     hash: 'Hash',
     plan: 'Plan',
-    planFile: 'The plan text: plan.md (in the record folder)',
     planNone: 'No plan yet.',
     planId: 'Unit',
     planTitle: 'Title',
@@ -937,6 +981,7 @@ const EN: FactoryWords = {
     approval: 'Approval',
     approvalNone: 'Not approved yet.',
     approvedBy: (who, via, time) => `Approved by ${who} via ${via} at ${time}`,
+    toApproval: 'Go to the approval',
     approvePlan: 'Approve the plan',
     approving: 'Sending the approval',
     approveNote: (pulls) => `Approving builds the plan above as ${pulls} pull request${pulls === 1 ? '' : 's, in order'}, and merges each one automatically when CI is green and the review says READY. No merge waits for your approval.`,
@@ -944,6 +989,7 @@ const EN: FactoryWords = {
     approveCeilingUnread: 'The cost ceiling cannot be read right now. Check it in Settings.',
     planChanged: 'The plan changed while you were looking. Read the new plan above, then approve.',
     planUnread: 'The plan cannot be read again right now, so approval is held. The button comes back when it can.',
+    textFirst: 'The whole plan is not shown above, so there is no approve button yet. It appears together with the text.',
     editedAfterApproval: 'The issue text changed after approval. The factory goes on with the copy frozen at approval. To take the new text in, cancel and put the trigger label on the issue again.',
     units: 'Units and pull requests',
     unitsNone: 'Units appear after approval.',
@@ -983,6 +1029,23 @@ const EN: FactoryWords = {
     cancelYes: 'Yes, cancel it',
     cancelNo: 'Keep it',
     working: 'Sending',
+  },
+  text: {
+    plan: {
+      heading: 'The whole plan',
+      changed: 'The plan files differ from the plan the factory recorded, or one is missing. Put the files in the record folder back, or cancel this request and send it again.',
+      unreadable: 'The plan files cannot be shown. In the record folder, check their permissions, that they are UTF-8 text, and that together they are at most 1 MB.',
+      none: "The factory's record holds no plan for this request. Check Factory status for warnings. If this stays, cancel the request and send it again.",
+    },
+    input: {
+      heading: 'The whole request (title and body)',
+      changed: 'The request files differ from what the factory recorded, or one is missing. Read the original in the issue or in the record folder.',
+      unreadable: 'The request files cannot be shown. In the record folder, check their permissions, that they are UTF-8 text, and that together they are at most 1 MB.',
+      none: 'The factory has not taken this request in yet. Its text appears here once it has.',
+    },
+    reading: 'Reading the whole text',
+    again: 'Trying again every 5 seconds.',
+    parts: { 'requirements.md': 'Requirements', 'design.md': 'Design', 'design.json': 'Design (for programs)', 'plan.md': 'Plan', 'units.json': 'Units (for programs)', title: 'Title', body: 'Body' },
   },
   settings: {
     heading: 'Settings',
@@ -1026,6 +1089,7 @@ const EN: FactoryWords = {
     deadNote: 'The factory process is not running, so no request moves. Start it with the command below.',
     startCommand: 'Start command',
     startNote: "Do not start it as a child of a Kiro Crew agent. To keep it running, use launchd or a systemd user unit.",
+    startRepo: 'Replace owner/name with the repository the factory is to work on.',
     pid: 'Process id',
     version: 'Version',
     lastTick: 'Last round',

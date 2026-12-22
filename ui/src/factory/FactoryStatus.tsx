@@ -10,7 +10,7 @@ import type { FactoryStatus as Status, Settings } from '../factoryTypes'
 import type { Words } from '../words'
 import type { FactoryClient } from './api'
 import { at, said, useEvery, useInOrder } from './parts'
-import { nameOf, START_COMMAND, type FactoryWords } from './words'
+import { ANY_REPO, nameOf, startCommand, type FactoryWords } from './words'
 
 export interface FactoryStatusProps {
   client: FactoryClient
@@ -45,6 +45,7 @@ export function FactoryStatus({ client, words, base, shown }: FactoryStatusProps
   }
   useEvery(shown, read, [client])
 
+  const command = startCommand(settings?.repo)
   const yesNo = (value: boolean | null, yes: string, no: string) => (value === null ? words.status.unknown : value ? yes : no)
 
   return (
@@ -76,8 +77,13 @@ export function FactoryStatus({ client, words, base, shown }: FactoryStatusProps
           ) : null}
           <h3>{words.status.startCommand}</h3>
           <pre className="ahk-pre" data-testid="factory-status-command">
-            {START_COMMAND}
+            {command}
           </pre>
+          {command.endsWith(ANY_REPO) ? (
+            <p className="ahk-note" data-testid="factory-status-command-repo">
+              {words.status.startRepo}
+            </p>
+          ) : null}
           <p className="ahk-note">{words.status.startNote}</p>
           <dl className="ahk-f-facts" data-testid="factory-status-facts">
             <dt>{words.status.pid}</dt>

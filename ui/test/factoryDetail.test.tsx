@@ -3,9 +3,9 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { FactoryDetail } from '../src/factory/FactoryDetail'
 import { FACTORY_TABLES } from '../src/factory/words'
-import { ATTENTION_REASONS, REQUEST_STATES, type ActionList, type FactoryStatus, type RequestDetail, type RequestList, type Settings } from '../src/factoryTypes'
+import { ATTENTION_REASONS, REQUEST_STATES, type ActionList, type FactoryStatus, type RequestDetail, type RequestList, type RequestText, type Settings } from '../src/factoryTypes'
 import { TABLES } from '../src/words'
-import { example, fakeFactory, later, NO_ACTIONS, refusal, settledAs, running } from './factorySample'
+import { example, fakeFactory, later, NO_ACTIONS, refusal, settledAs, running, textOf } from './factorySample'
 
 const ja = FACTORY_TABLES.ja
 const BUILDING = 'req-0123456789ab'
@@ -442,7 +442,7 @@ describe('FactoryDetail', () => {
   it('reads no more once the page is left, whatever it was reading', async () => {
     vi.useFakeTimers()
     const { calls } = await show(awaiting(), { actions: async () => example<ActionList>('actions.json') })
-    expect(new Set(calls.map((call) => call.name))).toEqual(new Set(['detail', 'actions', 'settings', 'status']))
+    expect(new Set(calls.map((call) => call.name))).toEqual(new Set(['detail', 'actions', 'settings', 'status', 'text']))
     cleanup()
     const before = calls.length
     await vi.advanceTimersByTimeAsync(20000)
@@ -575,6 +575,201 @@ describe('FactoryDetail', () => {
     expect(text('factory-detail-state')).toBe('要注意')
     expect(text('factory-detail-events')).toBe('出来事はまだありません。')
     expect(text('factory-detail-outcomes')).toBe('まだ操作していません。')
+  })
+})
+
+describe('the whole text on a request', () => {
+  afterEach(() => vi.useRealTimers())
+  const D = 'd'.repeat(64)
+  const plan = (over: Partial<RequestText>): RequestText => ({ ...textOf('plan', PLAN), ...over })
+  const without = (status: string) => plan({ status: status as never, hash: null, parts: {} })
+  const texts = (calls: { name: string; args: unknown[] }[]) => calls.filter((call) => call.name === 'text').map((call) => call.args)
+
+  it('shows every file of the plan above the button, in the order given, as plain characters', async () => {
+    const parts = { 'requirements.md': '# Needs\n<img src=x onerror=alert(1)> <b>bold</b>\n[a link](https://example.com) https://example.com', 'design.json': '{"a": 1}', 'plan.md': 'last', 'extra.txt': 'new' }
+    await show(awaiting(), { text: async () => plan({ parts }) })
+    const box = screen.getByTestId('factory-text-plan')
+    expect([...box.querySelectorAll('summary')].map((one) => one.textContent)).toEqual(['要件 requirements.md', '設計（プログラム用） design.json', '計画 plan.md', 'extra.txt'])
+    expect([...box.querySelectorAll('pre')].map((one) => one.textContent)).toEqual(Object.values(parts))
+    expect(box.querySelector('img, b, a')).toBeNull()
+    // A person's files are open at once; the ones for programs wait closed.
+    expect([...box.querySelectorAll('details')].map((one) => one.open)).toEqual([true, false, true, true])
+    expect(box.compareDocumentPosition(screen.getByTestId('factory-detail-approve-box')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(screen.getByTestId('factory-detail-plan-heading').tagName).toBe('H2')
+  })
+
+  it('leads from the top of a long plan to the approval', async () => {
+    await show(awaiting())
+    await press('factory-detail-to-approval')
+    const box = screen.getByTestId('factory-detail-approve-box')
+    expect(document.activeElement).toBe(box)
+    expect(box.contains(screen.getByTestId('factory-detail-approve'))).toBe(true)
+  })
+
+  it('offers no approval until the whole text is on screen', async () => {
+    const text1 = later<RequestText>()
+    const { calls } = await show(awaiting(), { text: () => text1.promise })
+    expect(text('factory-text-plan')).toBe('全文を読んでいます')
+    expect(screen.queryByTestId('factory-detail-approve')).toBeNull()
+    expect(text('factory-detail-text-first')).toContain('承認のボタンは出していません')
+    expect(screen.getByTestId('factory-detail-cancel')).toBeTruthy()
+    await act(async () => text1.resolve(plan({})))
+    expect(screen.queryByTestId('factory-detail-text-first')).toBeNull()
+    await press('factory-detail-approve')
+    expect(calls.find((call) => call.name === 'approve')?.args).toEqual([BUILDING, PLAN])
+  })
+
+  it('offers none for a text of another plan than the request holds, and does not show it', async () => {
+    await show(awaiting(), { text: async () => plan({ hash: D, parts: { 'plan.md': 'another plan' } }) })
+    expect(screen.queryByTestId('factory-detail-approve')).toBeNull()
+    expect(text('factory-text-plan')).toBe('全文を読んでいます')
+    expect(document.body.textContent).not.toContain('another plan')
+  })
+
+  it('says for each text that cannot be shown what happened and what to do, holds the approval, and reads again until it can', async () => {
+    vi.useFakeTimers()
+    for (const lang of ['ja', 'en'] as const) {
+      const words = FACTORY_TABLES[lang].text
+      // A name of a newer backend, and an answer that says it is whole and is not, are texts that cannot be shown.
+      for (const [answer, said] of [
+        [without('changed'), words.plan.changed],
+        [without('unreadable'), words.plan.unreadable],
+        [without('none'), words.plan.none],
+        [without('half_eaten'), words.plan.unreadable],
+        [plan({ parts: {} }), words.plan.unreadable],
+        [plan({ parts: { 'plan.md': null as never } }), words.plan.unreadable],
+      ] as const) {
+        let now = answer
+        await show(awaiting(), { text: async () => now }, lang)
+        expect(text('factory-text-plan')).toBe(said)
+        expect(screen.queryByTestId('factory-detail-approve')).toBeNull()
+        expect(text('factory-detail-text-first')).toBe(FACTORY_TABLES[lang].detail.textFirst)
+        now = plan({})
+        await pass(5000)
+        expect(screen.getByTestId('factory-text-plan').getAttribute('data-state')).toBe('recorded')
+        expect(screen.getByTestId('factory-detail-approve')).toBeTruthy()
+        cleanup()
+      }
+    }
+  })
+
+  it('has no approval without a plan in the record, and asks for no text of it', async () => {
+    const { calls } = await show(awaiting((one) => Object.assign(one.request, { plan_hash: null })))
+    expect(text('factory-text-plan')).toBe(ja.text.plan.none)
+    expect(screen.queryByTestId('factory-detail-approve')).toBeNull()
+    expect(texts(calls)).toEqual([])
+  })
+
+  it('says why a text could not be read, an older app among the reasons, and tries again', async () => {
+    vi.useFakeTimers()
+    let broken: Error | null = refusal(404, 'backend_too_old', 'x')
+    await show(awaiting(), { text: async () => (broken ? Promise.reject(broken) : plan({})) })
+    expect(text('factory-text-plan')).toBe('動いているアプリが、この画面より古い版です。Kiro Crew を再起動してください。 5 秒ごとに読み直しています。')
+    expect(screen.queryByTestId('factory-detail-approve')).toBeNull()
+    expect(text('factory-detail-state')).toBe('承認待ち') // the rest of the page stays
+    broken = null
+    await pass(5000)
+    expect(screen.getByTestId('factory-detail-approve')).toBeTruthy()
+  })
+
+  it('reads a text once, and again when the plan is replaced: the old text and its button go at once', async () => {
+    vi.useFakeTimers()
+    let plan_hash = PLAN
+    let answer = Promise.resolve(plan({}))
+    const { calls } = await show(awaiting(), { detail: async () => awaiting((one) => Object.assign(one.request, { plan_hash })), text: () => answer })
+    await pass(15000)
+    expect(texts(calls)).toEqual([[BUILDING, 'plan']])
+    const next = later<RequestText>()
+    answer = next.promise
+    plan_hash = D
+    await pass(5000)
+    expect(text('factory-detail-plan-changed')).toContain('計画が変わりました')
+    expect(text('factory-text-plan')).toBe('全文を読んでいます')
+    expect(screen.queryByTestId('factory-detail-approve')).toBeNull()
+    await act(async () => next.resolve(plan({ hash: D, parts: { 'plan.md': 'the new plan' } })))
+    expect(text('factory-text-plan')).toContain('the new plan')
+    await press('factory-detail-approve')
+    expect(calls.find((call) => call.name === 'approve')?.args).toEqual([BUILDING, D])
+  })
+
+  it('does not say of a new plan what was wrong with the one before', async () => {
+    vi.useFakeTimers()
+    let plan_hash = PLAN
+    let answer = Promise.resolve(without('changed'))
+    await show(awaiting(), { detail: async () => awaiting((one) => Object.assign(one.request, { plan_hash })), text: () => answer })
+    expect(screen.getByTestId('factory-text-plan').getAttribute('data-state')).toBe('changed')
+    plan_hash = D
+    answer = new Promise(() => undefined)
+    await pass(5000)
+    expect(screen.getByTestId('factory-text-plan').getAttribute('data-state')).toBe('reading')
+  })
+
+  it('shows the request’s own title and body, and the plan of one that no longer waits, once they are opened', async () => {
+    const { calls } = await show(detailOf(BUILDING))
+    expect(texts(calls)).toEqual([])
+    const open = async (of: string) => {
+      const box = screen.getByTestId(`factory-detail-whole-${of}`) as HTMLDetailsElement
+      await act(async () => {
+        box.open = true
+        fireEvent(box, new Event('toggle'))
+      })
+    }
+    await open('input')
+    expect(texts(calls)).toEqual([[BUILDING, 'input']])
+    expect([...screen.getByTestId('factory-text-input').querySelectorAll('pre')].map((one) => one.textContent)).toEqual(['Show the cost', '## What and why\nI want to see it.\n'])
+    expect([...screen.getByTestId('factory-text-input').querySelectorAll('summary')].map((one) => one.textContent)).toEqual(['題名', '本文'])
+    await open('plan')
+    expect(text('factory-text-plan')).toContain('1. The list shows what each request has cost so far.')
+    expect(screen.queryByTestId('factory-detail-approve')).toBeNull()
+    cleanup()
+    // While it waits for approval the request's text is beside the plan; before intake there is neither.
+    await show(awaiting())
+    expect(screen.getByTestId('factory-detail-whole-input').compareDocumentPosition(screen.getByTestId('factory-detail-approve-box')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(screen.getAllByTestId('factory-detail-whole-input')).toHaveLength(1)
+    cleanup()
+    await show(detailOf(PAGE))
+    expect(screen.queryByTestId('factory-detail-whole-input')).toBeNull()
+    expect(screen.queryByTestId('factory-detail-whole-plan')).toBeNull()
+  })
+
+  it('compares the request’s text with the copy frozen at approval, when there is one', async () => {
+    const detail = detailOf(BUILDING, (one) => {
+      one.request.input = { ...one.request.frozen!, hash: 'b'.repeat(64) }
+    })
+    await show(detail, { text: async (_id, of) => textOf(of, 'b'.repeat(64)) })
+    const box = screen.getByTestId('factory-detail-whole-input') as HTMLDetailsElement
+    await act(async () => {
+      box.open = true
+      fireEvent(box, new Event('toggle'))
+    })
+    expect(screen.getByTestId('factory-text-input').getAttribute('data-state')).toBe('reading')
+  })
+
+  it('names every cell of the plan table for a narrow page', async () => {
+    await show(awaiting())
+    expect([...screen.getByTestId('factory-plan-u1').querySelectorAll('td')].map((one) => one.getAttribute('data-label'))).toEqual([...screen.getByTestId('factory-detail-plan').querySelectorAll('th')].map((one) => one.textContent))
+  })
+
+  it('keeps "could not be sent" when what waits is another kind of press', async () => {
+    vi.useFakeTimers()
+    let actions = NO_ACTIONS
+    await show(awaiting(), { actions: async () => actions, approve: async () => Promise.reject(new TypeError('Failed to fetch')) })
+    await press('factory-detail-approve')
+    const [pending] = example<ActionList>('actions.json').pending
+    actions = { pending: [{ ...pending, kind: 'cancel', data: {} }], settled: [] }
+    await pass(5000)
+    expect(screen.getByTestId('factory-waiting')).toBeTruthy()
+    expect(screen.getByTestId('factory-detail-press-error')).toBeTruthy()
+  })
+
+  it('takes the line "not running" away when the status can no longer be read', async () => {
+    vi.useFakeTimers()
+    let broken = false
+    await show(detailOf(BUILDING), { status: async () => (broken ? Promise.reject(refusal(500, 'server_error', 'x')) : running(false)) })
+    expect(screen.getByTestId('factory-not-running')).toBeTruthy()
+    broken = true
+    await pass(5000)
+    expect(screen.queryByTestId('factory-not-running')).toBeNull()
   })
 })
 
