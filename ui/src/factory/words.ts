@@ -212,7 +212,7 @@ export interface FactoryWords {
     cancelNo: string
     working: string
   }
-  /** Characters that are drawn as nothing or turn the direction of text, each replaced by a mark (`marked.ts`). */
+  /** Characters that are drawn as nothing or turn the direction of text, and long runs of blanks where a line ends, each replaced by a mark (`marked.ts`). */
   hidden: {
     found: (count: number, places: string) => string
     /** Between two places, each with its count. */
@@ -646,10 +646,10 @@ const JA: FactoryWords = {
     working: '送っています',
   },
   hidden: {
-    found: (count, places) => `見えない文字が ${count} 個あります。印の所を確かめてください。印は [U+202E] のような形です（${places}）。`,
+    found: (count, places) => `見えない文字が ${count} か所にあります（${places}）。印の所を確かめてください。印は [U+202E] のような形です。[blank x9] は、行の終わりに空白が 9 個ある印です。`,
     and: '、',
     table: '計画の表',
-    count: (count) => `見えない文字 ${count} 個`,
+    count: (count) => `見えない文字 ${count} か所`,
     inputUnread: '依頼の全文を読めないので、そこに見えない文字があるかは分かりません。',
   },
   text: {
@@ -1065,10 +1065,10 @@ const EN: FactoryWords = {
     working: 'Sending',
   },
   hidden: {
-    found: (count, places) => `There ${count === 1 ? 'is 1 hidden character' : `are ${count} hidden characters`}. Check the marked places. A mark looks like [U+202E] (${places}).`,
+    found: (count, places) => `There are hidden characters in ${count} ${count === 1 ? 'place' : 'places'} (${places}). Check the marks. A mark looks like [U+202E]; [blank x9] stands for 9 blanks at the end of a line.`,
     and: ', ',
     table: 'Plan table',
-    count: (count) => `${count} hidden character${count === 1 ? '' : 's'}`,
+    count: (count) => `hidden characters in ${count} ${count === 1 ? 'place' : 'places'}`,
     inputUnread: 'The whole request cannot be read, so it is not known whether it has hidden characters.',
   },
   text: {

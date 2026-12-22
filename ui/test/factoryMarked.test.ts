@@ -78,6 +78,22 @@ describe('marked', () => {
     expect(marked(c(0x1f3f4) + tags('gbeng')).hidden).toBe(5)
   })
 
+  it('puts one mark with the number for three or more blanks where a line ends, of any kind and mixed', () => {
+    const wide = c(0x3000)
+    const hard = c(0xa0)
+    for (const three of ['   ', '\t\t\t', hard.repeat(3), wide.repeat(3), ` \t${wide}`, `${hard} \t`]) {
+      for (const end of ['', '\n', '\nmore', '\r\n', '\r\nmore']) expect(marked(`a${three}${end}`), JSON.stringify(three + end)).toEqual({ value: `a[blank x3]${end}`, hidden: 1 })
+    }
+    expect(marked(`a${' \t'.repeat(224)}\nb    \n`)).toEqual({ value: 'a[blank x448]\nb[blank x4]\n', hidden: 2 })
+    // A line, or a whole text, of blanks alone.
+    expect(marked('a\n   \nb')).toEqual({ value: 'a\n[blank x3]\nb', hidden: 1 })
+    expect(marked('     ')).toEqual({ value: '[blank x5]', hidden: 1 })
+    // Behind the blanks another hidden character: its own mark shows them.
+    expect(marked(`a   ${c(0x200b)}\n`)).toEqual({ value: 'a   [U+200B]\n', hidden: 1 })
+    // The two blanks of Markdown, the start of a line, and blanks between words.
+    for (const text of ['a  \nb', 'a \t', `a${wide}${wide}\r\nb`, '  \n', '    code()\n\t\t\tdeep\n', 'a      | b\n', '\n\n\n\n', '\r\n\r\n\r\n']) expect(marked(text), JSON.stringify(text)).toEqual({ value: text, hidden: 0 })
+  })
+
   it('goes through every text of an answer, and leaves the answer itself as it came', () => {
     const answer = { title: `a${c(0x200b)}`, units: [{ files: [`b${c(0x202e)}`, 'c'], count: 3, pr: null }], ok: true }
     const before = structuredClone(answer)
@@ -88,12 +104,15 @@ describe('marked', () => {
   it('is done with a text of 1 MiB at once, whatever is in it', () => {
     const size = 1024 * 1024
     const bytes = (text: string) => new TextEncoder().encode(text).length
-    for (const piece of ['a', 'あ', 'a\r\n', c(0x202e), tags('x'), c(0x1f600, 0xfe0f), c(0x845b, 0xe0100), c(0x2003), c(0x0e00), c(0x1f468, 0x200d), `${c(0x1f3f4)}${tags('gben')}`]) {
-      const text = piece.repeat(Math.floor(size / bytes(piece)))
-      const began = performance.now()
-      marked(text)
-      // About a tenth of a second here at the worst; a way that grows with the square of the length would take minutes.
-      expect(performance.now() - began, JSON.stringify(piece)).toBeLessThan(2000)
+    for (const piece of [' ', ' \t', '   \n', '  \r\n', `${' '.repeat(999)}a`, 'a', 'あ', 'a\r\n', c(0x202e), tags('x'), c(0x1f600, 0xfe0f), c(0x845b, 0xe0100), c(0x2003), c(0x0e00), c(0x1f468, 0x200d), `${c(0x1f3f4)}${tags('gben')}`]) {
+      // Also with a letter behind it, so that a run of blanks turns out not to end the line only when all of it is read.
+      for (const end of ['', 'x']) {
+        const text = piece.repeat(Math.floor(size / bytes(piece))) + end
+        const began = performance.now()
+        marked(text)
+        // About a tenth of a second here at the worst; a way that grows with the square of the length would take minutes.
+        expect(performance.now() - began, JSON.stringify(piece.slice(-9) + end)).toBeLessThan(2000)
+      }
     }
   })
 })

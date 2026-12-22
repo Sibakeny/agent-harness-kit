@@ -5,8 +5,13 @@
 //
 // This is the one place that says which characters are marked, and which are left alone. The second list is short on
 // purpose: every exception is a way to hide something, and a mark too many stops nobody. So the variant of a kanji in a
-// name, or a joiner inside a Persian word, does get a mark. What is left can still carry a little unseen: the look of an
-// emoji (there or not), a joiner between two emoji, and plain blanks at the end of a line.
+// name, or a joiner inside a Persian word, does get a mark.
+//
+// What is left, and looks the same with or without it: one or two blanks at the end of a line, U+00A0 for the blank
+// between two words, a Windows line end among others, the look of an emoji (there or not) and a joiner between two emoji.
+// Each says a few bits at most, but a long text has a place for one at every word and line, so an order in a code that its
+// reader knows still fits in. The marks stop what a reader takes in as plain text, not every code. A title or a table
+// also draws a run of blanks between two words as one; the whole texts draw each of them.
 
 /** Marked: what Unicode says is drawn as nothing (zero widths, joiners, tags, variation selectors, fillers, and every mark that turns direction), every other character that is there for a program and not for a reader, numbers that are no character yet, control characters, and the blanks that plain writing has no need of. */
 const UNSEEN = String.raw`[\p{Default_Ignorable_Code_Point}\p{Cf}\p{Cn}\0-\x08\x0B-\x1F\x7F-\x9F\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u2800\uFFFC]`
@@ -24,18 +29,23 @@ const ORDINARY = [
   String.raw`(?<=\u{1F3F4})\u{E0067}\u{E0062}(?:\u{E0065}\u{E006E}\u{E0067}|\u{E0073}\u{E0063}\u{E0074}|\u{E0077}\u{E006C}\u{E0073})\u{E007F}`,
 ].join('|')
 
-// The look ahead comes first, so that a long text is passed over quickly.
-const FOUND = new RegExp(`(?=${UNSEEN})(?:${ORDINARY}|(${UNSEEN}))`, 'gu')
+/** Three or more blanks where a line ends: one or two are how Markdown breaks a line. It starts only where the blanks do, so that a long run is gone through once. */
+const BLANK = String.raw`[ \t\u00A0\u3000]`
+const TRAILING = String.raw`(?<!${BLANK})(${BLANK}{3,})(?=\r?\n|$)`
 
-/** A text, or every text in an answer, with its marks, and how many there are. */
+// The look ahead comes first, so that a long text is passed over quickly.
+const FOUND = new RegExp(`${TRAILING}|(?=${UNSEEN})(?:${ORDINARY}|(${UNSEEN}))`, 'gu')
+
+/** A text, or every text in an answer, with its marks, and how many there are. A run of blanks is one mark, `[blank x448]`. */
 export function marked<T>(value: T): { value: T; hidden: number } {
   let hidden = 0
   const walk = (one: unknown): unknown => {
     if (typeof one === 'string') {
-      return one.replace(FOUND, (found: string, unseen?: string) => {
-        if (unseen === undefined) return found
+      return one.replace(FOUND, (found: string, blanks?: string, unseen?: string) => {
+        if (blanks === undefined && unseen === undefined) return found
         hidden += 1
-        return `[U+${unseen.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}]`
+        if (blanks !== undefined) return `[blank x${blanks.length}]`
+        return `[U+${unseen!.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}]`
       })
     }
     if (Array.isArray(one)) return one.map(walk)
