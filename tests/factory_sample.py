@@ -182,6 +182,7 @@ def sample_state() -> FactoryState:
         token_source="env",
         github_writes_last_hour=7,
         default_branch_protected=True,
+        github_default_branch="main",
         warnings=(),
         inbox_pending=1,
     )

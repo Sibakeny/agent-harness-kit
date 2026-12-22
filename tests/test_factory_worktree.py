@@ -15,7 +15,7 @@ from unittest import mock
 import backend_path  # noqa: F401
 
 from factory import worktree
-from factory.worktree import Worktrees, WorktreeError, drop, in_place
+from factory.worktree import NoSuchBranch, Worktrees, WorktreeError, drop, in_place
 
 REPO = "example-org/example-app"
 REQUEST = "req-0123456789ab"
@@ -702,6 +702,19 @@ class CloneTests(WorktreeCase):
         self.assertEqual(self.git(self.trees.existing(REQUEST, "u1", BRANCH), "rev-parse", "HEAD"), head)
         (self.trees.clone / ".git/index.lock").unlink()
         self.trees.refresh()
+
+    def test_a_default_branch_github_does_not_have_is_said_and_no_clone_is_made_again(self):
+        self.trees.refresh()
+        self.git(self.trees.clone, "tag", "origin/mian")  # a tag of that name is not the branch
+        wrong = Worktrees(self.root, REPO, "mian", remote=str(self.origin), environ=self.environ)
+        for step in (wrong.refresh, lambda: wrong.fresh(REQUEST, "u1", BRANCH)):
+            with mock.patch.object(Worktrees, "_clone", side_effect=AssertionError("a new clone would not have it either")), self.assertRaises(NoSuchBranch) as caught:
+                step()
+            self.assertEqual(str(caught.exception), "GitHub has no branch `mian`: correct the default branch in the factory's settings")
+        self.assertEqual(wrong.left(), [])
+        self.assertEqual((self.trees.refresh() / "README").read_text(encoding="utf-8"), "README")  # the clone is as good as before
+        self.git(self.side, "push", "--quiet", "origin", "HEAD:mian")
+        self.assertEqual(self.git(wrong.fresh(REQUEST, "u1", BRANCH), "rev-parse", "HEAD"), self.git(self.side, "rev-parse", "HEAD"))
 
     def test_a_folder_that_cannot_be_written_is_an_error_with_our_words(self):
         self.root.mkdir()

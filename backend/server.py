@@ -13,7 +13,7 @@ gateway forwards it here as `/api/<path>`, signed.
     POST /api/tags                {name, tags}: replace one agent's tags
     GET  /api/activity            ?project=<folder>&since=<iso or epoch>&show=<recent|all>: the live picture
     GET  /api/spend               ?days=<7|30|90>[&project=<folder>]: what each agent cost
-    GET  /api/kit                 the kit's ten agents and their state here
+    GET  /api/kit                 the kit's eleven agents and their state here
     GET  /api/kit/plan            ?names=<a,b,c>: what installing those would write
     POST /api/kit/prepare         {names, overwrite}: what the page then asks the dashboard to save
     GET  /api/settings            {dormant_days}
@@ -283,7 +283,7 @@ class Factory:
             elif route == "requests":
                 answer = api.list_requests(kept, cost_of, now)
             elif route == "requests/detail":
-                answer = api.detail(kept, _one(query, "id"), cost_of, now)
+                answer = api.detail(kept, folder, _one(query, "id"), cost_of, now)
             elif route == "requests/text":
                 answer = texts.request_text(kept, folder, _one(query, "id"), _one(query, "of"))
             elif route == "settings":

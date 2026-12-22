@@ -25,6 +25,7 @@ import secrets
 import threading
 import time
 import unicodedata
+from pathlib import Path
 from typing import Any
 
 import activity
@@ -94,12 +95,13 @@ def list_requests(store: Store, cost_of: CostOf, now: float) -> RequestList:
     )
 
 
-def detail(store: Store, request_id: str, cost_of: CostOf, now: float) -> RequestDetail:
+def detail(store: Store, folder: Path, request_id: str, cost_of: CostOf, now: float) -> RequestDetail:
+    """`folder` is the factory's own, which `request.folder` is relative to."""
     state = _load(store)
     request = _request(state, request_id)
     # Without an outcome that cannot be read just now: the buttons are on this page, and it may be another request's.
     outcomes = tuple(outcome for outcome in store.outcomes(skip_unreadable=True) if outcome.request_id == request.id)
-    return RequestDetail(activity.iso(now), request, cost_of(request, now), _current(request, state.settings), outcomes)
+    return RequestDetail(activity.iso(now), request, str(folder.absolute() / request.folder), cost_of(request, now), _current(request, state.settings), outcomes)
 
 
 def settings(store: Store) -> Settings:

@@ -80,6 +80,8 @@ class DiskStore(Store):
             data = _parse(path.read_bytes())
             if isinstance(data, dict) and data.get("version") != SCHEMA_VERSION:
                 raise Malformed(f"it was written as version {str(data.get('version'))[:20]}, and this app reads version {SCHEMA_VERSION}")
+            if isinstance(data, dict) and isinstance(data.get("status"), dict):
+                data["status"].setdefault("github_default_branch", None)  # a file from before the status had it is still a good one
             state = from_json(FactoryState, data)
         except FileNotFoundError:
             return empty_state()
