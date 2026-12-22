@@ -43,6 +43,7 @@ from .model import (
     Settings,
     Unit,
     UnitSpec,
+    approval_at_or_after,
     check_plan_order,
     from_json,
 )
@@ -317,7 +318,7 @@ def _apply_request(request: Request, row: Transition, event: Event) -> Request:
         to = request.resume_to
         changes.update(attention=None, resume_to=None, plan_not_ready_count=0, stage_failures=0)
         if request.attention is not None and request.attention.unit_id is not None:
-            changes["units"] = tuple(_resumed(unit, event.at) if unit.spec.id == request.attention.unit_id else unit for unit in request.units)
+            changes["units"] = tuple(_resumed(unit) if unit.spec.id == request.attention.unit_id else unit for unit in request.units)
     elif to == SAME:
         to = request.state
         if event.kind in ("run_failed", "run_timed_out"):
@@ -327,6 +328,12 @@ def _apply_request(request: Request, row: Transition, event: Event) -> Request:
             changes["edited_after_approval"] = True
         else:
             changes.update(input=None, plan_units=(), plan_hash=None, plan_not_ready_count=0)
+            if request.state == "needs_attention":
+                # Stopped before the approval: `resume` starts over from intake with the new text, and no run made from
+                # the old text counts there.
+                changes.update(resume_to="intake", state_since=event.at)
+                if request.attention is not None:
+                    changes["attention"] = dataclasses.replace(request.attention, resume_to="intake")
     if event.kind == "plan_done":
         try:
             changes["plan_units"] = tuple(from_json(UnitSpec, spec, "plan_done.units[]") for spec in event.data.get("units", []))
@@ -349,7 +356,7 @@ def _apply_request(request: Request, row: Transition, event: Event) -> Request:
             raise IllegalTransition(f"approved carries no approval: {error}") from None
         if approval.input_hash != frozen.hash or approval.plan_hash != request.plan_hash:
             raise IllegalTransition("the approval is of another text or another plan than this request holds")
-        if approval.at < request.state_since:
+        if not approval_at_or_after(approval.at, request.state_since):
             # A label set before this plan came up for approval approved an earlier plan, or nothing: it does not count.
             raise IllegalTransition("the approval is older than the plan it would approve")
         changes.update(
@@ -360,12 +367,19 @@ def _apply_request(request: Request, row: Transition, event: Event) -> Request:
                 for spec in request.plan_units
             ),
         )
-    if to == "needs_attention":
+    if to == "needs_attention" and request.state != "needs_attention":  # a text changed while stopped is not a new stop
         changes["attention"] = Attention(row.reason or "run_failed_repeatedly", _detail(event), event.at, None, row.resume or request.state, ATTENTION_ACTIONS)
         changes["resume_to"] = row.resume or request.state
     if to != request.state:
         changes.setdefault("stage_failures", 0)
-        changes["state_since"] = event.at
+        if to == "needs_attention":
+            # A stop is not a visit of a new state: a request that comes back to the same state keeps its clock, so the
+            # stages that had finished before the stop are not run again (`Attention.since` says when it stopped). A stop
+            # that resumes elsewhere (plan_not_ready_twice: plan_check -> planning) starts that state's clock now.
+            if (row.resume or request.state) != request.state:
+                changes["state_since"] = event.at
+        elif row.to != RESUME:
+            changes["state_since"] = event.at
     return dataclasses.replace(request, state=to, **changes)
 
 
@@ -396,7 +410,12 @@ def _apply_unit(request: Request, unit: Unit, row: Transition, event: Event) -> 
         changes["resume_to"] = row.resume or unit.state
         changes["finished_at"] = event.at
     if to != unit.state:
-        changes["state_since"] = event.at
+        # Like the request's: `failed` keeps the clock when `resume` brings the unit back to this same state, so the
+        # half of `verifying` that had finished is not run again; a unit that resumes elsewhere starts afresh there.
+        if to != "failed":
+            changes["state_since"] = event.at
+        elif (row.resume or unit.state) != unit.state:
+            changes["state_since"] = event.at
     new_unit = dataclasses.replace(unit, state=to, **changes)
     units = tuple(new_unit if one.spec.id == unit.spec.id else one for one in request.units)
     request_changes: dict = {"units": units, "updated_at": event.at, "events": (*request.events, event)}
@@ -411,8 +430,9 @@ def _apply_unit(request: Request, unit: Unit, row: Transition, event: Event) -> 
     return dataclasses.replace(request, state=state, **request_changes)
 
 
-def _resumed(unit: Unit, at: float) -> Unit:
-    """The unit as `resume` puts it back: in its resume state from now, with a fresh budget of failures."""
+def _resumed(unit: Unit) -> Unit:
+    """The unit as `resume` puts it back: in its resume state, with a fresh budget of failures. Its `state_since` was
+    settled when it failed: kept for the same state, restarted for another."""
     if unit.state != "failed" or unit.resume_to is None:
         return unit
     return dataclasses.replace(
@@ -420,7 +440,6 @@ def _resumed(unit: Unit, at: float) -> Unit:
         state=unit.resume_to,
         resume_to=None,
         finished_at=None,
-        state_since=at,
         ci_red_count=0,
         not_ready_count=0,
         verify_failed_count=0,

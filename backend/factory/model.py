@@ -18,6 +18,7 @@ never is an identifier; it travels as a file (`FrozenInput.body_path`).
 from __future__ import annotations
 
 import dataclasses
+import math
 import re
 import types
 import typing
@@ -152,6 +153,29 @@ APPROVAL_WAYS = ("label", "page")
 ACTION_KINDS = ("create", "approve", "resume", "cancel", "settings")
 MERGE_METHODS = ("merge", "squash")
 TOKEN_SOURCES = ("env", "gh", "none")
+# The short names `FactoryStatus.warnings` carries; the page has words for each (the design document lists them).
+WARNINGS = (
+    "token_is_owner_login",  # no AHK_FACTORY_GITHUB_TOKEN: running as the owner's gh login
+    "default_branch_unprotected",  # no required status check or force pushes allowed on the default branch
+    "github_writes_waiting",  # a write that moves the state waits for the hourly write budget
+    "gateway_unreachable",  # `kirocrew spawn list` did not answer
+    "timed_out_run_still_alive",  # a run recorded as timed out is still listed by the gateway; stop it on the dashboard
+    "runs_waiting_for_start_approval",  # a spawned run waits for the person's start approval on the dashboard
+)
+# The short names `Outcome.code` carries, `taken` when the action was done and the others when it was refused. The page
+# has words for each (the design document lists them).
+OUTCOME_CODES = (
+    "taken",
+    "unknown_request",
+    "terminal",  # the request is done or cancelled
+    "not_awaiting_approval",
+    "not_needs_attention",  # `resume` of a request that is not stopped
+    "plan_changed",  # `approve` carried the hash of another plan than the one the request holds now
+    "not_the_text_that_was_planned",  # the text changed since intake: the request goes back there
+    "duplicate",  # `create`: this action already made its request
+    "other_repo",  # `create`: not the repository of the settings
+    "not_valid",  # `settings`: a value the settings do not take
+)
 
 # --- identifiers -----------------------------------------------------------------------------------------------------
 
@@ -189,6 +213,13 @@ def _matches(value: str, pattern: re.Pattern[str], name: str) -> None:
 def _time(value: float, name: str) -> None:
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value < 1e11:
         raise Malformed(f"{name} is epoch seconds")
+
+
+def approval_at_or_after(at: float, since: float) -> bool:
+    """Whether an approval given at `at` counts for a plan that came up at `since`. GitHub stamps a label to the second
+    and the resident's clock has fractions, so whole seconds are compared and the same second counts. The machine and
+    every `GitHubApi.approval_event` ask here."""
+    return math.floor(at) >= math.floor(since)
 
 
 # --- settings --------------------------------------------------------------------------------------------------------
@@ -338,7 +369,11 @@ class RunRef:
 
 @dataclass(frozen=True)
 class StageRun:
-    """One start of one role for one stage. Written before the spawn (`starting`), given its `ref` right after."""
+    """One start of one role for one stage. Written before the spawn (`starting`), given its `ref` right after.
+
+    `starting` with a `ref` is a run the person has not let start yet (the start approval on the dashboard). When it
+    really starts it becomes `running` and `started_at` is set to that moment, which is what the timeout counts from.
+    """
 
     id: str  # `<unit or ->:<stage>:<attempt>`
     stage: str
@@ -583,7 +618,9 @@ class Action:
     at: float
     by: str  # the dashboard owner's id from the signed principal
     request_id: str | None  # None for `create` and `settings`
-    data: dict[str, Any]  # `create`: title, body, repo; `settings`: the fields that change; others: {}
+    # `create`: title, body, repo; `settings`: the fields that change; `approve`: plan_hash, of the plan the page was
+    # showing; `resume` and `cancel`: {}
+    data: dict[str, Any]
 
     def __post_init__(self):
         _matches(self.id, re.compile(r"act-[0-9a-f]{12}\Z"), "action.id")
@@ -603,6 +640,8 @@ class Action:
                 raise Malformed("create.title is not empty")
             if "repo" in self.data:
                 _matches(self.data["repo"], _REPO, "create.repo")
+        if self.kind == "approve":
+            _matches(self.data.get("plan_hash"), _SHA256, "approve.plan_hash")
 
 
 @dataclass(frozen=True)
@@ -613,7 +652,7 @@ class Outcome:
     at: float
     ok: bool
     request_id: str | None
-    code: str  # a short name the page has words for: `taken`, `not_awaiting_approval`, `unknown_request`, ...
+    code: str  # a short name from `OUTCOME_CODES`, which the page has words for
 
     def __post_init__(self):
         _matches(self.action_id, re.compile(r"act-[0-9a-f]{12}\Z"), "outcome.action_id")
@@ -632,12 +671,12 @@ class FactoryStatus:
     version: str
     last_tick: float | None
     gateway_reachable: bool | None  # `kirocrew spawn list` answered; None before the first try
-    approval_mode: str  # `agent.approval_mode` as read; the factory never changes it
-    unattended_possible: bool | None  # True when the mode lets tools run without asking
+    approval_mode: str  # `agent.approval_mode` as read: the tool approvals after a run started; the factory never changes it
+    unattended_possible: bool | None  # None while unknown; False once a run waited for its start approval or the tool mode asks
     token_source: str  # where the GitHub token came from
     github_writes_last_hour: int
     default_branch_protected: bool | None  # a required check on the default branch was found
-    warnings: tuple[str, ...]  # short codes the page has words for
+    warnings: tuple[str, ...]  # short codes from `WARNINGS`, which the page has words for
     inbox_pending: int
 
     def __post_init__(self):
