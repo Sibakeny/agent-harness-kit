@@ -324,6 +324,10 @@ already trusted. Before that it is refused with `app_execution_denied`.
   it off until you approve it on the app's Details page, and the rest of the app
   works without it. Kiro Crew's automatic updates pass over a version that asks
   for a new permission: update the app yourself.
+- **One folder that is closed to agents**, `data/factory/starts/` in the app's
+  folder. Do not make `data` or `data/factory` a link, to another disk for
+  example: by its code, Kiro Crew then refuses to start agents, and not only
+  this app's.
 
 ### After an update
 
@@ -374,7 +378,9 @@ backend answers only a request Kiro Crew let in on your own dashboard session
 (Kiro Crew counts a Shared Crew teammate on your dashboard as one). An agent,
 a cron job or another app that reaches the backend through Kiro Crew gets
 `403`: it cannot read your agents' prompts, chat titles or tasks through this
-app, and it cannot change anything.
+app, and it cannot change anything through it. The files are another matter: an
+agent with a tool that writes files can write to the app's data folder itself,
+all but `data/factory/starts/`.
 
 Two things are written without anyone pressing anything. Both stay inside the
 app's own data folder, and reading the page never writes them:
@@ -382,11 +388,12 @@ app's own data folder, and reading the page never writes them:
 - The run ledger `runs.json`, when the backend starts and every ten minutes
   after. It holds, per subagent run, the agent's name, the time, the run's ID,
   the parent session and the folder.
-- Notes in `data/factory/starts/`, while that folder is there: a sign of life
-  every few seconds, and what came of each start the factory asked for. The
-  factory makes the folder when you start it with `--start-with app`. On Linux
-  Kiro Crew makes it as well, before it starts any agent, to keep agents from
-  writing there; then only the sign of life is written.
+- Notes in `data/factory/starts/`, only while you use the factory with
+  `--start-with app`: a sign of life every few seconds, and what came of each
+  start the factory asked for. The factory leaves a mark there that says it works
+  this way. Without the mark, or two hours after the last one, the backend writes
+  nothing there. On Linux Kiro Crew makes the folder for everybody, to keep
+  agents from writing there. It stays empty unless you use it.
 
 The page may call its own backend and five addresses of the dashboard. A sixth
 one is for the backend.
@@ -437,8 +444,10 @@ nothing below happens.
 - **It works with your rights.** The roles run on your machine as you. All of
   them can read files outside their own folder, and all but the two reviewers
   can change them, with a shell or with the file-writing tool. Those with a
-  shell can also push with your git login. Their instructions tell them not to
-  stray; nothing on the machine stops them. A ruleset on GitHub can: on the
+  shell can also push with your git login. They can write the factory's own
+  files too, so a role that goes wrong could make up a request, or approve a plan
+  in your place. Their instructions tell them not to stray; nothing on the
+  machine stops them. A ruleset on GitHub can keep them from pushing: on the
   default branch, require your CI checks, require branches to be up to date
   before merging, and block force pushes. The factory warns when it sees no
   required check or no block on force pushes. GitHub gives a private repository
@@ -715,7 +724,16 @@ unless you give that argument, and there is no switch for it on the page.
 What changes:
 
 - **Nobody is asked before a role starts, nor before it uses a tool**, the shell
-  included. You still approve each plan.
+  included. The factory still waits for the approval of each plan.
+- **A role that goes wrong can drive the factory, and you may not notice.** Agents
+  cannot write to the folder for the asks, `data/factory/starts/`: Kiro Crew
+  closes it to their file tools and in the sandbox they run in. But they can
+  write the factory's record, `state.json`, and `inbox/`, where your presses on
+  the page arrive, and the factory does not check who put a file there. So a bad
+  role could make up a request or the approval of a plan, and the factory would
+  start more roles and merge what they make. That is so without
+  `--start-with app` too, but there, by default, you are asked before each start
+  and can see it. Use this way only with roles and issues you trust.
 - **It works only where agents need no OK for their tools.** On a machine that
   is set to ask before an agent uses a tool, no role starts at all, and the
   request stops as "Needs attention" and says why. The factory reads that
@@ -723,11 +741,10 @@ What changes:
 - **The factory uses the app's own copies of the roles**, such as
   `ahk-factory-developer`. What you change in `ahk-developer` and the other
   roles of the kit does not reach them. "Model per role" in the factory's
-  settings still counts.
-- **A role cannot ask for another one.** Kiro Crew keeps the folder for the
-  asks, `data/factory/starts/`, closed to every agent: its file tools refuse to
-  write there, and so does the sandbox it runs in. The backend also starts only
-  what the factory's record says is due, and at most 120 roles an hour.
+  settings still counts. The Factory tab shows the kit's names; the Spend and
+  Live tabs show the copies under their own, `ahk-factory-developer` and so on.
+- **There is a limit.** The backend starts only what the factory's record says is
+  due, and at most 120 roles an hour.
 - **After a restart of Kiro Crew you may be asked once more**, for a role that
   was waiting for a free place.
 
@@ -753,7 +770,9 @@ To turn it on, in this order:
 If you installed the app with this permission from the beginning, you approved it
 when you enabled the app: leave out steps 2 and 3.
 
-To go back, stop the factory and start it without `--start-with app`.
+To go back, stop the factory and start it without `--start-with app`. The
+backend starts nothing from then on, and stops writing its sign of life within
+two hours.
 
 ### Stop it
 
