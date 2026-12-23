@@ -8,13 +8,17 @@ import { Fragment, useEffect, useRef, useState } from 'react'
 import type { Action, Event as FactoryEvent, Outcome, Request, RequestDetail, Stage, TextOf, Unit, UnitSpec } from '../factoryTypes'
 import { dollars, type Words } from '../words'
 import type { FactoryClient } from './api'
+import type { ApprovalsClient } from './approvals'
 import { marked } from './marked'
-import { asksToStart, at, costNotes, costText, Detail, Each, filled, isLive, NotRunning, nowOf, Outward, RequestSteps, requestTone, said, saysMore, short, StateBadge, UnitSteps, unitTone, useEvery, useInOrder, useSettings, useStatus, Waiting } from './parts'
+import { at, costNotes, costText, Detail, Each, filled, isLive, NotRunning, nowOf, Outward, RequestSteps, requestTone, said, saysMore, short, StateBadge, UnitSteps, unitTone, useEvery, useInOrder, useSettings, useStatus, Waiting } from './parts'
 import { useText, WholeText, type TextRead } from './FactoryText'
+import { StartApprovals } from './StartApprovals'
 import { nameOf, README_BEFORE, type FactoryWords } from './words'
 
 export interface FactoryDetailProps {
   client: FactoryClient
+  /** What allows a role to start; without it the page says where in the dashboard to do that. */
+  approvals?: ApprovalsClient | null
   words: FactoryWords
   base: Words
   id: string
@@ -65,7 +69,7 @@ function whoSaid(who: string, words: FactoryWords): string {
   return who
 }
 
-export function FactoryDetail({ client, words, base, id, shown, onBack, onStatus }: FactoryDetailProps) {
+export function FactoryDetail({ client, approvals = null, words, base, id, shown, onBack, onStatus }: FactoryDetailProps) {
   /** The answer as it may be shown, with how many marks the table of the plan has (`marked.ts`). */
   const [detail, setDetail] = useState<(RequestDetail & { hidden: number }) | null>(null)
   const [thrown, setThrown] = useState<unknown>(null)
@@ -184,7 +188,8 @@ export function FactoryDetail({ client, words, base, id, shown, onBack, onStatus
   // approval, the answer would have a person cancel for nothing.
   const refused = held?.outcome?.code === 'plan_files_changed'
   const cannotApprove = refused && awaiting && held.action.data.plan_hash === request.plan_hash
-  const starting = request.runs.some((run) => run.status === 'starting')
+  // From the press on, unless the factory refuses it: once it is taken, or its result is not found, the page may still show the request as it was.
+  const cancelling = busy === 'cancel' || (held?.action.kind === 'cancel' && held.outcome?.ok !== false)
   // A backend from before an update does not say the whole path: then the one inside the app's data stands, which no shell finds.
   const folder = detail.folder_path || request.folder
   const findings = detail.folder_path ? findingsOf(request) : []
@@ -271,15 +276,7 @@ export function FactoryDetail({ client, words, base, id, shown, onBack, onStatus
             ) : null}
           </>
         )}
-        {asksToStart(request, status) ? (
-          <p className="ahk-f-wait" role="status" data-testid="factory-detail-start">
-            {words.warnings.runs_waiting_for_start_approval}
-          </p>
-        ) : starting ? (
-          <p className="ahk-note" data-testid="factory-detail-start">
-            {words.now.startHint}
-          </p>
-        ) : null}
+        <StartApprovals approvals={approvals} request={request} status={status} words={words} base={base} shown={shown} cancelling={cancelling} />
 
         {attention ? (
           <div className="ahk-f-attention" role="alert" data-testid="factory-detail-attention" data-reason={attention.reason}>
