@@ -18,9 +18,9 @@ export interface Words {
   /** The link to the request form on GitHub; `newWindow` is for a screen reader only. */
   request: { label: string; newWindow: string }
   tabs: { live: string; factory: string; agents: string; spend: string; kit: string }
-  /** For a screen reader, after the number on the factory tab: what is counted. */
+  /** For a screen reader, after the number beside the factory in the nav: what is counted. */
   tabWaiting: string
-  /** In place of the project and the dormant days while the factory tab is open. */
+  /** In place of the project and the dormant days while the factory is open. */
   factoryBar: string
   tabsLabel: string
   project: { none: string; pick: string; clear: string; typed: string; open: string }

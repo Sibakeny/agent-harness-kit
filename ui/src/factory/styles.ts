@@ -6,6 +6,7 @@
 // is at work on, switched off by the reduced-motion media query.
 
 export const FACTORY_STYLES = `
+.ahk-f-intro { margin: 0 0 12px; }
 .ahk-f-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 0 0 12px; }
 .ahk-f-head h2 { margin: 0; font-size: 15px; color: var(--text-strong, var(--text)); }
 .ahk-f-head > .ahk-grow { flex-basis: 240px; }
@@ -89,18 +90,22 @@ li[data-current="true"] > .ahk-f-stepname { color: var(--text-strong, var(--text
 .ahk-f-form .ahk-field { margin-top: 8px; }
 .ahk-f-tab .ahk-field > input[type="text"], .ahk-f-tab .ahk-field > input[type="number"] { margin-left: 0; }
 .ahk-f-tab .ahk-scroll { position: relative; }
-.ahk-f-tab .ahk-seg { flex-wrap: wrap; }
-.ahk-f-tab .ahk-segbtn { white-space: nowrap; }
 .ahk-f-tab .ahk-mono, .ahk-f-tab strong { unicode-bidi: isolate; }
 .ahk-f-stopped { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 0 0 12px; }
 .ahk-f-panel:focus { outline: none; }
-.ahk-f-tab > .ahk-bar > .ahk-grow { flex-basis: 320px; }
 .ahk-card .ahk-f-big { font-size: 22px; font-weight: 600; color: var(--text-strong, var(--text)); }
 .ahk-card .ahk-f-big[data-tone="warn"] { color: var(--ahk-bad); }
 .ahk-card .ahk-f-big[data-tone="ok"] { color: var(--ahk-good); }
 @keyframes ahk-f-pulse { 0% { box-shadow: 0 0 0 3px var(--accent-subtle); } 50% { box-shadow: 0 0 0 6px var(--accent-subtle); } 100% { box-shadow: 0 0 0 3px var(--accent-subtle); } }
 @media (prefers-reduced-motion: reduce) { li[data-moving="true"] > .ahk-f-step { animation: none; } }
-@media (max-width: 640px) {
+`
+
+/**
+ * What changes where the content is narrow: the names of a request's steps go, and the plan's table is stacked. A style
+ * element of its own that comes after `FACTORY_STYLES`, as the page has it (`NARROW_STYLES` of `../styles.ts`).
+ */
+export const FACTORY_NARROW_STYLES = `
+@container ahk-page (max-width: 639px) {
   .ahk-f-headline > .ahk-grow { flex-basis: 100%; order: 1; }
   .ahk-f-steps[data-size="large"] .ahk-f-stepname { display: none; }
   .ahk-f-steps[data-size="large"] li + li::before { width: 7px; }

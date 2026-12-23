@@ -17,7 +17,21 @@ import { SURFACES } from './surface'
 
 export const STYLES = `${SURFACES}
 .ahk-root { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; background: var(--ahk-ground); color: var(--text); }
-.ahk-page { padding: 0 24px 40px; overflow-y: auto; flex: 1; min-height: 0; color: var(--text); }
+.ahk-frame { container: ahk-frame / inline-size; display: flex; flex-direction: column; flex: 1; min-height: 0; border-top: 1px solid var(--ahk-line); }
+.ahk-shell { display: flex; flex: 1; min-height: 0; }
+.ahk-nav { flex: 0 0 192px; box-sizing: border-box; padding: 12px 8px; overflow-y: auto; border-right: 1px solid var(--ahk-line); background: var(--ahk-card); color: var(--text); }
+.ahk-nav ul { margin: 0; padding: 0; list-style: none; }
+.ahk-nav li + li, .ahk-nav .ahk-navsub { margin-top: 2px; }
+.ahk-navitem { display: block; box-sizing: border-box; width: 100%; min-height: 36px; padding: 7px 10px 7px 13px; border: 0; border-radius: 8px; background: transparent; color: var(--text); font: inherit; font-size: 14px; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+.ahk-navsub .ahk-navitem { padding-left: 29px; font-size: 13px; }
+.ahk-navitem:hover { background: var(--ahk-inset); color: var(--text-strong, var(--text)); }
+.ahk-navitem[data-open="true"] { color: var(--text-strong, var(--text)); font-weight: 600; }
+.ahk-navitem[aria-current="page"] { padding-left: 10px; border-left: 3px solid var(--accent); border-radius: 0 8px 8px 0; background: var(--accent-subtle); color: var(--text-strong, var(--text)); font-weight: 600; }
+.ahk-navsub .ahk-navitem[aria-current="page"] { padding-left: 26px; }
+.ahk-navitem:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.ahk-navhead { display: none; }
+.ahk-tabcount { display: inline-block; min-width: 18px; padding: 0 5px; box-sizing: border-box; border: 1px solid var(--accent); border-radius: 999px; background: var(--accent-subtle); color: var(--text-strong, var(--text)); font-size: 12px; font-weight: 600; text-align: center; }
+.ahk-page { container: ahk-page / inline-size; flex: 1; min-width: 0; min-height: 0; overflow-y: auto; padding: 12px 24px 40px; color: var(--text); }
 .ahk-page input[type="checkbox"], .ahk-page input[type="radio"] { accent-color: var(--accent); }
 .ahk-page input[type="text"], .ahk-page input[type="number"], .ahk-page input:not([type]), .ahk-page textarea, .ahk-page select { box-sizing: border-box; padding: 6px 10px; border: 1px solid var(--ahk-field-line); border-radius: 8px; background: var(--ahk-field); color: var(--text); font: inherit; font-size: 13px; line-height: 1.4; }
 .ahk-page input[type="text"]:hover, .ahk-page input[type="number"]:hover, .ahk-page textarea:hover, .ahk-page select:hover { border-color: var(--ahk-quiet); }
@@ -40,19 +54,11 @@ export const STYLES = `${SURFACES}
 .ahk-card .ahk-notice { background: var(--ahk-inset); }
 .ahk-notice[data-tone="error"] { border-color: var(--danger); }
 .ahk-notice[data-tone="ok"] { border-color: var(--ok, var(--border-strong, var(--border))); }
-.ahk-tabs { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--ahk-line); margin: 8px 0 16px; }
-.ahk-tab { position: relative; padding: 8px 14px; border: 1px solid transparent; border-bottom: 0; border-radius: 8px 8px 0 0; background: transparent; color: var(--ahk-quiet); font: inherit; font-size: 14px; white-space: nowrap; cursor: pointer; }
-.ahk-tab:hover { color: var(--text); background: var(--ahk-inset); }
-.ahk-tab[aria-selected="true"] { color: var(--text-strong, var(--text)); border-color: var(--ahk-line); background: var(--ahk-card); font-weight: 600; }
-.ahk-tabcount { display: inline-block; min-width: 18px; padding: 0 5px; box-sizing: border-box; border: 1px solid var(--accent); border-radius: 999px; background: var(--accent-subtle); color: var(--text-strong, var(--text)); font-size: 12px; font-weight: 600; text-align: center; }
-.ahk-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-@media (max-width: 440px) { .ahk-tabs { gap: 0; } .ahk-tab { padding: 8px 4px; } }
 .ahk-card { border: 1px solid var(--ahk-line); border-radius: 12px; padding: 16px 18px; background: var(--ahk-card); color: var(--text); box-shadow: var(--shadow-sm, none); min-width: 0; }
 .ahk-card h2, .ahk-card h3 { margin: 0 0 8px; font-size: 15px; color: var(--text-strong, var(--text)); }
 .ahk-card h3 { font-size: 13px; color: var(--ahk-quiet); font-weight: 500; margin-top: 12px; }
 .ahk-card p { margin: 6px 0; font-size: 13px; }
 .ahk-layout { display: grid; grid-template-columns: minmax(0, 3fr) minmax(260px, 2fr); gap: 16px; align-items: start; }
-@media (max-width: 860px) { .ahk-layout { grid-template-columns: minmax(0, 1fr); } }
 .ahk-table { border-collapse: collapse; width: 100%; font-size: 13px; }
 .ahk-table th, .ahk-table td { text-align: left; padding: 6px 10px 6px 0; border-bottom: 1px solid var(--ahk-line); vertical-align: top; }
 .ahk-table th { font-weight: 500; color: var(--ahk-quiet); font-size: 12px; }
@@ -143,4 +149,28 @@ export const STYLES = `${SURFACES}
 @keyframes ahk-flow { from { stroke-dashoffset: 28; } to { stroke-dashoffset: 0; } }
 @keyframes ahk-appear { from { opacity: 0; transform: translateX(-8px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .ahk-pulse, .ahk-flow, .ahk-appear { animation: none; } .ahk-node { transition: none; } }
+`
+
+/**
+ * What changes with the width the app has, not the browser: the dashboard's own menu takes its share. The nav goes above
+ * the content, in rows that wrap, and what stands side by side is stacked. A style element of its own that comes after
+ * `STYLES`: jsdom, which the tests read `STYLES` with, knows no container.
+ */
+export const NARROW_STYLES = `
+@container ahk-frame (max-width: 759px) {
+  .ahk-shell { flex-direction: column; }
+  .ahk-nav { flex: none; padding: 6px 12px; border-right: 0; border-bottom: 1px solid var(--ahk-line); }
+  .ahk-nav ul { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; }
+  .ahk-nav li + li { margin-top: 0; }
+  .ahk-nav .ahk-navopen { display: contents; }
+  .ahk-nav .ahk-navsub { order: 1; flex-basis: 100%; box-sizing: border-box; padding: 2px 4px; border-radius: 8px; background: var(--ahk-inset); color: var(--text); }
+  .ahk-navhead { display: block; padding: 0 4px; font-size: 12px; color: var(--ahk-quiet); }
+  .ahk-nav .ahk-navitem { width: auto; padding: 7px 8px 10px; }
+  .ahk-nav .ahk-navitem[aria-current="page"] { padding: 7px 8px; border-left: 0; border-bottom: 3px solid var(--accent); border-radius: 8px 8px 0 0; }
+  .ahk-navsub .ahk-navitem:not([aria-current]):hover { background: var(--ahk-card); color: var(--text-strong, var(--text)); }
+}
+@media (max-height: 479px) {
+  @container ahk-frame (max-width: 759px) { .ahk-nav { max-height: 40%; } }
+}
+@container ahk-page (max-width: 719px) { .ahk-layout { grid-template-columns: minmax(0, 1fr); } }
 `

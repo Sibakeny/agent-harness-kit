@@ -205,7 +205,7 @@ describe('the spend tab', () => {
     fireEvent.click(screen.getByTestId('tab-spend'))
     await waitFor(() => screen.getByTestId('spend-open-my-helper'))
     fireEvent.click(screen.getByTestId('spend-open-my-helper'))
-    expect(screen.getByTestId('tab-agents').getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByTestId('tab-agents').getAttribute('aria-current')).toBe('page')
     await waitFor(() => expect(screen.getByTestId('agent-description').textContent).toBe('A helper the person wrote themselves.'))
   })
 })

@@ -58,49 +58,51 @@ export function AgentList({ rows, problems, project, selected, onSelect }: Agent
       </div>
       {rows.length === 0 ? <p className="ahk-muted">{project ? words.list.emptyInProject : words.list.empty}</p> : null}
       {rows.length > 0 ? (
-        <table className="ahk-table" data-testid="agent-table">
-          <thead>
-            <tr>
-              <th scope="col">{words.list.name}</th>
-              <th scope="col">{words.list.status}</th>
-              <th scope="col">{words.list.origin}</th>
-              <th scope="col">{words.list.model}</th>
-              <th scope="col">{words.list.lastActive}</th>
-              <th scope="col">{words.list.runs}</th>
-              <th scope="col">{words.list.tags}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {shown.map((row) => {
-              const state = stateOf(row, words)
-              return (
-                <tr key={`${row.origin}:${row.name}`} aria-selected={selected === row.name} data-testid={`agent-row-${row.name}`}>
-                  <td>
-                    <button type="button" className="ahk-rowbtn" onClick={() => onSelect(row)} aria-current={selected === row.name ? 'true' : undefined} data-testid={`agent-open-${row.name}`}>
-                      {row.name}
-                    </button>
-                  </td>
-                  <td className="ahk-nowrap">
-                    <Badge variant={state.variant} data-testid={`agent-state-${row.name}`}>
-                      {state.label}
-                    </Badge>
-                  </td>
-                  <td>{words.origin[row.origin] ?? row.origin}</td>
-                  <td className="ahk-mono">{row.model}</td>
-                  <td className="ahk-nowrap">{when(row.last_active, words)}</td>
-                  <td className="ahk-nowrap">{row.run_count}</td>
-                  <td>
-                    {row.tags.map((one) => (
-                      <span key={one} className="ahk-chip">
-                        {one}
-                      </span>
-                    ))}
-                  </td>
-                </tr>
-              )
-            })}
-          </tbody>
-        </table>
+        <div className="ahk-scroll" role="region" aria-label={words.list.heading} tabIndex={0}>
+          <table className="ahk-table" data-testid="agent-table">
+            <thead>
+              <tr>
+                <th scope="col">{words.list.name}</th>
+                <th scope="col">{words.list.status}</th>
+                <th scope="col">{words.list.origin}</th>
+                <th scope="col">{words.list.model}</th>
+                <th scope="col">{words.list.lastActive}</th>
+                <th scope="col">{words.list.runs}</th>
+                <th scope="col">{words.list.tags}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {shown.map((row) => {
+                const state = stateOf(row, words)
+                return (
+                  <tr key={`${row.origin}:${row.name}`} aria-selected={selected === row.name} data-testid={`agent-row-${row.name}`}>
+                    <td>
+                      <button type="button" className="ahk-rowbtn" onClick={() => onSelect(row)} aria-current={selected === row.name ? 'true' : undefined} data-testid={`agent-open-${row.name}`}>
+                        {row.name}
+                      </button>
+                    </td>
+                    <td className="ahk-nowrap">
+                      <Badge variant={state.variant} data-testid={`agent-state-${row.name}`}>
+                        {state.label}
+                      </Badge>
+                    </td>
+                    <td>{words.origin[row.origin] ?? row.origin}</td>
+                    <td className="ahk-mono">{row.model}</td>
+                    <td className="ahk-nowrap">{when(row.last_active, words)}</td>
+                    <td className="ahk-nowrap">{row.run_count}</td>
+                    <td>
+                      {row.tags.map((one) => (
+                        <span key={one} className="ahk-chip">
+                          {one}
+                        </span>
+                      ))}
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
       ) : null}
       <p className="ahk-note" data-testid="ledger-note">
         {words.list.ledgerNote}

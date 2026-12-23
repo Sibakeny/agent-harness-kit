@@ -14,7 +14,7 @@ import { nameOf, README_UNASKED, type FactoryWords } from './words'
 
 /** How often the pages read again: looser than the live picture's two seconds, since the factory moves in rounds of sixty. */
 export const EVERY_MS = 5000
-/** How often the number on the tab is read, from every tab of the page. */
+/** How often the number beside the factory in the nav is read, from every view of the page. */
 export const COUNT_MS = 30_000
 
 export type Tone = 'ok' | 'warn' | 'aim' | 'muted' | 'unknown' | 'plain'
@@ -374,9 +374,9 @@ export function useStatus(client: FactoryClient, on: boolean): FactoryStatus | n
 }
 
 /**
- * How many requests wait for the person, for the number on the factory's tab; 0 while it is not known. The one thing of the
- * factory that is read while another tab is shown, so it is read seldom, and not at all while nobody sees the page.
- * `shown` is whether the factory's tab is: moving to it or away reads at once.
+ * How many requests wait for the person, for the number beside the factory in the nav; 0 while it is not known. The one thing
+ * of the factory that is read while another view is shown, so it is read seldom, and not at all while nobody sees the page.
+ * `shown` is whether the factory is the view shown: moving to it or away reads at once.
  */
 export function useWaitingCount(client: FactoryClient, shown: boolean): number {
   const [count, setCount] = useState(0)
