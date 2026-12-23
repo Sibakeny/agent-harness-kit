@@ -16,6 +16,12 @@
 // The bar at the lower edge (`.ahk-dock`) reaches over the page's own padding,
 // 24px at the sides and 40px below: `sticky` counts from inside that padding,
 // and the cards would show under a bar that stopped there.
+//
+// The detail of an agent (`.ahk-agentpane`) stays beside the list and scrolls
+// by itself. 250px is what stands above it before the page is scrolled: the
+// dashboard's header, the page's own and the bars. On a narrow page it is at
+// least as tall as the page, so that it can be brought to the top of the page
+// while its text is still being read.
 
 import { SURFACES } from './surface'
 
@@ -78,6 +84,15 @@ export const STYLES = `${SURFACES}
 .ahk-empty[data-size="small"] { align-items: flex-start; padding: 10px 12px; border-radius: 8px; text-align: left; }
 .ahk-empty p { margin: 0; }
 .ahk-layout { display: grid; grid-template-columns: minmax(0, 3fr) minmax(260px, 2fr); gap: 16px; align-items: start; }
+.ahk-agents > .ahk-card:only-child { grid-column: 1 / -1; }
+.ahk-agentpane { position: sticky; top: 0; min-width: 0; }
+.ahk-agentpane > .ahk-card { box-sizing: border-box; max-height: calc(100vh - 250px); overflow-y: auto; }
+.ahk-agentback { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.ahk-agentback:focus-within { position: static; width: auto; height: auto; overflow: visible; clip: auto; margin-bottom: 8px; }
+.ahk-agenthead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; min-height: 32px; margin: 0 0 8px; }
+.ahk-card .ahk-agenthead h2 { flex: 1 1 160px; min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.ahk-card .ahk-agenthead h2:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ahk-agents-hint { display: none; }
 .ahk-table { border-collapse: collapse; width: 100%; font-size: 13px; }
 .ahk-table th, .ahk-table td { text-align: left; padding: 6px 10px 6px 0; border-bottom: 1px solid var(--ahk-line); vertical-align: top; }
 .ahk-table th { font-weight: 500; color: var(--ahk-quiet); font-size: 12px; }
@@ -168,6 +183,7 @@ export const STYLES = `${SURFACES}
 @keyframes ahk-flow { from { stroke-dashoffset: 28; } to { stroke-dashoffset: 0; } }
 @keyframes ahk-appear { from { opacity: 0; transform: translateX(-8px); } to { opacity: 1; transform: none; } }
 @media (max-height: 479px) { .ahk-dock { position: static; } .ahk-page:has(.ahk-dock:not([hidden] *)) { scroll-padding-bottom: 0; } }
+@media (max-height: 479px) { .ahk-agentpane { position: static; } .ahk-agentpane > .ahk-card { max-height: none; } }
 @media (prefers-reduced-motion: reduce) { .ahk-pulse, .ahk-flow, .ahk-appear { animation: none; } .ahk-node { transition: none; } }
 `
 
@@ -192,5 +208,13 @@ export const NARROW_STYLES = `
 @media (max-height: 479px) {
   @container ahk-frame (max-width: 759px) { .ahk-nav { max-height: 40%; } }
 }
-@container ahk-page (max-width: 719px) { .ahk-layout { grid-template-columns: minmax(0, 1fr); } }
+@container ahk-page (max-width: 719px) {
+  .ahk-layout { grid-template-columns: minmax(0, 1fr); }
+  .ahk-agents[data-show="detail"] > .ahk-card { display: none; }
+  .ahk-agents[data-show="list"] > .ahk-agentpane { display: none; }
+  .ahk-agents-hint { display: inline; }
+  .ahk-agentpane { position: static; min-height: calc(100vh - 150px); }
+  .ahk-agentpane > .ahk-card { max-height: none; overflow-y: visible; }
+  .ahk-agentback { position: static; width: auto; height: auto; overflow: visible; clip: auto; margin-bottom: 8px; }
+}
 `

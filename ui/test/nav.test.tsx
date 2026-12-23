@@ -152,7 +152,7 @@ describe('moving with the nav', () => {
     expect(await after(() => press('tab-spend'))).toBe(120) // it is the view shown
     expect(await after(() => press('project-pick'))).toBe(120) // drawn again, and nobody moved
     expect(await after(async () => fireEvent.click(await screen.findByTestId('spend-open-my-helper')))).toBe(0)
-    expect(document.activeElement).toBe(screen.getByTestId('tab-agents'))
+    expect(document.activeElement).toBe(screen.getByTestId('agent-heading'))
     expect(await after(() => press('tab-factory'))).toBe(0)
     expect(await after(() => press('factory-page-status'))).toBe(0)
     expect(await after(() => press('tab-factory'))).toBe(0) // to the list

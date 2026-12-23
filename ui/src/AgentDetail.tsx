@@ -1,7 +1,7 @@
 // One agent: what it can do, a form to change four fields of it, and its tags.
 
 import { Btn } from '@kirocrew/app-sdk/ui'
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent, type Ref } from 'react'
 import { failure, type Client } from './api'
 import { Empty, Failure, Loading } from './Screen'
 import type { AgentDetail as Detail, AgentRow, Changes } from './types'
@@ -13,11 +13,13 @@ export interface AgentDetailProps {
   client: Client
   row: AgentRow
   project: string
+  /** The heading takes the focus when the agent is opened. */
+  headingRef?: Ref<HTMLHeadingElement>
   onSaved: () => void
   onTags: (tags: string[]) => void
 }
 
-export function AgentDetail({ client, row, project, onSaved, onTags }: AgentDetailProps) {
+export function AgentDetail({ client, row, project, headingRef, onSaved, onTags }: AgentDetailProps) {
   const words = useWords()
   const [detail, setDetail] = useState<Detail | null>(null)
   // What was thrown and which thing was said, not sentences: those are made when drawing, in the language of that moment.
@@ -25,8 +27,13 @@ export function AgentDetail({ client, row, project, onSaved, onTags }: AgentDeta
   const [editing, setEditing] = useState(false)
   const [form, setForm] = useState<{ description: string; model: string; prompt: string; tools: string[]; extra: string }>({ description: '', model: '', prompt: '', tools: [], extra: '' })
   const [saving, setSaving] = useState(false)
-  const [said, setSaid] = useState<'saved' | 'nothing' | null>(null)
+  // An object, so that the same thing said twice is brought into sight twice.
+  const [said, setSaid] = useState<{ what: 'saved' | 'nothing' } | null>(null)
   const [tagText, setTagText] = useState('')
+  const notices = useRef<HTMLDivElement>(null)
+  const editButton = useRef<HTMLButtonElement>(null)
+  const firstField = useRef<HTMLInputElement>(null)
+  const wasEditing = useRef(false)
 
   // `quietly`: read the file again without clearing what the page just said (after a conflict, the message must stay).
   const read = async (quietly = false) => {
@@ -51,8 +58,27 @@ export function AgentDetail({ client, row, project, onSaved, onTags }: AgentDeta
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [row.path, project])
 
+  // The button that was pressed goes away with the change, and the keyboard must not lose its place with it.
+  useEffect(() => {
+    if (wasEditing.current === editing) return
+    wasEditing.current = editing
+    if (editing) firstField.current?.focus()
+    // This one comes after an answer of the backend: a person who has gone on to another control meanwhile stays there.
+    else if (!document.activeElement || document.activeElement === document.body) editButton.current?.focus()
+  }, [editing])
+
+  // What came of a button further down is said near the heading, which may be out of sight. jsdom has no `scrollIntoView`.
+  const showNotices = () => notices.current?.scrollIntoView?.({ block: 'nearest' })
+  useEffect(() => {
+    if (error) showNotices()
+  }, [error])
+  useEffect(() => {
+    if (said) showNotices()
+  }, [said])
+
   // The dashboard saves only JSON definitions in the machine's folder, and this app cannot write there itself.
   const inFile = detail?.format === 'markdown' && detail.origin !== 'project'
+  const canEdit = detail !== null && !editing && !detail.readonly && !inFile
 
   const tools = () => [...form.tools, ...form.extra.split(',').map((t) => t.trim()).filter(Boolean)]
 
@@ -72,7 +98,7 @@ export function AgentDetail({ client, row, project, onSaved, onTags }: AgentDeta
     if (!detail) return
     const delta = changes()
     if (!Object.keys(delta).length) {
-      setSaid('nothing')
+      setSaid({ what: 'nothing' })
       return
     }
     setSaving(true)
@@ -81,7 +107,7 @@ export function AgentDetail({ client, row, project, onSaved, onTags }: AgentDeta
       const next = await client.edit(detail.path, detail.version, delta, project)
       setDetail(next)
       setEditing(false)
-      setSaid('saved')
+      setSaid({ what: 'saved' })
       onSaved()
     } catch (thrown) {
       setError(thrown ?? new Error('unknown'))
@@ -115,20 +141,29 @@ export function AgentDetail({ client, row, project, onSaved, onTags }: AgentDeta
 
   return (
     <div className="ahk-card" data-testid="agent-detail">
-      <h2>
-        {words.detail.heading}: <span className="ahk-mono">{row.name}</span>
-      </h2>
+      <div className="ahk-agenthead">
+        <h2 ref={headingRef} tabIndex={-1} data-testid="agent-heading">
+          {words.detail.heading}: <span className="ahk-mono">{row.name}</span>
+        </h2>
+        {canEdit ? (
+          <Btn ref={editButton} onClick={() => setEditing(true)} data-testid="agent-edit">
+            {words.detail.edit}
+          </Btn>
+        ) : null}
+      </div>
       {row.path ? (
         <p className="ahk-note">
           {words.detail.pathLabel}: <span className="ahk-mono">{row.path}</span>
         </p>
       ) : null}
-      {error ? <Failure data-testid="agent-error">{failure(error, words).message}</Failure> : null}
-      {said ? (
-        <p className="ahk-notice" data-tone="ok" role="status" data-testid="agent-said">
-          {words.detail[said]}
-        </p>
-      ) : null}
+      <div ref={notices}>
+        {error ? <Failure data-testid="agent-error">{failure(error, words).message}</Failure> : null}
+        {said ? (
+          <p className="ahk-notice" data-tone="ok" role="status" data-testid="agent-said">
+            {words.detail[said.what]}
+          </p>
+        ) : null}
+      </div>
       {!row.defined ? <Empty small>{words.detail.undefined}</Empty> : null}
       {row.defined && !detail && !error ? <Loading>{words.loading}</Loading> : null}
       {detail && !editing ? (
@@ -155,20 +190,13 @@ export function AgentDetail({ client, row, project, onSaved, onTags }: AgentDeta
               <pre className="ahk-pre">{detail.prompt || words.detail.none}</pre>
             </dd>
           </dl>
-          {!detail.readonly && !inFile ? (
-            <div className="ahk-foot">
-              <Btn onClick={() => setEditing(true)} data-testid="agent-edit">
-                {words.detail.edit}
-              </Btn>
-            </div>
-          ) : null}
         </>
       ) : null}
       {detail && editing ? (
         <form onSubmit={save} data-testid="agent-form">
           <label className="ahk-field">
             {words.detail.description}
-            <input type="text" value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} data-testid="agent-field-description" />
+            <input ref={firstField} type="text" value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} data-testid="agent-field-description" />
           </label>
           <label className="ahk-field">
             {words.detail.model}
