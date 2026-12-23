@@ -185,6 +185,7 @@ class CommandTests(LauncherCase):
                 self.assertEqual(commands.calls[2:], [start] if kind is SpawnLauncher else [])
 
     def test_no_other_command_is_in_the_code(self):
+        """It sees a command that is written as a list with the program's name first, as all of them are. Not one that is put together."""
         found = set()
         for path in sorted((backend_path.ROOT / "backend").rglob("*.py")):
             for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):

@@ -1000,6 +1000,90 @@ class StartApprovalTests(unittest.TestCase):
         self.assertIn("runs_waiting_for_start_approval", world.status.warnings)
         self.assertNotIn("Waiting for a person", status_comment(world))
 
+    def one_of_two_refused(self) -> World:
+        """Two roles waited for their start, the first that were asked about. One was refused, which stopped the request; the other waits on."""
+        world = World(self, max_parallel_runs=2)
+        world.ask()
+        world.until_state("awaiting_approval")
+        world.approve()
+        world.tick()
+        world.host.asks_to_start = True
+        world.until(lambda: len(world.runs("security")) == 1 and len(world.runs("verify")) == 1, 5)
+        world.host.fail(world.runs("verify")[0].ref.id, "spawn rejected")
+        world.tick()
+        self.assertEqual((world.request.state, world.request.attention.reason), ("needs_attention", "awaiting_tool_approval"))
+        self.assertIn("Waiting for a person: `security` of unit u1", status_comment(world))  # it still does
+        self.assertIn("runs_waiting_for_start_approval", world.status.warnings)
+        return world
+
+    def test_a_stopped_request_asks_nobody_for_a_start_that_is_not_waited_for_any_more(self):
+        """The answer of a run that ended is taken when the request goes on. That nobody has to let it start is said at once."""
+        def allowed(world: World, run_id: str) -> None:
+            world.host.start_waiting()
+            world.host.work()  # it starts and ends before the next tick
+
+        def allowed_and_forgotten(world: World, run_id: str) -> None:
+            allowed(world, run_id)
+            world.tick()  # the record is there for an hour, so a tick sees it
+            world.host.forget(run_id)
+
+        ways = {  # what became of the other run -> the attempts of its stage once the request went on, and how often that stops it again
+            "allowed, and it ended": (allowed, [1], 0),
+            "allowed, it ended, and its record is gone": (allowed_and_forgotten, [1], 0),
+            "refused": (lambda world, run_id: world.host.fail(run_id, "spawn rejected"), [1, 2], 1),
+            "gone without a trace": (lambda world, run_id: world.host.forget(run_id), [1, 2], 1),
+        }
+        for name, (comes_to_pass, attempts, stops) in ways.items():
+            for restarted in (False, True):
+                with self.subTest(name, restarted=restarted):
+                    world = self.one_of_two_refused()
+                    (security,) = world.runs("security")
+                    comes_to_pass(world, security.ref.id)
+                    for _ in range(3):
+                        if restarted:
+                            world.start()
+                        world.tick()
+                        self.assertNotIn("Waiting for a person", status_comment(world))
+                        self.assertEqual((world.status.warnings, world.status.unattended_possible), ((), False))  # a person was asked, all the same
+                    (security,) = world.runs("security")
+                    self.assertEqual((security.status, security.note), ("starting", resident.WAITED))
+                    # And the request goes on as it would have: work that was done is taken, a start that was not given is no failure.
+                    world.host.asks_to_start = False
+                    world.press("resume", world.request.id)
+                    world.tick()
+                    self.assertEqual(world.request.state, "needs_attention" if stops else "building")
+                    if stops:
+                        self.assertEqual(world.request.attention.reason, "awaiting_tool_approval")
+                        world.press("resume", world.request.id)
+                    world.until_state("done")
+                    self.assertEqual([run.attempt for run in world.runs("security") if run.unit_id == "u1"], attempts)
+                    self.assertNotIn("run_failed", world.kinds())
+
+    def test_a_stopped_request_goes_on_asking_while_nobody_can_say_whether_the_run_still_waits(self):
+        world = self.one_of_two_refused()
+        world.host.down = True
+        for _ in range(3):
+            world.tick()
+            self.assertIn("Waiting for a person: `security` of unit u1", status_comment(world))
+            self.assertEqual(world.runs("security")[0].note, resident.WAITS)
+
+    def test_a_start_that_was_refused_was_not_one_without_a_person(self):
+        """Also when every role before it began without one."""
+        world = World(self)
+        world.ask()
+        world.until_state("planning")
+        self.assertIs(world.status.unattended_possible, True)
+        world.host.asks_to_start = True
+        world.until(lambda: world.status.warnings, 5)
+        world.host.fail(world.host.last(), "spawn rejected")
+        for _ in range(2):
+            world.tick()
+            self.assertEqual((world.request.state, world.status.warnings, world.status.unattended_possible), ("needs_attention", (), False))
+        world.host.asks_to_start = False
+        world.press("resume", world.request.id)
+        world.until_state("awaiting_approval")
+        self.assertIs(world.status.unattended_possible, True)
+
     def test_a_start_a_person_allows_before_the_next_tick_was_still_not_one_without_a_person(self):
         for restarted in (False, True):
             with self.subTest(restarted=restarted):

@@ -96,6 +96,7 @@ except ImportError:  # Windows: `main` says so and ends
 
 WAITS = "waits for a person to approve its start"  # a run's note while it does: it stays known after a restart
 FOUND = "found by the first line of its task"  # in a run's note while it starts: its id was read off the board, not given as the answer to its start
+WAITED = "a person was asked to approve its start"  # its note once it does not any more, until a stopped request goes on and its end is read
 UNANSWERED = "the start was not answered"  # a run's note from then on; without it a start was never asked for, as far as is known
 START_GRACE = 90  # seconds after a start whose fate is not known before the board's silence counts as "it never started"; more than a start may take
 CHECKS_PATIENCE = 4  # stage timeouts that checks which did start may take
@@ -176,7 +177,7 @@ class Resident:
         self._warnings: set[str] = set()
         self._notes: dict[str, set[str]] = {}
         self._known: dict[tuple[str, str], float] = {}  # when a run was last seen on a board, for as long as we live
-        self._alone: bool | None = None  # whether the run that started last did so without a person
+        self._alone: bool | None = None  # whether the run that started last, or was seen waiting for its start, did without a person
         self._let_start: set[tuple[str, str]] = set()  # the runs a person let start that were seen waiting for a free place after it
         self._asked_for: set[tuple[str, str]] = set()  # the runs whose start was asked for in this tick
         self._began = self._said_alive = self.now
@@ -740,9 +741,7 @@ class Resident:
         if look.state == runner.ENDED and look.ending == runner.COMPLETED:
             self._keep_answer(request, run)  # at once: the record is gone in an hour, and a stopped request may wait longer
         if look.state == runner.WAITING and run.status == "starting":
-            self._warnings.add("runs_waiting_for_start_approval")
-            if not run.note.startswith(WAITS):
-                self._save(self._with(request, run, note=f"{WAITS}; {FOUND}" if run.note == FOUND else WAITS))
+            self._waits(request, run)
             return
         if look.state == runner.QUEUED and run.status == "starting":
             self._warnings.add("kiro_crew_busy")
@@ -767,6 +766,8 @@ class Resident:
             self._save(self._with(request, run, status="failed", ended_at=self.now, note=self.redact.line(look.note) or "it never began"))
             return
         if request.state == "needs_attention" and look.state not in runner.ALIVE:
+            if run.note.startswith(WAITS):  # it began and ended since, or was refused: there is nothing left to allow, and the issue would still ask for it
+                self._save(self._with(request, run, note=_still_found(run, WAITED)))
             return  # its answer is taken when the person resumes
         if run.ref is None and look.state == runner.GONE:
             if self.now - run.started_at < START_GRACE:
@@ -788,7 +789,7 @@ class Resident:
                 self._time_out(request, run, "Kiro Crew does not say whether the run started", counts)
             return
         if run.status == "starting":
-            waited = run.note.startswith(WAITS) or (request.id, run.id) in self._let_start
+            waited = run.note.startswith((WAITS, WAITED)) or (request.id, run.id) in self._let_start
             if look.ending == runner.NOT_APPROVED or (look.state == runner.GONE and waited and not self._in_form(request, run)):
                 self._not_approved(request, run, look, counts)
                 return
@@ -808,6 +809,13 @@ class Resident:
             self._save(self._with(request, run, status=ended, ended_at=self.now, note="its answer was not used: the request had moved on"))
             return
         self._ended(request, run, look)
+
+    def _waits(self, request: Request, run: StageRun) -> None:
+        """A run was seen waiting for a person to let it start."""
+        self._warnings.add("runs_waiting_for_start_approval")
+        if not run.note.startswith(WAITS):
+            self._alone = False  # from the first sight of it: a start that is refused never comes to the place that says so
+            self._save(self._with(request, run, note=_still_found(run, WAITS)))
 
     def _with(self, request: Request, run: StageRun, **changes) -> Request:
         run = dataclasses.replace(run, **changes)
@@ -1170,8 +1178,7 @@ class Resident:
         board = self.launcher.board()
         for request_id, run in started:
             if board.of(run.ref.id).state == runner.WAITING:
-                self._warnings.add("runs_waiting_for_start_approval")
-                self._save(self._with(self._request(request_id), run, note=WAITS))
+                self._waits(self._request(request_id), run)
 
     def _spawn(self, request: Request, run: StageRun) -> None:
         """Start a run that is written down already."""
@@ -1512,6 +1519,11 @@ def redactor(root: Path, repo: str) -> Redactor:
 def _origin(request_id: str, stage: str, attempt: int) -> str:
     """The two lines every text of the factory on GitHub starts with, and an empty one."""
     return f"Written by the Agent Harness Kit software factory.\nRun: {request_id}/{stage}/{attempt}\n\n"
+
+
+def _still_found(run: StageRun, note: str) -> str:
+    """This note, with the mark of a run that is known only by the first line of its task when the run has it: it stays while the run starts."""
+    return f"{note}; {FOUND}" if run.note.endswith(FOUND) else note
 
 
 def _plan_was_dropped(request: Request) -> bool:
