@@ -389,9 +389,10 @@ again.
 
 When the lines in step 4 say that something is there already, they moved
 nothing, because an agent may have put it there while the folders were still
-open. Look at what they name, take it away, and run them again. Something in
-`record/inbox/` can also be a press of your own from after the update; take it
-away too, and press again later.
+open. It need not be so. In `record/inbox/` it can be a press of your own from
+after the update, and in `starts/` something the app or the factory left there
+when you used `--start-with app`. Look at what they name, take it away all the
+same, and run them again. If it was a press of yours, press again later.
 
 If the factory never ran for you, there is nothing to move. Should it still say
 that an earlier version kept its record there, do not move that file. It is not
@@ -505,20 +506,24 @@ nothing below happens.
   can change files there, with a shell or with the file-writing tool. A role
   with a shell can also push with your git login. Kiro Crew keeps agents from
   writing in the folder with the factory's record and your presses on the page,
-  so a file that a role puts into the factory's data is not taken for your word.
-  Where Kiro Crew runs agents without its sandbox, a role with a shell can still
-  write there. It goes no further than that. The roles work under your account:
-  one that goes wrong can change files in your home folder, or the programs of
-  this app, and so make the factory run something else. It can also set a label
-  with your `gh` login. Their instructions tell them not to stray; nothing on the
-  machine stops them. A ruleset on GitHub can keep them from pushing: on the
-  default branch, require your CI checks, require branches to be up to date
-  before merging, and block force pushes. The factory warns when it sees no
-  required check or no block on force pushes. GitHub gives a private repository
-  on its free plan no rules at all. The factory works there too, but then only
-  its own checks guard the default branch, and it says so on its status page and
-  in its comment on the issue. If you need GitHub's guard, make the repository
-  public or take a plan that has rulesets.
+  and the factory no longer reads the place where an earlier version kept them.
+  So a role cannot pass for you just by putting a file in one of these two
+  places, or by changing one there. Where Kiro Crew runs agents without its
+  sandbox, a role with a shell can still write in the first of them. It goes no
+  further than that, and other ways remain. The roles can write in the factory's clone
+  and worktrees, and the factory runs `git` there: git settings that a role
+  leaves there can make the factory run another program. The roles also work
+  under your account: one that goes wrong can change files in your home folder,
+  or the programs of this app, and so make the factory run something else. It
+  can also set a label with your `gh` login. Their instructions tell them not to
+  stray; nothing on the machine stops them. A ruleset on GitHub can keep them
+  from pushing: on the default branch, require your CI checks, require branches
+  to be up to date before merging, and block force pushes. The factory warns
+  when it sees no required check or no block on force pushes. GitHub gives a
+  private repository on its free plan no rules at all. The factory works there
+  too, but then only its own checks guard the default branch, and it says so on
+  its status page and in its comment on the issue. If you need GitHub's guard,
+  make the repository public or take a plan that has rulesets.
 - **It costs money.** Each request has a ceiling, 20 US dollars unless you
   change it. The factory looks at it before it starts a role and never cuts a
   role off, so the last one can carry the amount past it. Amounts billed in

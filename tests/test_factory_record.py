@@ -1,8 +1,9 @@
-"""What a file in the factory's data folder can bring about: nothing, unless it is in `record/`.
+"""A press or a state that somebody forged where an earlier version kept them brings about nothing: only `record/` counts.
 
 `app.json` closes `record/` to agents, and Kiro Crew does the closing. These tests cannot show that it does. They show the
-other half: whatever is written beside `record/` is nobody's press and no state, and the ways into it from outside (an
-earlier version's files, its lock, a link, the lines of the README that move the old record) take in nothing by themselves.
+other half: a file in the old place is nobody's press and no state, and the ways from there into `record/` (an earlier
+version's files, its lock, a link, the lines of the README that move the old record) take in nothing by themselves. They do
+not speak of the clone and the worktrees, where roles write and the factory runs git (`docs/factory.md` section 11).
 """
 from __future__ import annotations
 
@@ -171,6 +172,16 @@ class StartTests(unittest.TestCase):
         self.assertEqual(self.start(), (0, [f"working on {REPO}", "stopped"]))
         self.assertEqual(self.start(), (0, [f"working on {REPO}", "stopped"]))
         self.assertFalse((self.root / "state.json").exists())
+
+    def test_a_start_closes_the_factorys_folder_and_the_records_to_other_accounts(self):
+        self.addCleanup(os.umask, os.umask(0o022))
+        for name, make in {"none there": lambda: None, "open ones": lambda: [folder.chmod(0o755) for folder in (self.root, self.record)]}.items():
+            with self.subTest(name):
+                make()
+                lease = resident.Lease(self.root)  # the first thing a start does there, before the store writes anything
+                self.assertTrue(lease.take())
+                lease.release()
+                self.assertEqual([folder.stat().st_mode & 0o777 for folder in (self.root, self.record)], [0o700, 0o700])
 
     def test_an_earlier_version_that_still_runs_is_not_joined_by_this_one(self):
         self.state(self.root, 11)
