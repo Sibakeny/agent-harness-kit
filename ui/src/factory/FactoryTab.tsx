@@ -2,11 +2,12 @@
 // request's detail; the detail goes back to the list. App.tsx puts this in a
 // tab panel with the factory client and the page's own words hook:
 //
-//   <FactoryTab client={factoryClient(api)} useWords={useWords} shown={tab === 'factory'} />
+//   <FactoryTab client={factoryClient(api)} approvals={approvalsClient(api)} useWords={useWords} shown={tab === 'factory'} />
 
 import { useEffect, useRef, useState } from 'react'
 import type { Words } from '../words'
 import type { FactoryClient } from './api'
+import type { ApprovalsClient } from './approvals'
 import { FactoryCreate } from './FactoryCreate'
 import { FactoryDetail } from './FactoryDetail'
 import { FactoryList } from './FactoryList'
@@ -17,6 +18,8 @@ import { factoryWordsFor } from './words'
 
 export interface FactoryTabProps {
   client: FactoryClient
+  /** Null on a Kiro Crew too old for it. */
+  approvals?: ApprovalsClient | null
   /** The page's own words hook: the factory's table follows the same language. */
   useWords: () => Words
   /** Read while the tab is the one on screen; defaults to always. */
@@ -26,7 +29,7 @@ export interface FactoryTabProps {
 const PAGES = ['list', 'create', 'settings', 'status'] as const
 type Page = (typeof PAGES)[number] | 'detail'
 
-export function FactoryTab({ client, useWords, shown = true }: FactoryTabProps) {
+export function FactoryTab({ client, approvals = null, useWords, shown = true }: FactoryTabProps) {
   const base = useWords()
   const words = factoryWordsFor(base)
   const [page, setPage] = useState<Page>('list')
@@ -67,7 +70,7 @@ export function FactoryTab({ client, useWords, shown = true }: FactoryTabProps) 
       </div>
       <div ref={panel} tabIndex={-1} className="ahk-f-panel" role="region" aria-label={words.pages[page]} data-testid="factory-panel">
         {page === 'list' ? <FactoryList client={client} words={words} base={base} shown={shown} onOpen={open} onCreate={() => jump('create')} onStatus={status} /> : null}
-        {page === 'detail' && opened ? <FactoryDetail key={opened} client={client} words={words} base={base} id={opened} shown={shown} onBack={() => jump('list')} onStatus={status} /> : null}
+        {page === 'detail' && opened ? <FactoryDetail key={opened} client={client} approvals={approvals} words={words} base={base} id={opened} shown={shown} onBack={() => jump('list')} onStatus={status} /> : null}
         {created ? (
           <div hidden={page !== 'create'}>
             <FactoryCreate client={client} words={words} base={base} shown={shown && page === 'create'} onOpen={open} onStatus={status} />

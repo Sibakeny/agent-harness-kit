@@ -701,7 +701,7 @@ describe('FactoryDetail', () => {
     status.warnings = ['runs_waiting_for_start_approval']
     await show(starting, { status: async () => status })
     expect(text('factory-detail-now')).toBe('いま: u1: 実装（ahk-developer、あなたの許可待ち）')
-    expect(text('factory-detail-start')).toBe('役の実行が、始める許可を待っています。Kiro Crew のダッシュボードの Approvals で答えてください。')
+    expect(text('factory-detail-start')).toBe('役の実行が、始める許可を待っています。Kiro Crew のダッシュボードの Approvals で答えてください。もう答えた時は、工場の次の回で表示が変わります。')
     expect(text('factory-run-u1:implement:1')).toContain('開始待ち')
     expect(text('factory-run-u1:implement:1')).not.toContain('動作中')
     cleanup()

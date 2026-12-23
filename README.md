@@ -319,11 +319,15 @@ already trusted. Before that it is refused with `app_execution_denied`.
   Only the factory uses them, and only when you
   [let it](#start-roles-without-being-asked). In a chat, use the kit's own
   roles. Kiro Crew takes the copies away when you disable or uninstall the app.
-- **One more permission**, `=/api/spawn`: the app may ask Kiro Crew to start
-  those ten agents. When you update from a version without it, Kiro Crew leaves
-  it off until you approve it on the app's Details page, and the rest of the app
-  works without it. Kiro Crew's automatic updates pass over a version that asks
-  for a new permission: update the app yourself.
+- **Three more permissions.** With `=/api/spawn` the app may ask Kiro Crew to
+  start those ten agents. With `=/api/approvals` and `/api/approvals/*/approve`
+  a request's page may show what Kiro Crew asks before it starts a role, and
+  send your yes. They reach further than that: see
+  [the addresses the page may call](#what-the-page-may-call). When you update
+  from a version without one of the three, Kiro Crew leaves it off until you
+  approve it on the app's Details page, and the rest of the app works without
+  it. Kiro Crew's automatic updates pass over a version that asks for a new
+  permission: update the app yourself.
 - **Two folders that are closed to agents**, `data/factory/record/` and
   `data/factory/starts/` in the app's folder. Do not make either of them, or
   `data` or `data/factory`, a link, to another disk for example: by its code,
@@ -352,7 +356,8 @@ order:
 1. When no role is running, [stop the factory](#stop-it). Do that before you
    update: the new page no longer reaches a factory of the earlier version.
 2. Update the app: `kirocrew app update agent-harness-kit`. If the update asks
-   for a new permission, approve it now if you want the factory to
+   for new permissions, approve them now if you want to allow the start of a role
+   on its request's page, or want the factory to
    [start roles without asking you](#start-roles-without-being-asked): open the
    app's Details on the Library page and press "Approve new permissions".
 3. Restart Kiro Crew: `kirocrew restart`. An agent that was already running can
@@ -455,8 +460,10 @@ app's own data folder, and reading the page never writes them:
   nothing there. On Linux Kiro Crew makes the folder for everybody, to keep
   agents from writing there. It stays empty unless you use it.
 
-The page may call its own backend and five addresses of the dashboard. A sixth
-one is for the backend.
+### What the page may call
+
+The page may call its own backend and seven addresses of the dashboard. An
+eighth one is for the backend.
 
 - `/api/agents/templates` and `/api/agents/detail` make an agent in
   `~/.kiro/agents/` and change one. The page calls them only when you press
@@ -472,6 +479,20 @@ one is for the backend.
   what the dashboard's own project picker uses to list folders, make a new
   folder, and show and star projects. The page calls them only through that
   picker, when you press the button that opens it.
+- `/api/approvals` lists what waits for a person's yes on this Kiro Crew, and
+  `/api/approvals/<id>/approve` says yes to one of them. A request's page reads
+  the list every five seconds while a role of that request is about to start,
+  and says yes only when you press the button under the question it shows. It
+  goes out as yours, as if you had pressed it under Approvals. **The two
+  permissions are not limited to the factory:** Kiro Crew would let the page
+  read every question on that list, and say yes to it, whichever chat, agent or
+  scheduled job asks. What limits it is this app's code. One file makes the two
+  calls (`ui/src/factory/approvals.ts`). It drops every question that is not
+  about a run of the open request, keeps none and sends none anywhere, and the
+  button appears only when the run's id, the first line of its task and its role
+  agree with the factory's record. Tests hold it to that. The page has no
+  permission to refuse. Neither the backend nor the factory uses these addresses,
+  and Kiro Crew shows the backend an empty list.
 - `/api/spawn`, this one address and nothing under it, starts an agent. The
   backend calls it for a factory that was started with `--start-with app`, and
   Kiro Crew lets it start only the agents this app brings. The permission is
@@ -833,7 +854,7 @@ To turn it on, in this order:
 1. When no role is running, [stop the factory](#stop-it).
 2. Update the app: `kirocrew app update agent-harness-kit`.
 3. In the dashboard, open the app's Details on the Library page and press
-   "Approve new permissions". It is for `=/api/spawn`. Until then Kiro Crew
+   "Approve new permissions". This needs `=/api/spawn`. Until then Kiro Crew
    refuses every start that the app asks for.
 4. If the factory ran here with an earlier version, restart Kiro Crew and
    [move its record](#move-the-factorys-record-once). That is needed once.

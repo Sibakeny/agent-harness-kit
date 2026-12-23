@@ -52,7 +52,7 @@ class ManifestTest(unittest.TestCase):
         self.assertEqual(MANIFEST["license"], "MIT")
         self.assertTrue((ROOT / "LICENSE").is_file())
 
-    def test_the_app_may_call_its_own_backend_the_project_pickers_what_saves_an_agent_and_what_starts_a_role(self):
+    def test_the_app_may_call_its_own_backend_the_project_pickers_what_saves_an_agent_what_starts_a_role_and_what_allows_a_start(self):
         # The dashboard draws its project picker inside an app only when the app may call all of these;
         # without one of them the person sees "this app cannot show the project picker" instead of folders.
         picker = ["/api/browse-dirs", "/api/recent-projects", "/api/favorite-projects"]
@@ -64,8 +64,11 @@ class ManifestTest(unittest.TestCase):
             self.assertIn(f"'{address}'", client)
         # The backend starts a role of the factory there. The `=` is Kiro Crew's mark for this address and nothing under it.
         start = ["=/api/spawn"]
+        # The page reads what waits for a person's yes, and sends that yes for a start of the factory's own. Without the `=` the
+        # first would reach everything under it, the address that refuses included.
+        allow = ["=/api/approvals", "/api/approvals/*/approve"]
         # A permission is shown to the person when they trust the app: add another here on purpose only.
-        self.assertEqual(MANIFEST["permissions"]["api"], [f"/apps/{NAME}/api", *picker, *save, *start])
+        self.assertEqual(MANIFEST["permissions"]["api"], [f"/apps/{NAME}/api", *picker, *save, *start, *allow])
         self.assertEqual(set(MANIFEST["permissions"]), {"api"})
 
     def test_the_page_starts_no_agent(self):
@@ -74,6 +77,22 @@ class ManifestTest(unittest.TestCase):
         self.assertGreater(len(sources), 10)
         for path in sources:
             self.assertNotIn("api/spawn", path.read_text(encoding="utf-8"), path.name)
+
+    def test_one_file_of_the_page_reaches_the_approvals_and_nothing_else_does(self):
+        # These permissions reach every question that waits on the machine. What keeps the app to the factory's is in that file.
+        def holds(path: Path) -> bool:
+            return "api/approvals" in path.read_text(encoding="utf-8")
+
+        page = [path for path in (ROOT / "ui" / "src").rglob("*") if path.is_file()]
+        self.assertEqual([path.name for path in page if holds(path)], ["approvals.ts"])
+        backend = list((ROOT / "backend").rglob("*.py"))
+        self.assertGreater(len(backend), 10)
+        self.assertEqual([path.name for path in backend if holds(path)], [])
+        client = (ROOT / "ui" / "src" / "factory" / "approvals.ts").read_text(encoding="utf-8")
+        self.assertNotIn("reject", client)
+        # One place sends the yes: the handler of the button.
+        calls = [(path.name, line.strip()) for path in page if path.suffix in (".ts", ".tsx") for line in path.read_text(encoding="utf-8").splitlines() if ".allow(" in line]
+        self.assertEqual(calls, [("StartApprovals.tsx", "await approvals.allow(question, names.current.get(instance)!)")])
 
     def test_the_backend_is_told_who_is_calling(self):
         self.assertIs(MANIFEST["backend"]["signedPrincipal"], True)

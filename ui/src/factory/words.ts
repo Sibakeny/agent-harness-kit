@@ -63,6 +63,42 @@ export interface FactoryWords {
     stopped: string
     nothing: string
   }
+  /** The boxes in which the person allows a role to start, on a request's page alone. */
+  approval: {
+    area: string
+    /** Of the unit and the stage. */
+    heading: (place: string) => string
+    question: string
+    input: string
+    purpose: string
+    cut: string
+    final: string
+    /** Before the press, and after it, while the factory is not running. */
+    deadBefore: string
+    allowedDead: string
+    allow: string
+    sending: string
+    allowed: string
+    already: string
+    notFound: string
+    forbidden: string
+    unknown: string
+    /** Behind it, when there was an answer with a number. */
+    http: (status: number) => string
+    vanished: string
+    replaced: string
+    cancelPending: string
+    notApproved: string
+    appPage: string
+    /** For a run that waits and has no button; with `noButtonFor` beside runs that have one. */
+    fallback: string
+    noButtonFor: (runs: string) => string
+    reading: string
+    unread: string
+    stale: string
+    /** Said to a screen reader, not shown. */
+    ready: (runs: string) => string
+  }
   cost: {
     heading: string
     soFar: string
@@ -590,6 +626,36 @@ const JA: FactoryWords = {
     stopped: '止まっています',
     nothing: '—',
   },
+  approval: {
+    area: '始める許可',
+    heading: (place) => `始める許可: ${place}`,
+    question: 'Kiro Crew の問い',
+    input: '入力',
+    purpose: '目的',
+    cut: 'Kiro Crew は指示の初めの 80 字だけを見せるので、途中で終わります。',
+    final: '許可は取り消せません。始めた後に止める時は、ダッシュボードで実行を止めます。断る時は、Kiro Crew のダッシュボードの Approvals を使います。',
+    deadBefore: '工場が動いていません。許可すると役は始まりますが、この画面の表示は、工場を起動するまで変わりません。',
+    allowedDead: '許可しました。工場が動いていないので、起動するまで表示は変わりません。',
+    allow: '許可する',
+    sending: '送っています',
+    allowed: '許可しました。上の「いま」の表示は、工場の次の回（既定で 1 分）で変わります。',
+    already: 'この問いには、先に答えが出ていました。許可か断りかは、ここでは分かりません。工場の次の回で表示が変わります。',
+    notFound: '許可できませんでした。もう答えが出たか、期限（2 時間）が切れています。依頼が「要注意」になったら「再開」を押すと、新しい問いがここに出ます。',
+    forbidden: '許可できませんでした。あなたには、この許可を出す権利がありません。この Kiro Crew の持ち主に、Approvals で答えてもらってください。',
+    unknown: '許可が届いたか分かりません。もう一度「許可する」を押すか、Kiro Crew のダッシュボードの Approvals で確かめてください。',
+    http: (status) => `（HTTP ${status}）`,
+    vanished: 'この問いは一覧から無くなりました。前の押下が届いたか、ほかで答えが出たか、期限が切れています。工場の次の回で表示が変わります。',
+    replaced: '問いが新しくなりました。内容を読んでから許可してください。',
+    cancelPending: '取り消しを送ったので、許可のボタンは出していません。この実行を断る時は Approvals を使います。',
+    notApproved: 'このアプリから許可するには、足された権限の承認が要ります。承認するまでは、Kiro Crew のダッシュボードの Approvals で答えられます。承認しても変わらない時は、この画面を読み直してください。',
+    appPage: 'このアプリの詳細ページで権限を承認する',
+    fallback: '役の実行が、始める許可を待っています。Kiro Crew のダッシュボードの Approvals で答えてください。もう答えた時は、工場の次の回で表示が変わります。',
+    noButtonFor: (runs) => `ボタンを出せない実行: ${runs}`,
+    reading: '始める許可の問いを読んでいます。',
+    unread: '始める許可の問いを読めません。5 秒ごとに読み直しています。',
+    stale: '問いを読み直せていません。下は、前に読んだ内容です。',
+    ready: (runs) => `始める許可を出せます: ${runs}`,
+  },
   cost: {
     heading: '費用',
     soFar: 'ここまでの額',
@@ -1090,6 +1156,36 @@ const EN: FactoryWords = {
     received: 'Waiting for the factory to accept it',
     stopped: 'Stopped',
     nothing: '—',
+  },
+  approval: {
+    area: 'Permission to start',
+    heading: (place) => `Permission to start: ${place}`,
+    question: 'Kiro Crew asks',
+    input: 'Input',
+    purpose: 'Purpose',
+    cut: 'Kiro Crew shows only the first 80 characters of the task, so the text stops partway.',
+    final: 'Permission cannot be taken back. To stop a run after it starts, stop it in the dashboard. To refuse, use Approvals in the Kiro Crew dashboard.',
+    deadBefore: 'The factory is not running. If you allow it, the role starts, but this page does not change until you start the factory.',
+    allowedDead: 'Allowed. The factory is not running, so this page does not change until you start it.',
+    allow: 'Allow',
+    sending: 'Sending',
+    allowed: 'Allowed. The "Now" line above changes on the factory\'s next round (every 60 seconds by default).',
+    already: 'This question was already answered. This page cannot tell whether it was allowed or refused. It changes on the factory\'s next round.',
+    notFound: 'Your press did not allow it: the question was already answered, or its 2 hours ran out. If the request turns to "Needs attention", press Resume and a new question appears here.',
+    forbidden: 'Not allowed: you do not have the right to give this permission. Ask the owner of this Kiro Crew to answer under Approvals.',
+    unknown: 'It is not known whether the permission arrived. Press Allow again, or check under Approvals in the Kiro Crew dashboard.',
+    http: (status) => ` (HTTP ${status})`,
+    vanished: 'The question is no longer listed: your press arrived, it was answered elsewhere, or it expired. The page changes on the factory\'s next round.',
+    replaced: 'This is a new question. Read it before you allow it.',
+    cancelPending: 'You asked to cancel this request, so there is no Allow button. To refuse this run, use Approvals.',
+    notApproved: 'To allow runs from this app, approve its new permissions first. Until then, you can answer under Approvals in the Kiro Crew dashboard. If nothing changes after approving, reload this page.',
+    appPage: 'Approve the permissions on this app\'s page',
+    fallback: 'A run is waiting for permission to start. Answer it under Approvals in the Kiro Crew dashboard. If you already did, the page changes on the factory\'s next round.',
+    noButtonFor: (runs) => `No button for: ${runs}`,
+    reading: 'Reading the question about the start.',
+    unread: 'The question about the start cannot be read. Trying again every 5 seconds.',
+    stale: 'The question cannot be read again right now. Below is what was read before.',
+    ready: (runs) => `You can allow: ${runs}`,
   },
   cost: {
     heading: 'Cost',
