@@ -86,7 +86,7 @@ from .redact import Redactor, block, literal, seen
 from .runner import Busy, Launcher, NotInForm, NotStarted, Unsure
 from .store import RECORD, StaleState, Store
 from .texts import PLAN_FILES, plan_hash
-from .worktree import Worktrees, WorktreeError, drop, in_place
+from .worktree import Worktrees, WorktreeError, drop, git_problem, in_place
 
 try:
     import fcntl
@@ -1671,7 +1671,13 @@ def main(argv: list[str] | None = None) -> int:
     if missing:
         log(f"cannot start: not found on this process's PATH: {', '.join(missing)}")
         return 2
+    if problem := git_problem():
+        log(f"cannot start: {problem}")
+        return 2
     root = args.data.expanduser().resolve() / "factory"
+    if os.pathsep in str(root):  # it stands between two folders in the list of those above which git looks for no repository
+        log(f"cannot start: the path of the data folder has a `{os.pathsep}` in it, and git cannot be kept in such a folder. Use another one")
+        return 2
     if not in_place(root / RECORD):
         log("the folder `factory` in the data folder, or `record` in it, is a link, and the factory writes in the data folder alone; this one ends")
         return 2
