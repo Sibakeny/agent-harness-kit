@@ -1,7 +1,8 @@
 """The backend's half of `starts.py`: it does the starts the resident process asks for.
 
 `Starter.look` is one round; the backend makes one every few seconds for as long as it runs (`server.py`). A round does
-nothing while there is no folder `starts`, which only `--start-with app` makes.
+nothing, and writes nothing, without a fresh `in-use.json`: only a resident process started with `--start-with app` gives
+that sign. The folder `starts` says nothing by itself. It stays when a person goes back to `cli`, and Kiro Crew may make it.
 
 An ask is renamed to `taken` before anything else is done with it, and what was taken is never started again, also when
 this program ended before it could write the answer. An ask names a run, and the run has to stand in the factory's record as
@@ -32,7 +33,7 @@ from . import runner
 from .disk_store import DiskStore, UnreadableState
 from .model import MODEL_NAME, TERMINAL_REQUEST_STATES, FactoryState, Request, StageRun
 from .redact import MASK
-from .starts import FOLDER, GOOD_FOR, ROLES_STARTED, UNSURE, clear, is_time, label_of, name_of, place
+from .starts import FOLDER, GOOD_FOR, IN_USE, ROLES_STARTED, UNSURE, age, clear, is_time, label_of, name_of, place
 from .worktree import in_place
 
 BEAT = 5.0  # seconds between two signs of life
@@ -59,8 +60,9 @@ class Refused(Exception):
 # --- what Kiro Crew is asked ------------------------------------------------------------------------------------------
 
 
-def start_role(role: str, model: str, task: str, environ: Mapping[str, str] | None = None) -> str:
-    """Start one of the app's own agents and give the id of its run, or raise `Refused`.
+def start_role(role: str, model: str, task: str, in_time: Callable[[], bool], environ: Mapping[str, str] | None = None) -> str:
+    """Start one of the app's own agents and give the id of its run, or raise `Refused`. `in_time` says whether the start still
+    counts. It is asked at the last moment, because the token may take long to come.
 
     How Kiro Crew 0.16.1 is asked, read in its code: the app's secret buys a token of a few minutes, and the token starts one of
     the agents the app brings. No person is asked then, neither for the start nor for a tool the role uses. The names of the
@@ -75,8 +77,10 @@ def start_role(role: str, model: str, task: str, environ: Mapping[str, str] | No
         raise Refused("no_answer") from None
     token = said.get("token")
     if status != 200 or not isinstance(token, str) or not token:
-        raise Refused("busy" if status in (429, 503) else "no_token", f"HTTP {status}")
+        raise Refused("busy" if status == 429 or status >= 500 else "no_token", f"HTTP {status}")  # nothing began for sure
 
+    if not in_time():
+        raise Refused("late")
     ask = {"agent": copy_of(role), "model": model, "task": task, "approval_mode": "auto", "silent": True}
     try:
         status, said = _post(where, f"/api/spawn?token={quote(token, safe='')}", ask, {}, 30)
@@ -140,7 +144,7 @@ def _post(where: tuple[str, int], path: str, body: dict, headers: dict[str, str]
 
 
 class Starter:
-    def __init__(self, data: Path, begin: Callable[[str, str, str], str] = start_role, clock: Callable[[], float] = time.time):
+    def __init__(self, data: Path, begin: Callable[[str, str, str, Callable[[], bool]], str] = start_role, clock: Callable[[], float] = time.time):
         root = data.resolve() / "factory"
         self._folder = root / FOLDER
         self._store = DiskStore(root)
@@ -149,7 +153,7 @@ class Starter:
         self._signed = self._tidied = float("-inf")
 
     def look(self) -> None:
-        if not in_place(self._folder) or not self._folder.is_dir():
+        if not in_place(self._folder) or not 0 <= age(self._folder / "in-use.json", self._clock()) <= IN_USE:
             return
         with _alone(self._folder) as alone:
             if not alone:
@@ -200,8 +204,11 @@ class Starter:
             raise Refused("bad_ask")
         if role not in ROLES_STARTED or not MODEL_NAME.match(model) or name_of(label_of(task)) != name:
             raise Refused("bad_ask")
-        now = self._clock()
-        if not 0 < good_until - now <= GOOD_FOR + 1:  # past, or further ahead than an ask can be: the clock went back
+
+        def in_time() -> bool:  # not past, and no further ahead than an ask can be: then the clock went back
+            return 0 < good_until - self._clock() <= GOOD_FOR + 1
+
+        if not in_time():
             raise Refused("late")
         try:
             state = self._store.load()
@@ -212,9 +219,9 @@ class Starter:
             raise Refused("not_on_record")
         if _at_work(state) >= state.settings.max_parallel_runs:
             raise Refused("places")
-        if sum(one.started_at > now - 3600 for each in state.requests for one in each.runs if one is not run) >= STARTS_AN_HOUR:
+        if sum(one.started_at > self._clock() - 3600 for each in state.requests for one in each.runs if one is not run) >= STARTS_AN_HOUR:
             raise Refused("hour")
-        return self._begin(role, model, task)
+        return self._begin(role, model, task, in_time)
 
     def _tidy(self) -> None:
         """Take away the files of starts that are settled. Those of a run that still waits for its id stay, however old."""
