@@ -41,7 +41,6 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
-import fcntl
 import hashlib
 import json
 import math
@@ -87,6 +86,11 @@ from .runner import Busy, Launcher, NotInForm, NotStarted, Unsure
 from .store import StaleState, Store
 from .texts import PLAN_FILES, plan_hash
 from .worktree import Worktrees, WorktreeError, drop, in_place
+
+try:
+    import fcntl
+except ImportError:  # Windows: `main` says so and ends
+    fcntl = None
 
 WAITS = "waits for a person to approve its start"  # a run's note while it does: it stays known after a restart
 UNANSWERED = "the start was not answered"  # a run's note from then on; without it a start was never asked for, as far as is known
@@ -1634,6 +1638,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if runner.inside_a_session():
         log("start this from a terminal or a login service, not from inside an agent session")
+        return 2
+    if fcntl is None:
+        log("cannot start: the factory does not run on this machine, which has no `fcntl` file locks. macOS and Linux have them")
         return 2
     missing = [name for name in TOOLS if shutil.which(name) is None]
     if missing:

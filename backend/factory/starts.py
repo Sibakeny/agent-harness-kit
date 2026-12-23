@@ -4,8 +4,10 @@
 
 `AppLauncher` stands in for `SpawnLauncher` then. Only the start is another one: how the runs stand, what they
 answered and the machine's approval mode are read as before. The backend's half is `starter.py`. The two meet in
-`<data>/factory/starts/`, which this way alone makes; without it neither program writes there.
+`<data>/factory/starts/`, and neither writes there while this way is not in use, whoever made the folder.
 
+    in-use.json         the resident process's sign that it starts roles this way, given with every tick and every start.
+                        Without a fresh one the backend writes nothing and starts nothing
     alive.json          the backend's sign of life. When it is old, nothing is asked
     <name>.ask.json     one start the resident process asks for: role, model, task, and until when it counts
     <name>.taken.json   the same file once the backend took it. What was taken is never started again
@@ -21,6 +23,7 @@ a note, which the resident process redacts like every other.
 """
 from __future__ import annotations
 
+import math
 import os
 import re
 import shutil
@@ -32,7 +35,7 @@ from pathlib import Path
 import store as app_store
 
 from .model import MODEL_NAME, STAGES
-from .runner import Busy, Execute, NotInForm, NotStarted, SpawnLauncher, Unsure, read_json
+from .runner import Board, Busy, Execute, NotInForm, NotStarted, SpawnLauncher, Unsure, read_json
 from .worktree import in_place
 
 FOLDER = "starts"
@@ -41,6 +44,7 @@ WAIT = 15.0  # seconds the resident process waits for the word on a start before
 LOOK_EVERY = 0.5
 GOOD_FOR = 45.0  # seconds an ask counts. Less than `resident.START_GRACE`, after which the stage may be started once more
 SILENT = 30.0  # seconds after which the backend's sign of life is old
+IN_USE = 7200.0  # seconds the resident process's sign counts: twice the longest time between two ticks a person can set
 
 # Nothing began, and the reason passes by itself: no failure, and the stage is due again in the next tick.
 PASSES = {
@@ -48,6 +52,7 @@ PASSES = {
     "places": "as many roles work already as the settings allow",
     "hour": "the most starts the app makes in an hour are made",
     "late": "the app's backend came to the start too late",
+    "no_answer": "Kiro Crew does not answer the app's backend",
 }
 # Nothing began, and somebody has to look at it.
 REFUSED = {
@@ -55,7 +60,6 @@ REFUSED = {
     "no_record": "the app's backend cannot read the factory's record: it and the resident process have to be of the same version",
     "not_on_record": "the factory's record has no such run that waits for its start",
     "no_address": "Kiro Crew did not give the app's backend what it needs to start a role: turn the app off and on",
-    "no_answer": "Kiro Crew does not answer the app's backend",
     "no_token": "Kiro Crew does not take the app's backend for the app: turn the app off and on",
     "no_permission": "Kiro Crew does not let the app start roles: its version may not, or the new permission is not approved on the app's page",
     "refused": "Kiro Crew refused to start the role",
@@ -100,9 +104,16 @@ class AppLauncher(SpawnLauncher):
         self._clock, self._sleep = clock, sleep
         self._mode = ""
         try:
-            self._make_folder()  # now, not at the first start: the backend gives its sign of life once the folder is there
+            self._say_in_use()  # now, not at the first start: the backend gives its sign of life once it sees this one
         except NotStarted:
             pass  # said when a role is to start
+
+    def board(self) -> Board:
+        try:
+            self._say_in_use()  # here, because the board is read once in every tick
+        except NotStarted:
+            pass  # said when a role is to start
+        return super().board()
 
     def approval_mode(self) -> str:
         self._mode = super().approval_mode()
@@ -114,7 +125,7 @@ class AppLauncher(SpawnLauncher):
             raise NotStarted("the role or the model has no usable name")
         if self._mode != "auto":  # a run started this way has every tool approved, whatever the machine is set to
             raise Busy("the approval mode of this machine could not be read, or is not auto any more")
-        self._make_folder()
+        self._say_in_use()
         answer = self._answer(name)
         if answer is not None and answer.code in PASSES:  # of the try before this one, and nothing began then
             clear(place(self._starts, name, "taken"))
@@ -135,13 +146,14 @@ class AppLauncher(SpawnLauncher):
             raise Busy("the process that asked for the start ended before it was made")
         return None if answer is None or answer.code == UNSURE else self._outcome(answer)
 
-    def _make_folder(self) -> None:
+    def _say_in_use(self) -> None:
         if not in_place(self._starts):
             raise NotStarted(f"the folder `{FOLDER}` for the starts is a link, or behind one")
         try:
             self._starts.mkdir(mode=0o700, parents=True, exist_ok=True)
+            app_store.write_json(self._starts / "in-use.json", {"at": self._clock()})
         except OSError as error:
-            raise NotStarted(f"the folder `{FOLDER}` for the starts could not be made", error.strerror or "") from None
+            raise NotStarted(f"the folder `{FOLDER}` for the starts could not be made or written in", error.strerror or "") from None
 
     def _ask(self, name: str, role: str, model: str, task: str) -> Answer:
         if not self._backend_lives():
@@ -174,11 +186,7 @@ class AppLauncher(SpawnLauncher):
         return True
 
     def _backend_lives(self) -> bool:
-        try:
-            at = read_json(self._starts / "alive.json").get("at")
-        except NotInForm:
-            return False
-        return is_time(at) and abs(self._clock() - at) <= SILENT  # one from the future is as good as none: the clock went back
+        return abs(age(self._starts / "alive.json", self._clock())) <= SILENT  # one from the future is as good as none: the clock went back
 
     def _answer(self, name: str) -> Answer | None:
         """What the backend wrote back. What has not the form of an answer is none: the board says then whether the run is there."""
@@ -202,6 +210,15 @@ class AppLauncher(SpawnLauncher):
         if answer.code in REFUSED:
             raise NotStarted(REFUSED[answer.code], answer.note)
         raise Unsure(answer.note)
+
+
+def age(sign: Path, now: float) -> float:
+    """The seconds since `alive.json` or `in-use.json` was given: less than none for one from the future, endless for none."""
+    try:
+        at = read_json(sign).get("at")
+    except NotInForm:
+        return math.inf
+    return now - at if is_time(at) else math.inf
 
 
 def clear(path: Path) -> None:

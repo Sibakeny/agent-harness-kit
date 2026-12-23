@@ -48,8 +48,8 @@ finished subagent's record after about an hour. No request writes it.
 
 And one thing is done without a request: the starts the factory's resident
 process asks for in the app's data folder (`factory/starter.py`), when a person
-started it with `--start-with app`. Without that nothing is looked at but
-whether the folder for them is there.
+started it with `--start-with app`. Without that nothing is written, and
+nothing is looked at but the sign that process gives (`starts/in-use.json`).
 """
 from __future__ import annotations
 
@@ -429,7 +429,7 @@ class Server(ThreadingHTTPServer):
         while not self._ledger_stop.wait(every):
             try:
                 data = paths.app_data_dir()
-                if starter is None and os.path.lexists(data / "factory" / "starts"):  # nobody else reads the factory's modules
+                if starter is None and os.path.lexists(data / "factory" / "starts" / "in-use.json"):  # nobody else reads the factory's modules
                     from factory.starter import Starter
                     starter = Starter(data)
                 if starter is not None:

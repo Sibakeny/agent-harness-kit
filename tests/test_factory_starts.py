@@ -14,6 +14,8 @@ import http.server
 import io
 import json
 import os
+import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -30,10 +32,10 @@ import kit
 import server
 from factory import machine, resident, runner, starter, starts
 from factory.disk_store import DiskStore
-from factory.model import STAGES, RunRef, Settings, StageRun, empty_state
+from factory.model import STAGES, Malformed, RunRef, Settings, StageRun, empty_state
 from factory.runner import Busy, NotStarted, Unsure
 from factory.starter import Refused, Starter, start_role
-from factory.starts import GOOD_FOR, SILENT, WAIT, AppLauncher, name_of, place
+from factory.starts import GOOD_FOR, IN_USE, SILENT, WAIT, AppLauncher, name_of, place
 
 SECRET = "SECRET-OF-THE-APP-0123456789"
 TOKEN = "TOKEN+OF/THE=APP-0123456789"
@@ -62,7 +64,7 @@ class AppWorld(World):
     def new_backend(self) -> None:
         self.starter = Starter(self.folder, self.begin, lambda: self.now)
 
-    def begin(self, role: str, model: str, task: str) -> str:
+    def begin(self, role: str, model: str, task: str, in_time) -> str:
         self.begun.append((role, model, starts.label_of(task)))
         if self.answers:
             raise self.answers.pop(0)
@@ -126,6 +128,16 @@ class DefaultTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 resident.main(["--data", folder, "--repo", REPO, "--start-with", "both"])
 
+    def test_a_machine_without_the_file_locks_is_told_in_one_line(self):
+        start = "import sys; sys.modules['fcntl'] = None; from factory import resident; sys.exit(resident.main(sys.argv[1:]))"
+        env = {name: value for name, value in os.environ.items() if name != "KIROCREW_SESSION_KEY"} | {"PYTHONPATH": str(backend_path.ROOT / "backend")}
+        for way in ("cli", "app"):
+            with self.subTest(way), tempfile.TemporaryDirectory() as folder:
+                ended = subprocess.run([sys.executable, "-c", start, "--data", folder, "--repo", REPO, "--start-with", way], env=env, capture_output=True, text=True, timeout=30)
+                self.assertEqual((ended.returncode, ended.stdout, os.listdir(folder)), (2, "", []))
+                (line,) = ended.stderr.splitlines()
+                self.assertIn("cannot start: the factory does not run on this machine", line)
+
     def test_the_real_parts_are_put_together_for_either_way(self):
         def run_gh(args, stdin, env):
             return 0, b'{"login": "factory-bot"}', b""
@@ -183,9 +195,9 @@ class OnceTests(unittest.TestCase):
                 world = AppWorld(self).intake()
                 begin = world.begin
 
-                def dies(role, model, task):
+                def dies(role, model, task, in_time):
                     if arrived:
-                        begin(role, model, task)
+                        begin(role, model, task, in_time)
                     else:
                         world.begun.append((role, model, starts.label_of(task)))
                     world.starter._begin = begin
@@ -235,7 +247,7 @@ class OnceTests(unittest.TestCase):
         with starter._alone(world.starts) as first:
             self.assertTrue(first)
             world.look()
-            self.assertEqual(os.listdir(world.starts), [".lock"])  # not even a sign of life
+            self.assertEqual({*os.listdir(world.starts)}, {".lock", "in-use.json"})  # not even a sign of life
         world.until(lambda: world.begun)
         others = [Starter(world.folder, world.begin, lambda: world.now) for _ in range(3)]
         for other in others:
@@ -279,6 +291,24 @@ class TimeTests(unittest.TestCase):
                 desk.ask(good_until=desk.now + left)
                 self.assertEqual(desk.look(), {"id": RUN_ID} if begins else {"code": "late", "note": ""})
                 self.assertEqual(len(desk.begun), int(begins))
+
+    def test_the_time_is_looked_at_again_when_the_token_has_come(self):
+        gateway, post = Gateway(self), starter._post
+        for took, wanted in ((GOOD_FOR - 1, {"id": RUN_ID}), (GOOD_FOR, {"code": "late", "note": ""})):
+            with self.subTest(took=took):
+                desk = Desk(self)
+
+                def slow(where, path, *more):
+                    said = post(where, path, *more)
+                    desk.now += took if path.endswith("/token") else 0
+                    return said
+
+                gateway.asked = []
+                desk.starter._begin = lambda *ask: start_role(*ask, gateway.environ())
+                desk.ask()
+                with mock.patch.object(starter, "_post", slow):
+                    self.assertEqual(desk.look(), wanted)
+                self.assertEqual(len(gateway.asked), 2 if "id" in wanted else 1)
 
     def test_a_backend_that_does_not_come_is_not_waited_for_long_and_finds_nothing_when_it_does(self):
         world = AppWorld(self).intake()
@@ -332,6 +362,7 @@ class TimeTests(unittest.TestCase):
         desk = Desk(self)
         desk.ask(good_until=desk.now + GOOD_FOR)
         desk.now -= 7200
+        desk.use()
         self.assertEqual(desk.look()["code"], "late")
         world = AppWorld(self).intake()
         world.look()
@@ -449,6 +480,34 @@ class BusyTests(unittest.TestCase):
                 self.assertEqual(world.host.labels(), WHOLE_WAY[:5])
                 self.assertEqual({run.attempt for run in world.request.runs}, {1})
 
+    def test_a_kiro_crew_that_is_slow_with_the_token_costs_no_attempt(self):
+        gateway, post = Gateway(self), starter._post
+        for name, trouble in (("no answer in time", TimeoutError), ("the line breaks", ConnectionResetError), ("nobody there", Refused("no_answer")), ("broken inside", (502, {}))):
+            with self.subTest(name):
+                world, tokens = AppWorld(self).intake(), []
+
+                def slow(where, path, *more):
+                    if path.endswith("/token"):
+                        tokens.append(path)
+                        if len(tokens) <= 4:
+                            if isinstance(trouble, tuple):
+                                return trouble
+                            raise trouble
+                    return post(where, path, *more)
+
+                def begin(*ask):
+                    start_role(*ask, gateway.environ())
+                    return world.begin(*ask)
+
+                world.starter._begin = begin
+                with mock.patch.object(starter, "_post", slow):
+                    for asked in range(1, 5):  # more often than a stage may fail
+                        world.tick()
+                        self.assertEqual((len(tokens), world.request.runs, world.request.stage_failures), (asked, (), 0))
+                        self.assertIn("kiro_crew_busy", world.status.warnings)
+                    world.until(lambda: world.begun)
+                self.assertEqual((world.request.state, world.request.runs[0].id), ("intake", "-:intake:1"))
+
     def test_without_a_fresh_sign_of_life_nothing_is_asked(self):
         signs = {
             "none": None, "old": T0 - SILENT - 1, "from the future": T0 + SILENT + 1, "no number": "now", "a truth": True,
@@ -513,8 +572,13 @@ class Desk:
         self.name = f"{REQUEST}.-.intake.1"
         self.starter = Starter(self.data, self.begin, lambda: self.now)
         self.write()
+        self.use()
 
-    def begin(self, role: str, model: str, task: str) -> str:
+    def use(self) -> None:
+        """The resident process's sign, given now."""
+        (self.folder / "in-use.json").write_text(json.dumps({"at": self.now}), encoding="utf-8")
+
+    def begin(self, role: str, model: str, task: str, in_time) -> str:
         self.begun.append((role, model, task))
         return RUN_ID
 
@@ -533,6 +597,87 @@ class Desk:
     def look(self, name: str | None = None) -> dict:
         self.starter.look()
         return json.loads(place(self.folder, name or self.name, "answer").read_text(encoding="utf-8"))
+
+
+class InUseTests(unittest.TestCase):
+    """The folder may be there for somebody who does not use this way. Then the backend leaves it as it is."""
+
+    def test_without_a_fresh_sign_of_use_nothing_is_written_and_nothing_starts(self):
+        signs = {
+            "none": None, "old": -IN_USE - 1, "from the future": 1, "no number": "now", "no time": float("nan"), "too large": 10**400,
+        }
+        for name, at in signs.items():
+            with self.subTest(name):
+                desk = Desk(self)
+                desk.ask()
+                sign = desk.folder / "in-use.json"
+                sign.unlink()
+                if at is not None:
+                    sign.write_text(json.dumps({"at": desk.now + at if isinstance(at, (int, float)) and at != 10**400 else at}), encoding="utf-8")
+                before = {path.name: path.read_bytes() for path in desk.folder.iterdir()}
+                for _ in range(3):
+                    desk.starter.look()
+                self.assertEqual({path.name: path.read_bytes() for path in desk.folder.iterdir()}, before)
+                self.assertEqual(desk.begun, [])
+
+    def test_what_stands_in_the_place_of_the_sign_is_none(self):
+        makes = {
+            "a folder": Path.mkdir, "a pipe": os.mkfifo, "not JSON": lambda path: path.write_text("{", encoding="utf-8"),
+            "a link to a good one": lambda path: (path.with_name("real.json").write_text(json.dumps({"at": T0 + 10}), encoding="utf-8"), path.symlink_to(path.with_name("real.json"))),
+        }
+        for name, make in makes.items():
+            with self.subTest(name):
+                desk = Desk(self)
+                desk.ask()
+                (desk.folder / "in-use.json").unlink()
+                make(desk.folder / "in-use.json")
+                desk.starter.look()
+                self.assertEqual(desk.begun, [])
+                self.assertFalse((desk.folder / "alive.json").exists() or (desk.folder / ".lock").exists())
+
+    def test_the_sign_counts_for_longer_than_a_person_can_let_the_factory_rest(self):
+        with self.assertRaises(Malformed):
+            Settings(repo=REPO, poll_seconds=int(IN_USE / 2) + 1)
+        Settings(repo=REPO, poll_seconds=int(IN_USE / 2))
+        desk = Desk(self)
+        desk.now += IN_USE
+        desk.ask()
+        self.assertEqual(desk.look(), {"id": RUN_ID})
+
+    def test_the_resident_process_gives_it_with_every_tick_and_every_start(self):
+        world = AppWorld(self)
+        sign = world.starts / "in-use.json"
+
+        def given() -> float:
+            return json.loads(sign.read_text(encoding="utf-8"))["at"]
+
+        self.assertEqual(given(), T0)
+        for _ in range(3):
+            world.tick(seconds=3600)
+            self.assertEqual(given(), world.now - 3600)
+        world.now += 100
+        with contextlib.suppress(Busy):
+            world.process.launcher.start("ahk-product", "sonnet", f"Factory run: {REQUEST}/-/intake/1\n")
+        self.assertGreaterEqual(given(), world.now - WAIT)
+
+    def test_a_sign_that_cannot_be_given_ends_no_tick_and_is_said_when_a_role_is_to_start(self):
+        world = AppWorld(self).intake()
+        (world.starts / "in-use.json").unlink()
+        (world.starts / "in-use.json").mkdir()
+        world.tick()
+        self.assertEqual(world.request.stage_failures, 1)
+        self.assertIn("could not be made or written in", world.request.events[-1].data["detail"])
+
+    def test_after_going_back_to_the_command_the_backend_stops_by_itself(self):
+        world = AppWorld(self).intake()
+        world.until(lambda: world.begun)
+        world.process.launcher = runner.SpawnLauncher(world.host, world.host.records, lambda pid: True)
+        world.now += IN_USE
+        world.look()
+        before = {path.name: path.read_bytes() for path in world.starts.iterdir()}
+        world.until_state("awaiting_approval")
+        self.assertEqual({path.name: path.read_bytes() for path in world.starts.iterdir()}, before)
+        self.assertEqual((len(world.begun), len(world.host.starts())), (1, 4))
 
 
 class RecordTests(unittest.TestCase):
@@ -687,7 +832,7 @@ class FolderTests(unittest.TestCase):
         for name in names:
             (desk.folder / name).write_text("{}", encoding="utf-8")
         desk.starter.look()
-        self.assertEqual({*os.listdir(desk.folder)} - {".lock", "alive.json"}, {*names})
+        self.assertEqual({*os.listdir(desk.folder)} - {".lock", "alive.json", "in-use.json"}, {*names})
         self.assertEqual(desk.begun, [])
 
     def test_something_in_the_place_of_the_answer_is_no_answer(self):
@@ -797,12 +942,12 @@ class GatewayHandler(http.server.BaseHTTPRequestHandler):
 class KiroCrewTests(unittest.TestCase):
     def refused(self, gateway: Gateway, environ: dict | None = None) -> Refused:
         with self.assertRaises(Refused) as caught:
-            start_role("ahk-developer", "opus", "TASK", gateway.environ() if environ is None else environ)
+            start_role("ahk-developer", "opus", "TASK", lambda: True, gateway.environ() if environ is None else environ)
         return caught.exception
 
     def test_a_start_is_asked_for_as_the_app_with_every_tool_approved_and_silent(self):
         gateway = Gateway(self)
-        self.assertEqual(start_role("ahk-developer", "opus", "TASK", gateway.environ()), RUN_ID)
+        self.assertEqual(start_role("ahk-developer", "opus", "TASK", lambda: True, gateway.environ()), RUN_ID)
         (token_path, headers, _body), (path, start_headers, body) = gateway.asked
         self.assertEqual((token_path, headers["X-App-Secret"]), ("/api/apps/agent-harness-kit/token", SECRET))
         self.assertEqual(path, "/api/spawn?token=TOKEN%2BOF%2FTHE%3DAPP-0123456789")
@@ -827,7 +972,7 @@ class KiroCrewTests(unittest.TestCase):
             with self.subTest(status=status, said=said):
                 gateway.asked, gateway.start = [], (status, said)
                 if code is None:
-                    self.assertEqual(start_role("ahk-developer", "opus", "TASK", gateway.environ()), RUN_ID)
+                    self.assertEqual(start_role("ahk-developer", "opus", "TASK", lambda: True, gateway.environ()), RUN_ID)
                 else:
                     self.assertEqual(self.refused(gateway).code, code)
                 self.assertEqual(len(gateway.asked), 2)  # no redirect is followed, nothing is tried twice
@@ -836,7 +981,7 @@ class KiroCrewTests(unittest.TestCase):
 
     def test_without_a_token_nothing_is_started(self):
         gateway = Gateway(self)
-        for status, said, code in ((403, {"error": "x"}, "no_token"), (404, {}, "no_token"), (200, {}, "no_token"), (200, {"token": 7}, "no_token"), (200, {"token": ""}, "no_token"), (307, {}, "no_token"), (429, {}, "busy"), (503, {}, "busy")):
+        for status, said, code in ((403, {"error": "x"}, "no_token"), (404, {}, "no_token"), (200, {}, "no_token"), (200, {"token": 7}, "no_token"), (200, {"token": ""}, "no_token"), (307, {}, "no_token"), (429, {}, "busy"), (500, {}, "busy"), (502, b"<html>", "busy"), (503, {}, "busy"), (401, {}, "no_token")):
             with self.subTest(status=status, said=said):
                 gateway.asked, gateway.token = [], (status, said)
                 self.assertEqual(self.refused(gateway).code, code)
@@ -870,7 +1015,7 @@ class KiroCrewTests(unittest.TestCase):
             with self.subTest(wanted):
                 gateway.start = answer
                 world = AppWorld(self).intake()
-                world.starter._begin = lambda role, model, task: start_role(role, model, task, gateway.environ())
+                world.starter._begin = lambda *ask: start_role(*ask, gateway.environ())
                 world.until(lambda: world.store.load().requests and world.request.stage_failures)
                 run = world.request.runs[0]
                 self.assertEqual((run.status, run.note), ("failed", answer[1]["error"]))
@@ -882,7 +1027,7 @@ class KiroCrewTests(unittest.TestCase):
         marks = (SECRET, TOKEN, "TOKEN%2BOF%2FTHE%3DAPP-0123456789", "?token=")
         echo = f"bad request: /api/spawn?token={TOKEN} by {SECRET}, as TOKEN%2BOF%2FTHE%3DAPP-0123456789".replace("?token=", " ")
         world, said = AppWorld(self).intake(), io.StringIO()
-        world.starter._begin = lambda role, model, task: start_role(role, model, task, gateway.environ())
+        world.starter._begin = lambda *ask: start_role(*ask, gateway.environ())
         with contextlib.redirect_stderr(said), contextlib.redirect_stdout(said):
             for answer in ((400, {"error": echo}), (429, {"error": echo}), (500, {"error": echo}), (403, {"error": echo}), None):
                 gateway.start = answer
@@ -941,6 +1086,9 @@ class ServerTests(unittest.TestCase):
         time.sleep(0.1)
         self.assertTrue(httpd.starts_thread.is_alive())
         self.assertFalse(self.factory.exists())
+        (self.factory / "starts").mkdir(parents=True)  # as Kiro Crew may make it, for somebody who has no factory
+        time.sleep(0.1)
+        self.assertEqual(os.listdir(self.factory / "starts"), [])
         self.assertIsNone(self.serve().starts_thread)
 
     def test_the_thread_does_what_is_asked_whatever_else_is_in_the_folder(self):
@@ -950,6 +1098,7 @@ class ServerTests(unittest.TestCase):
             folder = self.factory / "starts"
             folder.mkdir(parents=True)
             (folder / ".lock").mkdir()  # the round itself breaks
+            (folder / "in-use.json").write_text(json.dumps({"at": time.time()}), encoding="utf-8")
             self.assertTrue(self.wait(lambda: said.getvalue()))
             time.sleep(0.1)
             (folder / ".lock").rmdir()
