@@ -4,8 +4,9 @@
 
 It ticks (`Settings.poll_seconds`), and one tick is: the person's actions, what
 GitHub says, the runs that ended, the steps code takes itself (open a pull
-request, wait for its checks, merge), the stages to start, the mirror on the
-issue, the status. Ctrl-C and SIGTERM end it after the tick it is in.
+request, wait for its checks, merge), the stages to start and whether a person
+has to let them, the mirror on the issue, the status. Ctrl-C and SIGTERM end it
+after the tick it is in.
 
 Everything it decides goes through `machine.apply`, and every step is written
 down, done, and written down again. The state file is the record: a process
@@ -95,6 +96,7 @@ except ImportError:  # Windows: `main` says so and ends
 
 WAITS = "waits for a person to approve its start"  # a run's note while it does: it stays known after a restart
 FOUND = "found by the first line of its task"  # in a run's note while it starts: its id was read off the board, not given as the answer to its start
+WAITED = "a person was asked to approve its start"  # its note once it does not any more, until a stopped request goes on and its end is read
 UNANSWERED = "the start was not answered"  # a run's note from then on; without it a start was never asked for, as far as is known
 START_GRACE = 90  # seconds after a start whose fate is not known before the board's silence counts as "it never started"; more than a start may take
 CHECKS_PATIENCE = 4  # stage timeouts that checks which did start may take
@@ -111,7 +113,8 @@ BEFORE_RESUMING = {
     "plan_not_ready_twice": "Read the findings on the plan, then make the issue's text clearer.",
     "verify_failed_repeatedly": "Read the verification report.",
     "run_failed_repeatedly": "Check on the factory's status page that Kiro Crew runs and that the kit is installed.",
-    "awaiting_tool_approval": "A run waited for an approval nobody gave. Look at Approvals in the Kiro Crew dashboard, then resume.",
+    "awaiting_tool_approval": "A role was not given permission to start. This is not the approval of the plan. Open the Kiro Crew dashboard, "
+    "resume, and answer what then comes up under Approvals.",
     "unattended_not_possible": "This machine asks a person before a role uses a tool, so the factory cannot run alone on it.",
     "cost_ceiling": "Raise the cost ceiling in the factory's settings, or cancel.",
     "merge_failed_repeatedly": "Look at the pull request.",
@@ -174,8 +177,9 @@ class Resident:
         self._warnings: set[str] = set()
         self._notes: dict[str, set[str]] = {}
         self._known: dict[tuple[str, str], float] = {}  # when a run was last seen on a board, for as long as we live
-        self._alone: bool | None = None  # whether the run that started last did so without a person
+        self._alone: bool | None = None  # whether the run that started last, or was seen waiting for its start, did without a person
         self._let_start: set[tuple[str, str]] = set()  # the runs a person let start that were seen waiting for a free place after it
+        self._asked_for: set[tuple[str, str]] = set()  # the runs whose start was asked for in this tick
         self._began = self._said_alive = self.now
         self._behind = False  # whether the machine's clock is behind the times on record
         self._protection: tuple[float, bool | None] | None = None
@@ -209,6 +213,7 @@ class Resident:
         self._warnings = {"request_step_failed"} if self._behind else set()
         self._notes = {}
         self._heard = set()
+        self._asked_for = set()
         self._connect()
         self._inbox()
         self._connect()  # the settings may have changed
@@ -227,6 +232,7 @@ class Resident:
         self._each(self._advance)
         for request in sorted(self._open(), key=lambda one: (one.state != "building", one.created_at)):
             self._guard(request.id, lambda: self._start(self._request(request.id)))
+        self._guard("the runs that were started", self._see_waits)
         if self.github is not None:
             self._guard("the labels", self._labels)
             self._each(self._mirror)
@@ -735,9 +741,7 @@ class Resident:
         if look.state == runner.ENDED and look.ending == runner.COMPLETED:
             self._keep_answer(request, run)  # at once: the record is gone in an hour, and a stopped request may wait longer
         if look.state == runner.WAITING and run.status == "starting":
-            self._warnings.add("runs_waiting_for_start_approval")
-            if not run.note.startswith(WAITS):
-                self._save(self._with(request, run, note=f"{WAITS}; {FOUND}" if run.note == FOUND else WAITS))
+            self._waits(request, run)
             return
         if look.state == runner.QUEUED and run.status == "starting":
             self._warnings.add("kiro_crew_busy")
@@ -762,6 +766,8 @@ class Resident:
             self._save(self._with(request, run, status="failed", ended_at=self.now, note=self.redact.line(look.note) or "it never began"))
             return
         if request.state == "needs_attention" and look.state not in runner.ALIVE:
+            if run.note.startswith(WAITS):  # it began and ended since, or was refused: there is nothing left to allow, and the issue would still ask for it
+                self._save(self._with(request, run, note=_still_found(run, WAITED)))
             return  # its answer is taken when the person resumes
         if run.ref is None and look.state == runner.GONE:
             if self.now - run.started_at < START_GRACE:
@@ -783,7 +789,7 @@ class Resident:
                 self._time_out(request, run, "Kiro Crew does not say whether the run started", counts)
             return
         if run.status == "starting":
-            waited = run.note.startswith(WAITS) or (request.id, run.id) in self._let_start
+            waited = run.note.startswith((WAITS, WAITED)) or (request.id, run.id) in self._let_start
             if look.ending == runner.NOT_APPROVED or (look.state == runner.GONE and waited and not self._in_form(request, run)):
                 self._not_approved(request, run, look, counts)
                 return
@@ -803,6 +809,13 @@ class Resident:
             self._save(self._with(request, run, status=ended, ended_at=self.now, note="its answer was not used: the request had moved on"))
             return
         self._ended(request, run, look)
+
+    def _waits(self, request: Request, run: StageRun) -> None:
+        """A run was seen waiting for a person to let it start."""
+        self._warnings.add("runs_waiting_for_start_approval")
+        if not run.note.startswith(WAITS):
+            self._alone = False  # from the first sight of it: a start that is refused never comes to the place that says so
+            self._save(self._with(request, run, note=_still_found(run, WAITS)))
 
     def _with(self, request: Request, run: StageRun, **changes) -> Request:
         run = dataclasses.replace(run, **changes)
@@ -1150,6 +1163,23 @@ class Resident:
             self._save(request)
             self._spawn(request, run)
 
+    def _see_waits(self) -> None:
+        """Whether a run that was started in this tick waits for a person, written down before the issue and the status are.
+
+        A person may let it start before the next tick, and then nobody would know that it had waited. The board of this tick was
+        read before the start, so it is read once more, for this alone. When it cannot be read, or says something else, nothing
+        changes: the next tick follows the run as always."""
+        started = [
+            (request.id, run) for request in self.state.requests for run in request.runs
+            if (request.id, run.id) in self._asked_for and run.status == "starting" and run.ref is not None
+        ]
+        if not started:
+            return
+        board = self.launcher.board()
+        for request_id, run in started:
+            if board.of(run.ref.id).state == runner.WAITING:
+                self._waits(self._request(request_id), run)
+
     def _spawn(self, request: Request, run: StageRun) -> None:
         """Start a run that is written down already."""
         try:
@@ -1168,6 +1198,7 @@ class Resident:
         run = dataclasses.replace(run, started_at=self._time())
         request = self._with(request, run)
         self._save(request)
+        self._asked_for.add((request.id, run.id))
         self._begin(request, run, lambda: self.launcher.start(run.role, run.model, task))
 
     def _begin(self, request: Request, run: StageRun, start: Callable[[], str | None]) -> None:
@@ -1339,6 +1370,11 @@ class Resident:
             where = f" in unit {request.attention.unit_id}" if request.attention.unit_id else ""
             lines.append(f"Why: `{request.attention.reason}`{where}. {self._public(request.attention.detail)}")
             lines += [BEFORE_RESUMING[request.attention.reason], "Resume or cancel on the factory's page."]
+        if request.state not in TERMINAL_REQUEST_STATES:
+            lines += [self._waiting_to_start(run) for run in request.runs if run.status == "starting" and run.note.startswith(WAITS)]
+            if _plan_was_dropped(request):
+                lines.append(f"The issue's text changed after an earlier plan was ready, so that plan was dropped for a new one. The label `{labels.approve}` "
+                             "counts only when it is set after the new plan is ready: an earlier one does not count, so it has to be set again.")
         if "approval_too_early" in notes:
             lines.append(f"The label `{labels.approve}` was set before this plan was ready, so it does not count. Take it off and set it again.")
         if "approval_without_permission" in notes:
@@ -1359,6 +1395,12 @@ class Resident:
         elif request.state == "awaiting_approval":
             lines += self._plan_to_read(request)
         return "\n".join(lines) + "\n"
+
+    @staticmethod
+    def _waiting_to_start(run: StageRun) -> str:
+        what = f"`{run.stage}` of unit {run.unit_id}" if run.unit_id else f"`{run.stage}`"
+        return (f"Waiting for a person: {what} (`{run.role}`) may not start until somebody allows it under Approvals in the Kiro Crew dashboard. "
+                "This is not the approval of the plan.")
 
     def _plan_to_read(self, request: Request) -> list[str]:
         """The plan for the person who approves it, who may read nothing but this comment. It stands in blocks of code: there
@@ -1440,7 +1482,12 @@ class Resident:
         """False while the machine asks a person before a run starts or before a tool; None until the first run started."""
         if runner.asks_before_tools(self._mode) or "runs_waiting_for_start_approval" in self._warnings:
             return False
-        return self.state.status.unattended_possible if self._alone is None else self._alone
+        if self._alone is not None:
+            return self._alone
+        before = self.state.status
+        # A False from when the machine asked before a tool may have been about the tools alone. It does not any more, so nothing
+        # is known before the next run starts.
+        return None if runner.asks_before_tools(before.approval_mode) else before.unattended_possible
 
 
 def _private(folder: Path) -> None:
@@ -1472,6 +1519,17 @@ def redactor(root: Path, repo: str) -> Redactor:
 def _origin(request_id: str, stage: str, attempt: int) -> str:
     """The two lines every text of the factory on GitHub starts with, and an empty one."""
     return f"Written by the Agent Harness Kit software factory.\nRun: {request_id}/{stage}/{attempt}\n\n"
+
+
+def _still_found(run: StageRun, note: str) -> str:
+    """This note, with the mark of a run that is known only by the first line of its task when the run has it: it stays while the run starts."""
+    return f"{note}; {FOUND}" if run.note.endswith(FOUND) else note
+
+
+def _plan_was_dropped(request: Request) -> bool:
+    """Whether the text changed after a plan was ready and no plan was approved since: whoever approved that one has to do it again."""
+    kinds = [event.kind for event in request.events]
+    return request.approval is None and "plan_check_ready" in kinds and "input_changed" in kinds[kinds.index("plan_check_ready"):]
 
 
 def _calling_nobody(text: str) -> str:
