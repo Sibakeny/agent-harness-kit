@@ -1283,6 +1283,25 @@ class TwoWaysToReadTests(unittest.TestCase):
                     self.assertNotIn("merge", {what for what, _target, _detail in world.hub.writes})
                     self.assertNotIn(bad_of(stage), world.request.attention.detail)
 
+    def test_a_refusal_in_another_writing_before_a_good_report_merges_nothing(self):
+        for step, written in (("u1/review", "Not-Ready"), ("u1/security", "REQUEST CHANGES"), ("-/plan_check_product", "not ready"), ("-/plan_check_architecture", "ＮＯＴ－ＲＥＡＤＹ")):
+            with self.subTest(step):
+                world = World(self, stage_retries=0)
+
+                def act(run_id: str, world=world, written=written) -> None:
+                    line = runner.report_line(world.host.runs[run_id]["task"].split("\n", 1)[0])
+                    world.host.complete(run_id, f"I look around.{line}\n{written}\n\n| 1 | broken |\n\n{written}\n{world.play(run_id)}")
+
+                world.ask()
+                world.host.scripts[step] = [act]
+                if step.startswith("u1"):
+                    world.until_state("awaiting_approval")
+                    world.approve()
+                world.until_state("needs_attention")
+                self.assertEqual(world.request.attention.reason, "run_failed_repeatedly")
+                self.assertIn("the first line of ", world.request.attention.detail)
+                self.assertNotIn("merge", {what for what, _target, _detail in world.hub.writes})
+
     def test_a_review_that_names_two_heads_is_no_review(self):
         world = World(self, stage_retries=0)
         world.ask()

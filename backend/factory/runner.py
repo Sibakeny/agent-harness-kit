@@ -441,17 +441,29 @@ def report_in(answer: str, run_label: str) -> str:
     """The report in a role's answer: what follows the report line of this very run, else the whole answer.
 
     Kiro Crew joins what a role says on the way without a line break, so the report line may stand at the end of a line. A
-    role may also only speak of it. So it is the first one with a verdict word before the next one, else the first. Nothing
-    with such a word is passed over: a second report stays in the text, and so does a remark after it, for `verdict` to read.
+    role may also only speak of it. So it is the first one with a verdict word before the next one, else the first, which has
+    no verdict to read. Nothing with such a word is passed over, the bad one in every writing that `verdict` counts: a second
+    report stays in the text, and so does a remark after it, for `verdict` to read.
     """
     lines = answer.splitlines()
     marks = [at for at, line in enumerate(lines) if line.rstrip(" *`#").endswith(report_line(run_label))]
     if not marks:
         return answer.strip() + "\n"
-    words = [word for pair in VERDICTS.values() for word in pair]
     spans = zip(marks, [*marks[1:], len(lines)])
-    at = next((at for at, end in spans if any(word in line for line in lines[at + 1:end + 1] for word in words)), marks[0])
+    at = next((at for at, end in spans if any(_names_a_verdict(line) for line in lines[at + 1:end + 1])), marks[0])
     return "\n".join(lines[at + 1:]).strip() + "\n"
+
+
+def _names_a_verdict(line: str) -> bool:
+    """The good word counts only as it has to be written, or every "already" would be one. The bad one is also looked for in
+    the line as it came: an accent right behind it becomes one letter with its end in `_spelled`."""
+    return any(good in line or bad in line or bad in _spelled(line, bad) for good, bad in VERDICTS.values())
+
+
+def _spelled(line: str, bad: str) -> str:
+    """The line with the bad verdict as the word itself wherever it stands in another writing: "Not ready", "request-changes".
+    The one place that says which writings count."""
+    return re.sub(r"[\W_]{0,3}".join(re.split("[-_]", bad)), bad, unicodedata.normalize("NFKC", line), flags=re.IGNORECASE)
 
 
 def check_form(stage: str, folder: Path, unit_id: str | None) -> None:
@@ -504,9 +516,8 @@ def _verdict_in(stage: str, text: str, path: str) -> str:
     lines = _with_words(lines)
     if len(lines) < 3 or _bare(lines[-1]) != word:
         raise NotInForm(f"{path} does not end in a line with the verdict of its first line, after what was found")
-    other = r"[\W_]{0,3}".join(re.split("[-_]", bad))
-    against = re.compile(rf"[\W_]*{other}[\W_]*\Z|{_SAYS_IT}{other}(?!_{{0,2}}[A-Z0-9])", re.IGNORECASE)
-    if word == good and any(against.match(unicodedata.normalize("NFKC", line)) for line in lines[1:-1]):
+    against = re.compile(rf"[\W_]*{bad}[\W_]*\Z|{_SAYS_IT}{bad}(?!_{{0,2}}[A-Z0-9])", re.IGNORECASE)
+    if word == good and any(against.match(_spelled(line, bad)) for line in lines[1:-1]):
         raise NotInForm(f"{path} has a line with the other verdict")
     return word
 
