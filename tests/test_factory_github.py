@@ -21,6 +21,7 @@ import test_factory_ports
 from factory import github, ports
 from factory.github import GitHub
 from factory.model import Labels, Malformed
+from factory.worktree import git_environment
 
 T0, HEAD_1, HEAD_2, REPO = sample.T0, sample.HEAD_1, sample.HEAD_2, sample.REPO
 BRANCH = "factory/req-0123456789ab-u1-request-store"
@@ -1559,6 +1560,14 @@ class TokenTest(Case):
         self.assertEqual((env["GH_TOKEN"], env["HOME"], env["GH_HOST"], env["GH_PROMPT_DISABLED"]), ("own", "/h", "github.com", "1"))
         self.assertFalse({github.TOKEN_VARIABLE, "GH_DEBUG", "GH_REPO"} & set(env))
 
+    def test_a_git_that_gh_starts_reads_no_settings_of_the_home(self):
+        api = GitHub(REPO, run=self.gh, environ={"HOME": "/h", "GIT_DIR": "/elsewhere", "GIT_CONFIG_GLOBAL": "/h/.gitconfig"})
+        self.gh.add_pull(7)
+        api.pr(7)
+        given = {name: value for name, value in self.gh.calls[0][2].items() if name.startswith("GIT_")}
+        self.assertEqual(given, {name: value for name, value in git_environment({}).items() if name.startswith("GIT_")})
+        self.assertEqual((given["GIT_CONFIG_GLOBAL"], given["GIT_CONFIG_NOSYSTEM"]), (os.devnull, "1"))
+
     def test_without_it_the_machines_login_is_used_when_there_is_one(self):
         for name, answer, expected in (
             ("signed in", None, "gh"),
@@ -1594,6 +1603,13 @@ class RealProcessTest(unittest.TestCase):
         code, out, _ = github.run_gh(given, NASTY.encode(), {**os.environ, "GH_TOKEN": "own"})
         self.assertEqual((code, json.loads(out)), (0, [given, NASTY, "own"]))
         self.assertFalse((self.folder / "pwned").exists())
+
+    def test_it_starts_in_the_folder_it_is_given(self):
+        self.program("print(os.getcwd())")
+        folder = self.folder.resolve()
+        self.assertEqual(github.run_gh(["api"], b"", dict(os.environ), folder)[1].decode().strip(), str(folder))
+        with self.assertRaisesRegex(ports.GitHubError, "could not be started"):
+            github.run_gh(["api"], b"", dict(os.environ), folder / "gone")
 
     def test_a_program_that_is_not_there(self):
         api = GitHub(REPO)

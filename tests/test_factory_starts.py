@@ -140,7 +140,7 @@ class DefaultTests(unittest.TestCase):
                 self.assertIn("cannot start: the factory does not run on this machine", line)
 
     def test_the_real_parts_are_put_together_for_either_way(self):
-        def run_gh(args, stdin, env):
+        def run_gh(args, stdin, env, folder):
             return 0, b'{"login": "factory-bot"}', b""
 
         with mock.patch("factory.github.run_gh", run_gh):

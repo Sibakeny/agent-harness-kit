@@ -48,6 +48,7 @@ from .ports import (
     _positive,
     input_hash,
 )
+from .worktree import git_environment
 
 TOKEN_VARIABLE = "AHK_FACTORY_GITHUB_TOKEN"
 CALL_SECONDS = 60  # one `gh` call, all its pages
@@ -91,10 +92,10 @@ class _NoGh(GitHubError):
     """There is no `gh` to start."""
 
 
-def run_gh(args: list[str], stdin: bytes, env: dict[str, str]) -> Answer:
-    """Start `gh` with these arguments: a list, so no shell reads them."""
+def run_gh(args: list[str], stdin: bytes, env: dict[str, str], folder: Path | None = None) -> Answer:
+    """Start `gh` with these arguments, in this folder: a list, so no shell reads them."""
     try:
-        done = subprocess.run(["gh", *args], input=stdin, env=env, capture_output=True, timeout=CALL_SECONDS, check=False)
+        done = subprocess.run(["gh", *args], input=stdin, env=env, cwd=folder, capture_output=True, timeout=CALL_SECONDS, check=False)
     except subprocess.TimeoutExpired:
         raise GitHubError(f"gh {args[0]}: no answer in {CALL_SECONDS} seconds") from None
     except OSError as error:
@@ -121,8 +122,9 @@ class GitHub(GitHubApi):
         self._clock = clock
         self._run = run
         self._login: str | None = None
-        env = dict(os.environ if environ is None else environ)
-        token = env.pop(TOKEN_VARIABLE, "").strip()
+        given = os.environ if environ is None else environ
+        token = given.get(TOKEN_VARIABLE, "").strip()
+        env = git_environment(given)  # for a git that `gh` may start; the token is not in it
         self._own_token = bool(token)
         if token:
             env["GH_TOKEN"] = token

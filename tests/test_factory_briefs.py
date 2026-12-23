@@ -13,7 +13,7 @@ from factory import briefs, runner
 from factory.model import STAGES
 
 FOLDER = Path("/data/factory/requests/req-0123456789ab")
-CLONE = Path("/data/factory/repos/example-org__example-app")
+CLONE = Path("/data/factory/checkouts/example-org__example-app")
 TREE = Path("/data/factory/worktrees/req-0123456789ab/u1")
 BRANCH = "factory/req-0123456789ab-u1-store"
 

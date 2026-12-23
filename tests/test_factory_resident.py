@@ -155,7 +155,7 @@ class Trees:
 
     def __init__(self, world: World):
         self.world = world
-        self.clone = world.root / "repos/example-org__example-app"
+        self.clone = world.root / "checkouts/example-org__example-app"
         self.made: list[tuple[str, str]] = []
         self.there: set[tuple[str, str]] = set()
         self.heads: dict[str, str] = {}  # what is pushed
@@ -3198,7 +3198,7 @@ class WriteBudgetTests(unittest.TestCase):
         """`build` gives a new `GitHub` each time. The second goes on where the first was, by the limit the settings name."""
         calls = []
 
-        def run_gh(args, stdin, env):
+        def run_gh(args, stdin, env, folder):
             calls.append(args[2])
             return 0, b'{"login": "factory-bot"}' if args[-1] == "user" else b"[[]]", b""
 
@@ -3655,11 +3655,12 @@ class ProcessTests(unittest.TestCase):
         self.assertEqual(world.host.labels(), WHOLE_WAY[:5])
 
     def test_a_merge_with_a_slow_github_says_on_the_way_that_the_process_lives(self):
-        """`build` hands the real parts a `gh` that gives a sign of life before each call."""
-        calls, beats = [], []
+        """`build` hands the real parts a `gh` that gives a sign of life before each call, and starts where no agent can write."""
+        calls, beats, places = [], [], set()
 
-        def run_gh(args, stdin, env):
+        def run_gh(args, stdin, env, folder):
             calls.append(args)
+            places.add((folder, env["GIT_CEILING_DIRECTORIES"], env["GIT_CONFIG_GLOBAL"]))
             return 0, b'{"login": "factory-bot"}', b""
 
         world = World(self)
@@ -3672,6 +3673,7 @@ class ProcessTests(unittest.TestCase):
                     github.pr(7)
         self.assertEqual(len(beats), 3)
         self.assertEqual(beats, [len(calls) - 3, len(calls) - 2, len(calls) - 1])  # before each
+        self.assertEqual(places, {(world.root / "record", str(world.root), os.devnull)})
 
     def test_a_folder_that_is_a_link_is_not_worked_in(self):
         folder = Path(tempfile.mkdtemp()).resolve()

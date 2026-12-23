@@ -766,7 +766,7 @@ class OtherRepoTests(Case):
         root = Path(holder.name).resolve() / "factory"
         store = DiskStore(root)
         store.save(dataclasses.replace(state, revision=1))
-        with mock.patch("factory.github.run_gh", lambda args, stdin, env: (0, b"[[]]", b"")):
+        with mock.patch("factory.github.run_gh", lambda args, stdin, env, folder: (0, b"[[]]", b"")):
             resident.build(root, repo, lambda line: None)
         return store.load()
 
