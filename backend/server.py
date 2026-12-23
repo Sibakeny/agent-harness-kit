@@ -45,6 +45,11 @@ One thing is written without the person asking: the run ledger (`ledger.py`),
 a note in the app's own data folder of which agent ran as which subagent. A
 timer writes it at start and every ten minutes, because Kiro Crew removes a
 finished subagent's record after about an hour. No request writes it.
+
+And one thing is done without a request: the starts the factory's resident
+process asks for in the app's data folder (`factory/starter.py`), when a person
+started it with `--start-with app`. Without that nothing is looked at but
+whether the folder for them is there.
 """
 from __future__ import annotations
 
@@ -77,6 +82,7 @@ VERSION = json.loads((Path(__file__).resolve().parent.parent / "app.json").read_
 MAX_BODY_BYTES = 64 * 1024
 MAX_QUERY_VALUE = 2048
 LEDGER_SECONDS = 600.0
+STARTS_SECONDS = 2.0
 ROUTES = {
     "/api/status": "GET",
     "/api/agents": "GET",
@@ -384,8 +390,9 @@ class Server(ThreadingHTTPServer):
     daemon_threads = True
     request_queue_size = 128  # connections that may wait to be accepted; with the default of 5, a page that asks for much at once loses some
 
-    def __init__(self, address, handler=Handler, *, secret: str = "", clock=time.time, alive=None, ledger_every: float | None = None):
-        """`ledger_every`: seconds between two writes of the run ledger; None (the default) starts no timer."""
+    def __init__(self, address, handler=Handler, *, secret: str = "", clock=time.time, alive=None, ledger_every: float | None = None, starts_every: float | None = None):
+        """`ledger_every`: seconds between two writes of the run ledger; None (the default) starts no timer. `starts_every`: the same
+        for looking after the starts the factory asks for."""
         if ledger_every is not None and (isinstance(ledger_every, bool) or not isinstance(ledger_every, (int, float)) or not ledger_every > 0):
             raise ValueError("ledger_every is a positive number of seconds, or None")
         super().__init__(address, handler)
@@ -399,6 +406,10 @@ class Server(ThreadingHTTPServer):
         if ledger_every is not None:
             self.ledger_thread = threading.Thread(target=self._keep_ledger, args=(float(ledger_every),), name="ahk-ledger", daemon=True)
             self.ledger_thread.start()
+        self.starts_thread: threading.Thread | None = None
+        if starts_every is not None:
+            self.starts_thread = threading.Thread(target=self._keep_starts, args=(float(starts_every),), name="ahk-starts", daemon=True)
+            self.starts_thread.start()
 
     def _keep_ledger(self, every: float) -> None:
         """Write the run ledger now, then every `every` seconds, until the server closes. Backups past their days go in the same round."""
@@ -412,18 +423,35 @@ class Server(ThreadingHTTPServer):
             if self._ledger_stop.wait(every):
                 return
 
+    def _keep_starts(self, every: float) -> None:
+        """Do the starts the factory's resident process asks for, one round every `every` seconds, until the server closes."""
+        starter, said = None, ""
+        while not self._ledger_stop.wait(every):
+            try:
+                data = paths.app_data_dir()
+                if starter is None and os.path.lexists(data / "factory" / "starts"):  # nobody else reads the factory's modules
+                    from factory.starter import Starter
+                    starter = Starter(data)
+                if starter is not None:
+                    starter.look()
+                said = ""
+            except Exception as error:  # noqa: BLE001 - whatever is in that folder must not end the rounds
+                if said != type(error).__name__:  # once, not every round; and never what an error says
+                    said = type(error).__name__
+                    print(f"{APP_NAME}: the starts of the factory could not be looked at ({said})", file=sys.stderr, flush=True)
+
     def server_close(self) -> None:
         self._ledger_stop.set()
-        thread = self.ledger_thread
-        if thread is not None and thread is not threading.current_thread():
-            thread.join(timeout=5)
+        for thread in (self.ledger_thread, self.starts_thread):
+            if thread is not None and thread is not threading.current_thread():
+                thread.join(timeout=5)
         super().server_close()
 
 
 def main() -> None:
     port = int(os.environ.get("PORT", 9100))
     print(f"{APP_NAME} backend on port {port}")
-    httpd = Server(("127.0.0.1", port), secret=os.environ.get("KIROCREW_PROXY_SECRET", ""), ledger_every=LEDGER_SECONDS)
+    httpd = Server(("127.0.0.1", port), secret=os.environ.get("KIROCREW_PROXY_SECRET", ""), ledger_every=LEDGER_SECONDS, starts_every=STARTS_SECONDS)
     try:
         httpd.serve_forever()
     finally:
