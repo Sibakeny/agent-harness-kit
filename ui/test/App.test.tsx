@@ -52,6 +52,7 @@ describe('App', () => {
     const { api, posts, gets } = fakeBackend()
     setApi(api)
     render(<App />)
+    fireEvent.click(screen.getByTestId('tab-agents'))
     await waitFor(() => expect((screen.getByTestId('settings-days') as HTMLInputElement).value).toBe('30'))
     const before = gets.filter((path) => path.endsWith('/agents')).length
     fireEvent.change(screen.getByTestId('settings-days'), { target: { value: '60' } })
@@ -273,6 +274,7 @@ describe('the factory tab', () => {
     const { api } = fakeBackend(never)
     setApi(api)
     render(<App />)
+    fireEvent.click(screen.getByTestId('tab-agents'))
     await waitFor(() => expect((screen.getByTestId('settings-days') as HTMLInputElement).value).toBe('30'))
     fireEvent.change(screen.getByTestId('settings-days'), { target: { value: '45' } })
     fireEvent.click(screen.getByTestId('tab-factory'))
@@ -282,6 +284,7 @@ describe('the factory tab', () => {
     await waitFor(() => screen.getByTestId('factory-list-empty'))
     fireEvent.click(screen.getByTestId('tab-spend'))
     expect(screen.queryByTestId('factory-bar')).toBeNull()
+    fireEvent.click(screen.getByTestId('tab-agents'))
     expect((screen.getByTestId('settings-days') as HTMLInputElement).value).toBe('45')
   })
 

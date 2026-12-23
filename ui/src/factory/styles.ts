@@ -6,7 +6,11 @@
 // is at work on, switched off by the reduced-motion media query.
 
 export const FACTORY_STYLES = `
-.ahk-f-intro { margin: 0 0 12px; }
+.ahk-f-about { margin: 0 0 12px; font-size: 13px; color: var(--ahk-quiet); }
+.ahk-f-about > summary { width: fit-content; padding: 4px 0; cursor: pointer; }
+.ahk-f-about > summary:hover { color: var(--text-strong, var(--text)); }
+.ahk-f-about > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }
+.ahk-f-about > p { margin: 8px 0 0; }
 .ahk-f-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 0 0 12px; }
 .ahk-f-head h2 { margin: 0; font-size: 15px; color: var(--text-strong, var(--text)); }
 .ahk-f-head > .ahk-grow { flex-basis: 240px; }

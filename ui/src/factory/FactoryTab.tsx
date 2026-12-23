@@ -49,7 +49,11 @@ export function FactoryTab({ client, approvals = null, place, useWords, shown = 
     <div className="ahk-f-tab" data-testid="factory-tab">
       <style>{FACTORY_STYLES}</style>
       <style>{FACTORY_NARROW_STYLES}</style>
-      <p className="ahk-note ahk-f-intro">{words.intro}</p>
+      {/* Above every page, and one element for all of them: opened on one page, it is open on the next. */}
+      <details className="ahk-f-about" data-testid="factory-about">
+        <summary>{words.about}</summary>
+        <p>{words.intro}</p>
+      </details>
       <div ref={panel} tabIndex={-1} className="ahk-f-panel" role="region" aria-label={words.pages[page]} data-testid="factory-panel">
         {page === 'list' ? <FactoryList client={client} words={words} base={base} shown={shown} onOpen={open} onCreate={() => jump('create')} onStatus={status} /> : null}
         {page === 'detail' && opened ? <FactoryDetail key={opened} client={client} approvals={approvals} words={words} base={base} id={opened} shown={shown} onBack={() => jump('list')} onStatus={status} /> : null}

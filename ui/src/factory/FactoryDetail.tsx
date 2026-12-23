@@ -6,6 +6,7 @@
 import { Btn } from '@kirocrew/app-sdk/ui'
 import { Fragment, useEffect, useRef, useState } from 'react'
 import type { Action, Event as FactoryEvent, Outcome, Request, RequestDetail, Stage, TextOf, Unit, UnitSpec } from '../factoryTypes'
+import { Empty, Failure, Loading } from '../Screen'
 import { dollars, type Words } from '../words'
 import type { FactoryClient } from './api'
 import type { ApprovalsClient } from './approvals'
@@ -164,16 +165,14 @@ export function FactoryDetail({ client, approvals = null, words, base, id, shown
             {words.back}
           </Btn>
         </div>
-        <p className="ahk-notice" data-tone="error" role="alert" data-testid="factory-detail-error">
-          {said(thrown, words, base)}
-        </p>
+        <Failure data-testid="factory-detail-error">{said(thrown, words, base)}</Failure>
       </div>
     )
   }
   if (!detail) {
     return (
       <div className="ahk-card" data-testid="factory-detail">
-        <p className="ahk-muted">{words.detail.loading}</p>
+        <Loading>{words.detail.loading}</Loading>
       </div>
     )
   }
@@ -419,17 +418,9 @@ export function FactoryDetail({ client, approvals = null, words, base, id, shown
             </div>
           </div>
         ) : null}
-        {pressFailed ? (
-          <p className="ahk-notice" data-tone="error" role="alert" data-testid="factory-detail-press-error">
-            {said(pressFailed, words, base)}
-          </p>
-        ) : null}
+        {pressFailed ? <Failure data-testid="factory-detail-press-error">{said(pressFailed, words, base)}</Failure> : null}
         {held && (!refused || cannotApprove) ? <Waiting key={held.action.id} client={client} action={held.action} words={words} base={base} shown={shown} onStatus={onStatus} onSettled={(outcome) => void settled(outcome)} /> : null}
-        {thrown ? (
-          <p className="ahk-notice" data-tone="error" role="alert" data-testid="factory-detail-error">
-            {said(thrown, words, base)}
-          </p>
-        ) : null}
+        {thrown ? <Failure data-testid="factory-detail-error">{said(thrown, words, base)}</Failure> : null}
       </div>
 
       <div className="ahk-f-two">
@@ -454,9 +445,9 @@ export function FactoryDetail({ client, approvals = null, words, base, id, shown
           {request.approval ? (
             <p data-testid="factory-detail-approval">{words.detail.approvedBy(request.approval.by, nameOf(words.via, request.approval.via), at(request.approval.at, base))}</p>
           ) : (
-            <p className="ahk-muted" data-testid="factory-detail-approval">
+            <Empty small data-testid="factory-detail-approval">
               {words.detail.approvalNone}
-            </p>
+            </Empty>
           )}
           <h3>{request.frozen ? words.detail.frozen : words.detail.input}</h3>
           {taken ? (
@@ -473,9 +464,9 @@ export function FactoryDetail({ client, approvals = null, words, base, id, shown
               <dd>{words.detail.inputTaken(at(taken.taken_at, base))}</dd>
             </dl>
           ) : (
-            <p className="ahk-muted" data-testid="factory-detail-input">
+            <Empty small data-testid="factory-detail-input">
               {words.detail.inputNone}
-            </p>
+            </Empty>
           )}
           {taken && !awaiting ? closedText('input', inputText) : null}
         </div>
@@ -531,9 +522,9 @@ export function FactoryDetail({ client, approvals = null, words, base, id, shown
             </div>
           ))
         ) : (
-          <p className="ahk-muted" data-testid="factory-detail-units-none">
+          <Empty small data-testid="factory-detail-units-none">
             {words.detail.unitsNone}
-          </p>
+          </Empty>
         )}
       </div>
 
@@ -581,9 +572,9 @@ export function FactoryDetail({ client, approvals = null, words, base, id, shown
             </table>
           </div>
         ) : (
-          <p className="ahk-muted" data-testid="factory-detail-runs">
+          <Empty small data-testid="factory-detail-runs">
             {words.detail.runsNone}
-          </p>
+          </Empty>
         )}
       </div>
 
@@ -605,9 +596,9 @@ export function FactoryDetail({ client, approvals = null, words, base, id, shown
               ))}
             </ol>
           ) : (
-            <p className="ahk-muted" data-testid="factory-detail-events">
+            <Empty small data-testid="factory-detail-events">
               {words.detail.eventsNone}
-            </p>
+            </Empty>
           )}
         </div>
         <div className="ahk-card">
@@ -621,9 +612,9 @@ export function FactoryDetail({ client, approvals = null, words, base, id, shown
               ))}
             </ul>
           ) : (
-            <p className="ahk-muted" data-testid="factory-detail-outcomes">
+            <Empty small data-testid="factory-detail-outcomes">
               {words.detail.outcomesNone}
-            </p>
+            </Empty>
           )}
         </div>
       </div>
@@ -678,9 +669,9 @@ export function FactoryDetail({ client, approvals = null, words, base, id, shown
         </div>
       </>
     ) : (
-      <p className="ahk-muted" data-testid="factory-detail-plan">
+      <Empty small data-testid="factory-detail-plan">
         {words.detail.planNone}
-      </p>
+      </Empty>
     )
   }
 

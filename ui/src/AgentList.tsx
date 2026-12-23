@@ -2,6 +2,7 @@
 
 import { Badge } from '@kirocrew/app-sdk/ui'
 import { useMemo, useState } from 'react'
+import { Empty } from './Screen'
 import type { AgentRow, Problem } from './types'
 import { useWords, when, type Words } from './words'
 
@@ -30,7 +31,6 @@ export function AgentList({ rows, problems, project, selected, onSelect }: Agent
 
   return (
     <div className="ahk-card">
-      <h2>{words.list.heading}</h2>
       <div className="ahk-bar">
         <label className="ahk-note">
           {words.list.filterOrigin}{' '}
@@ -56,7 +56,7 @@ export function AgentList({ rows, problems, project, selected, onSelect }: Agent
         </label>
         <span className="ahk-note ahk-grow">{words.list.pickOne}</span>
       </div>
-      {rows.length === 0 ? <p className="ahk-muted">{project ? words.list.emptyInProject : words.list.empty}</p> : null}
+      {rows.length === 0 ? <Empty>{project ? words.list.emptyInProject : words.list.empty}</Empty> : null}
       {rows.length > 0 ? (
         <div className="ahk-scroll" role="region" aria-label={words.list.heading} tabIndex={0}>
           <table className="ahk-table" data-testid="agent-table">
