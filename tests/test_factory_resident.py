@@ -3543,12 +3543,13 @@ class ProcessTests(unittest.TestCase):
     def setUp(self):
         self.tools(*resident.TOOLS, beside=os.environ["PATH"])
 
-    def tools(self, *names: str, beside: str = "") -> None:
-        """A PATH on which these programs are, and what is on `beside`."""
+    def tools(self, *names: str, beside: str = "", says: str = "echo git version 2.32.0") -> None:
+        """A PATH on which these programs are, and what is on `beside`. Each of them does no more than `says`."""
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         for name in names:
-            (Path(folder.name) / name).touch(mode=0o755)
+            (Path(folder.name) / name).write_text(f"#!/bin/sh\n{says}\n", encoding="utf-8")
+            (Path(folder.name) / name).chmod(0o755)
         path = mock.patch.dict(os.environ, {"PATH": os.pathsep.join(filter(None, (folder.name, beside)))})
         path.start()
         self.addCleanup(path.stop)
@@ -3564,6 +3565,31 @@ class ProcessTests(unittest.TestCase):
                 self.assertEqual(os.listdir(folder), [])
                 (line,) = said.getvalue().splitlines()
                 self.assertEqual(line.partition(" ")[2], f"cannot start: not found on this process's PATH: {missing}")
+
+    def test_a_git_that_would_read_the_homes_settings_is_named_and_nothing_starts(self):
+        needed = "cannot start: the factory needs git 2.32 or newer, and the one on this process's PATH "
+        for says, wrong in (("echo git version 2.31.9", "is 2.31"), ("echo git version 1.99.0", "is 1.99"), ("echo no; exit 1", "does not say its version")):
+            with self.subTest(says), tempfile.TemporaryDirectory() as folder, mock.patch.object(resident, "build") as build, mock.patch("sys.stderr", io.StringIO()) as said:
+                self.tools(*resident.TOOLS, says=says)
+                with mock.patch.dict(os.environ) as environ:
+                    environ.pop("KIROCREW_SESSION_KEY", None)
+                    self.assertEqual(resident.main(["--data", folder, "--repo", REPO]), 2)
+                build.assert_not_called()
+                self.assertEqual(os.listdir(folder), [])
+                (line,) = said.getvalue().splitlines()
+                self.assertEqual(line.partition(" ")[2], needed + wrong)
+
+    def test_a_colon_in_the_path_of_the_data_is_named_and_nothing_starts(self):
+        """git takes the folders it is kept in as one list with colons between them."""
+        with tempfile.TemporaryDirectory(suffix=":x") as folder, mock.patch.object(resident, "build") as build, mock.patch("sys.stderr", io.StringIO()) as said:
+            self.tools(*resident.TOOLS)
+            with mock.patch.dict(os.environ) as environ:
+                environ.pop("KIROCREW_SESSION_KEY", None)
+                self.assertEqual(resident.main(["--data", folder, "--repo", REPO]), 2)
+            build.assert_not_called()
+            self.assertEqual(os.listdir(folder), [])
+            (line,) = said.getvalue().splitlines()
+            self.assertIn("cannot start: the path of the data folder has a `:` in it", line)
 
     def test_one_process_per_data_folder(self):
         world = World(self)

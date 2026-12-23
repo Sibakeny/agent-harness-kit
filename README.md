@@ -520,11 +520,12 @@ nothing below happens.
   a shell can still write in the first of them. It goes no further than that, and
   other ways remain. The roles can write in the factory's clone
   and worktrees, and the factory runs `git` there: git settings that a role
-  leaves there can make the factory run another program. The roles also work
-  under your account: one that goes wrong can change files in your home folder,
-  or the programs of this app, and so make the factory run something else. It
-  can also set a label with your `gh` login. Their instructions tell them not to
-  stray; nothing on the machine stops them. A ruleset on GitHub can keep them
+  leaves there can make the factory run another program, write over its own
+  record, or fetch from another server. The roles also work under your account:
+  one that goes wrong can change files in your home folder, or the programs of
+  this app, and so make the factory run something else. It can also set a label
+  with your `gh` login. Their instructions tell them not to stray; nothing on
+  the machine stops them. A ruleset on GitHub can keep them
   from pushing: on the default branch, require your CI checks, require branches
   to be up to date before merging, and block force pushes. The factory warns
   when it sees no required check or no block on force pushes. GitHub gives a
@@ -601,14 +602,20 @@ that is done, press "Resume" on the request's page.
   `kirocrew models` lists the names. An old `kiro-cli` also reads the model in
   each agent's own file: update it with `kiro-cli update`, or change those
   models on the Agents page as well. Nobody has tried that way yet.
-- `python3` 3.12 or newer, `git` 2.31 or newer, `gh` 2.48 or newer, and
+- `python3` 3.12 or newer, `git` 2.32 or newer, `gh` 2.48 or newer, and
   `kirocrew`, all on the `PATH` of your terminal. `command -v kirocrew` says
   whether it is there; if not, add `~/.kiro/crew/kirocrew-bin` to the `PATH`.
-  When `git`, `gh` or `kirocrew` is missing there, the factory says which in one
-  line and does not start.
+  When `git`, `gh` or `kirocrew` is missing there, or `git` is too old, the factory
+  says so in one line and does not start.
 - `gh` signed in (`gh auth login`) as someone who can write to the repository.
 - `git` able to push to `https://github.com/owner/name.git` without asking for
-  a password. `gh auth setup-git` sets that up.
+  a password. `gh auth setup-git` sets that up. This is for the roles, whose
+  `git` goes by your settings. The factory's own `git` gets its login from `gh`
+  alone, and not from `~/.netrc`. It follows no setting from your home folder or
+  the machine, except which files to ignore and how lines end. Those are
+  `core.excludesFile` and `core.autocrlf`. The factory looks for them in
+  `~/.gitconfig` and `~/.config/git/config`, and not in a file that one of these
+  includes.
 - Checks that run on pull requests, such as a GitHub Actions workflow. Without
   any, nothing is merged: the factory waits for one, 30 minutes by default, and
   then counts the pull request as failed. Checks that did start get four times
@@ -880,7 +887,9 @@ app's folder, its labels, branches and pull requests on GitHub.
 Without anything else the factory uses the login of `gh`, with all of your
 rights, and its status page says so. `AHK_FACTORY_GITHUB_TOKEN` gives it a
 fine-grained token limited to the one repository. The factory hands it to `gh`
-alone: `git`, and so the push, still uses your git login.
+for its work on GitHub, and not to `git`. The factory's own `git` uses the login
+you gave `gh`, and the push, which a role makes, uses your git login. So stay
+signed in to `gh` with such a token too.
 
 | Permission | Access |
 |---|---|
@@ -914,6 +923,11 @@ pull request that changes `.github/workflows`.
 - Tell what each run cost. The page and the report on the issue show the total
   of a request, and say when part of it is not known.
 - Work on pull requests it did not open.
+- Work with a repository that needs a git filter, such as Git LFS or git-crypt.
+  The factory keeps seeing changes that are not committed there, so the unit
+  never counts as finished.
+- Use a proxy or a certificate that only your git settings name. A proxy in the
+  environment, such as `HTTPS_PROXY`, still counts.
 
 How it works inside, with every state and limit, is in
 [docs/factory.md](docs/factory.md), in Japanese.

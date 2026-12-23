@@ -1790,7 +1790,7 @@ var q = "~/.kiro/crew/apps/agent-harness-kit", se = "https://github.com/Sibakeny
 				what: "工場は、issue か画面からの依頼を、キットの役に計画させ、作らせ、PR にして既定ブランチに入れる、別のプログラムです。始めるのも、止めるのも、あなたです。",
 				needsLabel: "要る物",
 				needs: [
-					"動いている Kiro Crew 0.16.1 以上、Python 3.12 以上、git 2.31 以上",
+					"動いている Kiro Crew 0.16.1 以上、Python 3.12 以上、git 2.32 以上",
 					"Kiro Crew のエージェントのハーネスは Claude Code。ほかのハーネスなら、工場の「設定」の「役ごとのモデル」で、どの役にも、使えるモデルの正式な名前を書きます",
 					"キット全部（「キット」のタブで入れます）",
 					"gh 2.48 以上（リポジトリに書ける人でログイン）と、聞かれずに push できる git",
@@ -2336,7 +2336,7 @@ var q = "~/.kiro/crew/apps/agent-harness-kit", se = "https://github.com/Sibakeny
 				what: "The factory is a separate program. It has the kit's roles plan and build a request from an issue or from this page, opens pull requests and merges them. You start it, and you stop it.",
 				needsLabel: "What it needs",
 				needs: [
-					"Kiro Crew 0.16.1 or later, running, Python 3.12 or later and git 2.31 or later",
+					"Kiro Crew 0.16.1 or later, running, Python 3.12 or later and git 2.32 or later",
 					"Claude Code as the agent harness in Kiro Crew. On another one, give every role the full name of a model it can use, under \"Model per role\" in the factory's Settings",
 					"The whole kit (install it from the Kit tab)",
 					"gh 2.48 or later, signed in as someone who can write to the repository, and a git that can push without asking",
