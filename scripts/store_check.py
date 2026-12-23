@@ -86,6 +86,7 @@ def named_files(manifest: dict) -> list[str]:
     files += manifest.get("screenshots") or []
     files += manifest.get("screenshotsDark") or []
     files.append((manifest.get("backend") or {}).get("entryPoint"))
+    files += manifest.get("agents") or []
     files += [f"{skill}/SKILL.md" for skill in manifest.get("skills") or []]
     files += [setup.get("onInstall"), setup.get("onUninstall")]
     inside_ui = [ui.get("entry")]

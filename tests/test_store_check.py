@@ -19,12 +19,13 @@ class StoreCheckTest(unittest.TestCase):
             "screenshots": ["assets/one.png"],
             "screenshotsDark": ["assets/dark.png"],
             "backend": {"entryPoint": "backend/server.py"},
+            "agents": ["agents/one.json"],
             "skills": ["skills/one"],
             "setup": {"onInstall": "setup/in.sh"},
             "ui": {"entry": "dist/index.mjs", "pages": [{"iconUrl": "icon.svg"}, {"label": "no file"}]},
         }
         self.assertEqual(sorted(store_check.named_files(manifest)), [
-            "assets/dark.png", "assets/hero.png", "assets/icon.png", "assets/one.png", "backend/server.py",
+            "agents/one.json", "assets/dark.png", "assets/hero.png", "assets/icon.png", "assets/one.png", "backend/server.py",
             "setup/in.sh", "skills/one/SKILL.md", "ui/dist/index.mjs", "ui/icon.svg",
         ])
 
