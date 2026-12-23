@@ -78,7 +78,7 @@ describe('SpendPanel', () => {
       expect([first.position, first.left]).toEqual(['sticky', '0px'])
       expect(second.position).not.toBe('sticky')
     }
-    expect(STYLES).toMatch(/\.ahk-table \.ahk-who \{[^}]*background: linear-gradient\(var\(--card\), var\(--card\)\)/) // the numbers pass under it
+    expect(STYLES).toMatch(/\.ahk-table \.ahk-who \{[^}]*background: linear-gradient\(var\(--ahk-card\), var\(--ahk-card\)\)/) // the numbers pass under it
   })
 
   it('keeps credits in a column of their own, says so, and leaves the column and the sentence out when nobody was billed in them', async () => {
