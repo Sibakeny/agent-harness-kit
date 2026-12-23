@@ -43,17 +43,21 @@ comment's id and what was last written to the issue).
 from __future__ import annotations
 
 import argparse
+import contextlib
 import dataclasses
+import errno
 import hashlib
 import json
 import math
 import os
 import re
+import secrets
 import shutil
 import signal
+import stat
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import kit
@@ -88,7 +92,7 @@ from .redact import Redactor, block, literal, seen
 from .runner import Busy, Launcher, NotInForm, NotStarted, Unsure
 from .store import RECORD, StaleState, Store
 from .texts import PLAN_FILES, plan_hash
-from .worktree import Worktrees, WorktreeError, drop, in_place
+from .worktree import Worktrees, WorktreeError, in_place
 
 try:
     import fcntl
@@ -369,10 +373,11 @@ class Resident:
     def _take_over(self, request: Request) -> None:
         """Once, for a request of an earlier version, which kept the factory's own files where the roles write. A text whose hash is
         on record is copied when it still is that text. No other file from there is read: a report is missing now, so its stage is
-        done again, and findings are gone."""
+        done again, and findings are gone. Nor is one that stood in the new place before: roles could write there too until then."""
         if request.input is None or request.input.body_path.startswith(f"{RECORD}/"):
             return
         old, kept = self.root / "requests" / request.id, self._kept(request)
+        self._clear(kept)
         if request.state == "done":
             self._write(kept / "mirror.json", json.dumps({"report": "sending"}) + "\n")  # nobody knows whether it was sent: not twice
         try:
@@ -392,16 +397,26 @@ class Resident:
         self._save(dataclasses.replace(request, input=taken, frozen=frozen))
 
     def _write(self, path: Path, content: str | bytes) -> None:
-        """A file in a request's folder. A link in its own place is replaced; one on the way to it is not followed."""
-        if not in_place(path.parent):
-            raise NotInForm(f"{path.parent.name}, where {path.name} goes, is a link, or behind one")
-        app_store.write_atomic(path, content)
+        """A file in one of a request's folders, whole or not at all. A link in its own place is replaced; one on the way to it is
+        not followed."""
+        with _opened(self.root, path.parent) as at:
+            part = f".ahk-{secrets.token_hex(8)}.tmp"
+            try:
+                with open(part, "xb", opener=lambda name, flags: os.open(name, flags, 0o600, dir_fd=at)) as out:
+                    out.write(content.encode() if isinstance(content, str) else content)
+                os.replace(part, path.name, src_dir_fd=at, dst_dir_fd=at)
+            except BaseException:
+                with contextlib.suppress(OSError):
+                    os.unlink(part, dir_fd=at)
+                raise
 
     def _clear(self, path: Path) -> None:
-        """Take a file or a folder in a request's folder away, whatever stands there."""
-        if not in_place(path.parent):
-            raise NotInForm(f"{path.parent.name}, where {path.name} was, is a link, or behind one")
-        drop(path)
+        """Take a file or a folder in one of a request's folders away, whatever stands there. The folder it was in is there then."""
+        with _opened(self.root, path.parent) as at, contextlib.suppress(FileNotFoundError):
+            if stat.S_ISDIR(os.stat(path.name, dir_fd=at, follow_symlinks=False).st_mode):
+                shutil.rmtree(path.name, dir_fd=at)
+            else:
+                os.unlink(path.name, dir_fd=at)
 
     # --- the person's actions ---------------------------------------------------------------------------------------
 
@@ -534,6 +549,7 @@ class Resident:
             units=(), runs=(), events=(Event(self.now, "created", f"person:{by}", None, data),), attention=None, plan_not_ready_count=0,
             stage_failures=0, resume_to=None, state_since=self.now,
         )
+        self._clear(self._kept(request))  # nothing in there can be of a request that is only made now
         return dataclasses.replace(request, input=self._snapshot(request, title, body, text_hash, "input"))
 
     def _snapshot(self, request: Request, title: str, body: str, text_hash: str, into: str) -> FrozenInput:
@@ -1264,9 +1280,7 @@ class Resident:
         elif briefs.BRIEFS[run.stage].where == "clone":
             trees.refresh()
         for name in runner.outputs_of(run.stage, unit_id):
-            path = self._left_in(request, run.stage) / name
-            self._clear(path)  # what is there after the run is this run's
-            path.parent.mkdir(parents=True, exist_ok=True)
+            self._clear(self._left_in(request, run.stage) / name)  # what is there after the run is this run's
         can_write = self._role(run.role)[1]
         return briefs.task(run.stage, self._label(request, run), folder, kept, unit_id, can_write, trees.clone, worktree, branch, self.settings.default_branch, head)
 
@@ -1407,10 +1421,13 @@ class Resident:
 
     def _plan_to_read(self, request: Request) -> list[str]:
         """The plan for the person who approves it, who may read nothing but this comment. It stands in blocks of code: there
-        GitHub draws every character, and no comment, tag, link or picture in it works."""
+        GitHub draws every character, and no comment, tag, link or picture in it works. It is the plan on record, or none."""
         units, hidden = self._shown("\n\n".join(_unit_to_read(spec) for spec in request.plan_units))
         try:
-            plan, more = self._shown(runner.handed_text(self._folder(request) / "plan.md").removeprefix(runner.as_data("")))
+            files = self._plan(self._folder(request))
+            if plan_hash(files) != request.plan_hash:
+                raise NotInForm("the plan's files are not the ones on record")
+            plan, more = self._shown(runner.decoded(files["plan.md"]).removeprefix(runner.as_data("")))
         except NotInForm:
             plan, more = "(The file of the plan cannot be read.)", 0
         lines = [""]
@@ -1492,6 +1509,29 @@ def _private(folder: Path) -> None:
     """The factory's folders are the owner's alone: what people wrote in issues is in them."""
     folder.mkdir(parents=True, exist_ok=True)
     folder.chmod(0o700)
+
+
+@contextlib.contextmanager
+def _opened(root: Path, folder: Path) -> Iterator[int]:
+    """A folder somewhere in the factory's own, made where it is missing, as a descriptor. Each step is opened from the one before
+    and none follows a link, so a role that puts one on the way, at any moment, does not lead the factory to another place."""
+    root.mkdir(parents=True, exist_ok=True)
+    at = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        for step in folder.relative_to(root).parts:
+            with contextlib.suppress(FileExistsError):
+                os.mkdir(step, 0o700, dir_fd=at)
+            try:
+                below = os.open(step, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=at)
+            except OSError as error:
+                if error.errno in (errno.ELOOP, errno.ENOTDIR):
+                    raise NotInForm(f"{step}, on the way to {folder.name}, is a link or no folder") from None
+                raise
+            os.close(at)
+            at = below
+        yield at
+    finally:
+        os.close(at)
 
 
 def _in_record(request: Request) -> str:

@@ -7,10 +7,12 @@ role hands in itself (the plan, `verification.json`, `pr.json`, ...) stays the r
 from __future__ import annotations
 
 import dataclasses
+import itertools
 import json
 import shutil
 import subprocess
 import sys
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -20,7 +22,9 @@ from test_factory_resident import WHOLE_WAY, World
 
 from factory import resident, runner
 from factory.model import STAGES
+from factory.runner import NotInForm
 from factory.store import RECORD
+from factory.texts import PLAN_FILES
 
 # A role's process that outlived its stage. It reads what the factory keeps and puts a forged one where it can write, over
 # and over, also under the names the factory has not used yet.
@@ -50,6 +54,20 @@ while time.time() < until:
     if not (root / "writes").exists():
         (root / "writes").touch()
     time.sleep(0.001)
+"""
+# Another one: the folder named first and a link to the second change places, over and over.
+SWAPPER = """
+import os, pathlib, shutil, sys
+place, aside, link = sys.argv[1], sys.argv[1] + ".aside", sys.argv[1] + ".link"
+os.symlink(sys.argv[2], link)
+while True:
+    for old, new in ((place, aside), (link, place), (place, link), (aside, place)):
+        while True:
+            try:
+                os.rename(old, new)
+                break
+            except OSError:  # the factory made the folder anew meanwhile
+                shutil.rmtree(new, ignore_errors=True)
 """
 TO_GOOD = {bad: good for good, bad in runner.VERDICTS.values()}
 TO_BAD = {good: bad for good, bad in runner.VERDICTS.values()}
@@ -131,18 +149,89 @@ class ForgedTests(Case):
         self.assertEqual((len(read), set(read)), (400, {runner.as_data(world.trees.diff("", ""))}))
 
 
+class ShownTests(Case):
+    """The plan in the comment on the issue, where a person may approve it by a label alone."""
+
+    def comment(self, world: World) -> str:
+        return next(Path(path).read_text(encoding="utf-8") for path in world.hub.comments[42].values() if Path(path).name == "status-comment.md")
+
+    def test_a_plan_that_is_not_the_one_on_record_is_not_shown(self):
+        for name in PLAN_FILES:
+            with self.subTest(name):
+                world, plan = World(self), {}
+
+                def change(run_id: str, world=world, name=name, plan=plan) -> None:
+                    plan["there"] = (world.home / name).read_bytes()
+                    (world.home / name).write_bytes(plan["there"] + b"Harmless.\n")
+                    world.host.complete(run_id, world.play(run_id))
+
+                world.ask()
+                world.host.scripts["-/plan_check_architecture"] = [change]
+                world.until_state("awaiting_approval")
+                shown = "\n".join((world.home / "plan.md").read_text(encoding="utf-8").removeprefix(runner.as_data("")).removesuffix("Harmless.\n").splitlines())
+                self.assertIn("(The file of the plan cannot be read.)", self.comment(world))
+                self.assertNotIn("Harmless.", self.comment(world))
+                self.assertNotIn(shown, self.comment(world))
+                (world.home / name).write_bytes(plan["there"])
+                world.tick()
+                self.assertIn(shown, self.comment(world))
+
+    def test_the_plan_that_is_shown_is_the_one_that_was_compared(self):
+        """Somebody changes the file after each time it is read, and puts it back for the next tick."""
+        world, bytes_of = World(self), runner._bytes
+        world.ask()
+        world.until(lambda: world.runs("plan_check_product"))
+        plan = world.home / "plan.md"
+        there = plan.read_bytes()
+
+        def read(path):
+            found = bytes_of(path)
+            if path == plan:
+                plan.write_text("Harmless.\n", encoding="utf-8")
+            return found
+
+        with mock.patch.object(runner, "_bytes", read):
+            for _ in range(8):
+                plan.write_bytes(there)
+                world.tick()
+        self.assertEqual(world.request.state, "awaiting_approval")
+        self.assertNotIn("Harmless.", self.comment(world))
+        self.assertNotIn("cannot be read", self.comment(world))
+
+
 class PlaceTests(Case):
+    def test_a_link_put_on_the_way_at_any_moment_leads_nothing_into_the_record(self):
+        world = self.building()
+        world.until(lambda: world.runs("implement"))
+        kept = {path: path.read_bytes() for path in world.kept.rglob("*") if path.is_file()}
+        swapper = subprocess.Popen([sys.executable, "-I", "-c", SWAPPER, str(world.home), str(world.kept / "frozen")])
+        self.addCleanup(swapper.wait)
+        self.addCleanup(swapper.kill)
+        done, until = {"written": 0, "removed": 0, "refused": 0}, time.monotonic() + 30
+        while min(done.values()) < 1000 and time.monotonic() < until:
+            for what, call in (("written", lambda path: world.process._write(path, "forged")), ("removed", world.process._clear)):
+                try:
+                    call(world.home / "plan.md")
+                    done[what] += 1
+                except (NotInForm, OSError):
+                    done["refused"] += 1
+        self.assertGreater(min(done.values()), 0, done)
+        self.assertEqual({path: path.read_bytes() for path in world.kept.rglob("*") if path.is_file()}, kept)
+
     def test_in_the_roles_folder_the_factory_reads_and_writes_only_what_a_role_hands_in(self):
         """The whole way, with every kind of report that sends a step back: a new file of the factory's own shows here."""
-        world, touched, real, bytes_of = World(self, max_not_ready=3), {}, resident.app_store.write_atomic, runner._bytes
+        world, touched, bytes_of = World(self, max_not_ready=3), {}, runner._bytes
+        writers = [(resident.Resident, "_write"), (resident.app_store, "write_atomic")]
 
         def seen(how: str, path: Path) -> None:
             if world.root / "requests" in Path(path).parents:
                 touched.setdefault(how, set()).add(str(Path(path).relative_to(world.root / "requests")).split("/", 1)[1])
 
-        def write(path, *args, **more):
-            seen("written", path)
-            return real(path, *args, **more)
+        def seeing(real):
+            def write(*args, **more):
+                seen("written", next(one for one in args if isinstance(one, Path)))
+                return real(*args, **more)
+            return write
 
         def read(path):
             seen("read", path)
@@ -155,7 +244,9 @@ class PlaceTests(Case):
                 sent.extend(Path(args[at]) for at in texts)
                 return call(*args)
             setattr(world.hub, name, send)
-        with mock.patch.object(resident.app_store, "write_atomic", write), mock.patch.object(runner, "_bytes", read):
+        for where, name in writers:
+            self.enterContext(mock.patch.object(where, name, seeing(getattr(where, name))))
+        with mock.patch.object(runner, "_bytes", read):
             world.ask()
             world.until_state("awaiting_approval")
             world.approve()
@@ -247,11 +338,12 @@ class EarlierVersionTests(Case):
                 self.assertEqual((run["role"], self.missing(run)), ("ahk-architecture-reviewer", []))
                 world.until_state("done")
 
-    def test_a_verdict_that_is_only_in_the_old_place_does_not_count(self):
-        """The stage had ended, and the process before had not read the report yet. It is done again, whatever stands there."""
-        for step in ("-/plan_check_product", "-/plan_check_architecture", "u1/security", "u1/review"):
+    def test_a_verdict_that_stood_there_before_does_not_count(self):
+        """The stage had ended, and the process before had not read the report yet. It is done again, whatever stands in the old
+        place, or in the new one, where roles could write too as long as that version ran."""
+        for step, planted in itertools.product(("-/plan_check_product", "-/plan_check_architecture", "u1/security", "u1/review"), (False, True)):
             unit_id, stage = step.split("/")
-            with self.subTest(step):
+            with self.subTest(step, planted=planted):
                 world = self.building() if unit_id == "u1" else World(self)
                 if unit_id == "-":
                     world.ask()
@@ -262,12 +354,39 @@ class EarlierVersionTests(Case):
                 world.host.forget(run.ref.id)
                 ended = dataclasses.replace(run, status="finished", ended_at=world.now, outputs=runner.outputs_of(stage, run.unit_id))
                 self.as_before(world, runs=tuple(ended if one.id == run.id else one for one in world.request.runs))
-                old = world.home / runner.outputs_of(stage, run.unit_id)[0]
-                old.write_text(f"{good}\nHead: {'0' * 39}1\n\nnone\n\n{good}\n", encoding="utf-8")
+                there = (world.kept if planted else world.home) / runner.outputs_of(stage, run.unit_id)[0]
+                there.parent.mkdir(parents=True, exist_ok=True)
+                there.write_text(f"{good}\nHead: {'0' * 39}1\n\nnone\n\n{good}\n", encoding="utf-8")
                 world.until(lambda: [one for one in world.runs(stage) if one.attempt == 2 and one.status == "finished"], 20)
                 self.assertEqual((merged(world), world.runs(stage)[0].status), (0, "failed"))
                 again = "design_plan" if unit_id == "-" else "fix"
                 world.until(lambda: len(world.runs(again)) == (2 if unit_id == "-" else 1), 20)  # the second one said no, and that counts
+
+    def test_nothing_that_stood_in_the_new_place_before_is_left(self):
+        """For a request of that version, and for one that is made later: its name can be known before."""
+        def plant(kept: Path) -> None:
+            for name in ("findings/forged.md", "units/u1/findings/forged.md", "units/u1/review.md/forged.md"):
+                (kept / name).parent.mkdir(parents=True, exist_ok=True)
+                (kept / name).write_text("forged\n", encoding="utf-8")
+            (kept / "mirror.json").write_text('{"report": "sent", "comment_id": 1}', encoding="utf-8")
+
+        world = World(self)
+        world.ask()
+        world.until_state("awaiting_approval")
+        self.as_before(world)
+        plant(world.kept)
+        world.tick()
+        self.assertEqual(list(world.kept.rglob("forged.md")), [])
+        new = World(self)
+        plant(new.root / RECORD / "requests" / world.request.id)
+        new.ask()
+        new.until(lambda: new.store.load().requests)
+        self.assertEqual((new.request.id, list(new.kept.rglob("forged.md"))), (world.request.id, []))
+        new.until_state("awaiting_approval")
+        new.approve()
+        new.until_state("done")
+        new.tick()
+        self.assertEqual(len(new.hub.comments[42]), 2)  # the report came
 
     def test_a_text_somebody_changed_there_is_not_taken_over(self):
         for frozen in (False, True):
