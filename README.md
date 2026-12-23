@@ -593,14 +593,17 @@ that is done, press "Resume" on the request's page.
   `kirocrew models` lists the names. An old `kiro-cli` also reads the model in
   each agent's own file: update it with `kiro-cli update`, or change those
   models on the Agents page as well. Nobody has tried that way yet.
-- `python3` 3.12 or newer, `git` 2.31 or newer, `gh` 2.48 or newer, and
+- `python3` 3.12 or newer, `git` 2.32 or newer, `gh` 2.48 or newer, and
   `kirocrew`, all on the `PATH` of your terminal. `command -v kirocrew` says
   whether it is there; if not, add `~/.kiro/crew/kirocrew-bin` to the `PATH`.
-  When `git`, `gh` or `kirocrew` is missing there, the factory says which in one
-  line and does not start.
+  When `git`, `gh` or `kirocrew` is missing there, or `git` is too old, the factory
+  says so in one line and does not start.
 - `gh` signed in (`gh auth login`) as someone who can write to the repository.
 - `git` able to push to `https://github.com/owner/name.git` without asking for
-  a password. `gh auth setup-git` sets that up.
+  a password. `gh auth setup-git` sets that up. This is for the roles, whose
+  `git` goes by your settings. The factory's own `git` asks `gh` for its login.
+  It does not read the git settings of your home folder or of the machine, and
+  takes only the name of your list of ignored files from them.
 - Checks that run on pull requests, such as a GitHub Actions workflow. Without
   any, nothing is merged: the factory waits for one, 30 minutes by default, and
   then counts the pull request as failed. Checks that did start get four times
@@ -872,7 +875,9 @@ app's folder, its labels, branches and pull requests on GitHub.
 Without anything else the factory uses the login of `gh`, with all of your
 rights, and its status page says so. `AHK_FACTORY_GITHUB_TOKEN` gives it a
 fine-grained token limited to the one repository. The factory hands it to `gh`
-alone: `git`, and so the push, still uses your git login.
+for its work on GitHub, and not to `git`. The factory's own `git` uses the login
+you gave `gh`, and the push, which a role makes, uses your git login. So stay
+signed in to `gh` with such a token too.
 
 | Permission | Access |
 |---|---|
@@ -906,6 +911,9 @@ pull request that changes `.github/workflows`.
 - Tell what each run cost. The page and the report on the issue show the total
   of a request, and say when part of it is not known.
 - Work on pull requests it did not open.
+- Work with a repository that needs a git filter, such as Git LFS or git-crypt.
+- Use a proxy or a certificate that only your git settings name. A proxy in the
+  environment, such as `HTTPS_PROXY`, still counts.
 
 How it works inside, with every state and limit, is in
 [docs/factory.md](docs/factory.md), in Japanese.

@@ -86,7 +86,7 @@ from .redact import Redactor, block, literal, seen
 from .runner import Busy, Launcher, NotInForm, NotStarted, Unsure
 from .store import RECORD, StaleState, Store
 from .texts import PLAN_FILES, plan_hash
-from .worktree import Worktrees, WorktreeError, drop, in_place
+from .worktree import Worktrees, WorktreeError, drop, git_problem, in_place
 
 try:
     import fcntl
@@ -1670,6 +1670,9 @@ def main(argv: list[str] | None = None) -> int:
     missing = [name for name in TOOLS if shutil.which(name) is None]
     if missing:
         log(f"cannot start: not found on this process's PATH: {', '.join(missing)}")
+        return 2
+    if problem := git_problem():
+        log(f"cannot start: {problem}")
         return 2
     root = args.data.expanduser().resolve() / "factory"
     if not in_place(root / RECORD):

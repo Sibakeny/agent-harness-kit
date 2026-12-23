@@ -40,9 +40,13 @@ _OWN_SETTINGS = re.compile(
     r"|remote\.origin\.(?:url|fetch)|branch\..*\.(?:remote|merge|rebase)|user\.(?:name|email)",
     re.DOTALL,
 )
-# Also what the machine's own settings name. A submodule has settings of its own, so no git goes into one. The commit graph is
-# a copy of what the commits say, and a changed copy would hide a commit.
-_NOTHING_RUNS = ("-c", f"core.hooksPath={os.devnull}", "-c", "core.fsmonitor=false", "-c", "submodule.recurse=false", "-c", "core.commitGraph=false")
+# A submodule has settings of its own, so no git goes into one. The commit graph is a copy of what the commits say, and a changed
+# copy would hide a commit. A login comes from `gh` alone: the empty helper takes away every one named before it.
+_NOTHING_RUNS = (
+    "-c", f"core.hooksPath={os.devnull}", "-c", "core.fsmonitor=false", "-c", "submodule.recurse=false", "-c", "core.commitGraph=false",
+    "-c", f"core.attributesFile={os.devnull}", "-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential",
+)
+OLDEST_GIT = (2, 32)  # the first that knows GIT_CONFIG_GLOBAL; one before it reads the home's settings and does not say so
 GIT_SECONDS = 600
 BEAT_SECONDS = 20  # between two calls of `beat` while git works
 
@@ -69,6 +73,37 @@ def in_place(path: Path) -> bool:
         return False
 
 
+def _environment(environ: Mapping[str, str]) -> dict[str, str]:
+    """What every git here is started with. It reads no settings of the owner's home or of the machine: they can name programs to
+    run, other addresses and files to write in, and a role can write in that home."""
+    env = {name: value for name, value in environ.items() if not name.startswith("GIT_")}
+    env.pop("AHK_FACTORY_GITHUB_TOKEN", None)
+    return {
+        **env,
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_ATTR_NOSYSTEM": "1",
+        "GIT_TERMINAL_PROMPT": "0",  # a missing login is an error, not a question nobody sees
+        "GIT_ASKPASS": "",  # nor one that a program asks, whichever setting or variable names it
+    }
+
+
+def git_problem(environ: Mapping[str, str] | None = None) -> str | None:
+    """Why the factory cannot work with the `git` on the PATH, or None."""
+    try:
+        said = subprocess.run(
+            ["git", "version"], env=_environment(os.environ if environ is None else environ), stdin=subprocess.DEVNULL, capture_output=True,
+            timeout=60, check=False,
+        ).stdout.decode("utf-8", "replace")
+    except (OSError, subprocess.TimeoutExpired):
+        said = ""
+    found = re.match(r"git version (\d{1,4})\.(\d{1,4})", said)
+    if found and (int(found[1]), int(found[2])) >= OLDEST_GIT:
+        return None
+    needed = "the factory needs git {}.{} or newer".format(*OLDEST_GIT)
+    return f"{needed}, and the one on this process's PATH is {found[1]}.{found[2]}" if found else f"{needed}, and the one on this process's PATH does not say its version"
+
+
 class Worktrees:
     """`beat` is called every `BEAT_SECONDS` while git works, so that a long clone is not taken for a dead process."""
 
@@ -87,11 +122,9 @@ class Worktrees:
         self._beat = beat
         self._remote = remote or f"https://github.com/{repo}.git"
         self._where = f"the factory's clone (factory/repos/{self.clone.name} in the app's data folder)"
-        env = {name: value for name, value in (os.environ if environ is None else environ).items() if not name.startswith("GIT_")}
-        env.pop("AHK_FACTORY_GITHUB_TOKEN", None)
         self._env = {
-            **env,
-            "GIT_TERMINAL_PROMPT": "0",  # a missing login is an error, not a question nobody sees
+            **_environment(os.environ if environ is None else environ),
+            "GIT_ALLOW_PROTOCOL": "https" if self._remote.startswith("https://") else "file",  # whatever address a setting puts in its place
             "GIT_CEILING_DIRECTORIES": os.pathsep.join(map(str, (self.root, self.clone.parent, self.folder))),  # no repository above is found
             "GIT_NO_REPLACE_OBJECTS": "1",  # a commit is read as it is, not as `git replace` in the clone says
             "GIT_GRAFT_FILE": os.devnull,  # nor with other parents, as the clone's `info/grafts` says
@@ -212,11 +245,21 @@ class Worktrees:
             path = self.existing(request_id, unit_id, branch)
         except WorktreeError as error:
             return str(error)
-        if self._git(path, "status", "--porcelain", "--ignore-submodules=dirty", failed="the worktree could not be read"):
+        if self._git(path, *self._ignore_list(), "status", "--porcelain", "--ignore-submodules=dirty", failed="the worktree could not be read"):
             return "the worktree has changes that are not committed"
         if self._git(path, "rev-list", "--count", f"{self.base}..HEAD", failed="the worktree could not be read") == "0":
             return "the branch has no commit of its own"
         return None
+
+    def _ignore_list(self) -> tuple[str, ...]:
+        """The owner's own list of ignored files, as the role's `git status` goes by it. Of the settings that name it only this one
+        value is taken, as a path: `config --file` prints it, and nothing else in there takes effect. Without one git looks at its
+        usual place in the home by itself."""
+        home, named = Path(self._env.get("HOME") or os.devnull), None
+        for file in (Path(self._env.get("XDG_CONFIG_HOME") or home / ".config") / "git/config", home / ".gitconfig"):  # the last one counts
+            value = self._try(self.clone.parent, "config", "--file", str(file), "--includes", "--get", "core.excludesFile")
+            named = named if value is None else value
+        return () if named is None else ("-c", f"core.excludesFile={named}")
 
     def pushed_head(self, branch: str) -> str | None:
         """The commit the branch points at on GitHub now, or None when it was not pushed."""
