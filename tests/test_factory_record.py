@@ -134,7 +134,7 @@ class StartTests(unittest.TestCase):
         self.root = self.data / "factory"
         self.record = self.root / RECORD
         self.ran = self.enterContext(mock.patch.object(resident, "run"))
-        self.enterContext(mock.patch("factory.github.run_gh", lambda args, stdin, env: (0, b"[[]]", b"")))
+        self.enterContext(mock.patch("factory.github.run_gh", lambda args, stdin, env, folder: (0, b"[[]]", b"")))
         self.enterContext(mock.patch.object(resident.shutil, "which", return_value="/there"))
         environ = self.enterContext(mock.patch.dict(os.environ))
         environ.pop("KIROCREW_SESSION_KEY", None)

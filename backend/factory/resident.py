@@ -1779,10 +1779,11 @@ def build(root: Path, repo: str, log: Callable[[str], None], start_with: str = "
     from .starts import AppLauncher
 
     def gh(args: list[str], stdin: bytes, env: dict[str, str]) -> tuple[int, bytes, bytes]:
-        """`gh`, with a sign of life before each call: one step of a merge makes ten, and each may take its time."""
+        """`gh`, with a sign of life before each call: one step of a merge makes ten, and each may take its time. It starts in the
+        folder of the record, which is closed to agents, and a git it may start looks for a repository in no folder above."""
         if process is not None:
             process.beat()
-        return run_gh(args, stdin, env)
+        return run_gh(args, stdin, {**env, "GIT_CEILING_DIRECTORIES": str(root)}, store.folder)
 
     process: Resident | None = None
     store = DiskStore(root)
@@ -1813,7 +1814,7 @@ def build(root: Path, repo: str, log: Callable[[str], None], start_with: str = "
 
     version = json.loads((Path(__file__).resolve().parents[2] / "app.json").read_text(encoding="utf-8"))["version"]
     process = Resident(
-        store, hub, cost_of, AppLauncher(root) if start_with == "app" else runner.SpawnLauncher(), lambda settings, beat: Worktrees(root, settings.repo, settings.default_branch, beat=beat),
+        store, hub, cost_of, AppLauncher(root) if start_with == "app" else runner.SpawnLauncher(), lambda settings, beat: Worktrees(root, settings.repo, settings.default_branch, beat=beat, warn=log),
         root, token_source=source, version=version, log=log,
     )
     return process
