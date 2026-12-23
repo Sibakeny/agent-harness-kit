@@ -460,14 +460,19 @@ class EarlierVersionTests(Case):
         self.assertEqual((set(world.hub.comments[42]), len(comments)), (comments, 2))
 
     def test_one_that_cannot_be_taken_over_keeps_no_other_waiting(self):
-        """Its run has ended, and takes no place any more although nobody wrote that down."""
-        world = self.building()
+        """Its run has the one place while it lives, and none once it has ended, although nobody writes that down."""
+        world = self.building(max_parallel_runs=1)
+        world.host.scripts["u1/implement"] = ["hang"] * 10
         world.until(lambda: world.runs("implement"))
         self.as_before(world)
-        before, stuck = world.request, self.planted(world)
+        before, stuck, runs = world.request, self.planted(world), len(world.host.runs)
         stuck.chmod(0o555)
         try:
             world.press("create", title="OTHER", body="BODY")
+            for _ in range(5):
+                world.tick()
+            self.assertEqual((len(world.store.load().requests), len(world.host.runs)), (2, runs))
+            world.host.scripts.clear()  # now it ends
             world.until(lambda: len(world.store.load().requests) == 2 and world.request.state == "awaiting_approval")
             world.press("approve", world.request.id, plan_hash=world.request.plan_hash)
             world.until_state("done")
