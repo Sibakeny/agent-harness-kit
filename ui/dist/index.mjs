@@ -1481,6 +1481,7 @@ var q = "~/.kiro/crew/apps/agent-harness-kit", se = "https://github.com/Sibakeny
 			"was closed without a merge": "マージされないまま、閉じられました",
 			"the default branch has commits that the pull request does not hold": "既定ブランチに、この PR がまだ取り込んでいない変更があります",
 			"waits for a person to approve its start": "人が、始める許可を出すのを待っています",
+			"found by the first line of its task": "役への指示の 1 行目だけで見分けた実行です（起動の時に ID を記録できませんでした）",
 			"the approval to start the run was not given": "始める許可が、出ませんでした",
 			"it never began": "この実行は、始まりませんでした",
 			"it never started": "始まった跡が、見つかりませんでした",
@@ -2027,6 +2028,7 @@ var q = "~/.kiro/crew/apps/agent-harness-kit", se = "https://github.com/Sibakeny
 			"was closed without a merge": "Somebody closed it before it was merged",
 			"the default branch has commits that the pull request does not hold": "Other changes went in first",
 			"waits for a person to approve its start": "The role begins once somebody allows it",
+			"found by the first line of its task": "Identified only by the first line of its task: its ID was not recorded at the start",
 			"the approval to start the run was not given": "Nobody allowed the role to begin",
 			"it never began": "The role did no work in this run",
 			"it never started": "No trace of this run was found",
@@ -2573,7 +2575,7 @@ function sn({ texts: e, by: t }) {
 		children: e
 	})] }, n));
 }
-var cn = (e) => e.status === "running" || e.status === "starting", ln = (e) => e.status === "running", un = (e) => e.state === "done" || e.state === "cancelled", dn = (e, t) => !!t?.alive && !!t.warnings?.includes("runs_waiting_for_start_approval") && e.status === "starting" && e.note === "waits for a person to approve its start", er = (e, t) => !un(e) && e.runs.some((e) => dn(e, t)), tr = (e, t) => e.state === "needs_attention" || e.state === "awaiting_approval" || er(e, t);
+var cn = (e) => e.status === "running" || e.status === "starting", ln = (e) => e.status === "running", un = (e) => e.state === "done" || e.state === "cancelled", dn = (e, t) => !!t?.alive && !!t.warnings?.includes("runs_waiting_for_start_approval") && e.status === "starting" && e.note.startsWith("waits for a person to approve its start"), er = (e, t) => !un(e) && e.runs.some((e) => dn(e, t)), tr = (e, t) => e.state === "needs_attention" || e.state === "awaiting_approval" || er(e, t);
 function nr(e) {
 	let t = oe(e).value, { request: n, cost: r, current: i } = t;
 	return {

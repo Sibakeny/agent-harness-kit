@@ -234,10 +234,16 @@ const isOver = (request: Request) => request.state === 'done' || request.state =
 export const WAITS = 'waits for a person to approve its start'
 
 /**
+ * In the note of a run that starts, alone or after `WAITS`: the factory knows the run only by the first line of its task
+ * (`FOUND` in backend/factory/resident.py), so its id does not prove which role it is.
+ */
+export const FOUND = 'found by the first line of its task'
+
+/**
  * Whether a run may only start once the person allows it. The factory's warning is about all its runs, and one that waits for
  * a free place is `starting` too: the run's own note tells them apart. What a factory that stopped saw last is not said as now.
  */
-const runAsks = (run: StageRun, status: FactoryStatus | null) => !!status?.alive && !!status.warnings?.includes('runs_waiting_for_start_approval') && run.status === 'starting' && run.note === WAITS
+const runAsks = (run: StageRun, status: FactoryStatus | null) => !!status?.alive && !!status.warnings?.includes('runs_waiting_for_start_approval') && run.status === 'starting' && run.note.startsWith(WAITS)
 
 /** Whether a role of this request waits for that. */
 export const asksToStart = (request: Request, status: FactoryStatus | null) => !isOver(request) && request.runs.some((run) => runAsks(run, status))

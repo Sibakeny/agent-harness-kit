@@ -1623,6 +1623,134 @@ class UnansweredStartTests(unittest.TestCase):
         world.until_state("done")
 
 
+class FoundRunTests(unittest.TestCase):
+    """A run whose start was not answered is known by the first line of its task alone, and anybody can write that line. Its
+    note says so for as long as the run starts, so that the page does not take its id for that of the role it was to be."""
+
+    BOTH = f"{resident.WAITS}; {resident.FOUND}"
+
+    def asked(self, found: bool, state: str = "waiting") -> World:
+        """The first run was asked for and is there, and the next tick will see it. `found`: the start itself was not answered."""
+        world = World(self)
+        world.host.asks_to_start, world.host.queues = state == "waiting", state == "queued"
+        world.ask()
+        world.host.unanswered = UnansweredStartTests.ANSWERS["busy"] if found else None
+        world.tick(work=False)
+        if found:
+            world.host.unanswered = None
+            world.host.arrive(world.host.starts()[0])
+        self.assertEqual((len(world.host.runs), world.request.runs[0].ref is None), (1, found))
+        return world
+
+    def saves(self, world: World) -> list:
+        """The first run as each save from now on leaves it."""
+        saved, save = [], world.store.save
+
+        def keep(state) -> None:
+            save(state)
+            saved.extend(request.runs[0] for request in state.requests if request.runs)
+
+        world.store.save = keep
+        return saved
+
+    def is_now(self, world: World, status: str, note: str) -> None:
+        self.assertEqual((world.request.runs[0].status, world.request.runs[0].note), (status, note))
+
+    def test_the_mark_is_written_in_one_save_with_the_id(self):
+        for state, then in (("waiting", self.BOTH), ("queued", resident.FOUND), ("running", "")):
+            for how in ("not answered", "the process died before the answer"):
+                with self.subTest(state, how=how):
+                    if how == "not answered":
+                        world = self.asked(True, state)
+                    else:
+                        world = World(self)
+                        world.host.asks_to_start, world.host.queues = state == "waiting", state == "queued"
+                        world.ask()
+                        with mock.patch.object(world, "point", side_effect=lambda name: self.die(name, "after a start")), self.assertRaises(Crash):
+                            world.tick(work=False)
+                        world.start()
+                        self.is_now(world, "starting", "")
+                    saved = self.saves(world)
+                    world.tick(work=False)
+                    first = next(run for run in saved if run.ref is not None)
+                    self.assertEqual((first.status, first.ref.id, first.note), ("starting", world.host.last(), resident.FOUND))
+                    self.is_now(world, "running" if state == "running" else "starting", then)
+
+    @staticmethod
+    def die(name: str, at: str) -> None:
+        if name == at:
+            raise Crash(name)
+
+    def test_a_run_whose_start_was_answered_never_has_it(self):
+        for state in ("waiting", "queued", "running"):
+            with self.subTest(state):
+                world = self.asked(False, state)
+                saved = self.saves(world)
+                world.tick(work=False)
+                self.is_now(world, "running" if state == "running" else "starting", resident.WAITS if state == "waiting" else "")
+                world.start()
+                world.host.runs[world.host.last()]["state"] = "queued"
+                world.tick(work=False)
+                world.host.runs[world.host.last()]["state"] = "running"
+                world.host.asks_to_start = world.host.queues = False
+                world.until_state("awaiting_approval")
+                self.assertEqual([run.note for run in saved if resident.FOUND in run.note], [])
+                self.assertEqual([run.note for run in world.request.runs if resident.FOUND in run.note], [])
+
+    def test_the_mark_stays_through_every_wait_and_a_new_process(self):
+        for restarted in (False, True):
+            with self.subTest(restarted=restarted):
+                world = self.asked(True)
+                run = world.host.runs[world.host.last()]
+                saved = self.saves(world)
+                for state, note in (("waiting", self.BOTH), ("queued", resident.FOUND), ("waiting", self.BOTH), ("queued", resident.FOUND)):
+                    run["state"] = state
+                    for down in (False, True, False):  # also while Kiro Crew does not say how the run stands
+                        world.host.down = down
+                        world.tick(work=False)
+                        self.is_now(world, "starting", note)
+                        self.assertEqual("runs_waiting_for_start_approval" in world.status.warnings, state == "waiting")
+                        if restarted:
+                            world.start()
+                self.assertEqual([one.note for one in saved if one.ref is not None and resident.FOUND not in one.note], [])
+                run["state"] = "running"
+                world.tick(work=False)
+                self.is_now(world, "running", "")  # it is for the wait before the start only
+
+    def test_it_goes_the_same_way_as_a_run_without_the_mark(self):
+        def queued(world: World) -> None:
+            world.host.runs[world.host.last()]["state"] = "queued"
+
+        ends = {  # what happens to the start that waits for a person, the ticks after it, and how the run ends
+            "allowed": (lambda world: world.host.start_waiting(), 2, "finished", []),
+            "allowed, then no free place": (queued, 33, "timed_out", ["run_timed_out"]),
+            "refused": (lambda world: world.host.fail(world.host.last(), "spawn rejected"), 1, "blocked_on_approval", ["run_blocked_on_approval"]),
+            "ran out": (lambda world: world.host.fail(world.host.last(), "Reaped after 900s while still awaiting an unanswered spawn approval (never started)"), 1, "blocked_on_approval", ["run_blocked_on_approval"]),
+            "gone": (lambda world: world.host.forget(world.host.last()), 1, "blocked_on_approval", ["run_blocked_on_approval"]),
+        }
+        for name, (end, ticks, status, kinds) in ends.items():
+            for restarted in (False, True):
+                with self.subTest(name, restarted=restarted):
+                    ways = []
+                    for found in (False, True):
+                        world, way = self.asked(found), []
+                        for step in range(ticks + 40):
+                            if step == 40:  # longer than a stage may take: a person has all the time there is
+                                self.is_now(world, "starting", self.BOTH if found else resident.WAITS)
+                                if restarted:
+                                    world.start()
+                                world.host.asks_to_start = False
+                                end(world)
+                            world.tick()
+                            request, run = world.request, world.request.runs[0]
+                            way.append((request.state, request.attention, request.stage_failures, world.kinds(), world.status.warnings, run.status, run.started_at, run.ended_at, world.host.labels()))
+                        self.assertEqual(run.status, status)
+                        self.assertNotIn(resident.FOUND, run.note)
+                        self.assertEqual([kind for kind in world.kinds() if kind.startswith("run_")], kinds)
+                        ways.append(way)
+                    self.assertEqual(ways[1], ways[0])
+
+
 class LateRunTests(unittest.TestCase):
     """A start nobody answered is given up and made again, and then the first one comes through after all."""
 
