@@ -7,6 +7,7 @@
 import { Btn } from '@kirocrew/app-sdk/ui'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { failure, type Client } from './api'
+import { Empty, Failure, Loading, Screen } from './Screen'
 import type { Spend, SpendAmount, SpendDays, SpendPart } from './types'
 import { compact, credits, dollars, percent, useWords, when, type Words } from './words'
 
@@ -87,32 +88,56 @@ export function SpendPanel({ client, project, shown, known, onOpen }: SpendPanel
   }
 
   return (
-    <div className="ahk-card" data-testid="spend-panel">
-      <div className="ahk-livehead">
-        <div className="ahk-grow">
-          <h2>{words.spend.heading}</h2>
-          <p className="ahk-note">{words.spend.intro}</p>
-        </div>
-        <div className="ahk-seg" role="group" aria-label={words.spend.period}>
-          {PERIODS.map((one) => (
-            <button key={one} type="button" className="ahk-segbtn" aria-pressed={days === one} onClick={() => setDays(one)} data-testid={`spend-days-${one}`}>
-              {words.spend.days(one)}
-            </button>
-          ))}
-        </div>
-        <Btn onClick={() => void read()} busy={busy} data-testid="spend-reload">
-          {words.reload}
-        </Btn>
-      </div>
-      {thrown ? (
-        <p className="ahk-notice" data-tone="error" role="alert">
-          {failure(thrown, words).message}
-        </p>
-      ) : null}
-      {!current && !thrown ? <p className="ahk-muted">{words.loading}</p> : null}
-      {current && total ? (
+    <Screen
+      data-testid="spend-panel"
+      title={words.spend.heading}
+      intro={words.spend.intro}
+      actions={
         <>
-          {current.agents.length ? (
+          <div className="ahk-seg" role="group" aria-label={words.spend.period}>
+            {PERIODS.map((one) => (
+              <button key={one} type="button" className="ahk-segbtn" aria-pressed={days === one} onClick={() => setDays(one)} data-testid={`spend-days-${one}`}>
+                {words.spend.days(one)}
+              </button>
+            ))}
+          </div>
+          <Btn onClick={() => void read()} busy={busy} data-testid="spend-reload">
+            {words.reload}
+          </Btn>
+        </>
+      }
+      supplement={
+        current ? (
+          <>
+            {current.elsewhere.turns > 0 ? (
+              <p className="ahk-note" data-testid="spend-elsewhere">
+                {words.spend.elsewhere(units(current.elsewhere, words))}
+              </p>
+            ) : null}
+            <p className="ahk-note">{words.spend.source}</p>
+            {current.problems.length ? (
+              <details open={unreadable} data-testid="spend-problems">
+                <summary className="ahk-warn">
+                  {words.spend.problems} ({current.problems.length})
+                </summary>
+                <ul className="ahk-mono">
+                  {current.problems.map((problem) => (
+                    <li key={problem.name}>
+                      {problem.name}: {problem.reason}
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            ) : null}
+          </>
+        ) : null
+      }
+    >
+      <div className="ahk-card">
+        {thrown ? <Failure>{failure(thrown, words).message}</Failure> : null}
+        {!current && !thrown ? <Loading>{words.loading}</Loading> : null}
+        {current && total ? (
+          current.agents.length ? (
             <>
               <dl className="ahk-sums" data-testid="spend-total">
                 {inDollars || !hasCredits ? (
@@ -206,38 +231,18 @@ export function SpendPanel({ client, project, shown, known, onOpen }: SpendPanel
               </div>
             </>
           ) : (
-            <p className="ahk-muted" data-testid="spend-empty">
+            <Empty data-testid="spend-empty">
               {unreadable
                 ? words.spend.unreadable
                 : current.recorded
                   ? // Nothing in this period: say so, and what to try next (a longer period, the whole machine).
                     [project ? words.spend.emptyInProject : words.spend.empty, days < 90 ? words.spend.emptyLonger : '', project ? words.spend.emptyClear(words.project.clear) : ''].filter(Boolean).join(' ')
                   : words.spend.never}
-            </p>
-          )}
-          {current.elsewhere.turns > 0 ? (
-            <p className="ahk-note" data-testid="spend-elsewhere">
-              {words.spend.elsewhere(units(current.elsewhere, words))}
-            </p>
-          ) : null}
-          <p className="ahk-note">{words.spend.source}</p>
-          {current.problems.length ? (
-            <details open={unreadable} data-testid="spend-problems">
-              <summary className="ahk-warn">
-                {words.spend.problems} ({current.problems.length})
-              </summary>
-              <ul className="ahk-mono">
-                {current.problems.map((problem) => (
-                  <li key={problem.name}>
-                    {problem.name}: {problem.reason}
-                  </li>
-                ))}
-              </ul>
-            </details>
-          ) : null}
-        </>
-      ) : null}
-    </div>
+            </Empty>
+          )
+        ) : null}
+      </div>
+    </Screen>
   )
 }
 

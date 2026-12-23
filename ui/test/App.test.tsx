@@ -1,5 +1,5 @@
 /// <reference types="vite/client" />
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import App from '../src/App'
 import { WAITS } from '../src/factory/parts'
@@ -9,23 +9,29 @@ import { example, NO_ACTIONS, refusal, textOf } from './factorySample'
 import { fakeBackend, setApi } from './sample-app'
 import { setAppInfo, setLocale } from './sdk-stub'
 
+const nav = () => screen.getByRole('navigation')
+const navItems = () => within(nav()).getAllByRole('button')
+/** The items the nav marks as the place the person is at. */
+const here = () => [...document.querySelectorAll<HTMLElement>('[aria-current="page"]')].map((item) => item.dataset.testid)
+
 describe('App', () => {
-  it('has five tabs that the arrow keys move between', async () => {
+  it('has a nav of five views, real buttons that Tab reaches in their order, and shows the one that is pressed', async () => {
     const { api } = fakeBackend()
     setApi(api)
     render(<App />)
-    const tabs = screen.getAllByRole('tab')
-    expect(tabs.map((tab) => tab.textContent)).toEqual(['いま', '工場', 'エージェント', '費用', 'キット'])
-    expect(screen.getByTestId('tab-live').getAttribute('aria-selected')).toBe('true')
-    fireEvent.keyDown(screen.getByRole('tablist'), { key: 'ArrowRight' })
-    expect(screen.getByTestId('tab-factory').getAttribute('aria-selected')).toBe('true')
-    fireEvent.keyDown(screen.getByRole('tablist'), { key: 'ArrowRight' })
-    expect(screen.getByTestId('tab-agents').getAttribute('aria-selected')).toBe('true')
-    expect(document.activeElement).toBe(screen.getByTestId('tab-agents'))
-    fireEvent.keyDown(screen.getByRole('tablist'), { key: 'ArrowLeft' })
-    fireEvent.keyDown(screen.getByRole('tablist'), { key: 'ArrowLeft' })
-    fireEvent.keyDown(screen.getByRole('tablist'), { key: 'ArrowLeft' })
-    expect(screen.getByTestId('tab-kit').getAttribute('aria-selected')).toBe('true')
+    const items = navItems()
+    expect(items.map((item) => item.textContent)).toEqual(['いま', '工場', 'エージェント', '費用', 'キット'])
+    expect(items.map((item) => [item.tagName, item.tabIndex])).toEqual(items.map(() => ['BUTTON', 0]))
+    expect(here()).toEqual(['tab-live'])
+    for (const view of ['agents', 'spend', 'kit', 'live']) {
+      const item = screen.getByTestId(`tab-${view}`)
+      item.focus()
+      fireEvent.click(item)
+      expect(here()).toEqual([`tab-${view}`])
+      expect(document.activeElement).toBe(item)
+      // Of the views, all still drawn, one is seen; it is named as its item is.
+      expect(screen.getAllByRole('region', { name: /./ }).filter((one) => one.matches('.ahk-page > section')).map((one) => one.getAttribute('aria-label'))).toEqual([item.textContent])
+    }
     await waitFor(() => screen.getByTestId('kit-panel'))
   })
 
@@ -46,6 +52,7 @@ describe('App', () => {
     const { api, posts, gets } = fakeBackend()
     setApi(api)
     render(<App />)
+    fireEvent.click(screen.getByTestId('tab-agents'))
     await waitFor(() => expect((screen.getByTestId('settings-days') as HTMLInputElement).value).toBe('30'))
     const before = gets.filter((path) => path.endsWith('/agents')).length
     fireEvent.change(screen.getByTestId('settings-days'), { target: { value: '60' } })
@@ -64,14 +71,14 @@ describe('App', () => {
     await waitFor(() => expect(screen.getByTestId('agent-description').textContent).toBe('A helper the person wrote themselves.'))
   })
 
-  it('shows the tabs in English when the dashboard is in English and in Japanese when it is in Japanese', async () => {
-    const tabs = () => screen.getAllByRole('tab').map((tab) => tab.textContent)
+  it('shows the nav in English when the dashboard is in English and in Japanese when it is in Japanese', async () => {
+    const tabs = () => navItems().map((item) => item.textContent)
     setLocale('en')
     const { api } = fakeBackend()
     setApi(api)
     const english = render(<App />)
     expect(tabs()).toEqual(['Now', 'Factory', 'Agents', 'Spend', 'Kit'])
-    expect(screen.getByRole('tablist').getAttribute('aria-label')).toBe('Views')
+    expect(nav().getAttribute('aria-label')).toBe('Views')
     expect(screen.getByTestId('project-path').textContent).toContain('No project chosen')
     await waitFor(() => screen.getByTestId('agent-table'))
     english.unmount()
@@ -92,7 +99,7 @@ describe('App', () => {
     expect(screen.getByTestId('agent-state-my-helper').textContent).toBe('休眠')
     expect(screen.getByTestId('agent-edit').textContent).toBe('編集する')
     act(() => setLocale('en'))
-    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Now', 'Factory', 'Agents', 'Spend', 'Kit'])
+    expect(navItems().map((item) => item.textContent)).toEqual(['Now', 'Factory', 'Agents', 'Spend', 'Kit'])
     expect(screen.getByTestId('agent-state-my-helper').textContent).toBe('Dormant')
     expect(screen.getByTestId('agent-edit').textContent).toBe('Edit')
     expect(screen.getByTestId('settings-save').textContent).toBe('Save')
@@ -227,7 +234,7 @@ describe('the factory tab', () => {
     setApi(api)
     render(<App />)
     await later(0)
-    expect(screen.getByTestId('tab-live').getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByTestId('tab-live').getAttribute('aria-current')).toBe('page')
     expect(screen.getByTestId('tab-factory').textContent).toBe('工場 2 件の依頼があなたを待っています')
     // A role that may not start before the person allows it waits for the person too; the same run of a finished request does
     // not, nor one that only waits for a free place while the factory's warning is about the first.
@@ -267,6 +274,7 @@ describe('the factory tab', () => {
     const { api } = fakeBackend(never)
     setApi(api)
     render(<App />)
+    fireEvent.click(screen.getByTestId('tab-agents'))
     await waitFor(() => expect((screen.getByTestId('settings-days') as HTMLInputElement).value).toBe('30'))
     fireEvent.change(screen.getByTestId('settings-days'), { target: { value: '45' } })
     fireEvent.click(screen.getByTestId('tab-factory'))
@@ -276,6 +284,7 @@ describe('the factory tab', () => {
     await waitFor(() => screen.getByTestId('factory-list-empty'))
     fireEvent.click(screen.getByTestId('tab-spend'))
     expect(screen.queryByTestId('factory-bar')).toBeNull()
+    fireEvent.click(screen.getByTestId('tab-agents'))
     expect((screen.getByTestId('settings-days') as HTMLInputElement).value).toBe('45')
   })
 

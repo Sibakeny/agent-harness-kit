@@ -3,6 +3,7 @@
 import { Btn } from '@kirocrew/app-sdk/ui'
 import { useEffect, useState, type FormEvent } from 'react'
 import { failure, type Client } from './api'
+import { Empty, Failure, Loading } from './Screen'
 import type { AgentDetail as Detail, AgentRow, Changes } from './types'
 import { useWords } from './words'
 
@@ -122,18 +123,14 @@ export function AgentDetail({ client, row, project, onSaved, onTags }: AgentDeta
           {words.detail.pathLabel}: <span className="ahk-mono">{row.path}</span>
         </p>
       ) : null}
-      {error ? (
-        <p className="ahk-notice" data-tone="error" role="alert" data-testid="agent-error">
-          {failure(error, words).message}
-        </p>
-      ) : null}
+      {error ? <Failure data-testid="agent-error">{failure(error, words).message}</Failure> : null}
       {said ? (
         <p className="ahk-notice" data-tone="ok" role="status" data-testid="agent-said">
           {words.detail[said]}
         </p>
       ) : null}
-      {!row.defined ? <p className="ahk-muted">{words.detail.undefined}</p> : null}
-      {row.defined && !detail && !error ? <p className="ahk-muted">{words.loading}</p> : null}
+      {!row.defined ? <Empty small>{words.detail.undefined}</Empty> : null}
+      {row.defined && !detail && !error ? <Loading>{words.loading}</Loading> : null}
       {detail && !editing ? (
         <>
           {detail.readonly ? <p className="ahk-notice">{words.detail.readonly}</p> : null}

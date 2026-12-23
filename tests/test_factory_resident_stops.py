@@ -661,8 +661,14 @@ class BusyTests(Case):
         usual = saves()  # of a tick in which nothing changes
         self.assertEqual((world.request.runs[0].status, world.request.runs[0].note), ("starting", resident.WAITS))
         self.assertIn("runs_waiting_for_start_approval", world.status.warnings)
+        self.assertIn("may not start until", self.comment(world))
         world.host.runs[world.host.last()]["state"] = "queued"
-        self.assertEqual([saves() for _ in range(4)], [usual + 1, usual, usual, usual])
+        written = len(world.hub.writes)
+        # Two saves more in the first tick, and none after it. One is the run, which waits for a place now and not for a person. The
+        # other is the time of one write to GitHub, saved before it is sent: the line on the wait goes off the status comment.
+        self.assertEqual([saves() for _ in range(4)], [usual + 2, usual, usual, usual])
+        self.assertEqual([what for what, _target, _detail in world.hub.writes[written:]], ["upsert_status_comment"])
+        self.assertNotIn("may not start until", self.comment(world))
         self.assertEqual((world.request.runs[0].status, world.request.runs[0].note), ("starting", ""))
         self.assertNotIn("runs_waiting_for_start_approval", world.status.warnings)
         world.host.runs[world.host.last()]["state"] = "running"

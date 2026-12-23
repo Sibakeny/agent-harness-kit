@@ -12,6 +12,7 @@
 import { Badge, Btn } from '@kirocrew/app-sdk/ui'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { failure, type Client } from './api'
+import { Empty, Failure, Loading, Screen } from './Screen'
 import { CARD, LABEL_UNITS, SUBLABEL_UNITS, TEXT_PX, curve, fit, place } from './layout'
 import type { GraphNode, NodeState, Picture, Show } from './types'
 import { clock, useWords, when, type Words } from './words'
@@ -162,12 +163,10 @@ export function LiveGraph({ client, project, shown, pollMs = POLL_MS }: LiveGrap
   const seconds = Math.max(1, Math.round((pollMs > 0 ? pollMs : POLL_MS) / 1000))
 
   return (
-    <div className="ahk-card">
-      <div className="ahk-livehead">
-        <div className="ahk-grow">
-          <h2>{words.live.heading}</h2>
-          <p className="ahk-muted">{words.live.intro(seconds)}</p>
-        </div>
+    <Screen
+      title={words.live.heading}
+      intro={words.live.intro(seconds)}
+      actions={
         <div className="ahk-seg" role="group" aria-label={words.live.showLabel}>
           <button type="button" className="ahk-segbtn" aria-pressed={show === 'recent'} onClick={() => setShow('recent')} data-testid="live-show-recent">
             {words.live.showRecent}
@@ -176,200 +175,201 @@ export function LiveGraph({ client, project, shown, pollMs = POLL_MS }: LiveGrap
             {words.live.showAll}
           </button>
         </div>
-      </div>
-      {picture ? (
-        <div className="ahk-stats">
-          <ul className="ahk-counts" aria-label={words.live.countsLabel} data-testid="live-counts">
-            {STATES.map((state) => (
-              <li key={state} className="ahk-count" data-state={state} data-testid={`live-count-${state}`}>
-                <svg className="ahk-markicon" viewBox="0 0 14 14" width={14} height={14} aria-hidden="true">
-                  <Mark state={state} cx={7} cy={7} />
-                </svg>
-                {words.state[state]} <strong>{picture.counts?.[state] ?? 0}</strong>
-              </li>
-            ))}
-          </ul>
-          <span className="ahk-note" data-testid="live-updated">
-            {words.live.updatedAt(clock(picture.now, words))}
-          </span>
-        </div>
-      ) : null}
-      {picture ? (
-        <p className="ahk-note" data-testid="live-scope">
-          {show === 'recent' ? words.live.recentHint(minutes) : words.live.allHint(picture.limit ?? nodes.length)}
-          {hidden > 0 ? <span data-testid="live-hidden"> {words.live.hidden(hidden)}</span> : null}
-        </p>
-      ) : null}
-      {reduced ? <p className="ahk-note">{words.live.reduced}</p> : null}
-      {error ? (
-        <p className="ahk-notice" data-tone="error" role="alert">
-          {failure(error, words).message}
-        </p>
-      ) : null}
-      {!picture && !error ? <p className="ahk-muted">{words.loading}</p> : null}
-      <div className="ahk-layout">
-        <div className="ahk-graphcol">
-          {picture && nodes.length === 0 ? (
-            <div className="ahk-graphempty" data-testid="live-empty">
-              {total === 0 ? (
-                <p className="ahk-muted">{words.live.empty}</p>
-              ) : (
-                <>
-                  <p className="ahk-muted">{words.live.emptyRecent}</p>
-                  {show === 'recent' ? (
-                    <Btn onClick={() => setShow('all')} data-testid="live-empty-show-all">
-                      {words.live.emptyRecentAction}
-                    </Btn>
-                  ) : null}
-                </>
-              )}
-            </div>
-          ) : null}
-          {nodes.length > 0 ? (
-            // The picture is drawn at its natural size; what does not fit scrolls inside the frame, by mouse or by keys.
-            <div className="ahk-graphwrap" role="group" aria-label={words.live.frameLabel} tabIndex={0} data-testid="live-frame">
-              <svg
-                ref={graph}
-                className="ahk-graph"
-                width={placed.width}
-                height={placed.height}
-                viewBox={`0 0 ${placed.width} ${placed.height}`}
-                role="img"
-                aria-label={words.live.heading}
-                data-testid="live-graph"
-                data-reduced-motion={reduced ? 'true' : undefined}
-              >
-                {edges.map((edge) => {
-                  const a = placed.at.get(edge.from)
-                  const b = placed.at.get(edge.to)
-                  if (!a || !b) return null
-                  return (
-                    <path
-                      key={`${edge.from}->${edge.to}`}
-                      className={flows(edge.to) ? 'ahk-edge ahk-flow' : 'ahk-edge'}
-                      data-live={byId.get(edge.to)?.state === 'running' ? 'true' : undefined}
-                      data-testid="live-edge"
-                      d={curve(a, b)}
-                    />
-                  )
-                })}
-                {nodes.map((node) => {
-                  const box = placed.at.get(node.id)
-                  if (!box) return null
-                  const name = node.agent || node.label || node.id
-                  const second = secondLine(node, words)
-                  const running = node.state === 'running'
-                  const cx = box.x + CARD.markX
-                  const cy = box.y + box.height / 2
-                  const pick = () => setSelected(node.id)
-                  return (
-                    <g key={node.id} className={appears(node.id) ? 'ahk-cardg ahk-appear' : 'ahk-cardg'}>
-                      <title>{`${name}\n${second}`}</title>
-                      <rect
-                        className="ahk-node"
-                        data-state={node.state}
-                        data-kind={node.kind}
-                        data-selected={selected === node.id ? 'true' : undefined}
-                        data-testid="live-node"
-                        x={box.x}
-                        y={box.y}
-                        width={box.width}
-                        height={box.height}
-                        rx={node.kind === 'subagent' ? box.height / 2 : node.kind === 'chat' ? 12 : 4}
-                        tabIndex={0}
-                        role="button"
-                        aria-label={`${words.live.select(name)}: ${words.kind[node.kind] ?? node.kind}, ${words.state[node.state]}`}
-                        onClick={pick}
-                        onKeyDown={(event) => {
-                          if (event.key === 'Enter' || event.key === ' ') {
-                            event.preventDefault()
-                            pick()
-                          }
-                        }}
+      }
+    >
+      <div className="ahk-card">
+        {error ? <Failure>{failure(error, words).message}</Failure> : null}
+        {picture ? (
+          <div className="ahk-stats">
+            <ul className="ahk-counts" aria-label={words.live.countsLabel} data-testid="live-counts">
+              {STATES.map((state) => (
+                <li key={state} className="ahk-count" data-state={state} data-testid={`live-count-${state}`}>
+                  <svg className="ahk-markicon" viewBox="0 0 14 14" width={14} height={14} aria-hidden="true">
+                    <Mark state={state} cx={7} cy={7} />
+                  </svg>
+                  {words.state[state]} <strong>{picture.counts?.[state] ?? 0}</strong>
+                </li>
+              ))}
+            </ul>
+            <span className="ahk-note" data-testid="live-updated">
+              {words.live.updatedAt(clock(picture.now, words))}
+            </span>
+          </div>
+        ) : null}
+        {picture ? (
+          <p className="ahk-note" data-testid="live-scope">
+            {show === 'recent' ? words.live.recentHint(minutes) : words.live.allHint(picture.limit ?? nodes.length)}
+            {hidden > 0 ? <span data-testid="live-hidden"> {words.live.hidden(hidden)}</span> : null}
+          </p>
+        ) : null}
+        {reduced ? <p className="ahk-note">{words.live.reduced}</p> : null}
+        {!picture && !error ? <Loading>{words.loading}</Loading> : null}
+        <div className="ahk-layout">
+          <div className="ahk-graphcol">
+            {picture && nodes.length === 0 ? (
+              <Empty data-testid="live-empty">
+                {total === 0 ? (
+                  words.live.empty
+                ) : (
+                  <>
+                    <p>{words.live.emptyRecent}</p>
+                    {show === 'recent' ? (
+                      <Btn onClick={() => setShow('all')} data-testid="live-empty-show-all">
+                        {words.live.emptyRecentAction}
+                      </Btn>
+                    ) : null}
+                  </>
+                )}
+              </Empty>
+            ) : null}
+            {nodes.length > 0 ? (
+              // The picture is drawn at its natural size; what does not fit scrolls inside the frame, by mouse or by keys.
+              <div className="ahk-graphwrap" role="group" aria-label={words.live.frameLabel} tabIndex={0} data-testid="live-frame">
+                <svg
+                  ref={graph}
+                  className="ahk-graph"
+                  width={placed.width}
+                  height={placed.height}
+                  viewBox={`0 0 ${placed.width} ${placed.height}`}
+                  role="img"
+                  aria-label={words.live.heading}
+                  data-testid="live-graph"
+                  data-reduced-motion={reduced ? 'true' : undefined}
+                >
+                  {edges.map((edge) => {
+                    const a = placed.at.get(edge.from)
+                    const b = placed.at.get(edge.to)
+                    if (!a || !b) return null
+                    return (
+                      <path
+                        key={`${edge.from}->${edge.to}`}
+                        className={flows(edge.to) ? 'ahk-edge ahk-flow' : 'ahk-edge'}
+                        data-live={byId.get(edge.to)?.state === 'running' ? 'true' : undefined}
+                        data-testid="live-edge"
+                        d={curve(a, b)}
                       />
-                      {running && !reduced ? <circle className="ahk-ring ahk-pulse" cx={cx} cy={cy} r={5} /> : null}
-                      <Mark state={node.state} cx={cx} cy={cy} />
-                      <text className="ahk-label" x={box.x + CARD.textX} y={box.y + CARD.labelY}>
-                        {fit(name, LABEL_UNITS)}
-                      </text>
-                      <text className="ahk-sublabel" x={box.x + CARD.textX} y={box.y + CARD.sublabelY}>
-                        {fit(second, SUBLABEL_UNITS)}
-                      </text>
-                    </g>
-                  )
-                })}
-              </svg>
-            </div>
-          ) : null}
-          <ul className="ahk-legend" aria-label={words.live.legend}>
-            {STATES.map((state) => (
-              <li key={state}>
-                <svg className="ahk-markicon" viewBox="0 0 14 14" width={14} height={14} aria-hidden="true">
-                  <Mark state={state} cx={7} cy={7} />
+                    )
+                  })}
+                  {nodes.map((node) => {
+                    const box = placed.at.get(node.id)
+                    if (!box) return null
+                    const name = node.agent || node.label || node.id
+                    const second = secondLine(node, words)
+                    const running = node.state === 'running'
+                    const cx = box.x + CARD.markX
+                    const cy = box.y + box.height / 2
+                    const pick = () => setSelected(node.id)
+                    return (
+                      <g key={node.id} className={appears(node.id) ? 'ahk-cardg ahk-appear' : 'ahk-cardg'}>
+                        <title>{`${name}\n${second}`}</title>
+                        <rect
+                          className="ahk-node"
+                          data-state={node.state}
+                          data-kind={node.kind}
+                          data-selected={selected === node.id ? 'true' : undefined}
+                          data-testid="live-node"
+                          x={box.x}
+                          y={box.y}
+                          width={box.width}
+                          height={box.height}
+                          rx={node.kind === 'subagent' ? box.height / 2 : node.kind === 'chat' ? 12 : 4}
+                          tabIndex={0}
+                          role="button"
+                          aria-label={`${words.live.select(name)}: ${words.kind[node.kind] ?? node.kind}, ${words.state[node.state]}`}
+                          onClick={pick}
+                          onKeyDown={(event) => {
+                            if (event.key === 'Enter' || event.key === ' ') {
+                              event.preventDefault()
+                              pick()
+                            }
+                          }}
+                        />
+                        {running && !reduced ? <circle className="ahk-ring ahk-pulse" cx={cx} cy={cy} r={5} /> : null}
+                        <Mark state={node.state} cx={cx} cy={cy} />
+                        <text className="ahk-label" x={box.x + CARD.textX} y={box.y + CARD.labelY}>
+                          {fit(name, LABEL_UNITS)}
+                        </text>
+                        <text className="ahk-sublabel" x={box.x + CARD.textX} y={box.y + CARD.sublabelY}>
+                          {fit(second, SUBLABEL_UNITS)}
+                        </text>
+                      </g>
+                    )
+                  })}
                 </svg>
-                {words.state[state]}
-              </li>
-            ))}
-            <li>{words.live.legendChat}</li>
-            <li>{words.live.legendSub}</li>
-            <li>{words.live.legendEdge}</li>
-          </ul>
+              </div>
+            ) : null}
+            <ul className="ahk-legend" aria-label={words.live.legend}>
+              {STATES.map((state) => (
+                <li key={state}>
+                  <svg className="ahk-markicon" viewBox="0 0 14 14" width={14} height={14} aria-hidden="true">
+                    <Mark state={state} cx={7} cy={7} />
+                  </svg>
+                  {words.state[state]}
+                </li>
+              ))}
+              <li>{words.live.legendChat}</li>
+              <li>{words.live.legendSub}</li>
+              <li>{words.live.legendEdge}</li>
+            </ul>
+          </div>
+          <aside className="ahk-card ahk-inset" aria-live="polite" data-testid="live-detail">
+            <h2>{words.live.detail}</h2>
+            {chosen ? <NodeDetail node={chosen} nodes={nodes} words={words} /> : <p className="ahk-muted">{words.live.pickNode}</p>}
+          </aside>
         </div>
-        <aside className="ahk-card ahk-inset" aria-live="polite" data-testid="live-detail">
-          <h2>{words.live.detail}</h2>
-          {chosen ? <NodeDetail node={chosen} nodes={nodes} words={words} /> : <p className="ahk-muted">{words.live.pickNode}</p>}
-        </aside>
-      </div>
-      <h3>{words.live.tableLabel}</h3>
-      <table className="ahk-table" aria-label={words.live.tableLabel} data-testid="live-table">
-        <thead>
-          <tr>
-            <th scope="col">{words.list.name}</th>
-            <th scope="col">{words.live.kind}</th>
-            <th scope="col">{words.live.agent}</th>
-            <th scope="col">{words.live.state}</th>
-            <th scope="col">{words.live.started}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {nodes.map((node) => (
-            <tr key={node.id} aria-selected={selected === node.id}>
-              <td>
-                <button type="button" className="ahk-rowbtn" onClick={() => setSelected(node.id)} data-testid={`live-row-${node.id}`}>
-                  {node.label}
-                </button>
-              </td>
-              <td className="ahk-nowrap">{words.kind[node.kind] ?? node.kind}</td>
-              <td>{node.agent}</td>
-              <td className="ahk-nowrap">
-                <Badge variant={tone(node.state)}>{words.state[node.state]}</Badge>
-              </td>
-              <td className="ahk-nowrap">{when(node.started, words)}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      {edges.length ? (
-        <table className="ahk-table" aria-label={words.live.edgesLabel}>
-          <thead>
-            <tr>
-              <th scope="col">{words.live.from}</th>
-              <th scope="col">{words.live.to}</th>
-              <th scope="col">{words.live.at}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {edges.map((edge) => (
-              <tr key={`${edge.from}->${edge.to}`}>
-                <td>{byId.get(edge.from)?.label ?? edge.from}</td>
-                <td>{byId.get(edge.to)?.label ?? edge.to}</td>
-                <td className="ahk-nowrap">{when(edge.at, words)}</td>
+        <h3>{words.live.tableLabel}</h3>
+        <div className="ahk-scroll" role="region" aria-label={words.live.tableLabel} tabIndex={0}>
+          <table className="ahk-table" aria-label={words.live.tableLabel} data-testid="live-table">
+            <thead>
+              <tr>
+                <th scope="col">{words.list.name}</th>
+                <th scope="col">{words.live.kind}</th>
+                <th scope="col">{words.live.agent}</th>
+                <th scope="col">{words.live.state}</th>
+                <th scope="col">{words.live.started}</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-      ) : null}
-    </div>
+            </thead>
+            <tbody>
+              {nodes.map((node) => (
+                <tr key={node.id} aria-selected={selected === node.id}>
+                  <td>
+                    <button type="button" className="ahk-rowbtn" onClick={() => setSelected(node.id)} data-testid={`live-row-${node.id}`}>
+                      {node.label}
+                    </button>
+                  </td>
+                  <td className="ahk-nowrap">{words.kind[node.kind] ?? node.kind}</td>
+                  <td>{node.agent}</td>
+                  <td className="ahk-nowrap">
+                    <Badge variant={tone(node.state)}>{words.state[node.state]}</Badge>
+                  </td>
+                  <td className="ahk-nowrap">{when(node.started, words)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {edges.length ? (
+            <table className="ahk-table" aria-label={words.live.edgesLabel}>
+              <thead>
+                <tr>
+                  <th scope="col">{words.live.from}</th>
+                  <th scope="col">{words.live.to}</th>
+                  <th scope="col">{words.live.at}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {edges.map((edge) => (
+                  <tr key={`${edge.from}->${edge.to}`}>
+                    <td>{byId.get(edge.from)?.label ?? edge.from}</td>
+                    <td>{byId.get(edge.to)?.label ?? edge.to}</td>
+                    <td className="ahk-nowrap">{when(edge.at, words)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : null}
+        </div>
+      </div>
+    </Screen>
   )
 }
 
