@@ -29,6 +29,10 @@ from .model import Action, FactoryState, Outcome, empty_state
 
 KEEP_OUTCOMES = 200
 
+# The folder, in the factory's own, of all that says what a person asked for: the state, the actions, their outcomes and
+# the locks. `app.json` closes it to agents (`agentReadOnlyDirs`), so nothing that a role has to write may go in here.
+RECORD = "record"
+
 
 class StaleState(Exception):
     """The state given to `save` is not the stored revision plus one: someone else saved first, or the caller did not load."""

@@ -7,6 +7,7 @@ from pathlib import Path
 
 import backend_path  # noqa: F401 - the backend's modules
 from factory.starts import FOLDER
+from factory.store import RECORD
 
 ROOT = Path(__file__).resolve().parent.parent
 MANIFEST = json.loads((ROOT / "app.json").read_text(encoding="utf-8"))
@@ -130,9 +131,10 @@ class ManifestTest(unittest.TestCase):
         for key in ("skills", "setup", "hooks", "crons"):
             self.assertNotIn(key, MANIFEST)
 
-    def test_no_agent_may_write_where_the_starts_are_asked_for(self):
-        self.assertEqual(MANIFEST["agentReadOnlyDirs"], ["factory/starts"])
-        self.assertEqual(FOLDER, "starts")  # the folder the code uses: under another name the line above would close nothing
+    def test_no_agent_may_write_the_record_nor_where_the_starts_are_asked_for(self):
+        # The folders the code uses: another name here would close nothing.
+        self.assertEqual(MANIFEST["agentReadOnlyDirs"], [f"factory/{RECORD}", f"factory/{FOLDER}"])
+        self.assertEqual((RECORD, FOLDER), ("record", "starts"))
         # Read in 0.16.1. An older Kiro Crew may pass over the line without a word, and the folder would stand open.
         self.assertGreaterEqual(tuple(map(int, MANIFEST["minKiroCrewVersion"].split("."))), (0, 16, 1))
 

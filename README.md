@@ -216,7 +216,7 @@ is in Japanese and in English and follows the dashboard's language.
 | Edits | `backend/edits.py` | Changes description, model, prompt and tools in a project's definition file; for one in `~/.kiro/agents` it makes the same checks and the backup, and the page has the dashboard save it. The dashboard finds an agent by name, so the edit is refused when the name is not a plain one, when another entry in the folder answers to it (a hidden file and a link count), or when the file is one the dashboard would not read by that name (a link, one file under two names, a file in a folder below, a file the disk spells another way than it was asked for: the dashboard compares names letter for letter). After the save the page reads the agent again and reports a difference. There is a version check so a stale page cannot overwrite a newer file (409). Before anything is written the result is read back: it must be the file as it was plus exactly what was asked. A value with a line break in a Markdown definition is written quoted on one line, so it cannot become a second field. A Markdown definition whose frontmatter is not one field a line (YAML allows more) is shown but not edited here. |
 | Kit | `backend/kit.py`, `kit/agents/` | The eleven specs, their install state, the preview plan, and what to ask the dashboard to save. A kit agent that is there already is handed to the dashboard only when its name means that one file; otherwise it is reported and left as it is. The state is judged on the file without what the dashboard writes into the two `mcpServers` entries for `@kirocrew-core` and `@kirocrew-cron` and Kiro Crew rebuilds at every session start (`agents.comparable`); a restriction written there by hand still counts. |
 | App data | `backend/store.py` | `settings.json`, `tags.json` and `backups/` under the app's data folder; atomic writes that keep the replaced file's permissions. A backup is the whole file as it was, so it holds whatever the definition held, a key in an MCP server's settings included. It can be read by you alone, and the app makes the `backups` folder yours alone as well (where the system does not allow that, the copy is still made and is still yours alone); the next backup of the same file replaces it, and it is removed after 30 days, while the app is enabled (see below). Backups are made one at a time, so two saves at once do not remove each other's copy. Only files named the way the app names a backup are removed; a `backups` folder that is a link is not used. |
-| Factory, the page's side | `backend/factory/api.py`, `disk_store.py`, `texts.py` | Answers `/api/factory/...` from the files the factory wrote under `data/factory/`. A press on the page becomes one file in `data/factory/inbox/`, which the factory takes and settles; a press never changes a request, calls GitHub or starts an agent by itself. A plan is shown only when it matches the hash that was recorded for it, and an approval names that hash. |
+| Factory, the page's side | `backend/factory/api.py`, `disk_store.py`, `texts.py` | Answers `/api/factory/...` from the files the factory wrote under `data/factory/`. A press on the page becomes one file in `data/factory/record/inbox/`, which the factory takes and settles; a press never changes a request, calls GitHub or starts an agent by itself. A plan is shown only when it matches the hash that was recorded for it, and an approval names that hash. |
 | Factory, the second program | `backend/factory/resident.py` and the rest of `backend/factory/` | The program you start with `python3 -m factory.resident`. `machine.py` holds every state and what may follow it, `runner.py` starts the roles, `worktree.py` keeps the clone and the worktrees, `github.py` is the only part that writes to GitHub. The design is [docs/factory.md](docs/factory.md). |
 | Factory, starts by the app | `backend/factory/starts.py`, `starter.py`, `agents/` | Used only when you start the factory with `--start-with app`. The factory leaves an ask in `data/factory/starts/`; the backend compares it with the factory's own record, asks Kiro Crew to start the role, and writes back the run's ID or why there is none. `agents/` holds the ten copies of the kit's roles that are started this way. They differ from the kit in name and description only, which `tests/test_factory_starts.py` checks. |
 | Caller check | `backend/proxy_auth.py` | Accepts only requests Kiro Crew signed. Every route but `/api/status` (the app's name and version) also needs the person's own dashboard session, to read as much as to write: an agent, a cron job or another app can neither read the agents and records through the app nor edit or install. |
@@ -324,10 +324,12 @@ already trusted. Before that it is refused with `app_execution_denied`.
   it off until you approve it on the app's Details page, and the rest of the app
   works without it. Kiro Crew's automatic updates pass over a version that asks
   for a new permission: update the app yourself.
-- **One folder that is closed to agents**, `data/factory/starts/` in the app's
-  folder. Do not make `data` or `data/factory` a link, to another disk for
-  example: by its code, Kiro Crew then refuses to start agents, and not only
-  this app's.
+- **Two folders that are closed to agents**, `data/factory/record/` and
+  `data/factory/starts/` in the app's folder. Do not make either of them, or
+  `data` or `data/factory`, a link, to another disk for example: by its code,
+  Kiro Crew then refuses to start agents, and not only this app's. It closes
+  the two in the app's own data folder only: data that you keep elsewhere, with
+  `AHK_DATA_DIR`, stays open to agents.
 
 ### After an update
 
@@ -337,6 +339,63 @@ kit, the Kit tab shows those agents as changed although you changed nothing.
 Tick Overwrite and install to bring them in line; the old file is backed up
 first. The ten copies for the factory are Kiro Crew's to renew, not yours. A
 factory that runs has to be [started anew](#keep-it-running).
+
+### Move the factory's record, once
+
+Only for you if the factory ran on this machine with an earlier version of the
+app. That version kept its record in `data/factory/state.json`, where agents can
+write. The record now has a folder of its own, `data/factory/record/`, which
+Kiro Crew closes to agents. The factory does not move the old one by itself, and
+until you have moved it, it says so in one line and does not start. In this
+order:
+
+1. When no role is running, [stop the factory](#stop-it). Do that before you
+   update: the new page no longer reaches a factory of the earlier version.
+2. Update the app: `kirocrew app update agent-harness-kit`. If the update asks
+   for a new permission, approve it now if you want the factory to
+   [start roles without asking you](#start-roles-without-being-asked): open the
+   app's Details on the Library page and press "Approve new permissions".
+3. Restart Kiro Crew: `kirocrew restart`. An agent that was already running can
+   write in the new folders until then.
+4. Move the record. In a terminal, not from an agent's chat, all of these lines
+   at once:
+
+   ```bash
+   (
+     cd ~/.kiro/crew/apps/agent-harness-kit/data/factory && mkdir -p -m 700 record starts || exit 1
+     there=$(find record starts ! \( -type d \( -path record -o -path starts \) \) ! \( -type f \( -name .lock -o -name lease.lock \) \)) || exit 1
+     if [ -n "$there" ]; then
+       echo "Nothing was moved. This is there already:"; echo "$there"; exit 1
+     fi
+     if [ -z "$(find state.json -type f -links 1)" ]; then
+       echo "Nothing was moved. There is no state.json here that is a file of its own."; exit 1
+     fi
+     mv state.json record/state.json && echo "The record was moved."
+   )
+   ```
+
+5. Open the Factory tab and look at your requests before you start anything.
+   They should stand as you left them, the approved plans above all: until now
+   agents could write that file.
+6. Start the factory [as before](#keep-it-running), or
+   [with `--start-with app`](#start-roles-without-being-asked).
+7. On the Kit tab, install `ahk-crew` again with Overwrite. The old one looks
+   for the record in the old place.
+
+From step 2 to step 4 the Factory tab is empty, as if the factory had never run.
+Nothing is lost. Do not press anything there until the requests are back. A
+press that still waited when you stopped the factory is not taken over: press
+again.
+
+When the lines in step 4 say that something is there already, they moved
+nothing, because an agent may have put it there while the folders were still
+open. Look at what they name, take it away, and run them again. Something in
+`record/inbox/` can also be a press of your own from after the update; take it
+away too, and press again later.
+
+If the factory never ran for you, there is nothing to move. Should it still say
+that an earlier version kept its record there, do not move that file. It is not
+the factory's: take it away.
 
 ### The app runs code on your machine
 
@@ -380,7 +439,7 @@ a cron job or another app that reaches the backend through Kiro Crew gets
 `403`: it cannot read your agents' prompts, chat titles or tasks through this
 app, and it cannot change anything through it. The files are another matter: an
 agent with a tool that writes files can write to the app's data folder itself,
-all but `data/factory/starts/`.
+all but `data/factory/record/` and `data/factory/starts/`.
 
 Two things are written without anyone pressing anything. Both stay inside the
 app's own data folder, and reading the page never writes them:
@@ -443,10 +502,15 @@ nothing below happens.
   green and the reviewer role says READY. No person looks at them in between.
 - **It works with your rights.** The roles run on your machine as you. All of
   them can read files outside their own folder, and all but the two reviewers
-  can change them, with a shell or with the file-writing tool. Those with a
-  shell can also push with your git login. They can write the factory's own
-  files too, so a role that goes wrong could make up a request, or approve a plan
-  in your place. Their instructions tell them not to stray; nothing on the
+  can change files there, with a shell or with the file-writing tool. A role
+  with a shell can also push with your git login. Kiro Crew keeps agents from
+  writing in the folder with the factory's record and your presses on the page,
+  so a file that a role puts into the factory's data is not taken for your word.
+  Where Kiro Crew runs agents without its sandbox, a role with a shell can still
+  write there. It goes no further than that. The roles work under your account:
+  one that goes wrong can change files in your home folder, or the programs of
+  this app, and so make the factory run something else. It can also set a label
+  with your `gh` login. Their instructions tell them not to stray; nothing on the
   machine stops them. A ruleset on GitHub can keep them from pushing: on the
   default branch, require your CI checks, require branches to be up to date
   before merging, and block force pushes. The factory warns when it sees no
@@ -702,7 +766,9 @@ What it says is in `~/Library/Logs/agent-harness-kit-factory.log`, or in
 `journalctl --user -u agent-harness-kit-factory`.
 
 After an update of the app, start the factory anew, or the old program runs on.
-If you start it with `--start-with app`, first approve what the update asks for.
+If it does not start and speaks of `factory/state.json`, first
+[move its record](#move-the-factorys-record-once). If you start it with
+`--start-with app`, first approve what the update asks for.
 In a terminal, stop it and start it again. For systemd it is
 `systemctl --user restart agent-harness-kit-factory`. For launchd:
 
@@ -726,14 +792,14 @@ What changes:
 - **Nobody is asked before a role starts, nor before it uses a tool**, the shell
   included. The factory still waits for the approval of each plan.
 - **A role that goes wrong can drive the factory, and you may not notice.** Agents
-  cannot write to the folder for the asks, `data/factory/starts/`: Kiro Crew
-  closes it to their file tools and in the sandbox they run in. But they can
-  write the factory's record, `state.json`, and `inbox/`, where your presses on
-  the page arrive, and the factory does not check who put a file there. So a bad
-  role could make up a request or the approval of a plan, and the factory would
-  start more roles and merge what they make. That is so without
-  `--start-with app` too, but there, by default, you are asked before each start
-  and can see it. Use this way only with roles and issues you trust.
+  cannot write in the folder for the asks, `data/factory/starts/`, nor in the one
+  with the record and your presses, `data/factory/record/`: Kiro Crew closes both
+  to their file tools and in the sandbox they run in. But a role runs under your
+  account, and [what else it can do with that](#before-you-start-it) can still
+  end in a request or an approval that is not yours. The factory would then start
+  more roles and merge what they make. That is so without `--start-with app` too,
+  but there, by default, you are asked before each start and can see it. Use this
+  way only with roles and issues you trust.
 - **It works only where agents need no OK for their tools.** On a machine that
   is set to ask before an agent uses a tool, no role starts at all, and the
   request stops as "Needs attention" and says why. The factory reads that
@@ -742,7 +808,7 @@ What changes:
   `ahk-factory-developer`. What you change in `ahk-developer` and the other
   roles of the kit does not reach them. "Model per role" in the factory's
   settings still counts. The Factory tab shows the kit's names; the Spend and
-  Live tabs show the copies under their own, `ahk-factory-developer` and so on.
+  Now tabs show the copies under their own, `ahk-factory-developer` and so on.
 - **There is a limit.** The backend starts only what the factory's record says is
   due, and at most 120 roles an hour.
 - **After a restart of Kiro Crew you may be asked once more**, for a role that
@@ -757,7 +823,9 @@ To turn it on, in this order:
 3. In the dashboard, open the app's Details on the Library page and press
    "Approve new permissions". It is for `=/api/spawn`. Until then Kiro Crew
    refuses every start that the app asks for.
-4. Start the factory with the argument at the end. In a terminal:
+4. If the factory ran here with an earlier version, restart Kiro Crew and
+   [move its record](#move-the-factorys-record-once). That is needed once.
+5. Start the factory with the argument at the end. In a terminal:
 
    ```bash
    cd ~/.kiro/crew/apps/agent-harness-kit/backend

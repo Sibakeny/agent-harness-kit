@@ -6,7 +6,8 @@ that sign. The folder `starts` says nothing by itself. It stays when a person go
 
 An ask is renamed to `taken` before anything else is done with it, and what was taken is never started again, also when
 this program ended before it could write the answer. An ask names a run, and the run has to stand in the factory's record as
-one that waits for exactly this start: that file is the resident process's own, so a start nobody planned is refused.
+one that waits for exactly this start. The record is in a folder closed to agents (`store.RECORD`), like the asks: a role that
+writes files in the factory's folder can add no start of its own.
 
 `start_role` is the one place that speaks to Kiro Crew. Neither the app's secret nor the token made with it is ever written
 anywhere: not in an answer, not in an error, not in a line of the log.

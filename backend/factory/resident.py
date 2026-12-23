@@ -29,10 +29,11 @@ The roles can write in a request's folder, so what is in it is read, written
 and removed only where it is what it says: `_folder`, `_write` and `_clear`
 here, `handed` in `runner.py`.
 
-What it writes, all under `<data>/factory/`: the state through its `Store`, with
-the times of the last hour's writes to GitHub, so that starting it again and
-again gets nobody past the limit; `lease.lock` and `lease.json`; and per
-request `requests/<id>/` with the snapshot of the input, the files the roles
+What it writes, all under `<data>/factory/`: in `record/`, which is closed to
+agents (`store.RECORD`), the state through its `Store`, with the times of the
+last hour's writes to GitHub, so that starting it again and again gets nobody
+past the limit, and `lease.lock` and `lease.json`; and per request
+`requests/<id>/` with the snapshot of the input, the files the roles
 leave, the approved copies (`frozen/`), the findings a stage is sent back with,
 and `mirror.json` (the status comment's id and what was last written to the
 issue).
@@ -83,7 +84,7 @@ from .model import (
 from .ports import CheckResult, CostOf, GitHubApi, GitHubError, IssueInput, LabelEvent, PullRequestRef, WriteBudget, WriteDeferred, input_hash
 from .redact import Redactor, block, literal, seen
 from .runner import Busy, Launcher, NotInForm, NotStarted, Unsure
-from .store import StaleState, Store
+from .store import RECORD, StaleState, Store
 from .texts import PLAN_FILES, plan_hash
 from .worktree import Worktrees, WorktreeError, drop, in_place
 
@@ -1535,26 +1536,43 @@ class Lease:
 
     def __init__(self, root: Path):
         self._root = root
-        self._handle = None
+        self._folder = root / RECORD
+        self._held: list[int] = []
 
     def take(self) -> bool:
+        """False when another process has it; an `OSError` when the folder cannot be written in."""
         _private(self._root)
-        handle = open(self._root / "lease.lock", "a", encoding="utf-8")
+        _private(self._folder)
+        if not self._lock(self._folder / "lease.lock", os.O_RDWR | os.O_CREAT):
+            return False
+        try:
+            # An earlier version, which may still run, holds this one. Agents can write there: it is taken when it is a
+            # file that is there, and is not made.
+            free = self._lock(self._root / "lease.lock", os.O_RDONLY)
+        except OSError:
+            free = True
+        if not free:
+            self.release()
+        return free
+
+    def _lock(self, path: Path, how: int) -> bool:
+        handle = os.open(path, how | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)  # a pipe in its place would be waited for
         try:
             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            handle.close()
-            return False
-        self._handle = handle
+        except OSError as error:
+            os.close(handle)
+            if isinstance(error, BlockingIOError):
+                return False
+            raise
+        self._held.append(handle)
         return True
 
     def beat(self, now: float) -> None:
-        app_store.write_atomic(self._root / "lease.json", json.dumps({"pid": os.getpid(), "heartbeat": now}) + "\n")
+        app_store.write_atomic(self._folder / "lease.json", json.dumps({"pid": os.getpid(), "heartbeat": now}) + "\n")
 
     def release(self) -> None:
-        if self._handle is not None:
-            self._handle.close()
-            self._handle = None
+        while self._held:
+            os.close(self._held.pop())
 
 
 class Stop:
@@ -1600,6 +1618,13 @@ def build(root: Path, repo: str, log: Callable[[str], None], start_with: str = "
 
     process: Resident | None = None
     store = DiskStore(root)
+    if os.path.lexists(root / "state.json"):  # where earlier versions kept the record, and where agents can write
+        if not os.path.lexists(store.folder / "state.json"):
+            raise ValueError(
+                "factory/state.json is where an earlier version kept its record. If the factory ran here before, move it as the README says under "
+                "\"Move the factory's record, once\". If it never did, that file is not the factory's: take it away"
+            )
+        log("factory/state.json is not read: the record is in factory/record")
     state = store.load()
     if state.settings.repo != repo:
         if any(request.state not in TERMINAL_REQUEST_STATES for request in state.requests):
@@ -1647,11 +1672,16 @@ def main(argv: list[str] | None = None) -> int:
         log(f"cannot start: not found on this process's PATH: {', '.join(missing)}")
         return 2
     root = args.data.expanduser().resolve() / "factory"
-    if not in_place(root):
-        log("the folder `factory` in the data folder is a link, and the factory writes in the data folder alone; this one ends")
+    if not in_place(root / RECORD):
+        log("the folder `factory` in the data folder, or `record` in it, is a link, and the factory writes in the data folder alone; this one ends")
         return 2
     lease, stop = Lease(root), Stop()
-    if not lease.take():
+    try:
+        free = lease.take()
+    except OSError as error:
+        log(f"cannot start: the factory's record cannot be written ({error.strerror}). Start this from a terminal or a login service, not from an agent's shell")
+        return 2
+    if not free:
         log("another resident process works on this data folder; this one ends")
         return 1
     before = {name: signal.signal(name, stop) for name in (signal.SIGINT, signal.SIGTERM)}

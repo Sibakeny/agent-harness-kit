@@ -27,7 +27,7 @@ from factory.disk_store import DiskStore
 from factory.model import STAGES, Action, Cost, Settings, empty_state
 from factory.ports import MIRROR_WRITES, STATE_MOVING_WRITES, BranchProtection, FakeGitHub, GitHubError, WriteBudget, WriteDeferred, zero_cost
 from factory.redact import Redactor
-from factory.store import MemoryStore, StaleState
+from factory.store import RECORD, MemoryStore, StaleState
 from factory.worktree import BEAT_SECONDS, Worktrees, WorktreeError
 
 T0 = 1798000000.0
@@ -3567,7 +3567,7 @@ class ProcessTests(unittest.TestCase):
             environ.pop("KIROCREW_SESSION_KEY", None)
             self.assertEqual(resident.main(["--data", str(world.folder), "--repo", REPO]), 1)
         first.beat(5.0)
-        self.assertEqual(json.loads((world.root / "lease.json").read_text(encoding="utf-8")), {"pid": os.getpid(), "heartbeat": 5.0})
+        self.assertEqual(json.loads((world.root / RECORD / "lease.json").read_text(encoding="utf-8")), {"pid": os.getpid(), "heartbeat": 5.0})
         first.release()
         self.assertTrue(second.take())
         second.release()

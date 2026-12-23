@@ -143,8 +143,8 @@ class NoFactoryTest(Refusals):
     def setUp(self):
         made = tempfile.TemporaryDirectory(prefix="ahk-test-")
         self.addCleanup(made.cleanup)
-        self.folder = Path(made.name).resolve() / "factory"
-        self.store = disk_store.DiskStore(self.folder)
+        self.store = disk_store.DiskStore(Path(made.name).resolve() / "factory")
+        self.folder = self.store.folder
 
     def test_a_factory_that_never_ran_answers_every_page(self):
         self.assertEqual(api.list_requests(self.store, zero_cost, NOW).requests, ())
@@ -212,7 +212,7 @@ class NoFactoryTest(Refusals):
         self.refused(500, "state_unreadable", api.detail, self.store, FOLDER, request.id, zero_cost, NOW)
 
     def test_a_state_that_cannot_be_read_says_so_and_a_new_request_still_gets_in(self):
-        self.folder.mkdir()
+        self.folder.mkdir(parents=True)
         (self.folder / "state.json").write_text('{"version": 1, "rev')
         for call in (lambda: api.list_requests(self.store, zero_cost, NOW), lambda: api.detail(self.store, FOLDER, "req-0123456789ab", zero_cost, NOW), lambda: api.settings(self.store), lambda: api.status(self.store)):
             self.refused(500, "state_unreadable", call)

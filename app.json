@@ -87,6 +87,7 @@
     "agents/ahk-factory-architecture-reviewer.json"
   ],
   "agentReadOnlyDirs": [
+    "factory/record",
     "factory/starts"
   ],
   "backend": {
