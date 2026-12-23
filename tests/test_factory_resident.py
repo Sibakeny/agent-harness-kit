@@ -2059,6 +2059,65 @@ class FoundRunTests(unittest.TestCase):
                 world.tick(work=False)
                 self.is_now(world, "running", "")  # it is for the wait before the start only
 
+    def test_the_issue_asks_for_the_start_of_a_marked_run_too(self):
+        world = self.asked(True)
+        world.tick(work=False)
+        self.is_now(world, "starting", self.BOTH)
+        self.assertIn("Waiting for a person: `intake` (`ahk-product`) may not start", status_comment(world))
+        self.assertIs(world.status.unattended_possible, False)
+        world.host.start_waiting()
+        world.tick(work=False)
+        self.is_now(world, "running", "")
+        self.assertNotIn("Waiting for a person", status_comment(world))
+        self.assertIs(world.status.unattended_possible, False)
+
+    def test_a_marked_run_that_goes_on_waiting_is_not_written_down_again(self):
+        saves = []
+        for found in (False, True):
+            world = self.asked(found)
+            world.tick(work=False)
+            saved = self.saves(world)
+            world.tick(work=False)
+            saves.append(len(saved))
+        self.assertEqual(saves[1], saves[0])
+
+    def test_a_stopped_request_does_not_ask_for_a_marked_run_that_waits_no_more_and_keeps_the_mark(self):
+        for restarted in (False, True):
+            with self.subTest(restarted=restarted):
+                world = World(self, max_parallel_runs=2)
+                world.ask()
+                world.until_state("awaiting_approval")
+                world.approve()
+                world.tick()
+                world.host.asks_to_start = True
+                world.host.unanswered = UnansweredStartTests.ANSWERS["busy"]
+                world.until(lambda: len(world.runs("security")) == 1 and len(world.runs("verify")) == 1, 5)
+                world.host.unanswered = None
+                for argv in world.host.starts()[-2:]:
+                    world.host.arrive(argv)
+                world.tick()
+                (verify,), (security,) = world.runs("verify"), world.runs("security")
+                self.assertEqual((verify.note, security.note), (self.BOTH, self.BOTH))
+                world.host.fail(verify.ref.id, "spawn rejected")
+                world.tick()
+                self.assertEqual((world.request.state, world.request.attention.reason), ("needs_attention", "awaiting_tool_approval"))
+                self.assertIn("Waiting for a person: `security` of unit u1", status_comment(world))  # it still does
+                world.host.start_waiting()
+                world.host.work()  # it starts and ends before the next tick
+                for _ in range(2):
+                    if restarted:
+                        world.start()
+                    world.tick()
+                    (security,) = world.runs("security")
+                    self.assertEqual((security.status, security.note), ("starting", f"{resident.WAITED}; {resident.FOUND}"))
+                    self.assertNotIn("Waiting for a person", status_comment(world))
+                    self.assertIs(world.status.unattended_possible, False)
+                world.host.asks_to_start = False
+                world.press("resume", world.request.id)
+                world.until_state("done")
+                self.assertEqual([run.attempt for run in world.runs("security") if run.unit_id == "u1"], [1])  # work that was done is taken
+                self.assertNotIn("run_failed", world.kinds())
+
     def test_it_goes_the_same_way_as_a_run_without_the_mark(self):
         def queued(world: World) -> None:
             world.host.runs[world.host.last()]["state"] = "queued"
