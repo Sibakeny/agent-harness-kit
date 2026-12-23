@@ -1011,7 +1011,9 @@ GitHub, at most 60 an hour by default: a restart does not begin a new one.
 What it made stays until you remove it: its files under `data/factory/` in the
 app's folder, its labels, branches and pull requests on GitHub. The folder of a
 unit goes once its pull request is merged or its request has ended. Until then
-each one takes the room of the whole repository, history included.
+each one takes the room of the whole repository, history included. A folder that
+is locked against changes stays. If it is the one in `data/factory/checkouts/`,
+no plan can be made for any request until you unlock it.
 
 ### A token of its own
 

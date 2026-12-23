@@ -4224,6 +4224,16 @@ class ProcessTests(unittest.TestCase):
         self.assertEqual(beats, [len(calls) - 3, len(calls) - 2, len(calls) - 1])  # before each
         self.assertEqual(places, {(world.root / "record", str(world.root), os.devnull)})
 
+    def test_old_folders_that_stay_are_said_in_the_log(self):
+        """Nothing else tells the owner of them, so `build` has to hand on the log."""
+        world = World(self)
+        with mock.patch("factory.github.run_gh", return_value=(0, b"[]", b"")):
+            trees = resident.build(world.root, REPO, world.logged.append)._git()
+        (world.root / "gone/old").mkdir(parents=True)
+        with mock.patch("factory.worktree._delete", return_value=False):
+            trees._take_away()
+        self.assertIn("old folders of roles that could not be deleted: 1.", "\n".join(world.logged))
+
     def test_a_folder_that_is_a_link_is_not_worked_in(self):
         folder = Path(tempfile.mkdtemp()).resolve()
         self.addCleanup(lambda: subprocess.run(["rm", "-rf", str(folder)], check=True))
