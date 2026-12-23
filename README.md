@@ -216,8 +216,9 @@ is in Japanese and in English and follows the dashboard's language.
 | Edits | `backend/edits.py` | Changes description, model, prompt and tools in a project's definition file; for one in `~/.kiro/agents` it makes the same checks and the backup, and the page has the dashboard save it. The dashboard finds an agent by name, so the edit is refused when the name is not a plain one, when another entry in the folder answers to it (a hidden file and a link count), or when the file is one the dashboard would not read by that name (a link, one file under two names, a file in a folder below, a file the disk spells another way than it was asked for: the dashboard compares names letter for letter). After the save the page reads the agent again and reports a difference. There is a version check so a stale page cannot overwrite a newer file (409). Before anything is written the result is read back: it must be the file as it was plus exactly what was asked. A value with a line break in a Markdown definition is written quoted on one line, so it cannot become a second field. A Markdown definition whose frontmatter is not one field a line (YAML allows more) is shown but not edited here. |
 | Kit | `backend/kit.py`, `kit/agents/` | The eleven specs, their install state, the preview plan, and what to ask the dashboard to save. A kit agent that is there already is handed to the dashboard only when its name means that one file; otherwise it is reported and left as it is. The state is judged on the file without what the dashboard writes into the two `mcpServers` entries for `@kirocrew-core` and `@kirocrew-cron` and Kiro Crew rebuilds at every session start (`agents.comparable`); a restriction written there by hand still counts. |
 | App data | `backend/store.py` | `settings.json`, `tags.json` and `backups/` under the app's data folder; atomic writes that keep the replaced file's permissions. A backup is the whole file as it was, so it holds whatever the definition held, a key in an MCP server's settings included. It can be read by you alone, and the app makes the `backups` folder yours alone as well (where the system does not allow that, the copy is still made and is still yours alone); the next backup of the same file replaces it, and it is removed after 30 days, while the app is enabled (see below). Backups are made one at a time, so two saves at once do not remove each other's copy. Only files named the way the app names a backup are removed; a `backups` folder that is a link is not used. |
-| Factory, the page's side | `backend/factory/api.py`, `disk_store.py`, `texts.py` | Answers `/api/factory/...` from the files the factory wrote under `data/factory/`. A press on the page becomes one file in `data/factory/inbox/`, which the factory takes and settles; the backend itself never changes a request, calls GitHub or starts an agent. A plan is shown only when it matches the hash that was recorded for it, and an approval names that hash. |
+| Factory, the page's side | `backend/factory/api.py`, `disk_store.py`, `texts.py` | Answers `/api/factory/...` from the files the factory wrote under `data/factory/`. A press on the page becomes one file in `data/factory/inbox/`, which the factory takes and settles; a press never changes a request, calls GitHub or starts an agent by itself. A plan is shown only when it matches the hash that was recorded for it, and an approval names that hash. |
 | Factory, the second program | `backend/factory/resident.py` and the rest of `backend/factory/` | The program you start with `python3 -m factory.resident`. `machine.py` holds every state and what may follow it, `runner.py` starts the roles, `worktree.py` keeps the clone and the worktrees, `github.py` is the only part that writes to GitHub. The design is [docs/factory.md](docs/factory.md). |
+| Factory, starts by the app | `backend/factory/starts.py`, `starter.py`, `agents/` | Used only when you start the factory with `--start-with app`. The factory leaves an ask in `data/factory/starts/`; the backend compares it with the factory's own record, asks Kiro Crew to start the role, and writes back the run's ID or why there is none. `agents/` holds the ten copies of the kit's roles that are started this way. They differ from the kit in name and description only, which `tests/test_factory_starts.py` checks. |
 | Caller check | `backend/proxy_auth.py` | Accepts only requests Kiro Crew signed. Every route but `/api/status` (the app's name and version) also needs the person's own dashboard session, to read as much as to write: an agent, a cron job or another app can neither read the agents and records through the app nor edit or install. |
 
 The page gets `@kirocrew/app-sdk` and React from the dashboard at run time; they are not installed from npm.
@@ -247,7 +248,7 @@ bash scripts/check.sh
 
 It type-checks, tests and builds the page, runs the Python tests
 (`python3 -m unittest discover -s tests`), and, when `kirocrew` is on the
-`PATH`, validates the specs in `kit/agents/` and `dev-agents/`.
+`PATH`, validates the specs in `kit/agents/`, `agents/` and `dev-agents/`.
 On CI it also fails when the committed `ui/dist` differs from what the build
 produces, so a change to the page must come with a rebuilt `ui/dist`.
 
@@ -268,9 +269,9 @@ in `.github/dependabot.yml`), security updates excepted.
 worked on: code, the page as a person meets it, and a new version as the App
 Store's maintainers meet it. They have the shell, to run the checks, and no
 file-writing tool; their prompts tell them not to change files. They are not
-part of the app: `app.json` lists no
-agent and no skill, so installing the app registers none. The kit's agents are
-installed only from the page, when you press install.
+part of the app: `app.json` lists the ten copies in `agents/`, no other agent
+and no skill. The kit's agents are installed only from the page, when you press
+install.
 
 The App Store installs the one commit its
 [catalog](https://github.com/kirodotdev/KiroCrewApps) names, so a new version
@@ -289,8 +290,7 @@ listing asks for, and prints it. It posts nothing.
 
 ## Install
 
-It needs Kiro Crew 0.15.0 or later. The factory, if you run it, needs 0.16.1 or
-later.
+It needs Kiro Crew 0.16.1 or later.
 
 1. Install the app:
 
@@ -310,13 +310,29 @@ later.
 In a terminal, `kirocrew app enable agent-harness-kit` enables an app that is
 already trusted. Before that it is refused with `app_execution_denied`.
 
+### What it adds even if you never run the factory
+
+- **Ten agents in your folder.** When the app is enabled, Kiro Crew puts copies
+  of the kit's ten roles into `~/.kiro/agents/`, as
+  `agent-harness-kit--ahk-factory-<role>.json` with a `.template` file beside
+  each. They show up among your agents as `ahk-factory-developer` and so on.
+  Only the factory uses them, and only when you
+  [let it](#start-roles-without-being-asked). In a chat, use the kit's own
+  roles. Kiro Crew takes the copies away when you disable or uninstall the app.
+- **One more permission**, `=/api/spawn`: the app may ask Kiro Crew to start
+  those ten agents. When you update from a version without it, Kiro Crew leaves
+  it off until you approve it on the app's Details page, and the rest of the app
+  works without it. Kiro Crew's automatic updates pass over a version that asks
+  for a new permission: update the app yourself.
+
 ### After an update
 
 Your settings, tags and backups stay, and so do the kit's agents in your folder:
 an update of the app does not touch them. When the new version brings a newer
 kit, the Kit tab shows those agents as changed although you changed nothing.
 Tick Overwrite and install to bring them in line; the old file is backed up
-first. A factory that runs has to be [started anew](#keep-it-running).
+first. The ten copies for the factory are Kiro Crew's to renew, not yours. A
+factory that runs has to be [started anew](#keep-it-running).
 
 ### The app runs code on your machine
 
@@ -325,7 +341,10 @@ only) that Kiro Crew starts on your machine. It listens on `127.0.0.1` only,
 starts no other program, and has no install script and no hook. The factory is
 a second program in the same folder. Neither Kiro Crew nor the app starts it:
 it runs only when you start it yourself, and it does start others (`gh`, `git`
-and `kirocrew`, and through that the agents). What follows here is about the
+and `kirocrew`, and through that the agents). If you start it with
+`--start-with app`, the backend asks Kiro Crew to start the factory's agents
+([what that changes](#start-roles-without-being-asked)); otherwise the backend
+has no agent started. What follows here is about the
 backend and the page; [Run the factory](#run-the-factory) says what the second
 program does. Of the two programs, Kiro Crew's trust prompt and its app sandbox
 cover the backend only. The factory runs outside both, like any program you
@@ -335,7 +354,7 @@ It reads `~/.kiro/agents/`, the picked project's `.kiro/agents/`, the first
 line of each file under `~/.kiro/crew/sessions/`, each `state.json` under
 `~/.kiro/crew/subagents/`, and the usage files under
 `~/.kiro/crew/usage/tokens/` (agent, model, tokens and amount per answer; no
-chat text). It writes only when you press a button on the
+chat text). With two exceptions, below, it writes only when you press a button on the
 page, and only to `~/.kiro/agents/`, the picked project's `.kiro/agents/`, and
 its own data folder (tags, the dormancy threshold, one backup per edited
 file, and what you pressed on the Factory tab). A backup is a whole copy of the definition as it was: if the definition
@@ -357,13 +376,20 @@ a cron job or another app that reaches the backend through Kiro Crew gets
 `403`: it cannot read your agents' prompts, chat titles or tasks through this
 app, and it cannot change anything.
 
-There is one exception, and it stays inside the app's own data folder: the run
-ledger `runs.json` is written without anyone pressing anything, when the
-backend starts and every ten minutes after. It holds, per subagent run, the
-agent's name, the time, the run's ID, the parent session and the folder. Reading
-the page never writes it.
+Two things are written without anyone pressing anything. Both stay inside the
+app's own data folder, and reading the page never writes them:
 
-The page may call its own backend and five addresses of the dashboard.
+- The run ledger `runs.json`, when the backend starts and every ten minutes
+  after. It holds, per subagent run, the agent's name, the time, the run's ID,
+  the parent session and the folder.
+- Notes in `data/factory/starts/`, while that folder is there: a sign of life
+  every few seconds, and what came of each start the factory asked for. The
+  factory makes the folder when you start it with `--start-with app`. On Linux
+  Kiro Crew makes it as well, before it starts any agent, to keep agents from
+  writing there; then only the sign of life is written.
+
+The page may call its own backend and five addresses of the dashboard. A sixth
+one is for the backend.
 
 - `/api/agents/templates` and `/api/agents/detail` make an agent in
   `~/.kiro/agents/` and change one. The page calls them only when you press
@@ -379,6 +405,11 @@ The page may call its own backend and five addresses of the dashboard.
   what the dashboard's own project picker uses to list folders, make a new
   folder, and show and star projects. The page calls them only through that
   picker, when you press the button that opens it.
+- `/api/spawn`, this one address and nothing under it, starts an agent. The
+  backend calls it for a factory that was started with `--start-with app`, and
+  Kiro Crew lets it start only the agents this app brings. The permission is
+  open to the page's code too, and a start from there would count as yours, for
+  any agent. The page has no such call, and a test keeps it that way.
 
 Kiro Crew runs no code of a third-party app until you trust the app. Trusting
 this one app is enough. The setting "Trust every third-party app" (Settings →
@@ -433,7 +464,9 @@ nothing below happens.
   branch has moved on. Each waits under Approvals in the dashboard. The factory
   waits with it, says so on its status page, and never answers for you. Whether
   to change that on your machine is your decision: see Kiro Crew's documentation.
-  Keep a dashboard page open while it works. With none open, Kiro Crew refuses
+  You can also start the factory so that its roles, and nothing else, begin
+  [without being asked](#start-roles-without-being-asked). Otherwise keep a
+  dashboard page open while it works. With none open, Kiro Crew refuses
   a start at once, unless it sends approvals to your Slack. An approval that
   nobody answers within two hours is refused as well. Either way the request
   stops as "Needs attention" and nothing is lost: open the dashboard, press
@@ -441,7 +474,8 @@ nothing below happens.
 - **A role with a shell has to use it without being asked.** Where Kiro Crew
   is set to ask before an agent uses a tool, the factory stops the request at
   the first such role and says so. A role before it may already wait for an
-  answer there, because it writes files.
+  answer there, because it writes files. With `--start-with app` it stops before
+  the first role, whatever that role has.
 
 ### What happens
 
@@ -471,7 +505,6 @@ that is done, press "Resume" on the request's page.
 ### What it needs
 
 - macOS or Linux, with Kiro Crew running and this app installed and enabled.
-  The factory needs Kiro Crew 0.16.1 or later.
 - The whole kit, installed from the app's Kit tab.
 - Claude Code as Kiro Crew's agent harness (Settings → Agent Harness). The kit
   names its models `opus` and `sonnet`. Kiro's own harnesses, the default one
@@ -660,6 +693,7 @@ What it says is in `~/Library/Logs/agent-harness-kit-factory.log`, or in
 `journalctl --user -u agent-harness-kit-factory`.
 
 After an update of the app, start the factory anew, or the old program runs on.
+If you start it with `--start-with app`, first approve what the update asks for.
 In a terminal, stop it and start it again. For systemd it is
 `systemctl --user restart agent-harness-kit-factory`. For launchd:
 
@@ -671,11 +705,62 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/agent-harness-kit.factor
 If the second line fails, the old one may still be finishing its round. Wait a
 moment and run that line again.
 
+### Start roles without being asked
+
+Started with `--start-with app`, the factory does not start a role with the
+`kirocrew` command. It asks the app's backend, and the backend asks Kiro Crew in
+the app's name. Kiro Crew then starts the role without asking you. This is off
+unless you give that argument, and there is no switch for it on the page.
+
+What changes:
+
+- **Nobody is asked before a role starts, nor before it uses a tool**, the shell
+  included. You still approve each plan.
+- **It works only where agents need no OK for their tools.** On a machine that
+  is set to ask before an agent uses a tool, no role starts at all, and the
+  request stops as "Needs attention" and says why. The factory reads that
+  setting and never changes it.
+- **The factory uses the app's own copies of the roles**, such as
+  `ahk-factory-developer`. What you change in `ahk-developer` and the other
+  roles of the kit does not reach them. "Model per role" in the factory's
+  settings still counts.
+- **A role cannot ask for another one.** Kiro Crew keeps the folder for the
+  asks, `data/factory/starts/`, closed to every agent: its file tools refuse to
+  write there, and so does the sandbox it runs in. The backend also starts only
+  what the factory's record says is due, and at most 120 roles an hour.
+- **After a restart of Kiro Crew you may be asked once more**, for a role that
+  was waiting for a free place.
+
+Nobody has run it this way with real roles yet.
+
+To turn it on, in this order:
+
+1. When no role is running, [stop the factory](#stop-it).
+2. Update the app: `kirocrew app update agent-harness-kit`.
+3. In the dashboard, open the app's Details on the Library page and press
+   "Approve new permissions". It is for `=/api/spawn`. Until then Kiro Crew
+   refuses every start that the app asks for.
+4. Start the factory with the argument at the end. In a terminal:
+
+   ```bash
+   cd ~/.kiro/crew/apps/agent-harness-kit/backend
+   python3 -m factory.resident --data ~/.kiro/crew/apps/agent-harness-kit/data --repo owner/name --start-with app
+   ```
+
+   With launchd or systemd, add `--start-with app` to the end of the last line of
+   `~/.config/agent-harness-kit/factory.sh`, and start it as before.
+
+If you installed the app with this permission from the beginning, you approved it
+when you enabled the app: leave out steps 2 and 3.
+
+To go back, stop the factory and start it without `--start-with app`.
+
 ### Stop it
 
 Disabling or uninstalling the app does not stop the factory, because Kiro Crew
-did not start it. Until you stop it, it goes on, merges included. Stop it first,
-in the way you started it. launchd and systemd would otherwise keep trying to
+did not start it. Until you stop it, it goes on, merges included. (With
+`--start-with app` it can start no role while the app is off, but it still
+merges.) Stop it first, in the way you started it. launchd and systemd would otherwise keep trying to
 start a program that is gone.
 
 - In a terminal: Ctrl-C. It finishes the round it is in and ends.

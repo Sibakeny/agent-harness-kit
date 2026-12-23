@@ -9,7 +9,9 @@ The factory is two programs that share one folder under the app's data folder
   state file with a temporary file and a rename;
 - the **app backend**, which reads that state and writes the person's actions
   (approve, create a request, resume, cancel, settings) as action files the
-  resident process picks up.
+  resident process picks up. When a person started the resident process with
+  `--start-with app`, it also has Kiro Crew start the roles, from the app's own
+  copies of them in `agents/`.
 
 What both programs and the page agree on, with no GitHub call, no spawn and no
 file of the real store in it:
@@ -27,12 +29,14 @@ Both programs:
 
 The backend alone:
 
-    api.py  the answers under `/api/factory/`, and the action a press leaves in the inbox
+    api.py      the answers under `/api/factory/`, and the action a press leaves in the inbox
+    starter.py  the starts the resident process asks for, handed to Kiro Crew
 
 The resident process alone:
 
     resident.py  the tick, the recovery after a restart, and the start command
     runner.py    starting a role, looking at the runs, and the form of what a role hands back
+    starts.py    the second way to start one: asking the backend for it (`starter.py` uses its names and forms)
     briefs.py    the task text of every stage
     worktree.py  the factory's clone and one worktree per unit
     github.py    the real `GitHubApi`, over `gh`

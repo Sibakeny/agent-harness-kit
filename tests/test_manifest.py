@@ -5,10 +5,17 @@ import struct
 import unittest
 from pathlib import Path
 
+import backend_path  # noqa: F401 - the backend's modules
+from factory.starts import FOLDER
+
 ROOT = Path(__file__).resolve().parent.parent
 MANIFEST = json.loads((ROOT / "app.json").read_text(encoding="utf-8"))
 NAME = MANIFEST["name"]
 L10N_LIMITS = {"displayName": 120, "description": 1000, "pageLabel": 60}
+L10N_HIGHLIGHT_LIMIT = 300  # Kiro Crew drops the whole language when one highlight is longer (`apps/manifest_l10n.py`)
+FACTORY_ROLES = (
+    "product", "design", "delivery", "architect", "devsecops", "developer", "quality", "pipeline-deploy", "product-lead", "architecture-reviewer",
+)
 # The catalog's own limits (kirodotdev/KiroCrewApps, tools/publish.py): past them a picture is left out of the store.
 ICON_MAX_BYTES = 256 * 1024
 ART_MAX_BYTES = 1024 * 1024
@@ -44,7 +51,7 @@ class ManifestTest(unittest.TestCase):
         self.assertEqual(MANIFEST["license"], "MIT")
         self.assertTrue((ROOT / "LICENSE").is_file())
 
-    def test_the_page_may_call_its_own_backend_the_project_pickers_and_what_saves_an_agent(self):
+    def test_the_app_may_call_its_own_backend_the_project_pickers_what_saves_an_agent_and_what_starts_a_role(self):
         # The dashboard draws its project picker inside an app only when the app may call all of these;
         # without one of them the person sees "this app cannot show the project picker" instead of folders.
         picker = ["/api/browse-dirs", "/api/recent-projects", "/api/favorite-projects"]
@@ -54,9 +61,18 @@ class ManifestTest(unittest.TestCase):
         client = (ROOT / "ui" / "src" / "api.ts").read_text(encoding="utf-8")
         for address in save:
             self.assertIn(f"'{address}'", client)
+        # The backend starts a role of the factory there. The `=` is Kiro Crew's mark for this address and nothing under it.
+        start = ["=/api/spawn"]
         # A permission is shown to the person when they trust the app: add another here on purpose only.
-        self.assertEqual(MANIFEST["permissions"]["api"], [f"/apps/{NAME}/api", *picker, *save])
+        self.assertEqual(MANIFEST["permissions"]["api"], [f"/apps/{NAME}/api", *picker, *save, *start])
         self.assertEqual(set(MANIFEST["permissions"]), {"api"})
+
+    def test_the_page_starts_no_agent(self):
+        # A permission is open to the page's code too, and what the page asks for counts as asked by the person.
+        sources = [path for path in (ROOT / "ui" / "src").rglob("*") if path.is_file()]
+        self.assertGreater(len(sources), 10)
+        for path in sources:
+            self.assertNotIn("api/spawn", path.read_text(encoding="utf-8"), path.name)
 
     def test_the_backend_is_told_who_is_calling(self):
         self.assertIs(MANIFEST["backend"]["signedPrincipal"], True)
@@ -103,9 +119,22 @@ class ManifestTest(unittest.TestCase):
         self.assertEqual(pages[0]["label"], MANIFEST["displayName"])
         self.assertTrue(pages[0]["icon"])
 
-    def test_the_app_brings_no_agent_no_skill_no_setup_script(self):
-        for key in ("agents", "skills", "setup", "hooks", "crons"):
+    def test_the_app_brings_the_ten_roles_of_the_factory_and_no_other_agent_no_skill_no_setup_script(self):
+        # Kiro Crew puts these into the agents folder of everybody who enables the app: add another here on purpose only.
+        self.assertEqual(MANIFEST["agents"], [f"agents/ahk-factory-{role}.json" for role in FACTORY_ROLES])
+        self.assertEqual(sorted(MANIFEST["agents"]), sorted(f"agents/{path.name}" for path in (ROOT / "agents").glob("*.json")))
+        for rel in MANIFEST["agents"]:
+            with self.subTest(path=rel):
+                self.assertTrue(_stays_inside(rel))
+                self.assertEqual(json.loads((ROOT / rel).read_text(encoding="utf-8"))["name"], Path(rel).stem)
+        for key in ("skills", "setup", "hooks", "crons"):
             self.assertNotIn(key, MANIFEST)
+
+    def test_no_agent_may_write_where_the_starts_are_asked_for(self):
+        self.assertEqual(MANIFEST["agentReadOnlyDirs"], ["factory/starts"])
+        self.assertEqual(FOLDER, "starts")  # the folder the code uses: under another name the line above would close nothing
+        # Read in 0.16.1. An older Kiro Crew may pass over the line without a word, and the folder would stand open.
+        self.assertGreaterEqual(tuple(map(int, MANIFEST["minKiroCrewVersion"].split("."))), (0, 16, 1))
 
     def test_the_japanese_listing_is_there_and_within_limits(self):
         ja = MANIFEST["l10n"]["ja"]
@@ -115,6 +144,8 @@ class ManifestTest(unittest.TestCase):
             self.assertLessEqual(len(ja[key]), limit)
         self.assertTrue(re.search(r"[\u3040-\u30ff\u4e00-\u9fff]", ja["description"]), "the Japanese description is in Japanese")
         self.assertEqual(len(ja["highlights"]), len(MANIFEST["highlights"]))
+        for line in ja["highlights"]:
+            self.assertLessEqual(len(line), L10N_HIGHLIGHT_LIMIT, line[:40])
 
     def test_highlights_are_a_handful_of_plain_sentences(self):
         self.assertGreaterEqual(len(MANIFEST["highlights"]), 5)
