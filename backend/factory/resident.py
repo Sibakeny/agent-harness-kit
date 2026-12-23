@@ -41,7 +41,6 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
-import fcntl
 import hashlib
 import json
 import math
@@ -87,6 +86,11 @@ from .runner import Busy, Launcher, NotInForm, NotStarted, Unsure
 from .store import StaleState, Store
 from .texts import PLAN_FILES, plan_hash
 from .worktree import Worktrees, WorktreeError, drop, in_place
+
+try:
+    import fcntl
+except ImportError:  # Windows: `main` says so and ends
+    fcntl = None
 
 WAITS = "waits for a person to approve its start"  # a run's note while it does: it stays known after a restart
 UNANSWERED = "the start was not answered"  # a run's note from then on; without it a start was never asked for, as far as is known
@@ -206,6 +210,7 @@ class Resident:
         self._connect()
         self._inbox()
         self._connect()  # the settings may have changed
+        self._each(self._hear)  # before the board is read: a run whose id is known now is on it
         self._board = self.launcher.board()
         self._mode = self.launcher.approval_mode()
         if not self._board.reachable:
@@ -653,6 +658,12 @@ class Resident:
     def _counts(self, request: Request, run: StageRun) -> bool:
         """Whether the run works on the step the request is at: its answer moves the request, its failure counts."""
         return (run.stage, run.unit_id) in machine.stages_of(request) and run.started_at >= self._since(request, run.unit_id)
+
+    def _hear(self, request: Request) -> None:
+        """The word on starts that were left open in an earlier tick. Without one, the board is asked by the run's label."""
+        for run in request.runs:
+            if run.status == "starting" and run.ref is None:
+                self._begin(self._request(request.id), run, lambda: self.launcher.came_of(self._label(request, run)))
 
     def _collect(self, request: Request) -> None:
         for run in request.runs:  # first: what it finds decides which of the runs below are still followed
@@ -1125,8 +1136,9 @@ class Resident:
                 return
             role = STAGES[stage]["role"]
             model, _can_write, shell = self._role(role)
-            if shell and runner.asks_before_tools(self._mode):
-                why = f"{stage}: {role} uses a shell and the approval mode is {self._mode}"
+            if (shell or self.launcher.approves_tools) and runner.asks_before_tools(self._mode):
+                uses = "uses a shell" if shell else "would have every tool approved"
+                why = f"{stage}: {role} {uses} and the approval mode is {self._mode}"
                 self._save(self._apply(request, "unattended_not_possible", "factory", unit_id, detail=why))
                 return
             attempt = 1 + max((run.attempt for run in request.runs if (run.stage, run.unit_id) == (stage, unit_id)), default=0)
@@ -1153,8 +1165,12 @@ class Resident:
         run = dataclasses.replace(run, started_at=self._time())
         request = self._with(request, run)
         self._save(request)
+        self._begin(request, run, lambda: self.launcher.start(run.role, run.model, task))
+
+    def _begin(self, request: Request, run: StageRun, start: Callable[[], str | None]) -> None:
+        """Write down what came of a start: of one made now, or of one the launcher has word of only now."""
         try:
-            run_id = self.launcher.start(run.role, run.model, task)
+            run_id = start()
         except Busy as error:
             # Nothing began, so the run goes off the record again: no attempt, no failure, and the stage is due in the next tick.
             self._warnings.add("kiro_crew_busy")
@@ -1167,9 +1183,13 @@ class Resident:
             self._say(f"{request.id}: {run.id} may have started; the next ticks look for it ({said})")
             return
         except NotStarted as error:
-            self._fail(request, run, str(error), self.redact.line(error.note))
+            if self._counts(request, run):
+                self._fail(request, run, str(error), self.redact.line(error.note))
+            else:
+                self._save(self._with(request, run, status="lost", ended_at=self.now, note=self.redact.line(error.note) or str(error)))
             return
-        self._save(self._with(request, run, ref=RunRef("subagent", run_id)))
+        if run_id is not None:
+            self._save(self._with(request, run, ref=RunRef("subagent", run_id), note=""))
 
     def _prepare(self, request: Request, run: StageRun) -> str:
         """The folder of code, the files the stage reads that code makes, a clean place for what it leaves; the task text."""
@@ -1565,11 +1585,12 @@ def run(resident: Resident, lease: Lease, stop: Stop, log: Callable[[str], None]
     resident.goodbye()
 
 
-def build(root: Path, repo: str, log: Callable[[str], None]) -> Resident:
+def build(root: Path, repo: str, log: Callable[[str], None], start_with: str = "cli") -> Resident:
     """The resident process over the real parts. They are imported here, so this module and its tests need none of them."""
     from .cost import cost_of
     from .disk_store import DiskStore
     from .github import GitHub, run_gh
+    from .starts import AppLauncher
 
     def gh(args: list[str], stdin: bytes, env: dict[str, str]) -> tuple[int, bytes, bytes]:
         """`gh`, with a sign of life before each call: one step of a merge makes ten, and each may take its time."""
@@ -1599,7 +1620,7 @@ def build(root: Path, repo: str, log: Callable[[str], None]) -> Resident:
 
     version = json.loads((Path(__file__).resolve().parents[2] / "app.json").read_text(encoding="utf-8"))["version"]
     process = Resident(
-        store, hub, cost_of, runner.SpawnLauncher(), lambda settings, beat: Worktrees(root, settings.repo, settings.default_branch, beat=beat),
+        store, hub, cost_of, AppLauncher(root) if start_with == "app" else runner.SpawnLauncher(), lambda settings, beat: Worktrees(root, settings.repo, settings.default_branch, beat=beat),
         root, token_source=source, version=version, log=log,
     )
     return process
@@ -1609,6 +1630,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python3 -m factory.resident", description="The software factory's resident process.")
     parser.add_argument("--data", required=True, type=Path, help="the app's data folder, such as <app>/data")
     parser.add_argument("--repo", required=True, help="the GitHub repository the factory works on: owner/name")
+    parser.add_argument("--start-with", choices=("cli", "app"), default="cli", help="who starts the roles: the kirocrew command (cli, the default), or the app's backend")
     args = parser.parse_args(argv)
 
     def log(line: str) -> None:
@@ -1616,6 +1638,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if runner.inside_a_session():
         log("start this from a terminal or a login service, not from inside an agent session")
+        return 2
+    if fcntl is None:
+        log("cannot start: the factory does not run on this machine, which has no `fcntl` file locks. macOS and Linux have them")
         return 2
     missing = [name for name in TOOLS if shutil.which(name) is None]
     if missing:
@@ -1632,7 +1657,7 @@ def main(argv: list[str] | None = None) -> int:
     before = {name: signal.signal(name, stop) for name in (signal.SIGINT, signal.SIGTERM)}
     try:
         try:
-            resident = build(root, args.repo, log)
+            resident = build(root, args.repo, log, args.start_with)
         except Exception as error:  # noqa: BLE001 - every reason not to start is said in one line
             log(f"cannot start: {redactor(root, args.repo).line(str(error))}")
             return 2

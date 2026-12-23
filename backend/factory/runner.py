@@ -7,8 +7,9 @@ run is started, so another way can take the place of this one:
     board() -> Board                       one look at every run, once per tick
     answer(run_id) -> str | None           what the role said, while it is kept
     approval_mode() -> str                 how the machine treats a tool a role wants to use; read, never changed
+    came_of(label) -> run id | None        the word on a start that was `Unsure`, for a launcher that gets it later
 
-`SpawnLauncher` is the only one there is: `kirocrew spawn run --async`,
+`SpawnLauncher` is the one in use (`starts.py` has another): `kirocrew spawn run --async`,
 `kirocrew spawn list`, and the record folder Kiro Crew keeps per run
 (`~/.kiro/crew/subagents/<id>/`, read only, gone about an hour after the run).
 Everything that depends on how those look is in `_read_list`, `_read_record`
@@ -103,6 +104,8 @@ class Unsure(Exception):
 
 
 class Launcher:
+    approves_tools = False  # whether every tool of a run it starts is approved, whatever the machine is set to
+
     def start(self, role: str, model: str, task: str) -> str:
         raise NotImplementedError
 
@@ -114,6 +117,10 @@ class Launcher:
 
     def approval_mode(self) -> str:
         raise NotImplementedError
+
+    def came_of(self, label: str) -> str | None:
+        """Raises like `start` when nothing was started after all. None while there is no word."""
+        return None
 
 
 def asks_before_tools(approval_mode: str) -> bool:
@@ -188,6 +195,10 @@ def execute(environ: Mapping[str, str] | None = None) -> Execute:
         return done.returncode, done.stdout, done.stderr
 
     return run
+
+
+def passes_by_itself(refusal: str) -> bool:
+    return _BUSY.match(f"Error: {refusal}") is not None
 
 
 class SpawnLauncher(Launcher):
