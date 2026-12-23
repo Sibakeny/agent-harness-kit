@@ -512,11 +512,12 @@ nothing below happens.
   sandbox, a role with a shell can still write in the first of them. It goes no
   further than that, and other ways remain. The roles can write in the factory's clone
   and worktrees, and the factory runs `git` there: git settings that a role
-  leaves there can make the factory run another program. The roles also work
-  under your account: one that goes wrong can change files in your home folder,
-  or the programs of this app, and so make the factory run something else. It
-  can also set a label with your `gh` login. Their instructions tell them not to
-  stray; nothing on the machine stops them. A ruleset on GitHub can keep them
+  leaves there can make the factory run another program, write over its own
+  record, or fetch from another server. The roles also work under your account:
+  one that goes wrong can change files in your home folder, or the programs of
+  this app, and so make the factory run something else. It can also set a label
+  with your `gh` login. Their instructions tell them not to stray; nothing on
+  the machine stops them. A ruleset on GitHub can keep them
   from pushing: on the default branch, require your CI checks, require branches
   to be up to date before merging, and block force pushes. The factory warns
   when it sees no required check or no block on force pushes. GitHub gives a
@@ -601,11 +602,12 @@ that is done, press "Resume" on the request's page.
 - `gh` signed in (`gh auth login`) as someone who can write to the repository.
 - `git` able to push to `https://github.com/owner/name.git` without asking for
   a password. `gh auth setup-git` sets that up. This is for the roles, whose
-  `git` goes by your settings. The factory's own `git` asks `gh` for its login,
-  and follows no setting from your home folder or the machine, except which files
-  to ignore and how lines end. Those are `core.excludesFile` and `core.autocrlf`.
-  It looks for them in `~/.gitconfig` and `~/.config/git/config`, and not in a
-  file that one of these includes.
+  `git` goes by your settings. The factory's own `git` gets its login from `gh`
+  alone, and not from `~/.netrc`. It follows no setting from your home folder or
+  the machine, except which files to ignore and how lines end. Those are
+  `core.excludesFile` and `core.autocrlf`. The factory looks for them in
+  `~/.gitconfig` and `~/.config/git/config`, and not in a file that one of these
+  includes.
 - Checks that run on pull requests, such as a GitHub Actions workflow. Without
   any, nothing is merged: the factory waits for one, 30 minutes by default, and
   then counts the pull request as failed. Checks that did start get four times
