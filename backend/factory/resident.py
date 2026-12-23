@@ -214,7 +214,10 @@ class Resident:
         self._warnings = {"request_step_failed"} if self._behind else set()
         self._notes = {}
         self._heard = set()
-        self._each(self._take_over)
+        for request in self.state.requests:
+            if _of_before(request) and not self._guard(request.id, lambda: self._take_over(request)):
+                self._say(f"{request.id}: nothing is done for it until it is taken over from the earlier version. If this stays, take away "
+                          f"the folder {self.root / _in_record(request)}: nothing in it is needed, and its permissions may be in the way")
         self._connect()
         self._inbox()
         self._connect()  # the settings may have changed
@@ -302,9 +305,11 @@ class Resident:
         return next(request for request in self.state.requests if request.id == request_id)
 
     def _each(self, step: Callable[[Request], None]) -> None:
-        """One step for every request, each by itself: a request that cannot be moved never keeps the others from it."""
+        """One step for every request, each by itself: a request that cannot be moved never keeps the others from it. None for one
+        that is not taken over yet: what stands in its folder may be anybody's."""
         for request in self.state.requests:
-            self._guard(request.id, lambda: step(self._request(request.id)))
+            if not _of_before(request):
+                self._guard(request.id, lambda: step(self._request(request.id)))
 
     def _guard(self, what: str, step: Callable[[], None]) -> bool:
         """Do one step and keep what goes wrong in it from the others. Whether it was done."""
@@ -374,8 +379,6 @@ class Resident:
         """Once, for a request of an earlier version, which kept the factory's own files where the roles write. A text whose hash is
         on record is copied when it still is that text. No other file from there is read: a report is missing now, so its stage is
         done again, and findings are gone. Nor is one that stood in the new place before: roles could write there too until then."""
-        if request.input is None or request.input.body_path.startswith(f"{RECORD}/"):
-            return
         old, kept = self.root / "requests" / request.id, self._kept(request)
         self._clear(kept)
         if request.state == "done":
@@ -474,6 +477,8 @@ class Resident:
             return refuse("terminal")
         if action.kind == "cancel":
             return done(self._apply(request, "cancelled", "person:page", action=action.id))
+        if _of_before(request):
+            raise Later  # it could not be taken over: the press waits with it
         if action.kind == "resume":
             if request.state != "needs_attention":
                 return refuse("not_needs_attention")
@@ -1188,7 +1193,7 @@ class Resident:
         return self.settings.role_models.get(role) or spec["model"], "fs_write" in spec["tools"], "execute_bash" in spec["tools"]
 
     def _start(self, request: Request) -> None:
-        if self.github is None or not self._one_base or (request.approval is None and request.input is None):
+        if self.github is None or not self._one_base or _of_before(request) or (request.approval is None and request.input is None):
             return  # without GitHub nothing could be finished (the status says there is no token); without a snapshot there is nothing to read
         for stage, unit_id in machine.stages_due(request):
             if "kiro_crew_busy" in self._warnings:
@@ -1286,12 +1291,13 @@ class Resident:
 
     def _alive_runs(self) -> int:
         """The places that are taken. A run its request waits for has one from the moment it is written down, also while a
-        person decides whether it may start. Any other has one only while it lives and uses the machine."""
+        person decides whether it may start. Any other has one only while it lives and uses the machine, and so has one of a
+        request that is not taken over: nobody writes down that it ended."""
         count = 0
         watched = self.state.cursor.get("watch", [])
         for request in self.state.requests:
             for run in request.runs:
-                if run.status in LIVE and self._counts(request, run):
+                if run.status in LIVE and self._counts(request, run) and not _of_before(request):
                     count += 1
                 elif run.status in LIVE or [request.id, run.id] in watched:
                     count += self._look(request, run).state in (runner.QUEUED, runner.RUNNING, runner.UNKNOWN)
@@ -1537,6 +1543,11 @@ def _opened(root: Path, folder: Path) -> Iterator[int]:
 def _in_record(request: Request) -> str:
     """The folder of `Resident._kept`, seen from the factory's own."""
     return f"{RECORD}/requests/{request.id}"
+
+
+def _of_before(request: Request) -> bool:
+    """Whether a request still is as an earlier version left it: `Resident._take_over` has not been able to take it over."""
+    return request.input is not None and not request.input.body_path.startswith(f"{RECORD}/")
 
 
 _INPUT_STARTS = runner.as_data("\nTitle: ")

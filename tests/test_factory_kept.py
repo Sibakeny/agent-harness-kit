@@ -286,6 +286,26 @@ class EarlierVersionTests(Case):
         world.store.save(dataclasses.replace(state, revision=state.revision + 1, requests=(request,)))
         world.start()
 
+    def planted(self, world: World) -> Path:
+        """A folder with a file in it, where the factory will keep its own."""
+        folder = world.kept / "findings"
+        folder.mkdir(parents=True)
+        (folder / "forged.md").write_text("forged\n", encoding="utf-8")
+        return folder
+
+    def stands_still(self, world: World, folder: Path) -> None:
+        """Nothing is done for the request while nobody can remove what is in `folder`, and the log says where to look."""
+        before, runs, writes = world.request, len(world.host.runs), len(world.hub.writes)
+        folder.chmod(0o555)
+        try:
+            for _ in range(5):
+                world.tick()
+        finally:
+            folder.chmod(0o700)
+        self.assertEqual((world.request, len(world.host.runs), len(world.hub.writes)), (before, runs, writes))
+        self.assertIn(f"/{RECORD}/requests/{before.id}: ", world.logged[-1])
+        self.assertIn("request_step_failed", world.status.warnings)  # whose words on the page send a person to the log
+
     def missing(self, run: dict) -> list[Path]:
         """What a run was told to read and is not there. Only a unit with a screen has a design.md."""
         reads = [Path(line.removeprefix("- ")) for line in run["task"].partition("Read:\n")[2].partition("\n\n")[0].splitlines()]
@@ -340,8 +360,9 @@ class EarlierVersionTests(Case):
 
     def test_a_verdict_that_stood_there_before_does_not_count(self):
         """The stage had ended, and the process before had not read the report yet. It is done again, whatever stands in the old
-        place, or in the new one, where roles could write too as long as that version ran."""
-        for step, planted in itertools.product(("-/plan_check_product", "-/plan_check_architecture", "u1/security", "u1/review"), (False, True)):
+        place, or in the new one, where roles could write too as long as that version ran. What cannot be removed there keeps the
+        request where it is, until somebody takes it away."""
+        for step, planted in itertools.product(("-/plan_check_product", "-/plan_check_architecture", "u1/security", "u1/review"), ("", "planted", "planted for good")):
             unit_id, stage = step.split("/")
             with self.subTest(step, planted=planted):
                 world = self.building() if unit_id == "u1" else World(self)
@@ -357,6 +378,8 @@ class EarlierVersionTests(Case):
                 there = (world.kept if planted else world.home) / runner.outputs_of(stage, run.unit_id)[0]
                 there.parent.mkdir(parents=True, exist_ok=True)
                 there.write_text(f"{good}\nHead: {'0' * 39}1\n\nnone\n\n{good}\n", encoding="utf-8")
+                if planted == "planted for good":
+                    self.stands_still(world, there.parent)
                 world.until(lambda: [one for one in world.runs(stage) if one.attempt == 2 and one.status == "finished"], 20)
                 self.assertEqual((merged(world), world.runs(stage)[0].status), (0, "failed"))
                 again = "design_plan" if unit_id == "-" else "fix"
@@ -424,6 +447,55 @@ class EarlierVersionTests(Case):
         written = len(world.hub.writes)
         world.tick()
         self.assertEqual(len(world.hub.writes), written)
+
+    def test_nor_while_it_cannot_be_taken_over(self):
+        world = self.building()
+        world.until_state("done")
+        world.tick()
+        comments = set(world.hub.comments[42])
+        self.as_before(world)
+        self.stands_still(world, self.planted(world))
+        for _ in range(3):
+            world.tick()
+        self.assertEqual((set(world.hub.comments[42]), len(comments)), (comments, 2))
+
+    def test_one_that_cannot_be_taken_over_keeps_no_other_waiting(self):
+        """Its run has ended, and takes no place any more although nobody wrote that down."""
+        world = self.building()
+        world.until(lambda: world.runs("implement"))
+        self.as_before(world)
+        before, stuck = world.request, self.planted(world)
+        stuck.chmod(0o555)
+        try:
+            world.press("create", title="OTHER", body="BODY")
+            world.until(lambda: len(world.store.load().requests) == 2 and world.request.state == "awaiting_approval")
+            world.press("approve", world.request.id, plan_hash=world.request.plan_hash)
+            world.until_state("done")
+            self.assertEqual(world.store.load().requests[0], before)
+        finally:
+            stuck.chmod(0o700)
+        world.until(lambda: world.store.load().requests[0].state == "done")
+        self.assertEqual(merged(world), 4)
+
+    def test_a_press_waits_with_it_and_a_cancel_does_not(self):
+        for kind in ("approve", "cancel"):
+            with self.subTest(kind):
+                world = World(self)
+                world.ask()
+                world.until_state("awaiting_approval")
+                self.as_before(world)
+                stuck = self.planted(world)
+                stuck.chmod(0o555)
+                try:
+                    action = world.press(kind, world.request.id, **({"plan_hash": world.request.plan_hash} if kind == "approve" else {}))
+                    for _ in range(3):
+                        world.tick()
+                    self.assertEqual((world.request.state, len(world.store.inbox())), ("awaiting_approval", 1) if kind == "approve" else ("cancelled", 0))
+                finally:
+                    stuck.chmod(0o700)
+                world.tick()
+                self.assertEqual((world.outcome(action).code, len(world.store.inbox())), ("taken", 0))
+                world.until_state("done" if kind == "approve" else "cancelled")
 
 
 if __name__ == "__main__":
