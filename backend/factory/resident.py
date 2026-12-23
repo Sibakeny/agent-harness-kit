@@ -26,33 +26,39 @@ and made again, and then the first one comes through after all. Both are
 watched, no answer of either is taken, and the stage is done once more when
 both have ended.
 
-The roles can write in a request's folder, so what is in it is read, written
-and removed only where it is what it says: `_folder`, `_write` and `_clear`
-here, `handed` in `runner.py`.
+A request has two folders. The roles write in `requests/<id>/` (`_folder`), so
+what is in it is theirs, and it is read, written and removed only where it is
+what it says: `_write` and `_clear` here, `handed` in `runner.py`. What the
+factory writes itself and goes by later is in `record/requests/<id>/`
+(`_kept`), where the roles read and cannot write.
 
 What it writes, all under `<data>/factory/`: in `record/`, which is closed to
 agents (`store.RECORD`), the state through its `Store`, with the times of the
 last hour's writes to GitHub, so that starting it again and again gets nobody
 past the limit, and `lease.lock` and `lease.json`; and per request
-`requests/<id>/` with the snapshot of the input, the files the roles
-leave, the approved copies (`frozen/`), the findings a stage is sent back with,
-and `mirror.json` (the status comment's id and what was last written to the
-issue).
+`record/requests/<id>/` with the snapshot of the input, the approved copies
+(`frozen/`), the change a reviewer reads, the reviewers' reports, the findings a
+stage is sent back with, the texts for GitHub, and `mirror.json` (the status
+comment's id and what was last written to the issue).
 """
 from __future__ import annotations
 
 import argparse
+import contextlib
 import dataclasses
+import errno
 import hashlib
 import json
 import math
 import os
 import re
+import secrets
 import shutil
 import signal
+import stat
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import kit
@@ -87,7 +93,7 @@ from .redact import Redactor, block, literal, seen
 from .runner import Busy, Launcher, NotInForm, NotStarted, Unsure
 from .store import RECORD, StaleState, Store
 from .texts import PLAN_FILES, plan_hash
-from .worktree import Worktrees, WorktreeError, drop, git_problem, in_place
+from .worktree import Worktrees, WorktreeError, git_problem, in_place
 
 try:
     import fcntl
@@ -214,6 +220,10 @@ class Resident:
         self._notes = {}
         self._heard = set()
         self._asked_for = set()
+        for request in self.state.requests:
+            if _of_before(request) and not self._guard(request.id, lambda: self._take_over(request)):
+                self._say(f"{request.id}: nothing is done for it until it is taken over from the earlier version. If this stays, take away "
+                          f"the folder {self.root / _in_record(request)}: nothing in it is needed, and its permissions may be in the way")
         self._connect()
         self._inbox()
         self._connect()  # the settings may have changed
@@ -302,9 +312,11 @@ class Resident:
         return next(request for request in self.state.requests if request.id == request_id)
 
     def _each(self, step: Callable[[Request], None]) -> None:
-        """One step for every request, each by itself: a request that cannot be moved never keeps the others from it."""
+        """One step for every request, each by itself: a request that cannot be moved never keeps the others from it. None for one
+        that is not taken over yet: what stands in its folder may be anybody's."""
         for request in self.state.requests:
-            self._guard(request.id, lambda: step(self._request(request.id)))
+            if not _of_before(request):
+                self._guard(request.id, lambda: step(self._request(request.id)))
 
     def _guard(self, what: str, step: Callable[[], None]) -> bool:
         """Do one step and keep what goes wrong in it from the others. Whether it was done."""
@@ -353,22 +365,68 @@ class Resident:
         return machine.apply(request, Event(self.now, kind, who, unit_id, data), self.settings)
 
     def _folder(self, request: Request) -> Path:
+        """Where the roles leave their files. Any role that runs can change what is in it."""
         folder = self.root / "requests" / request.id
         if not in_place(folder):
             raise NotInForm(f"requests/{request.id} is a link, or behind one")
         return folder
 
+    def _kept(self, request: Request) -> Path:
+        """Where the factory keeps what it wrote itself: in the record, so no role changes it."""
+        folder = self.root / _in_record(request)
+        if not in_place(folder):
+            raise NotInForm(f"{_in_record(request)} is a link, or behind one")
+        return folder
+
+    def _left_in(self, request: Request, stage: str) -> Path:
+        """Where the outputs of a stage are. A report with a verdict is the role's answer, and the factory writes it down."""
+        return self._kept(request) if stage in runner.VERDICTS else self._folder(request)
+
+    def _take_over(self, request: Request) -> None:
+        """Once, for a request of an earlier version, which kept the factory's own files where the roles write. A text whose hash is
+        on record is copied when it still is that text. No other file from there is read: a report is missing now, so its stage is
+        done again, and findings are gone. Nor is one that stood in the new place before: roles could write there too until then."""
+        old, kept = self.root / "requests" / request.id, self._kept(request)
+        self._clear(kept)
+        if request.state == "done":
+            self._write(kept / "mirror.json", json.dumps({"report": "sending"}) + "\n")  # nobody knows whether it was sent: not twice
+        try:
+            text = runner.handed(old / "input/input.md")
+        except NotInForm:
+            text = b""
+        if _is_the_text(text, request.input):
+            self._write(kept / "input/input.md", text)
+        self._write(kept / "input/source.json", _source_to_read(request))
+        for name, content in (self._approved(request, old) or {}).items():
+            self._write(kept / "frozen" / name, content)
+        for unit in request.units:
+            if unit.pr is not None and "reviewing" in (unit.state, unit.resume_to):  # it got there by green checks of this head
+                self._write(kept / f"units/{unit.spec.id}/ci.txt", runner.as_data(f"Checks of {unit.pr.head}: green.\n"))
+        frozen = request.frozen and dataclasses.replace(request.frozen, body_path=f"{_in_record(request)}/frozen/input.md")
+        taken = dataclasses.replace(request.input, body_path=f"{_in_record(request)}/input/input.md")
+        self._save(dataclasses.replace(request, input=taken, frozen=frozen))
+
     def _write(self, path: Path, content: str | bytes) -> None:
-        """A file in a request's folder. A link in its own place is replaced; one on the way to it is not followed."""
-        if not in_place(path.parent):
-            raise NotInForm(f"{path.parent.name}, where {path.name} goes, is a link, or behind one")
-        app_store.write_atomic(path, content)
+        """A file in one of a request's folders, whole or not at all. A link in its own place is replaced; one on the way to it is
+        not followed."""
+        with _opened(self.root, path.parent) as at:
+            part = f".ahk-{secrets.token_hex(8)}.tmp"
+            try:
+                with open(part, "xb", opener=lambda name, flags: os.open(name, flags, 0o600, dir_fd=at)) as out:
+                    out.write(content.encode() if isinstance(content, str) else content)
+                os.replace(part, path.name, src_dir_fd=at, dst_dir_fd=at)
+            except BaseException:
+                with contextlib.suppress(OSError):
+                    os.unlink(part, dir_fd=at)
+                raise
 
     def _clear(self, path: Path) -> None:
-        """Take a file or a folder in a request's folder away, whatever stands there."""
-        if not in_place(path.parent):
-            raise NotInForm(f"{path.parent.name}, where {path.name} was, is a link, or behind one")
-        drop(path)
+        """Take a file or a folder in one of a request's folders away, whatever stands there. The folder it was in is there then."""
+        with _opened(self.root, path.parent) as at, contextlib.suppress(FileNotFoundError):
+            if stat.S_ISDIR(os.stat(path.name, dir_fd=at, follow_symlinks=False).st_mode):
+                shutil.rmtree(path.name, dir_fd=at)
+            else:
+                os.unlink(path.name, dir_fd=at)
 
     # --- the person's actions ---------------------------------------------------------------------------------------
 
@@ -426,6 +484,8 @@ class Resident:
             return refuse("terminal")
         if action.kind == "cancel":
             return done(self._apply(request, "cancelled", "person:page", action=action.id))
+        if _of_before(request):
+            raise Later  # it could not be taken over: the press waits with it
         if action.kind == "resume":
             if request.state != "needs_attention":
                 return refuse("not_needs_attention")
@@ -501,16 +561,16 @@ class Resident:
             units=(), runs=(), events=(Event(self.now, "created", f"person:{by}", None, data),), attention=None, plan_not_ready_count=0,
             stage_failures=0, resume_to=None, state_since=self.now,
         )
+        self._clear(self._kept(request))  # nothing in there can be of a request that is only made now
         return dataclasses.replace(request, input=self._snapshot(request, title, body, text_hash, "input"))
 
     def _snapshot(self, request: Request, title: str, body: str, text_hash: str, into: str) -> FrozenInput:
         """The title and body as a file marked as data: `input/` for the plan, `frozen/` for everything after the approval."""
-        folder = self._folder(request) / into
+        folder = self._kept(request) / into
         _private(self.root / "requests")
         self._write(folder / "input.md", f"{_INPUT_STARTS}{title}\n\n{body}\n")
-        source = {"notice": runner.DATA_MARK, "kind": request.source.kind, "repo": request.source.repo, "issue": request.source.issue_number, "url": request.source.url}
-        self._write(folder / "source.json", json.dumps(source, ensure_ascii=False, indent=1) + "\n")
-        return FrozenInput(request.title, f"{into}/input.md", text_hash, self.now)
+        self._write(folder / "source.json", _source_to_read(request))
+        return FrozenInput(request.title, f"{_in_record(request)}/{into}/input.md", text_hash, self.now)
 
     def _listen(self, request: Request) -> None:
         """The stop label, a changed text, and the approval label of one issue."""
@@ -588,19 +648,19 @@ class Resident:
             self._save(self._apply(request, "input_changed", "github", hash=read.hash, **data))
             return True
         if request.input is not None and request.input.hash == read.hash:
-            if not self._holds_the_text(request):  # a process died between the file and the record, or a role wrote over it
+            if not self._holds_the_text(request):  # a process died between the file and the record
                 self._say(f"{request.id}: input.md was not the text on record; it is written again")
                 self._snapshot(request, read.title, read.body, read.hash, "input")
             return False
         # A stopped request stays stopped and starts over from intake when it is resumed.
         changed = dataclasses.replace(self._apply(request, "input_changed", "github", hash=read.hash, **data), title=" ".join(read.title.split()))
-        self._clear(self._folder(request) / "findings")  # they were about the plan of the old text
+        self._clear(self._kept(request) / "findings")  # they were about the plan of the old text
         self._save(dataclasses.replace(changed, input=self._snapshot(changed, read.title, read.body, read.hash, "input")))
         return True
 
     def _holds_the_text(self, request: Request) -> bool:
         try:
-            return _is_the_text(runner.handed(self._folder(request) / request.input.body_path), request.input)
+            return _is_the_text(runner.handed(self._kept(request) / "input/input.md"), request.input)
         except NotInForm:
             return False
 
@@ -617,16 +677,16 @@ class Resident:
         if seen != request.plan_hash:
             return request
         try:
-            folder = self._folder(request)
-            plan, text = self._plan(folder), runner.handed(folder / request.input.body_path)
+            kept = self._kept(request)
+            plan, text = self._plan(self._folder(request)), runner.handed(kept / "input/input.md")
         except NotInForm:
             plan, text = None, b""
         if plan is None or plan_hash(plan) != request.plan_hash or not _is_the_text(text, request.input):
             self._note(request, "plan_files_changed")
             return request
         for name, content in {**plan, "input.md": text}.items():
-            self._write(folder / "frozen" / name, content)  # the bytes that were just hashed, not the files once more
-        frozen = dataclasses.replace(request.input, body_path="frozen/input.md", taken_at=self.now)
+            self._write(kept / "frozen" / name, content)  # the bytes that were just hashed, not the files once more
+        frozen = dataclasses.replace(request.input, body_path=f"{_in_record(request)}/frozen/input.md", taken_at=self.now)
         approval = {"by": by, "via": via, "at": at, "event_id": event_id, "input_hash": request.input.hash, "plan_hash": seen}
         who = f"person:{by}" if via == "label" else "person:page"
         try:
@@ -639,6 +699,15 @@ class Resident:
     def _plan(folder: Path) -> dict[str, bytes]:
         """The plan's files as they are. `NotInForm` when one is not there."""
         return {name: runner.handed(folder / name) for name in PLAN_FILES}
+
+    def _approved(self, request: Request, folder: Path) -> dict[str, bytes] | None:
+        """The approved plan and text as they are in `folder`. None unless they are the ones on record."""
+        try:
+            files = {**self._plan(folder / "frozen"), "input.md": runner.handed(folder / "frozen/input.md")}
+        except NotInForm:
+            return None
+        same = request.approval is not None and plan_hash(files) == request.approval.plan_hash
+        return files if same and _is_the_text(files["input.md"], request.frozen) else None
 
     # --- the runs ---------------------------------------------------------------------------------------------------
 
@@ -853,10 +922,12 @@ class Resident:
                 raise  # git could not answer: ask again next tick
             self._fail(request, run, str(error), self.redact.line(error.note))
             return
-        folder, outputs = self._folder(request), runner.outputs_of(run.stage, run.unit_id)
-        if run.stage not in runner.VERDICTS and run.stage != "prepare_pr":
+        outputs = runner.outputs_of(run.stage, run.unit_id)
+        if run.stage in runner.VERDICTS:
+            outputs = tuple(f"{_in_record(request)}/{name}" for name in outputs)
+        elif run.stage != "prepare_pr":
             for name in outputs:
-                runner.mark_as_data(folder / name, self._write)
+                runner.mark_as_data(self._folder(request) / name, self._write)
         self._save(self._with(request, run, status="finished", ended_at=self.now, outputs=outputs, note=note or "ended with its outputs in form"))
 
     def _keep_answer(self, request: Request, run: StageRun) -> None:
@@ -868,7 +939,7 @@ class Resident:
             return  # kept before, or there is none: the form of the file says which
         report = runner.report_in(answer, self._label(request, run))
         try:
-            self._write(self._folder(request) / runner.outputs_of(run.stage, run.unit_id)[0], runner.with_its_verdict(run.stage, report, self.redact(report)))
+            self._write(self._left_in(request, run.stage) / runner.outputs_of(run.stage, run.unit_id)[0], runner.with_its_verdict(run.stage, report, self.redact(report)))
         except NotInForm:
             return  # said when the form is checked
 
@@ -897,7 +968,7 @@ class Resident:
 
     def _form(self, request: Request, run: StageRun) -> None:
         """The part of `_check` that needs the files alone."""
-        folder = self._folder(request)
+        folder = self._left_in(request, run.stage)
         runner.check_form(run.stage, folder, run.unit_id)
         if run.stage == "review" and runner.reviewed_head(folder, run.unit_id) != request.unit(run.unit_id).pr.head:
             raise NotInForm("the review does not name the pull request's head, once, in a line of its own")
@@ -965,36 +1036,36 @@ class Resident:
 
     def _result(self, request: Request, unit: Unit | None) -> Request:
         """Every stage of the state is done and in form: what they say, as the event that moves the request."""
-        folder, stages = self._folder(request), machine.stages_of(request)
+        folder, kept, stages = self._folder(request), self._kept(request), machine.stages_of(request)
         if request.state == "intake":
             return self._apply(request, "intake_done", "role:ahk-product")
         if request.state == "planning":
             return self._apply(request, "plan_done", "role:ahk-delivery", units=runner.read_plan(folder), plan_hash=plan_hash(self._plan(folder)))
         if request.state == "plan_check":
-            verdicts = [runner.verdict(stage, folder, None) for stage, _unit in stages]
+            verdicts = [runner.verdict(stage, kept, None) for stage, _unit in stages]
             if verdicts == ["READY", "READY"]:
                 return self._apply(request, "plan_check_ready", "factory")
-            self._findings(folder / "findings", [folder / runner.outputs_of(stage, None)[0] for stage, _unit in stages])
+            self._findings(kept / "findings", [kept / runner.outputs_of(stage, None)[0] for stage, _unit in stages])
             return self._apply(request, "plan_check_not_ready", "factory", detail="the plan was judged NOT-READY")
         unit_id = unit.spec.id
-        home = folder / f"units/{unit_id}"
+        home, own = folder / f"units/{unit_id}", kept / f"units/{unit_id}"
         if unit.state == "designing":
             return self._apply(request, "design_done", "role:ahk-design", unit_id)
         if unit.state in ("implementing", "fixing"):
             return self._apply(request, "implement_done" if unit.state == "implementing" else "fix_done", "role:ahk-developer", unit_id)
         if unit.state == "verifying":
             passed = runner.read_json(home / "verification.json")["passed"] is True
-            approved = runner.verdict("security", folder, unit_id) == "APPROVE"
+            approved = runner.verdict("security", kept, unit_id) == "APPROVE"
             if passed and approved:
                 return self._apply(request, "verify_passed", "factory", unit_id)
-            self._findings(home / "findings", ([] if passed else [home / "verification.md", home / "verification.json"]) + ([] if approved else [home / "security.md"]))
+            self._findings(own / "findings", ([] if passed else [home / "verification.md", home / "verification.json"]) + ([] if approved else [own / "security.md"]))
             what = " and ".join([*([] if passed else ["the checks did not pass"]), *([] if approved else ["the security review asks for changes"])])
             return self._apply(request, "verify_failed", "factory", unit_id, detail=what)
         if unit.state == "preparing_pr":
             return self._open_pr(request, unit)
-        if runner.verdict("review", folder, unit_id) == "READY":
+        if runner.verdict("review", kept, unit_id) == "READY":
             return self._apply(request, "review_ready", "role:ahk-architecture-reviewer", unit_id, head=unit.pr.head)
-        self._findings(home / "findings", [home / "review.md"])
+        self._findings(own / "findings", [own / "review.md"])
         return self._apply(request, "review_not_ready", "role:ahk-architecture-reviewer", unit_id, head=unit.pr.head, detail="the review says NOT-READY")
 
     def _findings(self, into: Path, files: list[Path]) -> None:
@@ -1017,7 +1088,8 @@ class Resident:
         unit_id, home = unit.spec.id, self._folder(request) / f"units/{unit.spec.id}"
         head = runner.read_json(home / "pr.json")["head"]
         run = next(one for one in reversed(request.runs) if one.stage == "prepare_pr" and one.unit_id == unit_id)
-        title, body = home / "pull-request/title.txt", home / "pull-request/body.md"
+        texts = self._kept(request) / f"units/{unit_id}/pull-request"
+        title, body = texts / "title.txt", texts / "body.md"
         self._write(title, _no_closing_words(self._public(runner.handed_text(home / "pr-title.txt").strip())) + "\n")
         issue = f"Issue: {request.source.url}\n" if request.source.kind == "issue" else ""
         said = _no_closing_words(self._public(runner.handed_text(home / "pr-body.md").strip()))
@@ -1059,12 +1131,12 @@ class Resident:
             result, why = "red", "the checks did not end"
         if result == "pending":
             return None
-        home = self._folder(request) / f"units/{unit.spec.id}"
+        own = self._kept(request) / f"units/{unit.spec.id}"
         names = "".join(f"- failed: {name}\n" for name in found.failed)
-        self._write(home / "ci.txt", runner.as_data(f"Checks of {found.head}: {result}, {found.total} in all. {why if result == 'red' else ''}\n{names}"))
+        self._write(own / "ci.txt", runner.as_data(f"Checks of {found.head}: {result}, {found.total} in all. {why if result == 'red' else ''}\n{names}"))
         if result == "green":
             return self._apply(request, "ci_green", "github", unit.spec.id, head=found.head)
-        self._findings(home / "findings", [home / "ci.txt"])
+        self._findings(own / "findings", [own / "ci.txt"])
         return self._apply(request, "ci_red", "github", unit.spec.id, head=found.head, detail=why)
 
     def _merge(self, request: Request, unit: Unit) -> Request | None:
@@ -1136,7 +1208,7 @@ class Resident:
         return self.settings.role_models.get(role) or spec["model"], "fs_write" in spec["tools"], "execute_bash" in spec["tools"]
 
     def _start(self, request: Request) -> None:
-        if self.github is None or not self._one_base or (request.approval is None and request.input is None):
+        if self.github is None or not self._one_base or _of_before(request) or (request.approval is None and request.input is None):
             return  # without GitHub nothing could be finished (the status says there is no token); without a snapshot there is nothing to read
         for stage, unit_id in machine.stages_due(request):
             if "kiro_crew_busy" in self._warnings:
@@ -1227,43 +1299,38 @@ class Resident:
 
     def _prepare(self, request: Request, run: StageRun) -> str:
         """The folder of code, the files the stage reads that code makes, a clean place for what it leaves; the task text."""
-        folder, trees, unit_id = self._folder(request), self._git(), run.unit_id
+        folder, kept, trees, unit_id = self._folder(request), self._kept(request), self._git(), run.unit_id
         worktree, branch, head = None, "", ""
         if unit_id is not None:
-            try:
-                same = plan_hash(self._plan(folder / "frozen")) == request.approval.plan_hash
-                same = same and _is_the_text(runner.handed(folder / request.frozen.body_path), request.frozen)
-            except NotInForm:
-                same = False
-            if not same:
+            if self._approved(request, kept) is None:
                 raise NotStarted("the copies of the approved plan or of the request's text were changed")
             unit = request.unit(unit_id)
-            branch, home = unit.branch, folder / f"units/{unit_id}"
+            branch, own = unit.branch, kept / f"units/{unit_id}"
             begun = any(one.unit_id == unit_id and one.ref is not None for one in request.runs)
             worktree = (trees.existing if begun else trees.fresh)(request.id, unit_id, branch)
             spec = {"notice": runner.DATA_MARK, **to_json(unit.spec)}
-            self._write(home / "unit.json", json.dumps(spec, ensure_ascii=False, indent=1) + "\n")
+            self._write(own / "unit.json", json.dumps(spec, ensure_ascii=False, indent=1) + "\n")
             head = unit.pr.head if run.stage == "review" else ""
             if run.stage in ("security", "review"):
-                self._write(home / "diff.patch", runner.as_data(trees.diff(request.id, unit_id, head or None)))
+                self._write(own / "diff.patch", runner.as_data(trees.diff(request.id, unit_id, head or None)))
             if run.stage == "review":  # the pull request's text was made from it before, without the mark
-                runner.mark_as_data(home / "pr-body.md", self._write)
+                runner.mark_as_data(folder / f"units/{unit_id}/pr-body.md", self._write)
         elif briefs.BRIEFS[run.stage].where == "clone":
             trees.refresh()
         for name in runner.outputs_of(run.stage, unit_id):
-            self._clear(folder / name)  # what is there after the run is this run's
-            (folder / name).parent.mkdir(parents=True, exist_ok=True)
+            self._clear(self._left_in(request, run.stage) / name)  # what is there after the run is this run's
         can_write = self._role(run.role)[1]
-        return briefs.task(run.stage, self._label(request, run), folder, unit_id, can_write, trees.clone, worktree, branch, self.settings.default_branch, head)
+        return briefs.task(run.stage, self._label(request, run), folder, kept, unit_id, can_write, trees.clone, worktree, branch, self.settings.default_branch, head)
 
     def _alive_runs(self) -> int:
         """The places that are taken. A run its request waits for has one from the moment it is written down, also while a
-        person decides whether it may start. Any other has one only while it lives and uses the machine."""
+        person decides whether it may start. Any other has one only while it lives and uses the machine, and so has one of a
+        request that is not taken over: nobody writes down that it ended."""
         count = 0
         watched = self.state.cursor.get("watch", [])
         for request in self.state.requests:
             for run in request.runs:
-                if run.status in LIVE and self._counts(request, run):
+                if run.status in LIVE and self._counts(request, run) and not _of_before(request):
                     count += 1
                 elif run.status in LIVE or [request.id, run.id] in watched:
                     count += self._look(request, run).state in (runner.QUEUED, runner.RUNNING, runner.UNKNOWN)
@@ -1294,7 +1361,7 @@ class Resident:
 
     def _ledger(self, request: Request) -> dict:
         try:
-            return runner.read_json(self._folder(request) / "mirror.json")
+            return runner.read_json(self._kept(request) / "mirror.json")
         except NotInForm:
             return {}
 
@@ -1302,7 +1369,7 @@ class Resident:
         """The state on the issue: its label, the one status comment, and at the end the report. Each only when it changed."""
         if request.source.kind != "issue" or request.source.repo != self.settings.repo:
             return  # of a repository this process was pointed at before: the same number is another issue here
-        issue, ledger, folder = request.source.issue_number, self._ledger(request), self._folder(request)
+        issue, ledger, folder = request.source.issue_number, self._ledger(request), self._kept(request)
 
         def note(**changes) -> None:
             ledger.update(issue=issue, **changes)
@@ -1404,10 +1471,13 @@ class Resident:
 
     def _plan_to_read(self, request: Request) -> list[str]:
         """The plan for the person who approves it, who may read nothing but this comment. It stands in blocks of code: there
-        GitHub draws every character, and no comment, tag, link or picture in it works."""
+        GitHub draws every character, and no comment, tag, link or picture in it works. It is the plan on record, or none."""
         units, hidden = self._shown("\n\n".join(_unit_to_read(spec) for spec in request.plan_units))
         try:
-            plan, more = self._shown(runner.handed_text(self._folder(request) / "plan.md").removeprefix(runner.as_data("")))
+            files = self._plan(self._folder(request))
+            if plan_hash(files) != request.plan_hash:
+                raise NotInForm("the plan's files are not the ones on record")
+            plan, more = self._shown(runner.decoded(files["plan.md"]).removeprefix(runner.as_data("")))
         except NotInForm:
             plan, more = "(The file of the plan cannot be read.)", 0
         lines = [""]
@@ -1496,7 +1566,45 @@ def _private(folder: Path) -> None:
     folder.chmod(0o700)
 
 
+@contextlib.contextmanager
+def _opened(root: Path, folder: Path) -> Iterator[int]:
+    """A folder somewhere in the factory's own, made where it is missing, as a descriptor. Each step is opened from the one before
+    and none follows a link, so a role that puts one on the way, at any moment, does not lead the factory to another place."""
+    root.mkdir(parents=True, exist_ok=True)
+    at = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        for step in folder.relative_to(root).parts:
+            with contextlib.suppress(FileExistsError):
+                os.mkdir(step, 0o700, dir_fd=at)
+            try:
+                below = os.open(step, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=at)
+            except OSError as error:
+                if error.errno in (errno.ELOOP, errno.ENOTDIR):
+                    raise NotInForm(f"{step}, on the way to {folder.name}, is a link or no folder") from None
+                raise
+            os.close(at)
+            at = below
+        yield at
+    finally:
+        os.close(at)
+
+
+def _in_record(request: Request) -> str:
+    """The folder of `Resident._kept`, seen from the factory's own."""
+    return f"{RECORD}/requests/{request.id}"
+
+
+def _of_before(request: Request) -> bool:
+    """Whether a request still is as an earlier version left it: `Resident._take_over` has not been able to take it over."""
+    return request.input is not None and not request.input.body_path.startswith(f"{RECORD}/")
+
+
 _INPUT_STARTS = runner.as_data("\nTitle: ")
+
+
+def _source_to_read(request: Request) -> str:
+    source = {"notice": runner.DATA_MARK, "kind": request.source.kind, "repo": request.source.repo, "issue": request.source.issue_number, "url": request.source.url}
+    return json.dumps(source, ensure_ascii=False, indent=1) + "\n"
 
 
 def _is_the_text(content: bytes, taken: FrozenInput) -> bool:

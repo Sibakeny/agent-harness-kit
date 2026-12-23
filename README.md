@@ -392,6 +392,10 @@ Nothing is lost. Do not press anything there until the requests are back. A
 press that still waited when you stopped the factory is not taken over: press
 again.
 
+A review that was under way may be done again, which counts as one failed try,
+and a role that was sent back to mend something starts without the findings. If
+a request then stops as "Needs attention", press "Resume" and it goes on.
+
 When the lines in step 4 say that something is there already, they moved
 nothing, because an agent may have put it there while the folders were still
 open. It need not be so. In `record/inbox/` it can be a press of your own from
@@ -533,9 +537,13 @@ nothing below happens.
   writing in the folder with the factory's record and your presses on the page,
   and the factory no longer reads the place where an earlier version kept them.
   So a role cannot pass for you just by putting a file in one of these two
-  places, or by changing one there. Where Kiro Crew runs agents without its
-  sandbox, a role with a shell can still write in the first of them. It goes no
-  further than that, and other ways remain. The roles can write in the factory's clone
+  places, or by changing one there. The first of them also holds what the
+  factory itself writes about a request and goes by later, such as the change a
+  reviewer reads and the reviewer's answer, so a role cannot change those
+  either; what the roles write themselves, such as the result of the checks, any
+  role can change. Where Kiro Crew runs agents without its sandbox, a role with
+  a shell can still write in the first of them. It goes no further than that, and
+  other ways remain. The roles can write in the factory's clone
   and worktrees, and the factory runs `git` there: git settings that a role
   leaves there can make the factory run another program, write over its own
   record, or fetch from another server. The roles also work under your account:

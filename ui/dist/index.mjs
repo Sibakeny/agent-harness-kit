@@ -3584,17 +3584,17 @@ function os({ client: e, approvals: t = null, words: r, base: i, id: o, shown: c
 		"data-testid": "factory-detail",
 		children: /* @__PURE__ */ m(w, { children: r.detail.loading })
 	});
-	let { request: q, cost: J, current: oe, outcomes: se } = g, Y = q.attention, le = Y && Object.hasOwn(r.attention, Y.reason) ? r.attention[Y.reason] : r.attentionUnknown, ue = q.units.find((e) => e.spec.id === Y?.unit_id)?.pr, et = !S || S.outcome !== void 0, tt = S?.outcome?.code === "plan_files_changed", nt = tt && B && S.action.data.plan_hash === q.plan_hash, rt = k === "cancel" || S?.action.kind === "cancel" && S.outcome?.ok !== !1, it = g.folder_path || q.folder, at = g.folder_path ? rs(q) : [], ot = ts(q), st = q.frozen ?? q.input, ct = [
+	let { request: q, cost: J, current: oe, outcomes: se } = g, Y = q.attention, le = Y && Object.hasOwn(r.attention, Y.reason) ? r.attention[Y.reason] : r.attentionUnknown, ue = q.units.find((e) => e.spec.id === Y?.unit_id)?.pr, et = !S || S.outcome !== void 0, tt = S?.outcome?.code === "plan_files_changed", nt = tt && B && S.action.data.plan_hash === q.plan_hash, rt = k === "cancel" || S?.action.kind === "cancel" && S.outcome?.ok !== !1, it = g.folder_path || q.folder, at = (e) => `${e.startsWith("record/") ? it.slice(0, -q.folder.length - 1) : it}/${e}`, ot = g.folder_path ? rs(q) : [], st = ts(q), ct = q.frozen ?? q.input, lt = [
 		[r.hidden.table, g.hidden],
 		[r.text.plan.heading, G.hidden],
 		[r.text.input.heading, K.hidden]
-	].filter(([, e]) => e > 0), lt = ct.reduce((e, [, t]) => e + t, 0), ut = (e) => [
+	].filter(([, e]) => e > 0), ut = lt.reduce((e, [, t]) => e + t, 0), dt = (e) => [
 		[r.detail.counts.ci_red, e.ci_red_count],
 		[r.detail.counts.not_ready, e.not_ready_count],
 		[r.detail.counts.verify_failed, e.verify_failed_count],
 		[r.detail.counts.merge_failed, e.merge_failed_count],
 		[r.detail.counts.stage_failures, e.stage_failures]
-	].filter(([, e]) => e > 0), dt = Date.parse(g.now) / 1e3, en = (e, t) => (t ?? dt) - e, tn = q.state === "needs_attention" ? q.attention?.since ?? q.state_since : q.state_since, an = (e) => e.state === "failed" ? e.finished_at ?? e.state_since : e.state_since, on = (e, t) => typeof t == "number" && Number.isFinite(dt) ? r.detail.inState(e, r.time.duration(Math.max(0, dt - t))) : "", cn = q.units.filter((e) => e.state === "merged");
+	].filter(([, e]) => e > 0), en = Date.parse(g.now) / 1e3, tn = (e, t) => (t ?? en) - e, an = q.state === "needs_attention" ? q.attention?.since ?? q.state_since : q.state_since, on = (e) => e.state === "failed" ? e.finished_at ?? e.state_since : e.state_since, cn = (e, t) => typeof t == "number" && Number.isFinite(en) ? r.detail.inState(e, r.time.duration(Math.max(0, en - t))) : "", ir = q.units.filter((e) => e.state === "merged");
 	return /* @__PURE__ */ h("div", {
 		className: "ahk-f-stack",
 		"data-testid": "factory-detail",
@@ -3666,10 +3666,10 @@ function os({ client: e, approvals: t = null, words: r, base: i, id: o, shown: c
 					q.state === "done" ? /* @__PURE__ */ h("p", {
 						"data-testid": "factory-detail-summary",
 						children: [
-							cn.length ? r.detail.donePulls(cn.length) : "",
+							ir.length ? r.detail.donePulls(ir.length) : "",
 							un(J, i) === i.spend.noAmount ? "" : ` ${r.detail.doneCost(un(J, i))}`,
 							typeof q.state_since == "number" ? ` ${r.detail.doneTook(r.time.duration(Math.max(0, q.state_since - q.created_at)))}` : "",
-							cn.map(({ spec: e, pr: t }) => t ? /* @__PURE__ */ h(a, { children: [" · ", /* @__PURE__ */ m(Z, {
+							ir.map(({ spec: e, pr: t }) => t ? /* @__PURE__ */ h(a, { children: [" · ", /* @__PURE__ */ m(Z, {
 								href: t.url,
 								words: r,
 								testId: `factory-summary-pr-${e.id}`,
@@ -3684,10 +3684,10 @@ function os({ client: e, approvals: t = null, words: r, base: i, id: o, shown: c
 							": ",
 							dr(q, oe, r, g.now, H)
 						]
-					}), on("", tn) ? /* @__PURE__ */ m("p", {
+					}), cn("", an) ? /* @__PURE__ */ m("p", {
 						className: "ahk-muted",
 						"data-testid": "factory-detail-since",
-						children: on(X(r.requestState, q.state), tn)
+						children: cn(X(r.requestState, q.state), an)
 					}) : null] }),
 					/* @__PURE__ */ m(oo, {
 						approvals: t,
@@ -3747,11 +3747,11 @@ function os({ client: e, approvals: t = null, words: r, base: i, id: o, shown: c
 								testId: "factory-detail-readme",
 								children: le.readme
 							}) }) : null,
-							at.length ? /* @__PURE__ */ h("div", {
+							ot.length ? /* @__PURE__ */ h("div", {
 								"data-testid": "factory-detail-files",
-								children: [/* @__PURE__ */ h("strong", { children: [r.detail.attentionFiles, ":"] }), at.map((e) => /* @__PURE__ */ m("div", {
+								children: [/* @__PURE__ */ h("strong", { children: [r.detail.attentionFiles, ":"] }), ot.map((e) => /* @__PURE__ */ m("div", {
 									className: "ahk-mono",
-									children: is(`${it}/${e}`)
+									children: is(at(e))
 								}, e))]
 							}) : null,
 							ue ? /* @__PURE__ */ h("p", { children: [
@@ -3772,7 +3772,7 @@ function os({ client: e, approvals: t = null, words: r, base: i, id: o, shown: c
 									onClick: () => void ie("resume", () => e.resume(o)),
 									"data-testid": "factory-detail-resume",
 									children: k === "resume" ? r.detail.working : r.detail.resume
-								}) : null, Y.actions.includes("cancel") ? or() : null]
+								}) : null, Y.actions.includes("cancel") ? sr() : null]
 							}) : null
 						]
 					}) : null,
@@ -3789,7 +3789,7 @@ function os({ client: e, approvals: t = null, words: r, base: i, id: o, shown: c
 								children: r.detail.toApproval
 							})]
 						}),
-						ar(),
+						or(),
 						/* @__PURE__ */ m("h3", { children: r.text.plan.heading }),
 						/* @__PURE__ */ m(eo, {
 							of: "plan",
@@ -3797,7 +3797,7 @@ function os({ client: e, approvals: t = null, words: r, base: i, id: o, shown: c
 							words: r,
 							base: i
 						}),
-						st ? ir("input", K) : null,
+						ct ? ar("input", K) : null,
 						/* @__PURE__ */ h("div", {
 							ref: ee,
 							tabIndex: -1,
@@ -3813,14 +3813,14 @@ function os({ client: e, approvals: t = null, words: r, base: i, id: o, shown: c
 									"data-testid": "factory-detail-plan-changed",
 									children: r.detail.planChanged
 								}) : null,
-								/* @__PURE__ */ m("p", { children: r.detail.approveNote(ot.length) }),
-								lt > 0 ? /* @__PURE__ */ m("p", {
+								/* @__PURE__ */ m("p", { children: r.detail.approveNote(st.length) }),
+								ut > 0 ? /* @__PURE__ */ m("p", {
 									className: "ahk-warn",
 									role: "alert",
 									"data-testid": "factory-detail-hidden",
-									children: r.hidden.found(lt, ct.map(([e, t]) => `${e} ${t}`).join(r.hidden.and))
+									children: r.hidden.found(ut, lt.map(([e, t]) => `${e} ${t}`).join(r.hidden.and))
 								}) : null,
-								st && K.state !== "recorded" && K.state !== "reading" ? /* @__PURE__ */ m("p", {
+								ct && K.state !== "recorded" && K.state !== "reading" ? /* @__PURE__ */ m("p", {
 									className: "ahk-warn",
 									"data-testid": "factory-detail-input-unread",
 									children: r.hidden.inputUnread
@@ -3849,7 +3849,7 @@ function os({ client: e, approvals: t = null, words: r, base: i, id: o, shown: c
 										"aria-describedby": li(H, "approve"),
 										"data-testid": "factory-detail-approve",
 										children: k === "approve" ? r.detail.approving : r.detail.approvePlan
-									}, G.hash) : null, or()]
+									}, G.hash) : null, sr()]
 								}) : null
 							]
 						})
@@ -3863,7 +3863,7 @@ function os({ client: e, approvals: t = null, words: r, base: i, id: o, shown: c
 					}) : null,
 					!Y && !B && q.state !== "done" && q.state !== "cancelled" && et ? /* @__PURE__ */ m("div", {
 						className: "ahk-foot",
-						children: or()
+						children: sr()
 					}) : null,
 					D ? /* @__PURE__ */ h("div", {
 						ref: te,
@@ -3949,34 +3949,30 @@ function os({ client: e, approvals: t = null, words: r, base: i, id: o, shown: c
 							children: r.detail.approvalNone
 						}),
 						/* @__PURE__ */ m("h3", { children: q.frozen ? r.detail.frozen : r.detail.input }),
-						st ? /* @__PURE__ */ h("dl", {
+						ct ? /* @__PURE__ */ h("dl", {
 							className: "ahk-f-facts",
 							"data-testid": "factory-detail-input",
 							children: [
 								/* @__PURE__ */ m("dt", { children: r.detail.folder }),
-								/* @__PURE__ */ h("dd", {
+								/* @__PURE__ */ m("dd", {
 									className: "ahk-mono",
-									children: [
-										it,
-										"/",
-										st.body_path
-									]
+									children: at(ct.body_path)
 								}),
 								/* @__PURE__ */ m("dt", { children: r.detail.hash }),
 								/* @__PURE__ */ m("dd", {
 									className: "ahk-mono",
-									title: st.hash,
-									children: tr(st.hash)
+									title: ct.hash,
+									children: tr(ct.hash)
 								}),
 								/* @__PURE__ */ m("dt", { children: r.detail.input }),
-								/* @__PURE__ */ m("dd", { children: r.detail.inputTaken(er(st.taken_at, i)) })
+								/* @__PURE__ */ m("dd", { children: r.detail.inputTaken(er(ct.taken_at, i)) })
 							]
 						}) : /* @__PURE__ */ m(T, {
 							small: !0,
 							"data-testid": "factory-detail-input",
 							children: r.detail.inputNone
 						}),
-						st && !B ? ir("input", K) : null
+						ct && !B ? ar("input", K) : null
 					]
 				})]
 			}),
@@ -3984,8 +3980,8 @@ function os({ client: e, approvals: t = null, words: r, base: i, id: o, shown: c
 				className: "ahk-card",
 				children: [
 					/* @__PURE__ */ m("h2", { children: r.detail.plan }),
-					ar(),
-					q.plan_hash ? ir("plan", G) : null
+					or(),
+					q.plan_hash ? ar("plan", G) : null
 				]
 			}),
 			/* @__PURE__ */ h("div", {
@@ -4042,16 +4038,16 @@ function os({ client: e, approvals: t = null, words: r, base: i, id: o, shown: c
 										})
 									]
 								}),
-								ut(e).length ? /* @__PURE__ */ m("p", {
+								dt(e).length ? /* @__PURE__ */ m("p", {
 									className: "ahk-warn",
 									"data-testid": `factory-unit-counts-${e.spec.id}`,
-									children: ut(e).map(([e, t]) => `${e} ${t}`).join(" · ")
+									children: dt(e).map(([e, t]) => `${e} ${t}`).join(" · ")
 								}) : null
 							] }),
 							/* @__PURE__ */ h("span", {
 								className: "ahk-f-sub ahk-nowrap ahk-f-since",
 								"data-testid": `factory-unit-since-${e.spec.id}`,
-								children: [e.started_at ? er(e.started_at, i) : r.time.notYet, on("", an(e)) ? /* @__PURE__ */ h(p, { children: [/* @__PURE__ */ m("br", {}), on(X(r.unitState, e.state), an(e))] }) : null]
+								children: [e.started_at ? er(e.started_at, i) : r.time.notYet, cn("", on(e)) ? /* @__PURE__ */ h(p, { children: [/* @__PURE__ */ m("br", {}), cn(X(r.unitState, e.state), on(e))] }) : null]
 							})
 						]
 					}, e.spec.id);
@@ -4168,7 +4164,7 @@ function os({ client: e, approvals: t = null, words: r, base: i, id: o, shown: c
 									}),
 									/* @__PURE__ */ m("td", {
 										className: "ahk-num",
-										children: e.ended_at === null && rr(e) ? e.status === "starting" ? r.time.notYet : r.time.soFar(r.time.duration(Math.max(0, en(e.started_at, null)))) : r.time.duration(Math.max(0, en(e.started_at, e.ended_at)))
+										children: e.ended_at === null && rr(e) ? e.status === "starting" ? r.time.notYet : r.time.soFar(r.time.duration(Math.max(0, tn(e.started_at, null)))) : r.time.duration(Math.max(0, tn(e.started_at, e.ended_at)))
 									}),
 									/* @__PURE__ */ m("td", {
 										className: "ahk-mono ahk-f-cell-files",
@@ -4257,7 +4253,7 @@ function os({ client: e, approvals: t = null, words: r, base: i, id: o, shown: c
 			})
 		]
 	});
-	function ir(e, t) {
+	function ar(e, t) {
 		return /* @__PURE__ */ h("details", {
 			className: "ahk-f-whole",
 			open: t.hidden > 0 || void 0,
@@ -4277,8 +4273,8 @@ function os({ client: e, approvals: t = null, words: r, base: i, id: o, shown: c
 			})]
 		});
 	}
-	function ar() {
-		return ot.length ? /* @__PURE__ */ h(p, { children: [/* @__PURE__ */ h("p", {
+	function or() {
+		return st.length ? /* @__PURE__ */ h(p, { children: [/* @__PURE__ */ h("p", {
 			className: "ahk-note",
 			children: [
 				r.detail.folder,
@@ -4321,7 +4317,7 @@ function os({ client: e, approvals: t = null, words: r, base: i, id: o, shown: c
 						scope: "col",
 						children: r.detail.planDoneWhen
 					})
-				] }) }), /* @__PURE__ */ m("tbody", { children: ot.map((e) => /* @__PURE__ */ h("tr", {
+				] }) }), /* @__PURE__ */ m("tbody", { children: st.map((e) => /* @__PURE__ */ h("tr", {
 					"data-testid": `factory-plan-${e.id}`,
 					children: [
 						/* @__PURE__ */ m("td", {
@@ -4372,7 +4368,7 @@ function os({ client: e, approvals: t = null, words: r, base: i, id: o, shown: c
 			children: r.detail.planNone
 		});
 	}
-	function or() {
+	function sr() {
 		return /* @__PURE__ */ m(n, {
 			onClick: (e) => {
 				re.current = e.currentTarget, O(!0);

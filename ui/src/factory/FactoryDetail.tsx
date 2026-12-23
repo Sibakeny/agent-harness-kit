@@ -191,6 +191,8 @@ export function FactoryDetail({ client, approvals = null, words, base, id, shown
   const cancelling = busy === 'cancel' || (held?.action.kind === 'cancel' && held.outcome?.ok !== false)
   // A backend from before an update does not say the whole path: then the one inside the app's data stands, which no shell finds.
   const folder = detail.folder_path || request.folder
+  /** The whole path of a file the factory names. What it wrote itself is in its record, beside the requests' folders. */
+  const pathOf = (file: string) => `${file.startsWith('record/') ? folder.slice(0, -request.folder.length - 1) : folder}/${file}`
   const findings = detail.folder_path ? findingsOf(request) : []
   const specs = specsOf(request)
   const taken = request.frozen ?? request.input
@@ -307,7 +309,7 @@ export function FactoryDetail({ client, approvals = null, words, base, id, shown
                 <strong>{words.detail.attentionFiles}:</strong>
                 {findings.map((file) => (
                   <div key={file} className="ahk-mono">
-                    {pasted(`${folder}/${file}`)}
+                    {pasted(pathOf(file))}
                   </div>
                 ))}
               </div>
@@ -454,7 +456,7 @@ export function FactoryDetail({ client, approvals = null, words, base, id, shown
             <dl className="ahk-f-facts" data-testid="factory-detail-input">
               <dt>{words.detail.folder}</dt>
               <dd className="ahk-mono">
-                {folder}/{taken.body_path}
+                {pathOf(taken.body_path)}
               </dd>
               <dt>{words.detail.hash}</dt>
               <dd className="ahk-mono" title={taken.hash}>

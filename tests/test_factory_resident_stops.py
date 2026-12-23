@@ -78,7 +78,7 @@ class BehindTests(Case):
         self.assertEqual([event.data["head"] for event in world.request.events if event.kind == "merged"], [unit.pr.head for unit in world.request.units])
         self.assertEqual((world.kinds().count("branch_behind"), world.kinds().count("merge_failed")), (1, 0))
         self.assertEqual(len(world.hub.prs), 2)  # the same pull request went on
-        text = (world.home / "units/u1/pull-request/body.md").read_text(encoding="utf-8")
+        text = (world.kept / "units/u1/pull-request/body.md").read_text(encoding="utf-8")
         self.assertNotIn(runner.DATA_MARK, text)  # that line is for the reviewer, who read the first one
 
     def test_the_default_branch_moves_at_the_last_moment(self):
@@ -495,8 +495,8 @@ class ClosingWordsTests(Case):
 
                 world.host.scripts["u1/prepare_pr"] = [named]
                 world.until(lambda: world.hub.prs)
-                self.assertEqual((world.home / "units/u1/pull-request/title.txt").read_text(encoding="utf-8"), wanted + "\n")
-                self.assertIn("Refs #42", (world.home / "units/u1/pull-request/body.md").read_text(encoding="utf-8"))
+                self.assertEqual((world.kept / "units/u1/pull-request/title.txt").read_text(encoding="utf-8"), wanted + "\n")
+                self.assertIn("Refs #42", (world.kept / "units/u1/pull-request/body.md").read_text(encoding="utf-8"))
 
 
 class ModelTests(Case):
@@ -537,7 +537,7 @@ class ModelTests(Case):
         world.until_state("done")
         for role, name in names.items():
             self.assertEqual({run["model"] for run in world.host.runs.values() if run["role"] == role}, {name})
-        report = (world.home / "final-report.md").read_text(encoding="utf-8")
+        report = (world.kept / "final-report.md").read_text(encoding="utf-8")
         for text in (said, self.comment(world), report):
             self.assertNotIn(account, text)
         self.assertIn("application-inference-profile/xxx", said)
