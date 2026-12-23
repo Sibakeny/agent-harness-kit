@@ -640,6 +640,30 @@ class FormTests(unittest.TestCase):
                         self.put(name, runner.report_in(answer, label))
                         self.refused(stage, name, unit_id)
 
+    def test_a_refusal_in_another_writing_is_not_passed_over(self):
+        """What counts as the bad word inside a report also keeps its report line, when a whole good report follows it."""
+        for stage, unit_id in self.REVIEWS:
+            good, bad = runner.VERDICTS[stage]
+            label = runner.label("req-0123456789ab", unit_id, stage, 2)
+            line, name, report = runner.report_line(label), runner.outputs_of(stage, unit_id)[0], f"{good}\n\nx\n\n{good}\n"
+            spoken = bad.replace("-", " ").replace("_", " ")
+            wide = "".join(chr(ord(sign) + 0xFEE0) for sign in bad)
+            for written in (
+                bad, bad.lower(), bad.title(), spoken, spoken.lower(), spoken.capitalize(), spoken.replace(" ", ""), spoken.replace(" ", " - "), spoken.replace(" ", "\u3000"),
+                bad.translate({ord("-"): "_", ord("_"): "-"}), wide, wide.lower(), f"**{spoken}**",
+            ):
+                with self.subTest(stage, written=written):
+                    self.put(name, f"{good}\n\n{written}\n\n{good}\n")
+                    self.refused(stage, f"{name} has a line with the other verdict", unit_id)
+                for first in (f"{written}\n\n| 1 | Major | a.py | x | y |\n\n{written}\n", f"Final verdict: {written}\n", f"Finding 1 loses data, so {written}."):
+                    for before in ("", "I look around."):
+                        with self.subTest(stage, written=written, first=first, before=before):
+                            self.put(name, runner.report_in(f"{before}{line}\n{first}{line}\n{report}", label))
+                            self.refused(stage, name, unit_id)
+            for said in ("I am ready to write.", "I have already read it and approve of the way.", "Nothing is requested, no change is made."):  # no verdict: the line was only spoken of
+                with self.subTest(stage, said=said):
+                    self.assertEqual(runner.report_in(f"It comes after `{line}`\n{said}{line}\n{report}", label), report)
+
     def test_marking_as_data_once_and_for_all(self):
         write = lambda path, text: path.write_text(text, encoding="utf-8")  # noqa: E731
         for name, content in (("a.md", "text\n"), ("b.json", '{"x": 1, "notice": "mine"}')):
