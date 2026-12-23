@@ -6,6 +6,7 @@
 import { Btn } from '@kirocrew/app-sdk/ui'
 import { useEffect, useState, type FormEvent } from 'react'
 import { MERGE_METHODS, ROLES, type Action, type Labels, type Outcome, type Settings, type SettingsBody } from '../factoryTypes'
+import { Failure, Loading, Screen } from '../Screen'
 import type { Words } from '../words'
 import type { FactoryClient } from './api'
 import { said, STAGE_ROLE, Waiting } from './parts'
@@ -154,94 +155,86 @@ export function FactorySettings({ client, words, base, shown = true, onStatus }:
   const set = (change: (before: Draft) => Draft) => setDraft((before) => (before ? change(before) : before))
 
   return (
-    <div className="ahk-card" data-testid="factory-settings">
-      <h2>{words.settings.heading}</h2>
-      <p className="ahk-muted">{words.settings.intro}</p>
-      {thrown ? (
-        <p className="ahk-notice" data-tone="error" role="alert" data-testid="factory-settings-error">
-          {said(thrown, words, base)}
-        </p>
-      ) : null}
-      {!settings && !thrown ? <p className="ahk-muted">{base.loading}</p> : null}
-      {action ? (
-        <Waiting key={action.id} client={client} action={action} words={words} base={base} shown={shown} onStatus={onStatus} onSettled={settled}>
-          {outcome !== undefined ? (
+    <Screen data-testid="factory-settings" title={words.settings.heading} intro={words.settings.intro}>
+      <div className="ahk-card">
+        {thrown ? <Failure data-testid="factory-settings-error">{said(thrown, words, base)}</Failure> : null}
+        {!settings && !thrown ? <Loading>{base.loading}</Loading> : null}
+        {action ? (
+          <Waiting key={action.id} client={client} action={action} words={words} base={base} shown={shown} onStatus={onStatus} onSettled={settled}>
+            {outcome !== undefined ? (
+              <div className="ahk-foot">
+                {outcome?.ok ? <span data-testid="factory-settings-saved">{words.settings.saved}</span> : null}
+                <Btn onClick={() => setAction(null)} data-testid="factory-settings-again">
+                  {words.settings.heading}
+                </Btn>
+              </div>
+            ) : null}
+          </Waiting>
+        ) : null}
+        {/* The page says what is wrong with a number in its own words, so the browser's own bubble is not asked for (noValidate). */}
+        {settings && draft && !action ? (
+          <form onSubmit={(event) => void save(event)} noValidate data-testid="factory-settings-form">
+            <div className="ahk-f-form">
+              <div className="ahk-field">
+                {words.settings.repo}
+                <span className="ahk-mono" data-testid="factory-settings-repo">
+                  {settings.repo}
+                </span>
+                <span className="ahk-note">{settings.repo ? words.settings.repoNote : words.settings.repoUnset}</span>
+              </div>
+              <label className="ahk-field">
+                {words.settings.default_branch}
+                <input type="text" value={draft.default_branch} onChange={(event) => set((before) => ({ ...before, default_branch: event.target.value }))} data-testid="factory-settings-default_branch" />
+              </label>
+              <label className="ahk-field">
+                {words.settings.merge_method}
+                <select value={draft.merge_method} onChange={(event) => set((before) => ({ ...before, merge_method: event.target.value }))} data-testid="factory-settings-merge_method">
+                  {MERGE_METHODS.map((method) => (
+                    <option key={method} value={method}>
+                      {words.mergeMethod[method]}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <h3>{words.settings.labels}</h3>
+            <div className="ahk-f-form">
+              {LABEL_KEYS.map(({ key, word }) => (
+                <label key={key} className="ahk-field">
+                  {words.settings[word]}
+                  <input type="text" value={draft.labels[key]} onChange={(event) => set((before) => ({ ...before, labels: { ...before.labels, [key]: event.target.value } }))} data-testid={`factory-settings-label-${key}`} />
+                </label>
+              ))}
+            </div>
+            <h3>{words.settings.limits}</h3>
+            <div className="ahk-f-form">
+              {NUMBERS.map((key) => (
+                <label key={key} className="ahk-field">
+                  {words.settings[key]}
+                  <input type="number" min={RANGES[key][0]} max={RANGES[key][1]} step={key === 'cost_ceiling_usd' ? 0.5 : 1} value={draft.numbers[key]} onChange={(event) => set((before) => ({ ...before, numbers: { ...before.numbers, [key]: event.target.value } }))} data-testid={`factory-settings-${key}`} />
+                  {key === 'cost_ceiling_usd' ? <span className="ahk-note">{words.cost.ceilingNote}</span> : null}
+                </label>
+              ))}
+            </div>
+            <h3>{words.settings.roleModels}</h3>
+            <p className="ahk-note">{words.settings.roleModelsNote}</p>
+            <div className="ahk-f-form">
+              {RUN_ROLES.map((role) => (
+                <label key={role} className="ahk-field">
+                  <span className="ahk-mono">{role}</span>
+                  <input type="text" value={draft.role_models[role] ?? ''} placeholder={words.settings.roleModelDefault} onChange={(event) => set((before) => ({ ...before, role_models: { ...before.role_models, [role]: event.target.value } }))} data-testid={`factory-settings-model-${role}`} />
+                </label>
+              ))}
+            </div>
+            {told ? <Failure data-testid="factory-settings-told">{told === 'nothingChanged' ? words.settings.nothingChanged : badText(told.badNumber)}</Failure> : null}
             <div className="ahk-foot">
-              {outcome?.ok ? <span data-testid="factory-settings-saved">{words.settings.saved}</span> : null}
-              <Btn onClick={() => setAction(null)} data-testid="factory-settings-again">
-                {words.settings.heading}
+              <Btn primary type="submit" busy={busy} data-testid="factory-settings-save">
+                {busy ? words.settings.saving : words.settings.save}
               </Btn>
             </div>
-          ) : null}
-        </Waiting>
-      ) : null}
-      {/* The page says what is wrong with a number in its own words, so the browser's own bubble is not asked for (noValidate). */}
-      {settings && draft && !action ? (
-        <form onSubmit={(event) => void save(event)} noValidate data-testid="factory-settings-form">
-          <div className="ahk-f-form">
-            <div className="ahk-field">
-              {words.settings.repo}
-              <span className="ahk-mono" data-testid="factory-settings-repo">
-                {settings.repo}
-              </span>
-              <span className="ahk-note">{settings.repo ? words.settings.repoNote : words.settings.repoUnset}</span>
-            </div>
-            <label className="ahk-field">
-              {words.settings.default_branch}
-              <input type="text" value={draft.default_branch} onChange={(event) => set((before) => ({ ...before, default_branch: event.target.value }))} data-testid="factory-settings-default_branch" />
-            </label>
-            <label className="ahk-field">
-              {words.settings.merge_method}
-              <select value={draft.merge_method} onChange={(event) => set((before) => ({ ...before, merge_method: event.target.value }))} data-testid="factory-settings-merge_method">
-                {MERGE_METHODS.map((method) => (
-                  <option key={method} value={method}>
-                    {words.mergeMethod[method]}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-          <h3>{words.settings.labels}</h3>
-          <div className="ahk-f-form">
-            {LABEL_KEYS.map(({ key, word }) => (
-              <label key={key} className="ahk-field">
-                {words.settings[word]}
-                <input type="text" value={draft.labels[key]} onChange={(event) => set((before) => ({ ...before, labels: { ...before.labels, [key]: event.target.value } }))} data-testid={`factory-settings-label-${key}`} />
-              </label>
-            ))}
-          </div>
-          <h3>{words.settings.limits}</h3>
-          <div className="ahk-f-form">
-            {NUMBERS.map((key) => (
-              <label key={key} className="ahk-field">
-                {words.settings[key]}
-                <input type="number" min={RANGES[key][0]} max={RANGES[key][1]} step={key === 'cost_ceiling_usd' ? 0.5 : 1} value={draft.numbers[key]} onChange={(event) => set((before) => ({ ...before, numbers: { ...before.numbers, [key]: event.target.value } }))} data-testid={`factory-settings-${key}`} />
-                {key === 'cost_ceiling_usd' ? <span className="ahk-note">{words.cost.ceilingNote}</span> : null}
-              </label>
-            ))}
-          </div>
-          <h3>{words.settings.roleModels}</h3>
-          <p className="ahk-note">{words.settings.roleModelsNote}</p>
-          <div className="ahk-f-form">
-            {RUN_ROLES.map((role) => (
-              <label key={role} className="ahk-field">
-                <span className="ahk-mono">{role}</span>
-                <input type="text" value={draft.role_models[role] ?? ''} placeholder={words.settings.roleModelDefault} onChange={(event) => set((before) => ({ ...before, role_models: { ...before.role_models, [role]: event.target.value } }))} data-testid={`factory-settings-model-${role}`} />
-              </label>
-            ))}
-          </div>
-          {told ? (
-            <p className="ahk-notice" data-tone="error" role="alert" data-testid="factory-settings-told">
-              {told === 'nothingChanged' ? words.settings.nothingChanged : badText(told.badNumber)}
-            </p>
-          ) : null}
-          <div className="ahk-foot">
-            <Btn primary type="submit" busy={busy} data-testid="factory-settings-save">
-              {busy ? words.settings.saving : words.settings.save}
-            </Btn>
-          </div>
-        </form>
-      ) : null}
-    </div>
+          </form>
+        ) : null}
+      </div>
+    </Screen>
   )
 }

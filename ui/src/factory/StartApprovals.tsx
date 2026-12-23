@@ -7,6 +7,7 @@ import { Btn } from '@kirocrew/app-sdk/ui'
 import { useId, useLayoutEffect, useRef, useState, type FocusEvent } from 'react'
 import { failure } from '../api'
 import type { FactoryStatus, Request, StageRun } from '../factoryTypes'
+import { Failure, Loading } from '../Screen'
 import type { Words } from '../words'
 import { newResponseId, questionOf, type ApprovalsClient, type Question } from './approvals'
 import { marked } from './marked'
@@ -188,13 +189,13 @@ export function StartApprovals({ approvals, request, status, words, base, shown,
           <NotApproved words={words} />
         </div>
       ) : thrown ? (
-        <p className="ahk-notice" role="status" data-testid="factory-start-unread">
+        <Failure role="status" data-testid="factory-start-unread">
           {boxes.length ? say.stale : `${say.unread} ${said(thrown, words, base)}`}
-        </p>
+        </Failure>
       ) : reading ? (
-        <p className="ahk-muted" role="status" data-testid="factory-start-reading">
+        <Loading role="status" data-testid="factory-start-reading">
           {say.reading}
-        </p>
+        </Loading>
       ) : null}
       {boxes.map((box) => (
         <StartBox key={box.run.ref!.id} box={box} place={place(box.run)} target={target(box.run)} dead={!!status && !status.alive} words={words} onAllow={() => void allow(box.run.ref!.id, box.question)} />

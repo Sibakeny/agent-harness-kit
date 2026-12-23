@@ -12,6 +12,10 @@
 // The dashboard's CSS reset takes the border and the background off every
 // input. The page therefore gives its own text inputs, number inputs, text
 // areas and selects a border and a background, wherever they stand.
+//
+// The bar at the lower edge (`.ahk-dock`) reaches over the page's own padding,
+// 24px at the sides and 40px below: `sticky` counts from inside that padding,
+// and the cards would show under a bar that stopped there.
 
 import { SURFACES } from './surface'
 
@@ -41,6 +45,16 @@ export const STYLES = `${SURFACES}
 .ahk-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 12px; }
 .ahk-topbar { min-height: 46px; }
 .ahk-grow { flex: 1; min-width: 0; }
+.ahk-screen-head { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 16px; margin: 0 0 12px; }
+.ahk-screen-title { flex: 1 1 280px; min-width: 0; }
+.ahk-screen-head h2 { margin: 0; font-size: 17px; font-weight: 600; color: var(--text-strong, var(--text)); overflow-wrap: anywhere; }
+.ahk-screen-title p { margin: 4px 0 0; font-size: 13px; color: var(--ahk-quiet); overflow-wrap: anywhere; }
+.ahk-screen-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-width: 0; max-width: 100%; }
+.ahk-screen-actions .ahk-bar { margin: 0; }
+.ahk-screen-actions .ahk-failure { box-sizing: border-box; width: 0; min-width: 100%; margin: 8px 0 0; }
+.ahk-screen-body > .ahk-card > :first-child { margin-top: 0; }
+.ahk-screen-more { margin-top: 12px; }
+.ahk-screen-more p { margin: 6px 0; }
 .ahk-path { font-family: var(--mono, monospace); font-size: 12px; color: var(--ahk-quiet); overflow-wrap: anywhere; }
 .ahk-muted { color: var(--ahk-quiet); font-size: 13px; }
 .ahk-note { font-size: 12px; color: var(--ahk-quiet); }
@@ -53,11 +67,16 @@ export const STYLES = `${SURFACES}
 .ahk-notice { border: 1px solid var(--ahk-line); border-radius: 8px; padding: 10px 12px; margin: 0 0 12px; font-size: 13px; background: var(--ahk-card); color: var(--text); }
 .ahk-card .ahk-notice { background: var(--ahk-inset); }
 .ahk-notice[data-tone="error"] { border-color: var(--danger); }
+.ahk-failure { overflow-wrap: anywhere; }
+.ahk-card .ahk-failure { margin: 6px 0; }
 .ahk-notice[data-tone="ok"] { border-color: var(--ok, var(--border-strong, var(--border))); }
 .ahk-card { border: 1px solid var(--ahk-line); border-radius: 12px; padding: 16px 18px; background: var(--ahk-card); color: var(--text); box-shadow: var(--shadow-sm, none); min-width: 0; }
 .ahk-card h2, .ahk-card h3 { margin: 0 0 8px; font-size: 15px; color: var(--text-strong, var(--text)); }
 .ahk-card h3 { font-size: 13px; color: var(--ahk-quiet); font-weight: 500; margin-top: 12px; }
 .ahk-card p { margin: 6px 0; font-size: 13px; }
+.ahk-empty { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 24px 16px; border: 1px dashed var(--ahk-line); border-radius: 12px; color: var(--ahk-quiet); font-size: 13px; text-align: center; overflow-wrap: anywhere; }
+.ahk-empty[data-size="small"] { align-items: flex-start; padding: 10px 12px; border-radius: 8px; text-align: left; }
+.ahk-empty p { margin: 0; }
 .ahk-layout { display: grid; grid-template-columns: minmax(0, 3fr) minmax(260px, 2fr); gap: 16px; align-items: start; }
 .ahk-table { border-collapse: collapse; width: 100%; font-size: 13px; }
 .ahk-table th, .ahk-table td { text-align: left; padding: 6px 10px 6px 0; border-bottom: 1px solid var(--ahk-line); vertical-align: top; }
@@ -96,6 +115,9 @@ export const STYLES = `${SURFACES}
 .ahk-checks { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 4px 0 0; padding: 0; border: 0; font-size: 13px; color: var(--text); }
 .ahk-checks legend { padding: 0; font-size: 12px; color: var(--ahk-quiet); margin-bottom: 4px; }
 .ahk-checks label { display: inline-flex; align-items: center; gap: 4px; }
+.ahk-dock { position: sticky; bottom: -40px; z-index: 2; margin: 12px -24px -40px; padding: 10px 24px; border-top: 1px solid var(--ahk-line); background: var(--ahk-card); color: var(--text); }
+.ahk-dock-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.ahk-page:has(.ahk-dock:not([hidden] *)) { scroll-padding-bottom: 96px; }
 .ahk-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
 .ahk-pre { font-family: var(--mono, monospace); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; padding: 8px 10px; border: 1px solid var(--ahk-line); border-radius: 8px; background: var(--ahk-inset); color: var(--text); max-height: 240px; overflow: auto; margin: 6px 0 0; }
 .ahk-kitrow { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px 12px; align-items: start; padding: 8px 10px; border: 1px solid var(--ahk-line); border-radius: 8px; margin-bottom: 6px; background: var(--ahk-inset); color: var(--text); }
@@ -107,8 +129,6 @@ export const STYLES = `${SURFACES}
 .ahk-planfile .ahk-pre { background: var(--ahk-card); }
 .ahk-planfile summary { cursor: pointer; font-size: 13px; }
 .ahk-inset { background: var(--ahk-inset); box-shadow: none; }
-.ahk-livehead { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 16px; }
-.ahk-livehead > .ahk-grow { flex-basis: 280px; }
 .ahk-seg { display: inline-flex; padding: 2px; border: 1px solid var(--ahk-field-line); border-radius: 10px; background: var(--ahk-field); }
 .ahk-segbtn { padding: 5px 14px; border: 0; border-radius: 8px; background: transparent; color: var(--ahk-quiet); font: inherit; font-size: 13px; cursor: pointer; }
 .ahk-segbtn:hover { color: var(--text); }
@@ -124,7 +144,6 @@ export const STYLES = `${SURFACES}
 .ahk-graphwrap { position: relative; max-height: 560px; overflow: auto; border: 1px solid var(--ahk-line); border-radius: 12px; background: var(--ahk-ground); }
 .ahk-graphwrap:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .ahk-graph { display: block; flex: none; max-width: none; }
-.ahk-graphempty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; min-height: 160px; padding: 24px 16px; border: 1px dashed var(--ahk-line); border-radius: 12px; background: var(--ahk-ground); text-align: center; }
 .ahk-edge { stroke: var(--muted); stroke-opacity: 0.55; stroke-width: 1.5; fill: none; stroke-linecap: round; }
 .ahk-edge[data-live="true"] { stroke: var(--ok, var(--accent)); stroke-opacity: 1; stroke-width: 2; }
 .ahk-flow { stroke: var(--accent); stroke-opacity: 1; stroke-width: 2.5; stroke-dasharray: 6 8; animation: ahk-flow 0.9s linear infinite; }
@@ -148,6 +167,7 @@ export const STYLES = `${SURFACES}
 @keyframes ahk-pulse { 0% { transform: scale(1); opacity: 0.55; } 70%, 100% { transform: scale(2.6); opacity: 0; } }
 @keyframes ahk-flow { from { stroke-dashoffset: 28; } to { stroke-dashoffset: 0; } }
 @keyframes ahk-appear { from { opacity: 0; transform: translateX(-8px); } to { opacity: 1; transform: none; } }
+@media (max-height: 479px) { .ahk-dock { position: static; } .ahk-page:has(.ahk-dock:not([hidden] *)) { scroll-padding-bottom: 0; } }
 @media (prefers-reduced-motion: reduce) { .ahk-pulse, .ahk-flow, .ahk-appear { animation: none; } .ahk-node { transition: none; } }
 `
 

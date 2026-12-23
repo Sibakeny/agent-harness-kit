@@ -24,6 +24,8 @@ export interface Attention {
 }
 
 export interface FactoryWords {
+  /** What opens `intro`. */
+  about: string
   intro: string
   pages: { list: string; create: string; detail: string; settings: string; status: string }
   pagesLabel: string
@@ -424,6 +426,7 @@ export function startCommand(repo?: string): string {
 const TEMPLATE = '## What and why\n\n\n## Acceptance criteria\n- \n\n## Pointers\n- \n\n## Out of scope\n- \n'
 
 const JA: FactoryWords = {
+  about: '工場のしくみ',
   intro: 'issue か、この画面から出した依頼を、10 の役が計画から作成、確認まで進めます。計画は、PR 1 本ぶんの仕事（unit）に分かれます。工場が聞く承認は、計画の 1 回だけです。これとは別に、Kiro Crew の初めの設定では、役が 1 回始まるたびに開始の許可を聞かれます。PR のマージに人の承認はありません。PR は、テストとレビューが通ると既定ブランチに入ります。',
   pages: { list: '依頼の一覧', create: '依頼を作る', detail: '依頼の詳細', settings: '設定', status: '工場の状態' },
   pagesLabel: '工場のページ',
@@ -966,6 +969,7 @@ const JA: FactoryWords = {
 }
 
 const EN: FactoryWords = {
+  about: 'How the factory works',
   intro: 'Ten roles plan, build and check each request from an issue or from this page. The plan is split into units, each the work of one pull request. The factory asks for one approval, the plan. Separately, unless you changed it, Kiro Crew asks for your permission each time a role starts. Merging a pull request needs no approval. It is merged when CI is green and the review says READY.',
   pages: { list: 'Requests', create: 'New request', detail: 'Request', settings: 'Settings', status: 'Factory status' },
   pagesLabel: 'Factory pages',
