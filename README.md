@@ -489,8 +489,12 @@ eighth one is for the backend.
   scheduled job asks. What limits it is this app's code. One file makes the two
   calls (`ui/src/factory/approvals.ts`). It drops every question that is not
   about a run of the open request, keeps none and sends none anywhere, and the
-  button appears only when the run's id, the first line of its task and its role
-  agree with the factory's record. Tests hold it to that. The page has no
+  button appears only when there is exactly one question with the run's id, and
+  the first line of its task and its role agree with the factory's record. Tests
+  hold it to that. Sometimes Kiro Crew's answer to a start gets lost, and the
+  factory knows the run only by that first line, which anybody can write. Such a
+  run gets no button, and you answer under Approvals. Its note on the request's
+  page says so: `found by the first line of its task`. The page has no
   permission to refuse. Neither the backend nor the factory uses these addresses,
   and Kiro Crew shows the backend an empty list.
 - `/api/spawn`, this one address and nothing under it, starts an agent. The
@@ -561,16 +565,22 @@ nothing below happens.
 - **Each role waits for your OK to start.** By default a person has to approve
   once each time the factory starts a role. A request with one pull request and
   no screen takes ten starts, more when something has to be fixed or the default
-  branch has moved on. Each waits under Approvals in the dashboard. The factory
-  waits with it, says so on its status page, and never answers for you. Whether
-  to change that on your machine is your decision: see Kiro Crew's documentation.
+  branch has moved on. You can allow each one in the app: open its request on
+  the Factory tab, read what Kiro Crew asks, and press "Allow". You can also
+  answer under Approvals in the dashboard. Go there to refuse, and when the
+  request's page shows no button. After an update that asks for new permissions,
+  [approve them](#what-it-adds-even-if-you-never-run-the-factory) on the app's
+  Details page first: until then there is no button. The factory waits for the
+  answer, says so on its status page, and never answers for you. Whether to
+  change that on your machine is your decision: see Kiro Crew's documentation.
   You can also start the factory so that its roles, and nothing else, begin
   [without being asked](#start-roles-without-being-asked). Otherwise keep a
   dashboard page open while it works. With none open, Kiro Crew refuses
   a start at once, unless it sends approvals to your Slack. An approval that
   nobody answers within two hours is refused as well. Either way the request
-  stops as "Needs attention" and nothing is lost: open the dashboard, press
-  "Resume", and answer the approval that appears.
+  stops as "Needs attention" and nothing is lost: keep the dashboard open and
+  press "Resume" on the request's page. The new question appears on that page,
+  where you can allow it. To refuse, or if there is no button, use Approvals.
 - **A role with a shell has to use it without being asked.** Where Kiro Crew
   is set to ask before an agent uses a tool, the factory stops the request at
   the first such role and says so. A role before it may already wait for an

@@ -113,8 +113,8 @@ BEFORE_RESUMING = {
     "plan_not_ready_twice": "Read the findings on the plan, then make the issue's text clearer.",
     "verify_failed_repeatedly": "Read the verification report.",
     "run_failed_repeatedly": "Check on the factory's status page that Kiro Crew runs and that the kit is installed.",
-    "awaiting_tool_approval": "A role was not given permission to start. This is not the approval of the plan. Open the Kiro Crew dashboard, "
-    "resume, and answer what then comes up under Approvals.",
+    "awaiting_tool_approval": "A role was not given permission to start. This is not the approval of the plan. Keep the Kiro Crew dashboard open and resume. "
+    "The new question appears on the request's page (the app's Factory tab), where you can allow it. To refuse, or if there is no button there, answer under Approvals.",
     "unattended_not_possible": "This machine asks a person before a role uses a tool, so the factory cannot run alone on it.",
     "cost_ceiling": "Raise the cost ceiling in the factory's settings, or cancel.",
     "merge_failed_repeatedly": "Look at the pull request.",

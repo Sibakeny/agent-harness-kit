@@ -256,6 +256,19 @@ describe('FactoryDetail', () => {
     expect(screen.queryByTestId('factory-detail-readme')).toBeNull()
   })
 
+  it('says of a start nobody allowed that the new question comes up on this page after "Resume", in both languages', async () => {
+    const said = {
+      ja: '次にすること: ダッシュボードを開いたまま「再開」を押すと、新しい許可の問いがこのページに出ます。断る時とボタンが出ない時は、Approvals で答えてください。',
+      en: 'What to do next: Keep the dashboard open and press "Resume". The new question appears on this page, where you can allow it. To refuse, or if there is no button, use Approvals.',
+    }
+    for (const lang of ['ja', 'en'] as const) {
+      await show(detailOf(STOPPED, (one) => void Object.assign(one.request.attention!, { reason: 'awaiting_tool_approval', detail: '' })), {}, lang)
+      expect(text('factory-detail-before')).toBe(said[lang])
+      expect(said[lang]).toContain(text('factory-detail-resume')) // the button by the name it has on this page
+      cleanup()
+    }
+  })
+
   it('asks before cancelling, and sends the cancel only on yes', async () => {
     const { calls } = await show(detailOf(BUILDING))
     fireEvent.click(screen.getByTestId('factory-detail-cancel'))

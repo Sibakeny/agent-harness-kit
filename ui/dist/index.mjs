@@ -1431,7 +1431,7 @@ var G = "~/.kiro/crew/apps/agent-harness-kit", ue = "https://github.com/Sibakeny
 			},
 			awaiting_tool_approval: {
 				what: "役が人の許可を待ったまま終わりました。",
-				before: "Kiro Crew のダッシュボードの Approvals を開いておき、「再開」を押してから、出てきた許可に答えてください。"
+				before: "ダッシュボードを開いたまま「再開」を押すと、新しい許可の問いがこのページに出ます。断る時とボタンが出ない時は、Approvals で答えてください。"
 			},
 			unattended_not_possible: {
 				what: "いまの Kiro Crew の設定では、人がいないと役が動けません。",
@@ -1498,7 +1498,7 @@ var G = "~/.kiro/crew/apps/agent-harness-kit", ue = "https://github.com/Sibakeny
 			github_writes_waiting: "1 時間の GitHub への書き込みが上限に達したので、issue のコメントとラベルの更新を次の見回りに回しています。依頼は先に進みます。待つだけでかまいません。",
 			gateway_unreachable: "Kiro Crew に届きません。Kiro Crew を起動してください。",
 			timed_out_run_still_alive: "時間切れにした実行がまだ動いています。ダッシュボードで止めてください。",
-			runs_waiting_for_start_approval: "役の実行が、始める許可を待っています。Kiro Crew のダッシュボードの Approvals で答えてください。",
+			runs_waiting_for_start_approval: "役の実行が、始める許可を待っています。一覧からその依頼を開くと、詳細ページで許可できます。断る時とボタンが出ない時は、Kiro Crew のダッシュボードの Approvals で答えてください。",
 			inbox_unreadable: "読めない操作のファイルがあります。直すまで、画面からの操作は進みません。アプリのデータの factory/record/inbox フォルダで、ファイルの権限と中身を確かめてください。",
 			github_unreachable: "GitHub に届かないか、断られました。次の見回りでやり直します。続く時は、ネットと、この機械の gh のログインを確かめてください。",
 			request_step_failed: "ある依頼の手順が、思わぬ形で失敗しました。次の見回りでやり直します。続く時は、常駐プロセスのログ（起動した端末か、launchd や systemd のログ）を見てください。",
@@ -1533,7 +1533,7 @@ var G = "~/.kiro/crew/apps/agent-harness-kit", ue = "https://github.com/Sibakeny
 			running: (e, t, n) => n ? `${e}（${t}、始めてから ${n}）` : `${e}（${t} が動作中）`,
 			starting: (e, t) => `${e}（${t} が始まるのを待っています）`,
 			asking: (e, t) => `${e}（${t}、あなたの許可待ち）`,
-			askingHint: "Kiro Crew のダッシュボードの Approvals で許可してください。",
+			askingHint: "この依頼を開くと、詳細ページで許可できます。ボタンが出ない時は、Kiro Crew のダッシュボードの Approvals で答えてください。",
 			startHint: "なかなか始まらない時は、Kiro Crew のダッシュボードの Approvals に、始める許可が来ていないか見てください。",
 			due: (e, t) => `${e}（${t} の起動待ち）`,
 			unit: (e, t) => `${e}: ${t}`,
@@ -1833,7 +1833,7 @@ var G = "~/.kiro/crew/apps/agent-harness-kit", ue = "https://github.com/Sibakeny
 					"人が承認するのは、計画の 1 回だけです。そのあとは、だれも見ないまま既定ブランチに入ります。",
 					"役は、あなたの権限で、この機械の上で動きます。どの役も、ほかのファイルを読めます。レビュー役 2 つのほかは、書き換えもできます。シェルを持つ役は、あなたの git のログインで push もできます。",
 					"費用がかかります。上限は「設定」で、依頼ごとの額を決めます。",
-					"初めの設定では、役が始まるたびに、Kiro Crew があなたに許可を聞きます。",
+					"初めの設定では、役が始まるたびに、Kiro Crew があなたに許可を聞きます。依頼の詳細ページか Approvals で答えます。",
 					"アプリを無効にしても、消しても、工場は止まりません。止め方は下にあります。"
 				],
 				readme: "くわしくは README の「Run the factory」"
@@ -2008,7 +2008,7 @@ var G = "~/.kiro/crew/apps/agent-harness-kit", ue = "https://github.com/Sibakeny
 			},
 			awaiting_tool_approval: {
 				what: "A role ended while it waited for a person's permission.",
-				before: "Keep Approvals open in the Kiro Crew dashboard, press Resume, then answer the permission that appears there."
+				before: "Keep the dashboard open and press \"Resume\". The new question appears on this page, where you can allow it. To refuse, or if there is no button, use Approvals."
 			},
 			unattended_not_possible: {
 				what: "With the current Kiro Crew setting, roles cannot run without a person.",
@@ -2075,7 +2075,7 @@ var G = "~/.kiro/crew/apps/agent-harness-kit", ue = "https://github.com/Sibakeny
 			github_writes_waiting: "GitHub writes reached the hourly limit, so issue comments and labels wait for the next round. The requests themselves move on. Nothing to do but wait.",
 			gateway_unreachable: "Kiro Crew cannot be reached. Start Kiro Crew.",
 			timed_out_run_still_alive: "A run that timed out is still alive. Stop it from the dashboard.",
-			runs_waiting_for_start_approval: "A run is waiting for permission to start. Answer it under Approvals in the Kiro Crew dashboard.",
+			runs_waiting_for_start_approval: "A run is waiting for permission to start. Open its request from the list to allow it on its page. To refuse, or if there is no button, use Approvals in the Kiro Crew dashboard.",
 			inbox_unreadable: "An action file cannot be read, so no button pressed on this page takes effect until it is fixed. Check the permissions and contents of the files in the factory/record/inbox folder of the app's data.",
 			github_unreachable: "GitHub could not be reached, or refused. The factory tries again on its next round. If this stays, check the network and this machine's gh login.",
 			request_step_failed: "A step of a request failed in an unexpected way. The factory tries again on its next round. If this stays, read the log of the factory process (the terminal it was started in, or the launchd or systemd log).",
@@ -2110,7 +2110,7 @@ var G = "~/.kiro/crew/apps/agent-harness-kit", ue = "https://github.com/Sibakeny
 			running: (e, t, n) => n ? `${e} (${t}, started ${n} ago)` : `${e} (${t} running)`,
 			starting: (e, t) => `${e} (waiting for ${t} to start)`,
 			asking: (e, t) => `${e} (${t}, waiting for your permission)`,
-			askingHint: "Allow it under Approvals in the Kiro Crew dashboard.",
+			askingHint: "Open this request to allow it on its page. If there is no button there, answer under Approvals in the Kiro Crew dashboard.",
 			startHint: "If it does not start, look under Approvals in the Kiro Crew dashboard: it may be waiting for your permission.",
 			due: (e, t) => `${e} (waiting to start ${t})`,
 			unit: (e, t) => `${e}: ${t}`,
@@ -2410,7 +2410,7 @@ var G = "~/.kiro/crew/apps/agent-harness-kit", ue = "https://github.com/Sibakeny
 					"A person approves one thing, the plan. After that, pull requests are merged and nobody looks at them.",
 					"The roles run on this machine as you. All of them can read other files on it, and all but the two reviewers can change them. Those with a shell can also push with your git login.",
 					"It costs money. Settings has the ceiling for each request.",
-					"Unless you changed it, Kiro Crew asks for your permission each time a role starts.",
+					"Unless you changed it, Kiro Crew asks for your permission each time a role starts. You answer on the request's page or under Approvals.",
 					"Disabling or uninstalling the app does not stop the factory. How to stop it is below."
 				],
 				readme: "More in \"Run the factory\" in the README"

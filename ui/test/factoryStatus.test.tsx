@@ -178,12 +178,30 @@ describe('FactoryStatus', () => {
     status.warnings = ['default_branch_unprotected', 'kiro_crew_busy', 'default_branch_mismatch', 'gateway_unreachable', 'runs_waiting_for_start_approval']
     await show({ status: async () => status })
     const said = [...screen.getByTestId('factory-status-warnings').querySelectorAll('li')].map((one) => one.textContent)
-    expect(said[0]).toBe('役の実行が、始める許可を待っています。Kiro Crew のダッシュボードの Approvals で答えてください。')
+    expect(said[0]).toBe('役の実行が、始める許可を待っています。一覧からその依頼を開くと、詳細ページで許可できます。断る時とボタンが出ない時は、Kiro Crew のダッシュボードの Approvals で答えてください。')
     expect(said[1]).toBe('Kiro Crew に届きません。Kiro Crew を起動してください。')
     expect(said[2]).toContain('「設定」の「既定ブランチ」を直してください。')
     expect(said[3]).toContain('待つだけでかまいません。')
     expect(said[4]).toMatch(/^既定ブランチを守る決まりが足りません。GitHub のルールセットで/)
     expect(said[4]).not.toContain('「check」')
+  })
+
+  it('says in both languages that a start is allowed on the page of its request, and refused under Approvals', async () => {
+    const said = {
+      ja: ['役の実行が、始める許可を待っています。一覧からその依頼を開くと、詳細ページで許可できます。断る時とボタンが出ない時は、Kiro Crew のダッシュボードの Approvals で答えてください。', '初めの設定では、役が始まるたびに、Kiro Crew があなたに許可を聞きます。依頼の詳細ページか Approvals で答えます。'],
+      en: ['A run is waiting for permission to start. Open its request from the list to allow it on its page. To refuse, or if there is no button, use Approvals in the Kiro Crew dashboard.', "Unless you changed it, Kiro Crew asks for your permission each time a role starts. You answer on the request's page or under Approvals."],
+    }
+    for (const lang of ['ja', 'en'] as const) {
+      const [warning, care] = said[lang]
+      await show({ status: async () => ({ ...running(true), warnings: ['runs_waiting_for_start_approval'] }) }, lang)
+      expect(text('factory-status-warnings')).toBe(warning)
+      cleanup()
+      // The same sentence of a factory that stopped, where what to look out for stands too.
+      await show({ status: async () => ({ ...running(false), warnings: ['runs_waiting_for_start_approval'] }) }, lang)
+      expect(text('factory-status-warnings-past')).toBe(warning)
+      expect([...screen.getByTestId('factory-status-before').querySelectorAll('li')].map((one) => one.textContent)).toContain(care)
+      cleanup()
+    }
   })
 
   it('names both default branches when they do not agree, and neither while one is not known or a setting saved since agrees', async () => {
