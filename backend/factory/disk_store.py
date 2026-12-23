@@ -7,6 +7,8 @@ In `record/` in the factory's folder (`<app data>/factory/`, `docs/factory.md` s
     settled/<action id>.json its `Outcome`; the newest `KEEP_OUTCOMES` stay
     .lock                   held for the moment of a write; an empty file
 
+(`requests/` beside them is the resident process's own, see `resident.py`.)
+
 Who put an action there is not checked. `record/` is closed to agents by `agentReadOnlyDirs` in `app.json`, and that is
 all that keeps a role from posting one. What lies beside `record/`, where earlier versions kept these files and where
 roles can write, is not read.

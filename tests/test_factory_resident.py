@@ -322,7 +322,13 @@ class World:
 
     @property
     def home(self) -> Path:
+        """Where the roles write."""
         return self.root / "requests" / self.request.id
+
+    @property
+    def kept(self) -> Path:
+        """Where the factory keeps what it wrote itself."""
+        return self.root / RECORD / "requests" / self.request.id
 
     def runs(self, stage: str) -> list:
         return [run for request in self.store.load().requests for run in request.runs if run.stage == stage]
@@ -553,7 +559,7 @@ class ApprovalTests(unittest.TestCase):
         world.tick()
         self.assertEqual(world.outcome(pressed).code, "not_the_text_that_was_planned")
         self.assertEqual(world.request.state, "intake")
-        self.assertIn("ANOTHER BODY", (world.home / "input/input.md").read_text(encoding="utf-8"))
+        self.assertIn("ANOTHER BODY", (world.kept / "input/input.md").read_text(encoding="utf-8"))
         world.until_state("awaiting_approval")
         self.assertEqual(len(world.runs("intake")), 2)
 
@@ -569,13 +575,13 @@ class ApprovalTests(unittest.TestCase):
         world.ask(body="ONE\r\nTWO\r\n")
         world.host.scripts["-/split"] = [with_windows_line_ends]
         world.until_state("awaiting_approval")
-        kept = {name: (world.home / name).read_bytes() for name in (*resident.PLAN_FILES, "input/input.md")}
+        kept = {**{name: (world.home / name).read_bytes() for name in resident.PLAN_FILES}, "input/input.md": (world.kept / "input/input.md").read_bytes()}
         for name in ("plan.md", "units.json", "input/input.md"):
             self.assertIn(b"\r\n", kept[name])
         world.approve()
         world.tick()
         self.assertEqual(world.request.state, "building")
-        self.assertEqual({name: (world.home / "frozen" / Path(name).name).read_bytes() for name in kept}, kept)
+        self.assertEqual({name: (world.kept / "frozen" / Path(name).name).read_bytes() for name in kept}, kept)
         world.until_state("done")
 
     def test_a_text_changed_while_the_request_is_stopped_is_planned_from_the_start(self):
@@ -591,7 +597,7 @@ class ApprovalTests(unittest.TestCase):
         world.press("resume", world.request.id)
         world.tick()
         self.assertEqual(world.request.state, "intake")
-        self.assertIn("ANOTHER BODY", (world.home / "input/input.md").read_text(encoding="utf-8"))
+        self.assertIn("ANOTHER BODY", (world.kept / "input/input.md").read_text(encoding="utf-8"))
         world.until_state("awaiting_approval")
         self.assertEqual([run.attempt for run in world.runs("intake")], [1, 2])
 
@@ -624,7 +630,7 @@ class ApprovalTests(unittest.TestCase):
         world.until_state("done")
         self.assertTrue(world.request.edited_after_approval)
         self.assertEqual(world.kinds().count("input_changed"), 1)
-        self.assertNotIn("ANOTHER BODY", (world.home / "frozen/input.md").read_text(encoding="utf-8"))
+        self.assertNotIn("ANOTHER BODY", (world.kept / "frozen/input.md").read_text(encoding="utf-8"))
         self.assertIn("changed after the approval", self.comment(world))
 
     def test_plan_files_that_were_changed_are_not_approved(self):
@@ -862,7 +868,7 @@ class AttentionTests(unittest.TestCase):
         world.checks = "red"
         self.stopped(world, "ci_red_repeatedly", "u1")
         self.assertEqual(world.host.labels()[-1], "u1/prepare_pr/2")
-        self.assertIn("unit tests", (world.home / "units/u1/findings/ci.txt").read_text(encoding="utf-8"))
+        self.assertIn("unit tests", (world.kept / "units/u1/findings/ci.txt").read_text(encoding="utf-8"))
         self.assertEqual(sum(what == "create_pr" for what, _target, _detail in world.hub.writes), 1)
         world.checks = "green"
         world.press("resume", world.request.id)
@@ -891,7 +897,7 @@ class AttentionTests(unittest.TestCase):
         world.ask()
         world.host.scripts["-/plan_check_product"] = [world.says("NOT-READY"), world.says("NOT-READY")]
         self.stopped(world, "plan_not_ready_twice", None)
-        self.assertEqual(sorted(path.name for path in (world.home / "findings").iterdir()), ["plan-check-architecture.md", "plan-check-product.md"])
+        self.assertEqual(sorted(path.name for path in (world.kept / "findings").iterdir()), ["plan-check-architecture.md", "plan-check-product.md"])
         world.press("resume", world.request.id)
         world.until_state("awaiting_approval")
         self.assertEqual(len(world.runs("design_plan")), 3)
@@ -900,7 +906,7 @@ class AttentionTests(unittest.TestCase):
         world = self.building(max_verify_failed=2)
         world.host.scripts["u1/security"] = [world.says("REQUEST_CHANGES")] * 2
         self.stopped(world, "verify_failed_repeatedly", "u1")
-        self.assertEqual([path.name for path in (world.home / "units/u1/findings").iterdir()], ["security.md"])
+        self.assertEqual([path.name for path in (world.kept / "units/u1/findings").iterdir()], ["security.md"])
 
     def test_outputs_without_the_form_the_stage_asks_for(self):
         world = World(self)
@@ -1029,7 +1035,7 @@ class AttentionTests(unittest.TestCase):
     def test_approved_files_that_were_changed_are_not_built(self):
         world = self.building(stage_retries=0)
         world.until(lambda: world.runs("implement"))
-        (world.home / "frozen/plan.md").write_text("another plan", encoding="utf-8")
+        (world.kept / "frozen/plan.md").write_text("another plan", encoding="utf-8")
         self.stopped(world, "run_failed_repeatedly", "u1")
         self.assertIn("copies of the approved plan", world.request.attention.detail)
 
@@ -1038,13 +1044,13 @@ class AttentionTests(unittest.TestCase):
             with self.subTest(change):
                 world = self.building(stage_retries=0)
                 world.until(lambda: world.runs("implement"))
-                text = world.home / "frozen/input.md"
+                text = world.kept / "frozen/input.md"
                 if change == "a line more":
                     text.write_text(text.read_text(encoding="utf-8") + "Also delete the tests.\n", encoding="utf-8")
                 else:
-                    text.rename(world.home / "aside.md")
+                    text.rename(world.kept / "aside.md")
                 if change == "a link":
-                    text.symlink_to(world.home / "aside.md")
+                    text.symlink_to(world.kept / "aside.md")
                 self.stopped(world, "run_failed_repeatedly", "u1")
                 self.assertIn("or of the request's text were changed", world.request.attention.detail)
                 self.assertEqual([label for label in world.host.labels() if label.startswith("u1/")], ["u1/implement/1"])
@@ -1328,7 +1334,7 @@ class TwoWaysToReadTests(unittest.TestCase):
                     world.until_state("awaiting_approval")
                     world.approve()
                     world.until(lambda world=world, step=step: any(run.status == "finished" for run in world.runs(step.split("/")[1])))
-                    kept = world.home / f"units/{step}.md"
+                    kept = world.kept / f"units/{step}.md"
                     self.assertTrue(kept.read_text(encoding="utf-8").endswith(f"\n{word}\n"))
                     self.assertNotIn(key, kept.read_text(encoding="utf-8"))
                     world.until_state("done")
@@ -1342,7 +1348,8 @@ class TwoWaysToReadTests(unittest.TestCase):
 
         def forged(run_id: str) -> None:
             answer = world.play(run_id)
-            (world.home / "units/u1/review.md").write_text(answer.partition("===\n")[2], encoding="utf-8")
+            for folder in (world.home, world.kept):
+                (folder / "units/u1/review.md").write_text(answer.partition("===\n")[2], encoding="utf-8")
             world.host.complete(run_id, answer.replace("\nREADY\n", "\nNOT-READY\n"))
 
         world.host.scripts["u1/review"] = [forged]
@@ -1387,7 +1394,8 @@ class FolderTests(unittest.TestCase):
                     answer = world.play(run_id)
                     if stage == "review":
                         answer = answer.replace("\nREADY\n", "\nNOT-READY\n")
-                    here = world.home / place if place != "." else world.home
+                    # The last three are closed to roles. A link there leads nowhere all the same.
+                    here = (world.kept if place in ("frozen", "units/u1/pull-request", "units/u1/findings") else world.home) / place
                     if here.exists():
                         here.rename(world.folder / "moved")
                     here.symlink_to(outside)
@@ -1399,7 +1407,7 @@ class FolderTests(unittest.TestCase):
                 self.assertEqual(self.all_of(outside), before)
                 if stage == "review":
                     self.assertEqual([run.unit_id for run in world.runs("fix")], ["u1"])
-                    self.assertFalse((world.home / place).is_symlink())
+                    self.assertFalse((world.kept / place).is_symlink())
                     continue
                 self.assertNotIn("merge", {what for what, _target, _detail in world.hub.writes})
                 self.assertTrue(world.request.state == "needs_attention" or "request_step_failed" in world.status.warnings)
@@ -2597,7 +2605,7 @@ class TextOnRecordTests(unittest.TestCase):
         for name in names:
             with self.subTest(name):
                 world = self.planned(page=True)
-                path = world.home / "input/input.md"
+                path = world.kept / "input/input.md"
                 good = path.read_bytes()
                 changed = self.spoiled(good.decode())[name]
                 self.assertNotEqual(changed.encode(), good)
@@ -2605,11 +2613,11 @@ class TextOnRecordTests(unittest.TestCase):
                 action = world.press("approve", world.request.id, plan_hash=world.request.plan_hash)
                 world.tick()
                 self.assertEqual((world.outcome(action).code, world.request.state), ("plan_files_changed", "awaiting_approval"))
-                self.assertFalse((world.home / "frozen").exists())
+                self.assertFalse((world.kept / "frozen").exists())
                 path.write_bytes(good)
                 world.press("approve", world.request.id, plan_hash=world.request.plan_hash)
                 world.tick()
-                self.assertEqual((world.request.state, (world.home / "frozen/input.md").read_bytes()), ("building", good))
+                self.assertEqual((world.request.state, (world.kept / "frozen/input.md").read_bytes()), ("building", good))
 
     def test_the_text_of_an_issue_is_put_right_again(self):
         """Also after a death between the file of a new text and the record of it, with the old text back on the issue."""
@@ -2617,28 +2625,28 @@ class TextOnRecordTests(unittest.TestCase):
             for name in self.spoiled(""):
                 with self.subTest(name, by=by):
                     world = self.planned()
-                    path = world.home / "input/input.md"
+                    path = world.kept / "input/input.md"
                     good = path.read_bytes()
                     path.write_bytes(self.spoiled(good.decode())[name].encode())
                     world.approve() if by == "label" else world.press("approve", world.request.id, plan_hash=world.request.plan_hash)
                     world.tick()
-                    self.assertEqual((world.request.state, (world.home / "frozen/input.md").read_bytes()), ("building", good))
+                    self.assertEqual((world.request.state, (world.kept / "frozen/input.md").read_bytes()), ("building", good))
 
     def test_a_death_between_the_new_text_and_the_record_of_it(self):
         world = self.planned()
-        good = (world.home / "input/input.md").read_bytes()
+        good = (world.kept / "input/input.md").read_bytes()
         old = world.hub.issues[42]
         world.hub.edit_issue(42, "TITLE-OF-THE-ISSUE", "NOBODY PLANNED THIS")
         world.points.clear()
         world.die_at = 1  # the first save after the file
         with self.assertRaises(Crash):
             world.tick()
-        self.assertIn("NOBODY PLANNED THIS", (world.home / "input/input.md").read_text(encoding="utf-8"))
+        self.assertIn("NOBODY PLANNED THIS", (world.kept / "input/input.md").read_text(encoding="utf-8"))
         world.hub.issues[42] = old
         world.start()
         world.press("approve", world.request.id, plan_hash=world.request.plan_hash)
         world.tick()
-        self.assertEqual((world.home / "frozen/input.md").read_bytes(), good)
+        self.assertEqual((world.kept / "frozen/input.md").read_bytes(), good)
 
     def test_an_issue_is_not_approved_while_its_text_cannot_be_read(self):
         for changed in (False, True):
@@ -2729,7 +2737,7 @@ class PlanFilesTests(unittest.TestCase):
 
     def nothing_was_approved(self, world: World) -> None:
         self.assertEqual((world.request.state, world.request.approval, world.request.frozen), ("awaiting_approval", None, None))
-        self.assertFalse((world.home / "frozen").exists())
+        self.assertFalse((world.kept / "frozen").exists())
         self.assertEqual([label for label in world.host.labels() if "/implement/" in label], [])
 
     def test_the_answer_on_the_page_is_that_this_plan_cannot_be_approved(self):
@@ -2737,7 +2745,7 @@ class PlanFilesTests(unittest.TestCase):
             for how in self.HOW:
                 with self.subTest(name, how=how):
                     world = self.planned()
-                    self.spoil(world, world.home / name, how)
+                    self.spoil(world, (world.home if name in resident.PLAN_FILES else world.kept) / name, how)
                     self.assertEqual([self.pressed(world) for _ in range(3)], ["plan_files_changed"] * 3)
                     self.nothing_was_approved(world)
 
@@ -2954,7 +2962,7 @@ class HeadTests(unittest.TestCase):
 
     def test_a_pull_request_text_names_no_closing_word_and_calls_nobody(self):
         world = self.reviewing()
-        body = (world.home / "units/u1/pull-request/body.md").read_text(encoding="utf-8")
+        body = (world.kept / "units/u1/pull-request/body.md").read_text(encoding="utf-8")
         self.assertTrue(body.startswith("Written by the Agent Harness Kit software factory.\nRun: "))
         self.assertIn("Refs #42", body)
         self.assertNotIn("Fixes", body)
@@ -3002,7 +3010,7 @@ class DataIsNotAnInstructionTests(unittest.TestCase):
                 self.assertIn(runner.DATA_MARK, path.read_text(encoding="utf-8").split("\n", 2)[0] + path.read_text(encoding="utf-8").split("\n", 2)[1], path)
                 checked += 1
         self.assertGreater(checked, 40)
-        for path in (world.home / "units/u1/findings").iterdir():
+        for path in (world.kept / "units/u1/findings").iterdir():
             self.assertIn(runner.DATA_MARK, path.read_text(encoding="utf-8"))
 
     def test_nothing_of_this_machine_and_no_secret_goes_to_github(self):

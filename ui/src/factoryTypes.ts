@@ -96,6 +96,7 @@ export interface Source {
 
 export interface FrozenInput {
   title: string
+  /** Named like `StageRun.outputs`. */
   body_path: string
   hash: string
   taken_at: Epoch
@@ -126,6 +127,7 @@ export interface StageRun {
   ref: RunRef | null
   started_at: Epoch
   ended_at: Epoch | null
+  /** Relative to the request's folder; one that starts with `record/` is relative to the factory's, the folder of `requests/`. */
   outputs: string[]
   note: string
 }
@@ -279,7 +281,7 @@ export interface RequestList {
 export interface RequestDetail {
   now: string
   request: Request
-  /** Where `request.folder` is on this machine: the outputs of the runs are named relative to it. */
+  /** Where `request.folder` is on this machine. */
   folder_path: string
   cost: Cost
   current: Current

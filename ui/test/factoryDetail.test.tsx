@@ -74,7 +74,7 @@ describe('FactoryDetail', () => {
     expect(text('factory-unit-since-u1')).toContain(`「CI 待ち」になって ${since(detail.request.units[0].state_since)}`)
     expect(text('factory-unit-since-u2')).toContain('まだ')
     expect(text('factory-detail-approval')).toMatch(/^maintainer が issue のラベルから、.+ に承認$/)
-    expect(text('factory-detail-input')).toContain('requests/req-0123456789ab/frozen/input.md')
+    expect(text('factory-detail-input')).toContain('/data/agent-harness-kit/factory/record/requests/req-0123456789ab/frozen/input.md')
     expect(text('factory-detail-input')).toContain('aaaaaaa')
     expect(screen.getByTestId('factory-detail-plan').querySelectorAll('tbody tr')).toHaveLength(2)
     expect(text('factory-plan-u2')).toContain('Page: the request list')
@@ -399,6 +399,12 @@ describe('FactoryDetail', () => {
       await show(stopped('verify_failed_repeatedly', 'u1', [run('verify', 1, 'u1', ['units/u1/verification.md', 'units/u1/verification.json']), run('verify', 2, 'u1', []), run('security', 1, 'u1', ['units/u1/security.md'])], FOLDER), {}, 'en')
       expect(shown()).toEqual([`${FOLDER}/units/u1/verification.md`, `${FOLDER}/units/u1/verification.json`, `${FOLDER}/units/u1/security.md`])
       expect(text('factory-detail-files')).toContain('Files to read:')
+    })
+
+    it('are named where they are when the factory wrote them itself, in its record', async () => {
+      const own = 'record/requests/req-00000000cafe/units/u1/security.md'
+      await show(stopped('verify_failed_repeatedly', 'u1', [run('verify', 1, 'u1', ['units/u1/verification.md']), run('security', 1, 'u1', [own])], FOLDER))
+      expect(shown()).toEqual([`${FOLDER}/units/u1/verification.md`, `/data/factory/${own}`])
     })
 
     it('can be pasted into a shell when the folder has a blank or a quote in its name', async () => {

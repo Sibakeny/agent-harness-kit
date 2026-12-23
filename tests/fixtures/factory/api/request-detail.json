@@ -17,7 +17,7 @@
     "folder": "requests/req-0123456789ab",
     "input": {
       "title": "Show each request's cost on the list",
-      "body_path": "input/input.md",
+      "body_path": "record/requests/req-0123456789ab/input/input.md",
       "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       "taken_at": 1798000001.0
     },
@@ -62,7 +62,7 @@
     },
     "frozen": {
       "title": "Show each request's cost on the list",
-      "body_path": "frozen/input.md",
+      "body_path": "record/requests/req-0123456789ab/frozen/input.md",
       "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       "taken_at": 1798004800.0
     },
@@ -207,7 +207,7 @@
         "started_at": 1798000901.0,
         "ended_at": 1798001100.0,
         "outputs": [
-          "plan-check-product.md"
+          "record/requests/req-0123456789ab/plan-check-product.md"
         ],
         "note": "READY"
       },
@@ -226,7 +226,7 @@
         "started_at": 1798001101.0,
         "ended_at": 1798001200.0,
         "outputs": [
-          "plan-check-architecture.md"
+          "record/requests/req-0123456789ab/plan-check-architecture.md"
         ],
         "note": "READY"
       },
@@ -284,7 +284,7 @@
         "started_at": 1798007101.0,
         "ended_at": 1798007200.0,
         "outputs": [
-          "units/u1/security.md"
+          "record/requests/req-0123456789ab/units/u1/security.md"
         ],
         "note": "APPROVE"
       },
@@ -397,7 +397,7 @@
           },
           "frozen": {
             "title": "Show each request's cost on the list",
-            "body_path": "frozen/input.md",
+            "body_path": "record/requests/req-0123456789ab/frozen/input.md",
             "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "taken_at": 1798004800.0
           }

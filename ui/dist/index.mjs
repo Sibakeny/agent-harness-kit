@@ -2403,7 +2403,7 @@ var nt = 5e3, rt = 3e4, it = [
 	"awaiting_approval",
 	"building",
 	"done"
-], Y = [
+], at = [
 	"queued",
 	"designing",
 	"implementing",
@@ -2413,7 +2413,7 @@ var nt = 5e3, rt = 3e4, it = [
 	"reviewing",
 	"merging",
 	"merged"
-], at = {
+], Y = {
 	intake_started: "intake",
 	intake_done: "planning",
 	plan_done: "plan_check",
@@ -2487,7 +2487,7 @@ function ut({ path: e, names: t, at: n, failed: r, off: i, moving: a, idle: o, s
 }
 function dt(e) {
 	let t = "received";
-	for (let { kind: n } of e.events) n === "input_changed" ? t = t === "received" || t === "building" ? t : "intake" : Object.hasOwn(at, n) && (t = at[n]);
+	for (let { kind: n } of e.events) n === "input_changed" ? t = t === "received" || t === "building" ? t : "intake" : Object.hasOwn(Y, n) && (t = Y[n]);
 	return t;
 }
 function en({ request: e, words: t, size: n, showNames: r, testId: i }) {
@@ -2516,7 +2516,7 @@ function tn(e, t) {
 	return e.resume_to ?? (e.pr ? "awaiting_ci" : "implementing");
 }
 function nn({ unit: e, request: t, words: n, size: r, showNames: i, testId: a }) {
-	let o = e.state === "failed", s = o ? tn(e, t) : e.state, c = e.spec.kind === "ui" || s === "designing" ? Y : Y.filter((e) => e !== "designing"), l = c.indexOf(s === "fixing" ? "implementing" : s);
+	let o = e.state === "failed", s = o ? tn(e, t) : e.state, c = e.spec.kind === "ui" || s === "designing" ? at : at.filter((e) => e !== "designing"), l = c.indexOf(s === "fixing" ? "implementing" : s);
 	return /* @__PURE__ */ p(ut, {
 		path: c,
 		names: n.unitState,
@@ -3123,17 +3123,17 @@ function ia({ client: e, words: t, base: r, id: i, shown: o, onBack: c, onStatus
 			children: t.detail.loading
 		})
 	});
-	let { request: G, cost: K, current: ie, outcomes: ae } = h, q = G.attention, se = q && Object.hasOwn(t.attention, q.reason) ? t.attention[q.reason] : t.attentionUnknown, le = G.units.find((e) => e.spec.id === q?.unit_id)?.pr, ue = !x || x.outcome !== void 0, de = x?.outcome?.code === "plan_files_changed", et = de && I && x.action.data.plan_hash === G.plan_hash, tt = G.runs.some((e) => e.status === "starting"), nt = h.folder_path || G.folder, rt = h.folder_path ? ta(G) : [], it = di(G), Y = G.frozen ?? G.input, at = [
+	let { request: G, cost: K, current: ie, outcomes: ae } = h, q = G.attention, se = q && Object.hasOwn(t.attention, q.reason) ? t.attention[q.reason] : t.attentionUnknown, le = G.units.find((e) => e.spec.id === q?.unit_id)?.pr, ue = !x || x.outcome !== void 0, de = x?.outcome?.code === "plan_files_changed", et = de && I && x.action.data.plan_hash === G.plan_hash, tt = G.runs.some((e) => e.status === "starting"), nt = h.folder_path || G.folder, rt = (e) => `${e.startsWith("record/") ? nt.slice(0, -G.folder.length - 1) : nt}/${e}`, it = h.folder_path ? ta(G) : [], at = di(G), Y = G.frozen ?? G.input, ot = [
 		[t.hidden.table, h.hidden],
 		[t.text.plan.heading, V.hidden],
 		[t.text.input.heading, H.hidden]
-	].filter(([, e]) => e > 0), ot = at.reduce((e, [, t]) => e + t, 0), st = (e) => [
+	].filter(([, e]) => e > 0), st = ot.reduce((e, [, t]) => e + t, 0), ut = (e) => [
 		[t.detail.counts.ci_red, e.ci_red_count],
 		[t.detail.counts.not_ready, e.not_ready_count],
 		[t.detail.counts.verify_failed, e.verify_failed_count],
 		[t.detail.counts.merge_failed, e.merge_failed_count],
 		[t.detail.counts.stage_failures, e.stage_failures]
-	].filter(([, e]) => e > 0), ut = Date.parse(h.now) / 1e3, dt = (e, t) => (t ?? ut) - e, tn = G.state === "needs_attention" ? G.attention?.since ?? G.state_since : G.state_since, ln = (e) => e.state === "failed" ? e.finished_at ?? e.state_since : e.state_since, un = (e, n) => typeof n == "number" && Number.isFinite(ut) ? t.detail.inState(e, t.time.duration(Math.max(0, ut - n))) : "", dn = G.units.filter((e) => e.state === "merged");
+	].filter(([, e]) => e > 0), dt = Date.parse(h.now) / 1e3, tn = (e, t) => (t ?? dt) - e, ln = G.state === "needs_attention" ? G.attention?.since ?? G.state_since : G.state_since, un = (e) => e.state === "failed" ? e.finished_at ?? e.state_since : e.state_since, dn = (e, n) => typeof n == "number" && Number.isFinite(dt) ? t.detail.inState(e, t.time.duration(Math.max(0, dt - n))) : "", tr = G.units.filter((e) => e.state === "merged");
 	return /* @__PURE__ */ m("div", {
 		className: "ahk-f-stack",
 		"data-testid": "factory-detail",
@@ -3205,10 +3205,10 @@ function ia({ client: e, words: t, base: r, id: i, shown: o, onBack: c, onStatus
 					G.state === "done" ? /* @__PURE__ */ m("p", {
 						"data-testid": "factory-detail-summary",
 						children: [
-							dn.length ? t.detail.donePulls(dn.length) : "",
+							tr.length ? t.detail.donePulls(tr.length) : "",
 							rn(K, r) === r.spend.noAmount ? "" : ` ${t.detail.doneCost(rn(K, r))}`,
 							typeof G.state_since == "number" ? ` ${t.detail.doneTook(t.time.duration(Math.max(0, G.state_since - G.created_at)))}` : "",
-							dn.map(({ spec: e, pr: n }) => n ? /* @__PURE__ */ m(a, { children: [" · ", /* @__PURE__ */ p(Z, {
+							tr.map(({ spec: e, pr: n }) => n ? /* @__PURE__ */ m(a, { children: [" · ", /* @__PURE__ */ p(Z, {
 								href: n.url,
 								words: t,
 								testId: `factory-summary-pr-${e.id}`,
@@ -3223,10 +3223,10 @@ function ia({ client: e, words: t, base: r, id: i, shown: o, onBack: c, onStatus
 							": ",
 							rr(G, ie, t, h.now, R)
 						]
-					}), un("", tn) ? /* @__PURE__ */ p("p", {
+					}), dn("", ln) ? /* @__PURE__ */ p("p", {
 						className: "ahk-muted",
 						"data-testid": "factory-detail-since",
-						children: un(J(t.requestState, G.state), tn)
+						children: dn(J(t.requestState, G.state), ln)
 					}) : null] }),
 					er(G, R) ? /* @__PURE__ */ p("p", {
 						className: "ahk-f-wait",
@@ -3287,11 +3287,11 @@ function ia({ client: e, words: t, base: r, id: i, shown: o, onBack: c, onStatus
 								testId: "factory-detail-readme",
 								children: se.readme
 							}) }) : null,
-							rt.length ? /* @__PURE__ */ m("div", {
+							it.length ? /* @__PURE__ */ m("div", {
 								"data-testid": "factory-detail-files",
-								children: [/* @__PURE__ */ m("strong", { children: [t.detail.attentionFiles, ":"] }), rt.map((e) => /* @__PURE__ */ p("div", {
+								children: [/* @__PURE__ */ m("strong", { children: [t.detail.attentionFiles, ":"] }), it.map((e) => /* @__PURE__ */ p("div", {
 									className: "ahk-mono",
-									children: na(`${nt}/${e}`)
+									children: na(rt(e))
 								}, e))]
 							}) : null,
 							le ? /* @__PURE__ */ m("p", { children: [
@@ -3312,7 +3312,7 @@ function ia({ client: e, words: t, base: r, id: i, shown: o, onBack: c, onStatus
 									onClick: () => void W("resume", () => e.resume(i)),
 									"data-testid": "factory-detail-resume",
 									children: T === "resume" ? t.detail.working : t.detail.resume
-								}) : null, q.actions.includes("cancel") ? ti() : null]
+								}) : null, q.actions.includes("cancel") ? ni() : null]
 							}) : null
 						]
 					}) : null,
@@ -3329,7 +3329,7 @@ function ia({ client: e, words: t, base: r, id: i, shown: o, onBack: c, onStatus
 								children: t.detail.toApproval
 							})]
 						}),
-						lr(),
+						ti(),
 						/* @__PURE__ */ p("h3", { children: t.text.plan.heading }),
 						/* @__PURE__ */ p(si, {
 							of: "plan",
@@ -3337,7 +3337,7 @@ function ia({ client: e, words: t, base: r, id: i, shown: o, onBack: c, onStatus
 							words: t,
 							base: r
 						}),
-						Y ? tr("input", H) : null,
+						Y ? lr("input", H) : null,
 						/* @__PURE__ */ m("div", {
 							ref: ee,
 							tabIndex: -1,
@@ -3353,12 +3353,12 @@ function ia({ client: e, words: t, base: r, id: i, shown: o, onBack: c, onStatus
 									"data-testid": "factory-detail-plan-changed",
 									children: t.detail.planChanged
 								}) : null,
-								/* @__PURE__ */ p("p", { children: t.detail.approveNote(it.length) }),
-								ot > 0 ? /* @__PURE__ */ p("p", {
+								/* @__PURE__ */ p("p", { children: t.detail.approveNote(at.length) }),
+								st > 0 ? /* @__PURE__ */ p("p", {
 									className: "ahk-warn",
 									role: "alert",
 									"data-testid": "factory-detail-hidden",
-									children: t.hidden.found(ot, at.map(([e, t]) => `${e} ${t}`).join(t.hidden.and))
+									children: t.hidden.found(st, ot.map(([e, t]) => `${e} ${t}`).join(t.hidden.and))
 								}) : null,
 								Y && H.state !== "recorded" && H.state !== "reading" ? /* @__PURE__ */ p("p", {
 									className: "ahk-warn",
@@ -3383,7 +3383,7 @@ function ia({ client: e, words: t, base: r, id: i, shown: o, onBack: c, onStatus
 										onClick: () => void W("approve", () => e.approve(i, V.hash)),
 										"data-testid": "factory-detail-approve",
 										children: T === "approve" ? t.detail.approving : t.detail.approvePlan
-									}, V.hash) : null, ti()]
+									}, V.hash) : null, ni()]
 								}) : null
 							]
 						})
@@ -3397,7 +3397,7 @@ function ia({ client: e, words: t, base: r, id: i, shown: o, onBack: c, onStatus
 					}) : null,
 					!q && !I && G.state !== "done" && G.state !== "cancelled" && ue ? /* @__PURE__ */ p("div", {
 						className: "ahk-foot",
-						children: ti()
+						children: ni()
 					}) : null,
 					C ? /* @__PURE__ */ m("div", {
 						ref: U,
@@ -3494,13 +3494,9 @@ function ia({ client: e, words: t, base: r, id: i, shown: o, onBack: c, onStatus
 							"data-testid": "factory-detail-input",
 							children: [
 								/* @__PURE__ */ p("dt", { children: t.detail.folder }),
-								/* @__PURE__ */ m("dd", {
+								/* @__PURE__ */ p("dd", {
 									className: "ahk-mono",
-									children: [
-										nt,
-										"/",
-										Y.body_path
-									]
+									children: rt(Y.body_path)
 								}),
 								/* @__PURE__ */ p("dt", { children: t.detail.hash }),
 								/* @__PURE__ */ p("dd", {
@@ -3516,7 +3512,7 @@ function ia({ client: e, words: t, base: r, id: i, shown: o, onBack: c, onStatus
 							"data-testid": "factory-detail-input",
 							children: t.detail.inputNone
 						}),
-						Y && !I ? tr("input", H) : null
+						Y && !I ? lr("input", H) : null
 					]
 				})]
 			}),
@@ -3524,8 +3520,8 @@ function ia({ client: e, words: t, base: r, id: i, shown: o, onBack: c, onStatus
 				className: "ahk-card",
 				children: [
 					/* @__PURE__ */ p("h2", { children: t.detail.plan }),
-					lr(),
-					G.plan_hash ? tr("plan", V) : null
+					ti(),
+					G.plan_hash ? lr("plan", V) : null
 				]
 			}),
 			/* @__PURE__ */ m("div", {
@@ -3582,16 +3578,16 @@ function ia({ client: e, words: t, base: r, id: i, shown: o, onBack: c, onStatus
 										})
 									]
 								}),
-								st(e).length ? /* @__PURE__ */ p("p", {
+								ut(e).length ? /* @__PURE__ */ p("p", {
 									className: "ahk-warn",
 									"data-testid": `factory-unit-counts-${e.spec.id}`,
-									children: st(e).map(([e, t]) => `${e} ${t}`).join(" · ")
+									children: ut(e).map(([e, t]) => `${e} ${t}`).join(" · ")
 								}) : null
 							] }),
 							/* @__PURE__ */ m("span", {
 								className: "ahk-f-sub ahk-nowrap ahk-f-since",
 								"data-testid": `factory-unit-since-${e.spec.id}`,
-								children: [e.started_at ? X(e.started_at, r) : t.time.notYet, un("", ln(e)) ? /* @__PURE__ */ m(f, { children: [/* @__PURE__ */ p("br", {}), un(J(t.unitState, e.state), ln(e))] }) : null]
+								children: [e.started_at ? X(e.started_at, r) : t.time.notYet, dn("", un(e)) ? /* @__PURE__ */ m(f, { children: [/* @__PURE__ */ p("br", {}), dn(J(t.unitState, e.state), un(e))] }) : null]
 							})
 						]
 					}, e.spec.id);
@@ -3708,7 +3704,7 @@ function ia({ client: e, words: t, base: r, id: i, shown: o, onBack: c, onStatus
 									}),
 									/* @__PURE__ */ p("td", {
 										className: "ahk-num",
-										children: e.ended_at === null && cn(e) ? e.status === "starting" ? t.time.notYet : t.time.soFar(t.time.duration(Math.max(0, dt(e.started_at, null)))) : t.time.duration(Math.max(0, dt(e.started_at, e.ended_at)))
+										children: e.ended_at === null && cn(e) ? e.status === "starting" ? t.time.notYet : t.time.soFar(t.time.duration(Math.max(0, tn(e.started_at, null)))) : t.time.duration(Math.max(0, tn(e.started_at, e.ended_at)))
 									}),
 									/* @__PURE__ */ p("td", {
 										className: "ahk-mono ahk-f-cell-files",
@@ -3797,7 +3793,7 @@ function ia({ client: e, words: t, base: r, id: i, shown: o, onBack: c, onStatus
 			})
 		]
 	});
-	function tr(e, n) {
+	function lr(e, n) {
 		return /* @__PURE__ */ m("details", {
 			className: "ahk-f-whole",
 			open: n.hidden > 0 || void 0,
@@ -3817,8 +3813,8 @@ function ia({ client: e, words: t, base: r, id: i, shown: o, onBack: c, onStatus
 			})]
 		});
 	}
-	function lr() {
-		return it.length ? /* @__PURE__ */ m(f, { children: [/* @__PURE__ */ m("p", {
+	function ti() {
+		return at.length ? /* @__PURE__ */ m(f, { children: [/* @__PURE__ */ m("p", {
 			className: "ahk-note",
 			children: [
 				t.detail.folder,
@@ -3861,7 +3857,7 @@ function ia({ client: e, words: t, base: r, id: i, shown: o, onBack: c, onStatus
 						scope: "col",
 						children: t.detail.planDoneWhen
 					})
-				] }) }), /* @__PURE__ */ p("tbody", { children: it.map((e) => /* @__PURE__ */ m("tr", {
+				] }) }), /* @__PURE__ */ p("tbody", { children: at.map((e) => /* @__PURE__ */ m("tr", {
 					"data-testid": `factory-plan-${e.id}`,
 					children: [
 						/* @__PURE__ */ p("td", {
@@ -3912,7 +3908,7 @@ function ia({ client: e, words: t, base: r, id: i, shown: o, onBack: c, onStatus
 			children: t.detail.planNone
 		});
 	}
-	function ti() {
+	function ni() {
 		return /* @__PURE__ */ p(n, {
 			onClick: (e) => {
 				ne.current = e.currentTarget, w(!0);
