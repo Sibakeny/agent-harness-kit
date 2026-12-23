@@ -273,13 +273,16 @@ describe('FactoryList', () => {
     rowOf(answer, 'done').request.runs = [run] // over: nobody has to allow anything for it
     const status = { ...running(true), warnings: ['runs_waiting_for_start_approval'] }
     await show({ requests: async () => answer, status: async () => status })
-    expect(cell(asking.id, 'now')[0].textContent).toBe('取り込み（ahk-product、あなたの許可待ち）Kiro Crew のダッシュボードの Approvals で許可してください。')
+    expect(cell(asking.id, 'now')[0].textContent).toBe('取り込み（ahk-product、あなたの許可待ち）この依頼を開くと、詳細ページで許可できます。ボタンが出ない時は、Kiro Crew のダッシュボードの Approvals で答えてください。')
     const rows = [...screen.getByTestId('factory-table').querySelectorAll('tbody tr')]
     const place = rows.findIndex((row) => row.getAttribute('data-testid') === `factory-row-${asking.id}`)
     expect(rows[place].getAttribute('data-approval')).toBe('true')
     expect(rows.slice(place + 1).some((row) => row.hasAttribute('data-approval') || row.hasAttribute('data-attention'))).toBe(false)
     expect(place).toBeLessThan(rows.length - 1)
     expect(screen.queryByTestId('factory-ask-req-000000000d0e')).toBeNull()
+    cleanup()
+    await show({ requests: async () => answer, status: async () => status }, { words: FACTORY_TABLES.en, base: TABLES.en })
+    expect(cell(asking.id, 'now')[0].textContent).toBe('Intake (ahk-product, waiting for your permission)Open this request to allow it on its page. If there is no button there, answer under Approvals in the Kiro Crew dashboard.')
     cleanup()
     // Without the factory's word for it, it is a start like any other.
     await show({ requests: async () => answer })
@@ -303,7 +306,7 @@ describe('FactoryList', () => {
     queued.runs = [run('-:intake:1', '')]
     building.runs = [run('u1:verify:1', WAITS), run('u1:security:1', '')]
     await show({ requests: async () => answer, status: async () => ({ ...running(true), warnings: ['runs_waiting_for_start_approval'] }) })
-    expect(cell(building.id, 'now').at(-1)!.textContent).toBe('u1: 検査（ahk-quality、あなたの許可待ち） / u1: セキュリティ（ahk-devsecops が始まるのを待っています）Kiro Crew のダッシュボードの Approvals で許可してください。')
+    expect(cell(building.id, 'now').at(-1)!.textContent).toBe('u1: 検査（ahk-quality、あなたの許可待ち） / u1: セキュリティ（ahk-devsecops が始まるのを待っています）この依頼を開くと、詳細ページで許可できます。ボタンが出ない時は、Kiro Crew のダッシュボードの Approvals で答えてください。')
     expect(cell(queued.id, 'now')[0].textContent).toBe('取り込み（ahk-product が始まるのを待っています）')
     expect(screen.queryByTestId(`factory-ask-${queued.id}`)).toBeNull()
     expect(screen.getByTestId(`factory-row-${queued.id}`).hasAttribute('data-approval')).toBe(false)
