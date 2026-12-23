@@ -48,7 +48,7 @@ from .ports import (
     _positive,
     input_hash,
 )
-from .worktree import git_environment
+from .worktree import without_settings
 
 TOKEN_VARIABLE = "AHK_FACTORY_GITHUB_TOKEN"
 CALL_SECONDS = 60  # one `gh` call, all its pages
@@ -124,7 +124,7 @@ class GitHub(GitHubApi):
         self._login: str | None = None
         given = os.environ if environ is None else environ
         token = given.get(TOKEN_VARIABLE, "").strip()
-        env = git_environment(given)  # for a git that `gh` may start; the token is not in it
+        env = without_settings(given)  # for a git that `gh` may start; the token is not in it
         self._own_token = bool(token)
         if token:
             env["GH_TOKEN"] = token

@@ -51,16 +51,19 @@ _DEFAULT_BRANCH = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,99}\Z")
 _OLD_GIT_FILE = re.compile(r"gitdir: .*/\.git/worktrees/([A-Za-z0-9]{1,20})\n?\Z")  # what `git worktree add` of earlier versions wrote
 _BASE = "refs/factory/base"  # the default branch, in the factory's copy; it is the one name there
 # A submodule has settings of its own, so no git goes into one. The commit graph is a copy of what the commits say, and a changed
-# copy would hide a commit. A login comes from `gh` alone: the empty helper takes away every one named before it. When git tidies
-# up the factory's copy, it does so before it ends.
+# copy would hide a commit. The lists of ignored files and of attributes are said to be empty, or git opens the ones in their usual
+# places. A login comes from `gh` alone: the empty helper takes away every one named before it. `gh` gets the owner's home back.
+# When git tidies up the factory's copy, it does so before it ends.
 _NOTHING_RUNS = (
     "-c", f"core.hooksPath={os.devnull}", "-c", "core.fsmonitor=false", "-c", "submodule.recurse=false", "-c", "core.commitGraph=false",
-    "-c", f"core.attributesFile={os.devnull}", "-c", f"core.excludesFile={os.devnull}", "-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential",
+    "-c", f"core.excludesFile={os.devnull}", "-c", f"core.attributesFile={os.devnull}", "-c", "credential.helper=",
+    "-c", 'credential.helper=!HOME="$AHK_OWNERS_HOME" XDG_CONFIG_HOME="$AHK_OWNERS_CONFIG_HOME" gh auth git-credential',
     "-c", "gc.autoDetach=false", "-c", "maintenance.autoDetach=false",
 )
+_NO_LOGIN = re.compile(r"could not read (?:Username|Password)|Authentication failed for")  # `gh` gave none, half of one, or one that was refused
 _NO_TIDYING = ("-c", "gc.auto=0", "-c", "maintenance.auto=false")  # in a folder that is handed out: nothing may still work there then
 OLDEST_GIT = (2, 32)  # the first that knows GIT_CONFIG_GLOBAL; one before it reads the home's settings and does not say so
-MAX_SETTINGS_BYTES = 1024 * 1024  # of one file of the owner's git settings
+MAX_SETTINGS_BYTES = 1024 * 1024  # of one file of the owner's git settings, and of their list of ignored files
 MAX_BRANCHES_BYTES = 64 * 1024 * 1024  # of the file git packs the names of branches and tags in
 GIT_SECONDS = 600
 BEAT_SECONDS = 20  # between two calls of `beat` while git works
@@ -88,9 +91,9 @@ def in_place(path: Path) -> bool:
         return False
 
 
-def git_environment(environ: Mapping[str, str]) -> dict[str, str]:
-    """What every git of the factory is started with, and `gh`, which may start one. git then reads no settings of the owner's home
-    or of the machine: they can name programs to run, other addresses and files to write in, and a role can write in that home."""
+def without_settings(environ: Mapping[str, str]) -> dict[str, str]:
+    """An environment in which git reads no settings of the owner's home or of the machine: they can name programs to run, other
+    addresses and files to write in, and a role can write in that home. `gh` is started with it, since it may start a git."""
     env = {name: value for name, value in environ.items() if not name.startswith("GIT_")}
     env.pop("AHK_FACTORY_GITHUB_TOKEN", None)
     return {
@@ -103,11 +106,20 @@ def git_environment(environ: Mapping[str, str]) -> dict[str, str]:
     }
 
 
+def _environment(environ: Mapping[str, str]) -> dict[str, str]:
+    """What every git of the factory is started with. The owner's home is not its `HOME` either: git, and what it fetches with, open
+    more there than settings, such as a login in `.netrc`, and would wait for a pipe. In the place of it stands one in which no
+    file can be. Where the real one is stands under two names git does not know, for `gh` and `_owners`."""
+    env = without_settings(environ)
+    env["AHK_OWNERS_HOME"], env["AHK_OWNERS_CONFIG_HOME"] = env.pop("HOME", ""), env.pop("XDG_CONFIG_HOME", "")
+    return {**env, "HOME": os.devnull, "LC_ALL": "C"}  # and git's words are the ones `_NO_LOGIN` looks for
+
+
 def git_problem(environ: Mapping[str, str] | None = None) -> str | None:
     """Why the factory cannot work with the `git` on the PATH, or None."""
     try:
         said = subprocess.run(
-            ["git", "version"], env=git_environment(os.environ if environ is None else environ), stdin=subprocess.DEVNULL, capture_output=True,
+            ["git", "version"], env=_environment(os.environ if environ is None else environ), stdin=subprocess.DEVNULL, capture_output=True,
             timeout=60, check=False,
         ).stdout.decode("utf-8", "replace")
     except (OSError, subprocess.TimeoutExpired):
@@ -143,10 +155,9 @@ class Worktrees:
         self._remote = remote or f"https://github.com/{repo}.git"
         self._transport = "https" if self._remote.startswith("https://") else "file"  # the one way to GitHub
         self._env = {
-            **git_environment(os.environ if environ is None else environ),
+            **_environment(os.environ if environ is None else environ),
             "GIT_NO_REPLACE_OBJECTS": "1",  # a commit is read as it is, not as `git replace` says
             "GIT_GRAFT_FILE": os.devnull,  # nor with other parents
-            "GIT_NO_LAZY_FETCH": "1",  # what is missing is missing, and is asked of nobody
             "GIT_DEFAULT_REF_FORMAT": "files",  # a branch is a file here, whatever a later git prefers: `_points_at` reads it
         }
 
@@ -192,14 +203,19 @@ class Worktrees:
             path = self.existing(request_id, unit_id, branch)
         except WorktreeError as error:
             return str(error)
-        head, failed = self._bring(path, branch), "the worktree could not be read"
-        # The role's files against its commit. git only reads there; the index it makes for it is its own.
-        files = {"GIT_WORK_TREE": str(path), "GIT_INDEX_FILE": str(self._empty("look") / "index")}
-        self._git("read-tree", head, failed=failed, env=files)
-        owners = self._owners()
-        plain = ("--name-only", "--no-ext-diff", "--no-textconv", "--ignore-submodules=dirty")
-        if self._git(*owners, "diff", *plain, head, "--", failed=failed, env=files) or self._git(*owners, "ls-files", "--others", "--exclude-standard", failed=failed, env=files):
-            return "the worktree has changes that are not committed"
+        head, failed, look = self._bring(path, branch), "the worktree could not be read", self._empty("look")
+        ignored, ends = self._owners()
+        try:
+            (look / "ignored").write_bytes(ignored)  # git gets a copy, and no path into the owner's home
+            # The role's files against its commit. git only reads there; the index it makes for it is its own.
+            files = {"GIT_WORK_TREE": str(path), "GIT_INDEX_FILE": str(look / "index")}
+            self._git("read-tree", head, failed=failed, env=files)
+            owners = "-c", f"core.excludesFile={look / 'ignored'}", "-c", f"core.autocrlf={ends}"
+            plain = ("--name-only", "--no-ext-diff", "--no-textconv", "--ignore-submodules=dirty")
+            if self._git(*owners, "diff", *plain, head, "--", failed=failed, env=files) or self._git(*owners, "ls-files", "--others", "--exclude-standard", failed=failed, env=files):
+                return "the worktree has changes that are not committed"
+        finally:
+            drop(look)
         # The role may have taken in a newer default branch than the factory has seen: those commits are not its own either.
         newer = _points_at(self._git_of(path)[1], f"refs/remotes/origin/{self._default}")
         if self._git("rev-list", "--count", "--ignore-missing", head, f"^{_BASE}", *([f"^{newer}"] if newer else []), failed=failed) == "0":
@@ -398,13 +414,13 @@ class Worktrees:
 
     # --- git
 
-    def _owners(self) -> tuple[str, ...]:
-        """The two settings of the owner's that count here, as they do for a role's `git status`: which files to ignore, and how lines
-        end. Neither names a program. The two files they can stand in are read as text, and git takes the values out of it: nothing
-        in them takes effect. A file they include is not read; out of text git would read it, if it were not told. What is not a
-        plain file is not there: a pipe would be waited for."""
-        home = Path(self._env.get("HOME") or os.devnull)
-        usual = Path(self._env.get("XDG_CONFIG_HOME") or home / ".config") / "git"
+    def _owners(self) -> tuple[bytes, str]:
+        """The two settings of the owner's that count here, as they do for a role's `git status`: which files to ignore, as the list
+        itself, and how lines end. Neither names a program. The two files they can stand in are read here, and git takes the values
+        out of the text: nothing in them takes effect. A file they include is not read; out of text git would read it, if it were not
+        told. What is not a plain file is not there: a pipe would be waited for."""
+        home = Path(self._env["AHK_OWNERS_HOME"] or os.devnull)
+        usual = Path(self._env["AHK_OWNERS_CONFIG_HOME"] or home / ".config") / "git"
         ignored, ends = str(usual / "ignore"), ""
         for file in (usual / "config", home / ".gitconfig"):  # the last one counts
             said = _plain_file(file)
@@ -416,9 +432,8 @@ class Worktrees:
                 elif name == "core.autocrlf":
                     ends = value.lower() if given else "true"
         ignored = os.path.expanduser(f"{home}{ignored[1:]}" if ignored.startswith("~/") else ignored)
-        if not (os.path.isabs(ignored) and os.path.isfile(ignored)):
-            ignored = os.devnull  # said all the same: without it git opens what is in the usual place, a pipe too
-        return "-c", f"core.excludesFile={ignored}", "-c", f"core.autocrlf={ends if ends in ('true', 'yes', 'on', '1', 'input') else 'false'}"
+        listed = _plain_file(Path(ignored)) if os.path.isabs(ignored) else None
+        return listed or b"", ends if ends in ("true", "yes", "on", "1", "input") else "false"
 
     def _inside(self) -> Path:
         """The closed folder, where every git here starts. A git behind a link in its place would be one a role can reach."""
@@ -445,7 +460,7 @@ class Worktrees:
     def _git(self, *args: str, failed: str, strip: bool = True, **how) -> str:
         code, out, err = self._run(*args, **how)
         if code != 0:
-            raise WorktreeError(failed, err)
+            raise WorktreeError(f"{failed}: `gh` gave no login that works, so run `gh auth login`" if _NO_LOGIN.search(err) else failed, err)
         return out.strip() if strip else out
 
     def _try(self, *args: str, **how) -> str | None:

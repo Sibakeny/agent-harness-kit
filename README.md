@@ -600,16 +600,18 @@ that is done, press "Resume" on the request's page.
 - `python3` 3.12 or newer, `git` 2.32 or newer, `gh` 2.48 or newer, and
   `kirocrew`, all on the `PATH` of your terminal. `command -v kirocrew` says
   whether it is there; if not, add `~/.kiro/crew/kirocrew-bin` to the `PATH`.
-  When `git`, `gh` or `kirocrew` is missing there, or `git` is too old, the factory
-  says so in one line and does not start.
+  When `git`, `gh` or `kirocrew` is missing there, or `git` is too old, the
+  factory says so in one line and does not start. The same goes for a data
+  folder with a `:` in its path.
 - `gh` signed in (`gh auth login`) as someone who can write to the repository.
 - `git` able to push to `https://github.com/owner/name.git` without asking for
   a password. `gh auth setup-git` sets that up. This is for the roles, whose
-  `git` goes by your settings. The factory's own `git` asks `gh` for its login,
-  and follows no setting from your home folder or the machine, except which files
-  to ignore and how lines end. Those are `core.excludesFile` and `core.autocrlf`.
-  It looks for them in `~/.gitconfig` and `~/.config/git/config`, and not in a
-  file that one of these includes.
+  `git` goes by your settings. The factory's own `git` gets its login from `gh`
+  alone, and not from `~/.netrc`. It follows no setting from your home folder or
+  the machine, except which files to ignore and how lines end. Those are
+  `core.excludesFile` and `core.autocrlf`. The factory looks for them in
+  `~/.gitconfig` and `~/.config/git/config`, and not in a file that one of these
+  includes.
 - Checks that run on pull requests, such as a GitHub Actions workflow. Without
   any, nothing is merged: the factory waits for one, 30 minutes by default, and
   then counts the pull request as failed. Checks that did start get four times

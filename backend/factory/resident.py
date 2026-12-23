@@ -1676,6 +1676,9 @@ def main(argv: list[str] | None = None) -> int:
         log(f"cannot start: {problem}")
         return 2
     root = args.data.expanduser().resolve() / "factory"
+    if os.pathsep in str(root):  # it stands between two folders in the list of those above which git looks for no repository
+        log(f"cannot start: the path of the data folder has a `{os.pathsep}` in it, and git cannot be kept in such a folder. Use another one")
+        return 2
     if not in_place(root / RECORD):
         log("the folder `factory` in the data folder, or `record` in it, is a link, and the factory writes in the data folder alone; this one ends")
         return 2

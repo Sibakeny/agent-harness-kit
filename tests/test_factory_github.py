@@ -21,7 +21,7 @@ import test_factory_ports
 from factory import github, ports
 from factory.github import GitHub
 from factory.model import Labels, Malformed
-from factory.worktree import git_environment
+from factory.worktree import without_settings
 
 T0, HEAD_1, HEAD_2, REPO = sample.T0, sample.HEAD_1, sample.HEAD_2, sample.REPO
 BRANCH = "factory/req-0123456789ab-u1-request-store"
@@ -1561,12 +1561,14 @@ class TokenTest(Case):
         self.assertFalse({github.TOKEN_VARIABLE, "GH_DEBUG", "GH_REPO"} & set(env))
 
     def test_a_git_that_gh_starts_reads_no_settings_of_the_home(self):
-        api = GitHub(REPO, run=self.gh, environ={"HOME": "/h", "GIT_DIR": "/elsewhere", "GIT_CONFIG_GLOBAL": "/h/.gitconfig"})
+        api = GitHub(REPO, run=self.gh, environ={"HOME": "/h", "XDG_CONFIG_HOME": "/x", "GIT_DIR": "/elsewhere", "GIT_CONFIG_GLOBAL": "/h/.gitconfig"})
         self.gh.add_pull(7)
         api.pr(7)
         given = {name: value for name, value in self.gh.calls[0][2].items() if name.startswith("GIT_")}
-        self.assertEqual(given, {name: value for name, value in git_environment({}).items() if name.startswith("GIT_")})
+        self.assertEqual(given, {name: value for name, value in without_settings({}).items() if name.startswith("GIT_")})
         self.assertEqual((given["GIT_CONFIG_GLOBAL"], given["GIT_CONFIG_NOSYSTEM"]), (os.devnull, "1"))
+        rest = {name: value for name, value in self.gh.calls[0][2].items() if name not in given}
+        self.assertEqual({name: rest.get(name) for name in ("HOME", "XDG_CONFIG_HOME")}, {"HOME": "/h", "XDG_CONFIG_HOME": "/x"})  # `gh` has its own login there
 
     def test_without_it_the_machines_login_is_used_when_there_is_one(self):
         for name, answer, expected in (

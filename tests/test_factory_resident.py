@@ -3571,6 +3571,18 @@ class ProcessTests(unittest.TestCase):
                 (line,) = said.getvalue().splitlines()
                 self.assertEqual(line.partition(" ")[2], needed + wrong)
 
+    def test_a_colon_in_the_path_of_the_data_is_named_and_nothing_starts(self):
+        """git takes the folders it is kept in as one list with colons between them."""
+        with tempfile.TemporaryDirectory(suffix=":x") as folder, mock.patch.object(resident, "build") as build, mock.patch("sys.stderr", io.StringIO()) as said:
+            self.tools(*resident.TOOLS)
+            with mock.patch.dict(os.environ) as environ:
+                environ.pop("KIROCREW_SESSION_KEY", None)
+                self.assertEqual(resident.main(["--data", folder, "--repo", REPO]), 2)
+            build.assert_not_called()
+            self.assertEqual(os.listdir(folder), [])
+            (line,) = said.getvalue().splitlines()
+            self.assertIn("cannot start: the path of the data folder has a `:` in it", line)
+
     def test_one_process_per_data_folder(self):
         world = World(self)
         first, second = resident.Lease(world.root), resident.Lease(world.root)
