@@ -176,6 +176,24 @@ export interface FactoryWords {
     openNew: string
     another: string
   }
+  /**
+   * The note that Kiro Crew asks before each role starts, on the two pages where the person is about to send work off. It
+   * names no setting: what that changes on the whole machine, and its risks, are read in the README first.
+   */
+  startPermission: {
+    heading: string
+    every: string
+    /** On the page of a new request: how often from there on. */
+    create: string
+    /** In the approve box: how often after the approval. */
+    approve: string
+    keepOpen: string
+    /** Before `link`. */
+    off: string
+    /** The link to that part of the README, also on the status page. */
+    link: string
+    lag: string
+  }
   waiting: {
     heading: string
     text: string
@@ -352,7 +370,9 @@ export interface FactoryWords {
     approvalMode: string
     unattended: string
     unattendedYes: string
-    unattendedNo: string
+    /** Why not, by who is asked for what (`unattendedCause` in parts.tsx). */
+    unattendedNoStart: string
+    unattendedNoTool: string
     tokenSource: string
     /** Before the first start: nothing has looked yet. */
     tokenNever: string
@@ -383,6 +403,7 @@ const APP = '~/.kiro/crew/apps/agent-harness-kit'
 export const README = 'https://github.com/Sibakeny/agent-harness-kit#run-the-factory'
 export const README_BEFORE = 'https://github.com/Sibakeny/agent-harness-kit#before-you-start-it'
 export const README_STOP = 'https://github.com/Sibakeny/agent-harness-kit#stop-it'
+export const README_UNASKED = 'https://github.com/Sibakeny/agent-harness-kit#let-the-roles-start-without-asking'
 /** Stands in the start command until the factory's repository is known. */
 export const ANY_REPO = 'owner/name'
 
@@ -403,7 +424,7 @@ export function startCommand(repo?: string): string {
 const TEMPLATE = '## What and why\n\n\n## Acceptance criteria\n- \n\n## Pointers\n- \n\n## Out of scope\n- \n'
 
 const JA: FactoryWords = {
-  intro: 'issue か、この画面から出した依頼を、10 の役が計画から作成、確認まで進めます。計画は、PR 1 本ぶんの仕事（unit）に分かれます。あなたが承認するのは計画の 1 回だけで、PR のマージに人の承認はありません。PR は、テストとレビューが通ると既定ブランチに入ります。',
+  intro: 'issue か、この画面から出した依頼を、10 の役が計画から作成、確認まで進めます。計画は、PR 1 本ぶんの仕事（unit）に分かれます。工場が聞く承認は、計画の 1 回だけです。これとは別に、Kiro Crew の初めの設定では、役が 1 回始まるたびに開始の許可を聞かれます。PR のマージに人の承認はありません。PR は、テストとレビューが通ると既定ブランチに入ります。',
   pages: { list: '依頼の一覧', create: '依頼を作る', detail: '依頼の詳細', settings: '設定', status: '工場の状態' },
   pagesLabel: '工場のページ',
   back: '一覧へ戻る',
@@ -451,7 +472,7 @@ const JA: FactoryWords = {
     finished: '終了',
     failed: '失敗',
     timed_out: '時間切れ',
-    blocked_on_approval: 'ツールの承認待ちで停止',
+    blocked_on_approval: '開始の許可が出ず停止',
     lost: '記録が消えた',
   },
   eventKind: {
@@ -468,7 +489,7 @@ const JA: FactoryWords = {
     resumed: '再開した',
     run_failed: '実行が失敗した',
     run_timed_out: '実行が時間切れになった',
-    run_blocked_on_approval: '実行がツールの承認待ちで止まった',
+    run_blocked_on_approval: '開始の許可が出ず、実行が止まった',
     unattended_not_possible: '無人運転ができない設定だった',
     model_unavailable: 'モデルの名前が断られた',
     unit_started: 'unit を始めた',
@@ -514,8 +535,9 @@ const JA: FactoryWords = {
       before: '理由は、上の「詳細」と、下の「実行」の表の「メモ」にあります。時間が足りない時は、「設定」の「工程 1 回の上限（秒）」を上げます。Kiro Crew に届かない時は、Kiro Crew を起動します。それから再開します。',
     },
     awaiting_tool_approval: {
-      what: '役が人の許可を待ったまま終わりました。',
-      before: 'Kiro Crew のダッシュボードの Approvals を開いておき、「再開」を押してから、出てきた許可に答えてください。',
+      what: '役の開始の許可が出ないまま、止まりました。',
+      before: 'これは計画の承認とは別の、Kiro Crew の開始の許可です。ダッシュボードの Approvals を開いておき、「再開」を押してから、出てきた許可に答えてください。',
+      readme: 'くわしくは README の「Before you start it」',
     },
     unattended_not_possible: {
       what: 'いまの Kiro Crew の設定では、人がいないと役が動けません。',
@@ -564,9 +586,9 @@ const JA: FactoryWords = {
     'Kiro Crew does not take the model': 'この名前のモデルは、いまの Kiro Crew では使えません',
     'was closed without a merge': 'マージされないまま、閉じられました',
     'the default branch has commits that the pull request does not hold': '既定ブランチに、この PR がまだ取り込んでいない変更があります',
-    'waits for a person to approve its start': '人が、始める許可を出すのを待っています',
+    'waits for a person to approve its start': '人が、開始の許可を出すのを待っています',
     'found by the first line of its task': '役への指示の 1 行目だけで見分けた実行です（起動の時に ID を記録できませんでした）',
-    'the approval to start the run was not given': '始める許可が、出ませんでした',
+    'the approval to start the run was not given': '開始の許可が、出ませんでした',
     'it never began': 'この実行は、始まりませんでした',
     'it never started': '始まった跡が、見つかりませんでした',
     'the start was not answered': '始めるように頼みましたが、Kiro Crew から答えがありませんでした',
@@ -582,7 +604,7 @@ const JA: FactoryWords = {
     github_writes_waiting: '1 時間の GitHub への書き込みが上限に達したので、issue のコメントとラベルの更新を次の見回りに回しています。依頼は先に進みます。待つだけでかまいません。',
     gateway_unreachable: 'Kiro Crew に届きません。Kiro Crew を起動してください。',
     timed_out_run_still_alive: '時間切れにした実行がまだ動いています。ダッシュボードで止めてください。',
-    runs_waiting_for_start_approval: '役の実行が、始める許可を待っています。Kiro Crew のダッシュボードの Approvals で答えてください。',
+    runs_waiting_for_start_approval: '役の実行が、開始の許可を待っています。Kiro Crew のダッシュボードの Approvals で答えてください。',
     inbox_unreadable: '読めない操作のファイルがあります。直すまで、画面からの操作は進みません。アプリのデータの factory/record/inbox フォルダで、ファイルの権限と中身を確かめてください。',
     github_unreachable: 'GitHub に届かないか、断られました。次の見回りでやり直します。続く時は、ネットと、この機械の gh のログインを確かめてください。',
     request_step_failed: 'ある依頼の手順が、思わぬ形で失敗しました。次の見回りでやり直します。続く時は、常駐プロセスのログ（起動した端末か、launchd や systemd のログ）を見てください。',
@@ -618,7 +640,7 @@ const JA: FactoryWords = {
     starting: (stage, role) => `${stage}（${role} が始まるのを待っています）`,
     asking: (stage, role) => `${stage}（${role}、あなたの許可待ち）`,
     askingHint: 'Kiro Crew のダッシュボードの Approvals で許可してください。',
-    startHint: 'なかなか始まらない時は、Kiro Crew のダッシュボードの Approvals に、始める許可が来ていないか見てください。',
+    startHint: 'なかなか始まらない時は、Kiro Crew のダッシュボードの Approvals に、開始の許可が来ていないか見てください。',
     due: (stage, role) => `${stage}（${role} の起動待ち）`,
     unit: (unit, state) => `${unit}: ${state}`,
     awaitingApproval: 'あなたの承認を待っています',
@@ -627,8 +649,8 @@ const JA: FactoryWords = {
     nothing: '—',
   },
   approval: {
-    area: '始める許可',
-    heading: (place) => `始める許可: ${place}`,
+    area: '開始の許可',
+    heading: (place) => `開始の許可: ${place}`,
     question: 'Kiro Crew の問い',
     input: '入力',
     purpose: '目的',
@@ -649,12 +671,12 @@ const JA: FactoryWords = {
     cancelPending: '取り消しを送ったので、許可のボタンは出していません。この実行を断る時は Approvals を使います。',
     notApproved: 'このアプリから許可するには、足された権限の承認が要ります。承認するまでは、Kiro Crew のダッシュボードの Approvals で答えられます。承認しても変わらない時は、この画面を読み直してください。',
     appPage: 'このアプリの詳細ページで権限を承認する',
-    fallback: '役の実行が、始める許可を待っています。Kiro Crew のダッシュボードの Approvals で答えてください。もう答えた時は、工場の次の回で表示が変わります。',
+    fallback: '役の実行が、開始の許可を待っています。Kiro Crew のダッシュボードの Approvals で答えてください。もう答えた時は、工場の次の回で表示が変わります。',
     noButtonFor: (runs) => `ボタンを出せない実行: ${runs}`,
-    reading: '始める許可の問いを読んでいます。',
-    unread: '始める許可の問いを読めません。5 秒ごとに読み直しています。',
+    reading: '開始の許可の問いを読んでいます。',
+    unread: '開始の許可の問いを読めません。5 秒ごとに読み直しています。',
     stale: '問いを読み直せていません。下は、前に読んだ内容です。',
-    ready: (runs) => `始める許可を出せます: ${runs}`,
+    ready: (runs) => `開始の許可を出せます: ${runs}`,
   },
   cost: {
     heading: '費用',
@@ -728,6 +750,16 @@ const JA: FactoryWords = {
     tooBig: (over) => `一度に送れる大きさを約 ${over} KB 越えているので、送れません。本文を短くしてください。上限は 64 KB で、日本語だと約 21,000 字です。`,
     openNew: 'この依頼を開く',
     another: 'もう 1 件作る',
+  },
+  startPermission: {
+    heading: '開始の許可が要ります（計画の承認とは別です）',
+    every: '役が 1 回始まるたびに、Kiro Crew がダッシュボードの Approvals に許可の問いを出します。許可するまで、その役は始まりません。',
+    create: 'PR 1 本・画面なしの依頼で、少なくとも 10 回です。',
+    approve: '計画を承認したあとも、PR 1 本につき少なくとも 5 回あります。',
+    keepOpen: 'ダッシュボードは開いたままにしてください。閉じていると、断られて依頼が止まることがあります。',
+    off: '聞かれないようにする方法と、その危険:',
+    link: 'README の「Let the roles start without asking」',
+    lag: '設定を変えたあとも、次の役が始まるまで、この注意は残ります。',
   },
   waiting: {
     heading: '工場が受け取るまで待っています',
@@ -887,10 +919,9 @@ const JA: FactoryWords = {
       careLabel: '気を付ける事',
       care: [
         '本物のリポジトリでは、まだ試していません。まちがって入っても困らないリポジトリで始めてください。',
-        '人が承認するのは、計画の 1 回だけです。そのあとは、だれも見ないまま既定ブランチに入ります。',
+        '工場が聞く承認は、計画の 1 回だけです。これとは別に、初めの設定では、役が 1 回始まるたびに、Kiro Crew があなたに開始の許可を聞きます（PR 1 本・画面なしの依頼で少なくとも 10 回）。計画の承認のあとは、だれも見ないまま既定ブランチに入ります。',
         '役は、あなたの権限で、この機械の上で動きます。どの役も、ほかのファイルを読めます。レビュー役 2 つのほかは、書き換えもできます。シェルを持つ役は、あなたの git のログインで push もできます。',
         '費用がかかります。上限は「設定」で、依頼ごとの額を決めます。',
-        '初めの設定では、役が始まるたびに、Kiro Crew があなたに許可を聞きます。',
         'アプリを無効にしても、消しても、工場は止まりません。止め方は下にあります。',
       ],
       readme: 'くわしくは README の「Run the factory」',
@@ -909,10 +940,11 @@ const JA: FactoryWords = {
     gatewayYes: '届きます',
     gatewayNo: '届きません',
     unknown: '不明',
-    approvalMode: '承認モード',
+    approvalMode: '道具の承認の設定',
     unattended: '無人運転',
     unattendedYes: 'できます',
-    unattendedNo: 'できません（シェルを持つ役は承認待ちで止まります）',
+    unattendedNoStart: 'できません（役の開始の許可が要ります。計画の承認とは別です）',
+    unattendedNoTool: 'できません（道具の承認の設定が、役が道具を使う前に人に聞くようになっています）',
     tokenSource: 'GitHub のトークン',
     tokenNever: 'まだ分かりません。何も用意しなければ、この機械の gh のログイン（持ち主の全権限）で動きます。',
     writes: 'この 1 時間の GitHub への書き込み',
@@ -934,7 +966,7 @@ const JA: FactoryWords = {
 }
 
 const EN: FactoryWords = {
-  intro: 'Ten roles plan, build and check each request from an issue or from this page. The plan is split into units, each the work of one pull request. You approve the plan once; merging a pull request needs no approval. It is merged when CI is green and the review says READY.',
+  intro: 'Ten roles plan, build and check each request from an issue or from this page. The plan is split into units, each the work of one pull request. The factory asks for one approval, the plan. Separately, unless you changed it, Kiro Crew asks for your permission each time a role starts. Merging a pull request needs no approval. It is merged when CI is green and the review says READY.',
   pages: { list: 'Requests', create: 'New request', detail: 'Request', settings: 'Settings', status: 'Factory status' },
   pagesLabel: 'Factory pages',
   back: 'Back to the list',
@@ -982,7 +1014,7 @@ const EN: FactoryWords = {
     finished: 'Finished',
     failed: 'Failed',
     timed_out: 'Timed out',
-    blocked_on_approval: 'Stopped on a tool approval',
+    blocked_on_approval: 'Stopped: not allowed to start',
     lost: 'Record lost',
   },
   eventKind: {
@@ -999,7 +1031,7 @@ const EN: FactoryWords = {
     resumed: 'Resumed',
     run_failed: 'Run failed',
     run_timed_out: 'Run timed out',
-    run_blocked_on_approval: 'Run stopped on a tool approval',
+    run_blocked_on_approval: 'Run stopped: no permission to start',
     unattended_not_possible: 'Unattended operation not allowed',
     model_unavailable: 'Model name refused',
     unit_started: 'Unit started',
@@ -1045,8 +1077,9 @@ const EN: FactoryWords = {
       before: 'The reason is in the detail above, and in the Note column under Runs. If it took too long, raise "Time limit of one stage run (seconds)" in Settings. If Kiro Crew cannot be reached, start Kiro Crew. Then resume.',
     },
     awaiting_tool_approval: {
-      what: "A role ended while it waited for a person's permission.",
-      before: 'Keep Approvals open in the Kiro Crew dashboard, press Resume, then answer the permission that appears there.',
+      what: 'A role was not given permission to start.',
+      before: "This is Kiro Crew's permission to start, not the approval of the plan. Keep Approvals open in the Kiro Crew dashboard, press Resume, then answer what appears there.",
+      readme: 'More in "Before you start it" in the README',
     },
     unattended_not_possible: {
       what: 'With the current Kiro Crew setting, roles cannot run without a person.',
@@ -1260,6 +1293,16 @@ const EN: FactoryWords = {
     openNew: 'Open this request',
     another: 'Make another',
   },
+  startPermission: {
+    heading: 'Permission to start is needed (this is not the plan approval)',
+    every: 'Each time a role starts, Kiro Crew asks under Approvals in the dashboard. The role does not start until you allow it.',
+    create: 'A request with one pull request and no screen asks at least 10 times.',
+    approve: 'After you approve the plan, expect at least 5 more for each pull request.',
+    keepOpen: 'Keep the dashboard open. With it closed, a start can be refused and the request stops.',
+    off: 'How to start roles without being asked, and the risks:',
+    link: '"Let the roles start without asking" in the README',
+    lag: 'If you change the setting, this note stays until the next role starts.',
+  },
   waiting: {
     heading: 'Waiting for the factory to accept it',
     text: 'The action is written. The factory reads it on its next round (every 60 seconds by default) and the result is shown here.',
@@ -1418,10 +1461,9 @@ const EN: FactoryWords = {
       careLabel: 'What to look out for',
       care: [
         'It has not been tried on a real repository yet. Begin with one where a wrong merge does no harm.',
-        'A person approves one thing, the plan. After that, pull requests are merged and nobody looks at them.',
+        'The factory asks for one approval, the plan. Separately, unless you changed it, Kiro Crew asks for your permission each time a role starts: at least 10 times for a request with one pull request and no screen. After the plan is approved, pull requests are merged and nobody looks at them.',
         'The roles run on this machine as you. All of them can read other files on it, and all but the two reviewers can change them. Those with a shell can also push with your git login.',
         'It costs money. Settings has the ceiling for each request.',
-        'Unless you changed it, Kiro Crew asks for your permission each time a role starts.',
         'Disabling or uninstalling the app does not stop the factory. How to stop it is below.',
       ],
       readme: 'More in "Run the factory" in the README',
@@ -1440,10 +1482,11 @@ const EN: FactoryWords = {
     gatewayYes: 'Yes',
     gatewayNo: 'No',
     unknown: 'Unknown',
-    approvalMode: 'Approval mode',
+    approvalMode: 'Tool approval setting',
     unattended: 'Unattended operation',
     unattendedYes: 'Possible',
-    unattendedNo: 'Not possible (roles with a shell stop on approvals)',
+    unattendedNoStart: 'Not possible (each role needs your permission to start; this is not the plan approval)',
+    unattendedNoTool: 'Not possible (the tool approval setting asks a person before a role uses a tool)',
     tokenSource: 'GitHub token',
     tokenNever: "Not known yet. Unless you set one up, it runs on this machine's gh login, with the owner's full rights.",
     writes: 'GitHub writes in the last hour',

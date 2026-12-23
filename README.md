@@ -519,9 +519,9 @@ nothing below happens.
   has taken a request through a repository on GitHub with the real roles, and
   nobody has loaded the launchd job or the systemd service below. Begin with a
   repository where a wrong merge does no harm.
-- **It merges without asking you.** You approve one thing, the plan. After
-  that, pull requests are merged into your default branch when the checks are
-  green and the reviewer role says READY. No person looks at them in between.
+- **It merges without asking you.** Once you have approved the plan, pull
+  requests are merged into your default branch when the checks are green and the
+  reviewer role says READY. No person looks at them in between.
 - **It works with your rights.** The roles run on your machine as you. All of
   them can read files outside their own folder, and all but the two reviewers
   can change files there, with a shell or with the file-writing tool. A role
@@ -558,19 +558,20 @@ nothing below happens.
   the Factory tab marks them in the issue's text, and you can read it there
   before you approve the plan. What the factory writes back, the plan included,
   is as public as the repository.
-- **Each role waits for your OK to start.** By default a person has to approve
-  once each time the factory starts a role. A request with one pull request and
-  no screen takes ten starts, more when something has to be fixed or the default
-  branch has moved on. Each waits under Approvals in the dashboard. The factory
-  waits with it, says so on its status page, and never answers for you. Whether
-  to change that on your machine is your decision: see Kiro Crew's documentation.
-  You can also start the factory so that its roles, and nothing else, begin
-  [without being asked](#start-roles-without-being-asked). Otherwise keep a
-  dashboard page open while it works. With none open, Kiro Crew refuses
-  a start at once, unless it sends approvals to your Slack. An approval that
-  nobody answers within two hours is refused as well. Either way the request
-  stops as "Needs attention" and nothing is lost: open the dashboard, press
-  "Resume", and answer the approval that appears.
+- **The factory asks you to approve once, the plan. Kiro Crew asks on top of
+  that, at every role start.** By default a person has to approve once each time
+  the factory starts a role. A request with one pull request and no screen takes
+  at least ten starts, more when something has to be fixed or the default branch
+  has moved on. Each waits under Approvals in the dashboard. The factory waits
+  with it, says so on its status page, and never answers for you. Whether to
+  change that is your decision. There are two ways:
+  [a Kiro Crew setting for everything on this machine](#let-the-roles-start-without-asking),
+  or [an argument that covers the factory's roles only](#start-roles-without-being-asked).
+  Otherwise keep a dashboard page open while it works. With none open, Kiro Crew
+  refuses a start at once, unless it sends approvals to your Slack. An approval
+  that nobody answers within two hours is refused as well. Either way the
+  request stops as "Needs attention" and nothing is lost: open the dashboard,
+  press "Resume", and answer the approval that appears.
 - **A role with a shell has to use it without being asked.** Where Kiro Crew
   is set to ask before an agent uses a tool, the factory stops the request at
   the first such role and says so. A role before it may already wait for an
@@ -813,7 +814,93 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/agent-harness-kit.factor
 If the second line fails, the old one may still be finishing its round. Wait a
 moment and run that line again.
 
+### Let the roles start without asking
+
+This is a setting of Kiro Crew, not of the factory. It covers everything Kiro
+Crew runs on this machine: sub-agents started from a chat, from other apps and
+from Slack begin without asking too. For the factory's roles only, see
+[Start roles without being asked](#start-roles-without-being-asked) below.
+
+**The risk.** The roles read the issue's text, and some have a shell. With this
+on, they start with nobody looking. The factory still waits for you to approve
+each plan. It never changes this setting, and neither should an agent: change it
+yourself.
+
+The setting is `hooks.auto_approve_subagent_spawn`. It is off (`false`) until
+you turn it on. Kiro Crew's documentation does not list it. We read it in the
+source of the version named below, and a later version may change it.
+
+To turn it on:
+
+1. See what it is now, and write that down:
+
+   ```bash
+   kirocrew config get hooks.auto_approve_subagent_spawn
+   ```
+
+   `Unknown key` means that it was never set, which is the same as `False`.
+2. If it said `False`, set it:
+
+   ```bash
+   kirocrew config set hooks.auto_approve_subagent_spawn true
+   ```
+
+   If it said `Unknown key`, that command is refused with the same words. Open
+   Kiro Crew's settings file in your editor instead:
+
+   ```bash
+   kirocrew config edit
+   ```
+
+   Add the setting inside `hooks`, and leave everything else there as it is. If
+   there is no `hooks` yet, add it next to the other sections:
+
+   ```json
+   "hooks": {
+     "auto_approve_subagent_spawn": true
+   }
+   ```
+
+   Use this command rather than opening the file yourself: on Linux, Kiro Crew
+   can hold back a change made past it until you apply it. And do not set `hooks`
+   as a whole with `kirocrew config set hooks`: that drops everything else in it.
+3. Run the command of step 1 again. It now says `True`, and Kiro Crew goes by it
+   without a restart. If it still says `False`, look for the same setting in
+   `~/.kiro/crew/config.local.json`: what is there wins.
+4. Look at the tool approval setting, which is another one:
+
+   ```bash
+   kirocrew config get agent.approval_mode
+   ```
+
+   Only with `auto` is the plan the one thing you approve. With anything else the
+   factory stops before the first role that has a shell. `auto` is what Kiro Crew
+   comes with, and it means that agents use their tools without asking as well,
+   the shell included. If you change it, restart Kiro Crew.
+
+To see that it works, wait until the next role has started. "Unattended
+operation" under "Factory status" then says "Possible". Until then it may go on
+saying "Not possible", and the notes on the pages stay too.
+
+Kiro Crew can still ask about a single start, for example when the harness a
+role would run on does not apply the limits in the role's own file.
+
+To go back, set what you wrote down. If that was `Unknown key` or `False`:
+
+```bash
+kirocrew config set hooks.auto_approve_subagent_spawn false
+```
+
+If you changed `agent.approval_mode`, set that back too and restart Kiro Crew.
+
+Checked with Kiro Crew 0.16.1. Nobody has taken a request through with this
+setting on yet.
+
 ### Start roles without being asked
+
+This way covers the factory's roles only. For everything Kiro Crew runs on this
+machine, see [Let the roles start without asking](#let-the-roles-start-without-asking)
+above.
 
 Started with `--start-with app`, the factory does not start a role with the
 `kirocrew` command. It asks the app's backend, and the backend asks Kiro Crew in

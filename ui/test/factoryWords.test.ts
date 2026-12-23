@@ -1,8 +1,8 @@
 /// <reference types="vite/client" />
 // The factory's pages speak Japanese and English from one file, as the page does.
 import { describe, expect, it } from 'vitest'
-import { FOUND, WAITS, asksToStart, meaning, nowOf } from '../src/factory/parts'
-import { FACTORY_TABLES, factoryWordsFor, nameOf, startCommand } from '../src/factory/words'
+import { FOUND, WAITS, asksToStart, meaning, nowOf, unattendedCause } from '../src/factory/parts'
+import { FACTORY_TABLES, factoryWordsFor, nameOf, README, README_BEFORE, README_STOP, README_UNASKED, startCommand } from '../src/factory/words'
 import { ATTENTION_REASONS, EVENT_KINDS, MERGE_METHODS, OUTCOME_CODES, REQUEST_STATES, RUN_STATUSES, STAGES, TOKEN_SOURCES, UNIT_KINDS, UNIT_STATES, WARNINGS } from '../src/factoryTypes'
 import type { FactoryStatus, RequestDetail } from '../src/factoryTypes'
 import { TABLES } from '../src/words'
@@ -18,6 +18,10 @@ function leaves(value: unknown, path = ''): Map<string, string> {
   else out.set(path, String(value))
   return out
 }
+
+const readme = Object.values(import.meta.glob<string>('../../README.md', { query: '?raw', import: 'default', eager: true }))[0]
+/** What the README says under a heading, up to the next one of any level. */
+const under = (heading: string) => readme.split(`\n### ${heading}\n`)[1].split(/\n#{2,3} /)[0]
 
 describe('the two factory word tables', () => {
   const ja = leaves(FACTORY_TABLES.ja)
@@ -68,9 +72,74 @@ describe('the two factory word tables', () => {
     expect(FACTORY_TABLES.ja.intro).toContain('計画は、PR 1 本ぶんの仕事（unit）に分かれます。')
     expect(FACTORY_TABLES.en.intro).toContain('The plan is split into units, each the work of one pull request.')
     expect([1, 2].map(FACTORY_TABLES.en.hidden.count)).toEqual(['hidden characters in 1 place', 'hidden characters in 2 places'])
-    expect(FACTORY_TABLES.ja.intro).toContain('あなたが承認するのは計画の 1 回だけで、PR のマージに人の承認はありません。')
+    expect(FACTORY_TABLES.ja.intro).toContain('工場が聞く承認は、計画の 1 回だけです。')
+    expect(FACTORY_TABLES.ja.intro).toContain('PR のマージに人の承認はありません。')
     expect(FACTORY_TABLES.en.intro).toMatch(/^Ten roles /)
-    expect(FACTORY_TABLES.en.intro).toContain('You approve the plan once')
+    expect(FACTORY_TABLES.en.intro).toContain('The factory asks for one approval, the plan.')
+  })
+
+  it('never say "one approval" without the permission to start that Kiro Crew asks for besides, in the README too', () => {
+    // Read alone, each place has both: that the one approval is the factory's, and that a role start is asked for apart from it.
+    for (const where of ['intro', 'status.before.care.1']) {
+      expect(ja.get(where), where).toMatch(/工場が聞く承認は、計画の 1 回だけです。これとは別に、.*役が 1 回始まるたびに.*開始の許可を聞/)
+      expect(en.get(where), where).toMatch(/The factory asks for one approval, the plan\. Separately, .*Kiro Crew asks for your permission each time a role starts/)
+    }
+    expect(ja.get('status.before.care.1')).toContain('PR 1 本・画面なしの依頼で少なくとも 10 回')
+    expect(en.get('status.before.care.1')).toContain('at least 10 times for a request with one pull request and no screen')
+    // Said in that one item, and not once more by itself.
+    expect([ja, en].map((table) => [...table].filter(([where, text]) => where.startsWith('status.before.care.') && /許可を聞|asks for your permission/.test(text)).length)).toEqual([1, 1])
+    for (const [where, text] of ja) if (/計画の 1 回だけ/.test(text)) expect(text, where).toContain('開始の許可')
+    for (const [where, text] of en) if (/one approval|approve the plan once|one thing, the plan/i.test(text)) expect(text, where).toContain('each time a role starts')
+    const points = under('Before you start it').split(/\n- /).map((one) => one.replace(/\s+/g, ' '))
+    const once = points.filter((one) => /approve once|one thing/.test(one))
+    expect(once).toHaveLength(1)
+    expect(once[0]).toContain('The factory asks you to approve once, the plan. Kiro Crew asks on top of that, at every role start.')
+    expect(once[0]).toContain('A request with one pull request and no screen takes at least ten starts')
+    for (const way of [README_UNASKED, '#start-roles-without-being-asked']) expect(once[0]).toContain(`](#${way.split('#')[1]})`)
+  })
+
+  it('call a role that was not allowed to start by that, and not by the approval of a tool or of the plan', () => {
+    for (const where of ['attention.awaiting_tool_approval.what', 'runStatus.blocked_on_approval', 'eventKind.run_blocked_on_approval']) {
+      expect(ja.get(where), where).toContain('開始の許可')
+      expect(ja.get(where), where).not.toMatch(/ツール|道具/)
+      expect(en.get(where), where).toMatch(/permission to start|allowed to start/)
+      expect(en.get(where), where).not.toMatch(/tool/)
+    }
+    expect(ja.get('attention.awaiting_tool_approval.before')).toContain('計画の承認とは別の、Kiro Crew の開始の許可です。')
+    expect(en.get('attention.awaiting_tool_approval.before')).toContain("Kiro Crew's permission to start, not the approval of the plan.")
+    // One word for it on every page.
+    for (const [where, text] of ja) expect(text, where).not.toMatch(/始める許可|承認モード/)
+  })
+
+  it('know why the factory cannot go on alone from the two values it writes', () => {
+    const of = (unattended_possible: boolean | null, approval_mode: string, alive = true) => unattendedCause({ ...example<FactoryStatus>('status.json'), unattended_possible, approval_mode, alive })
+    expect([of(false, 'auto'), of(false, ''), of(false, 'auto', false)]).toEqual(['start', 'start', 'start'])
+    expect([of(false, 'interactive'), of(false, 'a_later_mode')]).toEqual(['tool', 'tool'])
+    expect([of(true, 'auto'), of(true, 'interactive'), of(null, 'auto'), of(null, 'interactive'), of(null, ''), unattendedCause(null)]).toEqual([null, null, null, null, null, null])
+    // The factory draws the line at the same two.
+    const runner = Object.values(import.meta.glob<string>('../../backend/factory/runner.py', { query: '?raw', import: 'default', eager: true }))[0]
+    expect(runner).toContain('return approval_mode not in ("", "auto")')
+  })
+
+  it('leave the name of the setting that stops the asking to the README, with how to go back, how far it goes and the risk', () => {
+    const setting = 'hooks.auto_approve_subagent_spawn'
+    for (const table of [ja, en]) for (const [where, text] of table) expect(text, where).not.toMatch(/auto_approve|\bhooks\b/)
+    const part = under('Let the roles start without asking')
+    const place = (said: string) => {
+      const at = part.replace(/\s+/g, ' ').indexOf(said)
+      expect(at, said).toBeGreaterThanOrEqual(0)
+      return at
+    }
+    // How far it goes and the risk are read before the name of it.
+    const told = ['It covers everything Kiro Crew runs on this machine', 'some have a shell', `The setting is \`${setting}\``, `kirocrew config set ${setting} true`, 'kirocrew config get agent.approval_mode', 'To go back', `kirocrew config set ${setting} false`, 'Checked with Kiro Crew 0.16.1.'].map(place)
+    expect(told).toEqual([...told].sort((a, b) => a - b))
+    expect(readme.indexOf('\n### Let the roles start without asking\n')).toBeLessThan(readme.indexOf('\n### Start roles without being asked\n'))
+    expect(under('Start roles without being asked')).toContain('](#let-the-roles-start-without-asking)')
+  })
+
+  it('lead to parts of the README that are there', () => {
+    const anchors = [...readme.matchAll(/^#{2,3} (.+)$/gm)].map(([, heading]) => heading.toLowerCase().replace(/[^a-z0-9 -]/g, '').replaceAll(' ', '-'))
+    for (const address of [README, README_BEFORE, README_STOP, README_UNASKED]) expect(anchors, address).toContain(address.split('#')[1])
   })
 
   it('never advise changing the approval setting: that is the owner’s choice', () => {
@@ -85,7 +154,7 @@ describe('the two factory word tables', () => {
   })
 
   it('say that the app does not stop the factory, how to stop it, and the Kiro Crew it needs', () => {
-    for (const name of ['status.stopNote', 'status.before.care.5']) {
+    for (const name of ['status.stopNote', 'status.before.care.4']) {
       expect(ja.get(name)).toContain('アプリを無効にしても、消しても、工場は止まりません。')
       expect(en.get(name)).toContain('Disabling or uninstalling the app does not stop the factory.')
     }
@@ -137,7 +206,6 @@ describe('the two factory word tables', () => {
   })
 
   it('ask for what the README asks for: the same versions, and the full name of a model', () => {
-    const readme = Object.values(import.meta.glob<string>('../../README.md', { query: '?raw', import: 'default', eager: true }))[0]
     const [, git, gh] = /`git` (\d+\.\d+) or newer, `gh` (\d+\.\d+) or newer/.exec(readme)!
     expect(readme).toContain('write a full name for each role')
     const needs = (table: Map<string, string>) => [...table].filter(([where]) => where.startsWith('status.before.needs.')).map(([, text]) => text).join('\n')

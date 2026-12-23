@@ -51,7 +51,7 @@ describe('FactoryStatus', () => {
     expect(text('factory-status-command')).toMatch(/^cd \S+\/backend && python3 -m factory\.resident --data \S+\/data --repo example-org\/example-app$/)
     expect((screen.getByTestId('factory-status-before') as HTMLDetailsElement).open).toBe(false) // it ran before: there to read, not in the way
     expect(text('factory-status-gateway')).toBe('不明')
-    expect(text('factory-status-unattended')).toBe('できません（シェルを持つ役は承認待ちで止まります）')
+    expect(text('factory-status-unattended')).toBe('できません（役の開始の許可が要ります。計画の承認とは別です）')
     expect(text('factory-status-token')).toBe('この機械の gh のログイン（持ち主の全権限）')
     expect(text('factory-status-protected')).toBe('ありません')
     expect(text('factory-status-inbox')).toBe('0 件')
@@ -111,7 +111,7 @@ describe('FactoryStatus', () => {
     const before = screen.getByTestId('factory-status-before') as HTMLDetailsElement
     expect(before.open).toBe(true)
     expect(before.compareDocumentPosition(screen.getByTestId('factory-status-command')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    for (const said of ['別のプログラム', 'Kiro Crew 0.16.1 以上', 'git 2.32 以上', 'Claude Code', '「役ごとのモデル」', 'キット全部', 'gh 2.48 以上', 'PR で動くチェック', 'まだ試していません', 'あなたの権限で', 'だれも見ないまま', '費用がかかります', '許可を聞きます', '工場は止まりません']) expect(before.textContent, said).toContain(said)
+    for (const said of ['別のプログラム', 'Kiro Crew 0.16.1 以上', 'git 2.32 以上', 'Claude Code', '「役ごとのモデル」', 'キット全部', 'gh 2.48 以上', 'PR で動くチェック', 'まだ試していません', 'あなたの権限で', 'だれも見ないまま', '費用がかかります', '開始の許可を聞きます', '工場は止まりません']) expect(before.textContent, said).toContain(said)
     expect(before.querySelector('a')?.getAttribute('href')).toBe('https://github.com/Sibakeny/agent-harness-kit#run-the-factory')
     expect(text('factory-status-tick')).toBe('まだ一度も')
   })
@@ -178,12 +178,42 @@ describe('FactoryStatus', () => {
     status.warnings = ['default_branch_unprotected', 'kiro_crew_busy', 'default_branch_mismatch', 'gateway_unreachable', 'runs_waiting_for_start_approval']
     await show({ status: async () => status })
     const said = [...screen.getByTestId('factory-status-warnings').querySelectorAll('li')].map((one) => one.textContent)
-    expect(said[0]).toBe('役の実行が、始める許可を待っています。Kiro Crew のダッシュボードの Approvals で答えてください。')
+    expect(said[0]).toBe('役の実行が、開始の許可を待っています。Kiro Crew のダッシュボードの Approvals で答えてください。')
     expect(said[1]).toBe('Kiro Crew に届きません。Kiro Crew を起動してください。')
     expect(said[2]).toContain('「設定」の「既定ブランチ」を直してください。')
     expect(said[3]).toContain('待つだけでかまいません。')
     expect(said[4]).toMatch(/^既定ブランチを守る決まりが足りません。GitHub のルールセットで/)
     expect(said[4]).not.toContain('「check」')
+  })
+
+  it('says why it cannot go on without a person: the permission to start, with the way to the README, or the tool approval setting', async () => {
+    const [ja, en] = [FACTORY_TABLES.ja.status, FACTORY_TABLES.en.status]
+    const seen = (unattended_possible: boolean | null, approval_mode: string, alive = true) => async () => ({ ...running(alive), unattended_possible, approval_mode })
+    // A setting that could not be read is not one that asks: what is left is the start. What a stopped factory saw last counts.
+    for (const [mode, alive] of [['auto', true], ['', true], ['auto', false]] as const) {
+      await show({ status: seen(false, mode, alive) })
+      expect(text('factory-status-unattended'), mode).toBe(ja.unattendedNoStart)
+      const how = screen.getByTestId('factory-status-unattended-how')
+      expect(how.getAttribute('href')).toBe('https://github.com/Sibakeny/agent-harness-kit#let-the-roles-start-without-asking')
+      expect(how.textContent).toBe('README の「Let the roles start without asking」（新しいウィンドウで開きます）')
+      expect(how.closest('dd')).toBe(screen.getByTestId('factory-status-unattended').closest('dd'))
+      cleanup()
+    }
+    for (const [possible, mode, said] of [[false, 'interactive', ja.unattendedNoTool], [true, 'auto', ja.unattendedYes], [true, 'interactive', ja.unattendedYes], [null, 'auto', ja.unknown], [null, 'interactive', ja.unknown]] as const) {
+      await show({ status: seen(possible, mode) })
+      expect(text('factory-status-unattended'), `${possible} ${mode}`).toBe(said)
+      expect(screen.queryByTestId('factory-status-unattended-how'), `${possible} ${mode}`).toBeNull()
+      cleanup()
+    }
+    await show({ status: seen(false, 'auto') }, 'en')
+    expect(text('factory-status-unattended')).toBe('Not possible (each role needs your permission to start; this is not the plan approval)')
+    // The line above it is about tools, and is not taken for the approval of the plan.
+    expect(text('factory-status-facts')).toContain('Tool approval settingauto')
+    cleanup()
+    await show({ status: seen(false, 'interactive') }, 'en')
+    expect(text('factory-status-unattended')).toBe(en.unattendedNoTool)
+    // The part of the page that is said for the start alone never speaks of roles with a shell.
+    for (const table of [ja, en]) expect(table.unattendedNoStart).not.toMatch(/シェル|shell/)
   })
 
   it('names both default branches when they do not agree, and neither while one is not known or a setting saved since agrees', async () => {

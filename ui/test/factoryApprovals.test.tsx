@@ -181,7 +181,7 @@ describe('allowing a start on the page', () => {
   it('shows the role, the stage, the unit, the whole question and the button', async () => {
     const detail = waiting()
     await show({ detail, board: dashboard([asked(detail, IMPLEMENT, { tool_input: 'the input', tool_purpose: '' })]) })
-    const box = screen.getByRole('group', { name: '始める許可: u1 · 実装' })
+    const box = screen.getByRole('group', { name: '開始の許可: u1 · 実装' })
     expect([...box.querySelectorAll('dt, dd')].map((one) => one.textContent)).toEqual(['役', 'ahk-developer', '工程', '実装', 'unit', 'u1'])
     expect(text(`factory-start-question-${IMPLEMENT}`)).toBe(asked(detail).tool)
     expect(text(`factory-start-input-${IMPLEMENT}`)).toBe('the input')
@@ -632,7 +632,7 @@ describe('the focus and what a screen reader hears', () => {
     await show({ detail, board })
     const ready = screen.getByTestId('factory-start-ready')
     expect([ready.getAttribute('role'), ready.className]).toEqual(['status', 'ahk-hidden'])
-    expect(ready.textContent).toBe('始める許可を出せます: u1 · 実装 · ahk-developer、u1 · 検査 · ahk-quality')
+    expect(ready.textContent).toBe('開始の許可を出せます: u1 · 実装 · ahk-developer、u1 · 検査 · ahk-quality')
     expect(document.activeElement).toBe(document.body) // a box that comes takes no focus
     const seen: string[] = []
     const watch = new MutationObserver((records) => records.forEach((one) => seen.push(one.type)))
@@ -642,7 +642,7 @@ describe('the focus and what a screen reader hears', () => {
     expect(seen).toEqual([])
     watch.disconnect()
     await press()
-    expect(ready.textContent).toBe('始める許可を出せます: u1 · 検査 · ahk-quality')
+    expect(ready.textContent).toBe('開始の許可を出せます: u1 · 検査 · ahk-quality')
   })
 
   it.each<[string, () => Promise<unknown>, string]>([

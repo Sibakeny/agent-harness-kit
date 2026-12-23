@@ -8,7 +8,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import type { Action, Outcome } from '../factoryTypes'
 import type { Words } from '../words'
 import { MAX_SENT_BYTES, sentBytes, type FactoryClient } from './api'
-import { NotRunning, said, useStatus, Waiting } from './parts'
+import { NotRunning, said, startNoteId, StartPermissionNote, useStatus, Waiting } from './parts'
 import { isRepo, type FactoryWords } from './words'
 
 export interface FactoryCreateProps {
@@ -111,20 +111,24 @@ export function FactoryCreate({ client, words, base, shown, onOpen, onStatus }: 
         </p>
       ) : null}
       {action ? (
-        <Waiting client={client} action={action} words={words} base={base} shown={shown} onStatus={onStatus} onSettled={setOutcome}>
-          {outcome !== undefined ? (
-            <div className="ahk-foot">
-              {outcome?.ok && outcome.request_id ? (
-                <Btn primary onClick={() => onOpen(outcome.request_id!)} data-testid="factory-create-open">
-                  {words.create.openNew}
+        <>
+          <Waiting client={client} action={action} words={words} base={base} shown={shown} onStatus={onStatus} onSettled={setOutcome}>
+            {outcome !== undefined ? (
+              <div className="ahk-foot">
+                {outcome?.ok && outcome.request_id ? (
+                  <Btn primary onClick={() => onOpen(outcome.request_id!)} data-testid="factory-create-open">
+                    {words.create.openNew}
+                  </Btn>
+                ) : null}
+                <Btn onClick={another} data-testid="factory-create-another">
+                  {words.create.another}
                 </Btn>
-              ) : null}
-              <Btn onClick={another} data-testid="factory-create-another">
-                {words.create.another}
-              </Btn>
-            </div>
-          ) : null}
-        </Waiting>
+              </div>
+            ) : null}
+          </Waiting>
+          {/* The first role asks right after this. Outside the box: what is in it is read out each time it changes. */}
+          <StartPermissionNote status={status} words={words} where="create" />
+        </>
       ) : (
         <form onSubmit={(event) => void send(event)} data-testid="factory-create-form">
           <label className="ahk-field">
@@ -154,6 +158,7 @@ export function FactoryCreate({ client, words, base, shown, onOpen, onStatus }: 
               <span className="ahk-note">{words.create.repoForm}</span>
             </label>
           )}
+          <StartPermissionNote status={status} words={words} where="create" />
           {missing ? (
             <p className="ahk-notice" data-tone="error" role="alert" data-testid="factory-create-missing">
               {words.create[missing]}
@@ -170,7 +175,7 @@ export function FactoryCreate({ client, words, base, shown, onOpen, onStatus }: 
             </p>
           ) : null}
           <div className="ahk-foot">
-            <Btn primary type="submit" busy={busy} data-testid="factory-create-send">
+            <Btn primary type="submit" busy={busy} aria-describedby={startNoteId(status, 'create')} data-testid="factory-create-send">
               {busy ? words.create.sending : words.create.send}
             </Btn>
           </div>
