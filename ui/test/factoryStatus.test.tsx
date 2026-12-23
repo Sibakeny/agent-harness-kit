@@ -178,7 +178,7 @@ describe('FactoryStatus', () => {
     status.warnings = ['default_branch_unprotected', 'kiro_crew_busy', 'default_branch_mismatch', 'gateway_unreachable', 'runs_waiting_for_start_approval']
     await show({ status: async () => status })
     const said = [...screen.getByTestId('factory-status-warnings').querySelectorAll('li')].map((one) => one.textContent)
-    expect(said[0]).toBe('役の実行が、開始の許可を待っています。Kiro Crew のダッシュボードの Approvals で答えてください。')
+    expect(said[0]).toBe('役の実行が、開始の許可を待っています。一覧からその依頼を開くと、詳細ページで許可できます。断る時とボタンが出ない時は、Kiro Crew のダッシュボードの Approvals で答えてください。')
     expect(said[1]).toBe('Kiro Crew に届きません。Kiro Crew を起動してください。')
     expect(said[2]).toContain('「設定」の「既定ブランチ」を直してください。')
     expect(said[3]).toContain('待つだけでかまいません。')
@@ -214,6 +214,24 @@ describe('FactoryStatus', () => {
     expect(text('factory-status-unattended')).toBe(en.unattendedNoTool)
     // The part of the page that is said for the start alone never speaks of roles with a shell.
     for (const table of [ja, en]) expect(table.unattendedNoStart).not.toMatch(/シェル|shell/)
+  })
+
+  it('says in both languages that a start is allowed on the page of its request, and refused under Approvals', async () => {
+    const said = {
+      ja: ['役の実行が、開始の許可を待っています。一覧からその依頼を開くと、詳細ページで許可できます。断る時とボタンが出ない時は、Kiro Crew のダッシュボードの Approvals で答えてください。', '工場が聞く承認は、計画の 1 回だけです。これとは別に、初めの設定では、役が 1 回始まるたびに、Kiro Crew があなたに開始の許可を聞きます（PR 1 本・画面なしの依頼で少なくとも 10 回）。依頼の詳細ページか Approvals で答えます。計画の承認のあとは、だれも見ないまま既定ブランチに入ります。'],
+      en: ['A run is waiting for permission to start. Open its request from the list to allow it on its page. To refuse, or if there is no button, use Approvals in the Kiro Crew dashboard.', "The factory asks for one approval, the plan. Separately, unless you changed it, Kiro Crew asks for your permission each time a role starts: at least 10 times for a request with one pull request and no screen. You answer on the request's page or under Approvals. After the plan is approved, pull requests are merged and nobody looks at them."],
+    }
+    for (const lang of ['ja', 'en'] as const) {
+      const [warning, care] = said[lang]
+      await show({ status: async () => ({ ...running(true), warnings: ['runs_waiting_for_start_approval'] }) }, lang)
+      expect(text('factory-status-warnings')).toBe(warning)
+      cleanup()
+      // The same sentence of a factory that stopped, where what to look out for stands too.
+      await show({ status: async () => ({ ...running(false), warnings: ['runs_waiting_for_start_approval'] }) }, lang)
+      expect(text('factory-status-warnings-past')).toBe(warning)
+      expect([...screen.getByTestId('factory-status-before').querySelectorAll('li')].map((one) => one.textContent)).toContain(care)
+      cleanup()
+    }
   })
 
   it('names both default branches when they do not agree, and neither while one is not known or a setting saved since agrees', async () => {

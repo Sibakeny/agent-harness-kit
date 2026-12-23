@@ -256,6 +256,19 @@ describe('FactoryDetail', () => {
     expect(screen.queryByTestId('factory-detail-readme')).toBeNull()
   })
 
+  it('says of a start nobody allowed that the new question comes up on this page after "Resume", in both languages', async () => {
+    const said = {
+      ja: '次にすること: これは計画の承認とは別の、Kiro Crew の開始の許可です。ダッシュボードを開いたまま「再開」を押すと、新しい許可の問いがこのページに出ます。断る時とボタンが出ない時は、Approvals で答えてください。',
+      en: 'What to do next: This is Kiro Crew\'s permission to start, not the approval of the plan. Keep the dashboard open and press "Resume". The new question appears on this page, where you can allow it. To refuse, or if there is no button, use Approvals.',
+    }
+    for (const lang of ['ja', 'en'] as const) {
+      await show(detailOf(STOPPED, (one) => void Object.assign(one.request.attention!, { reason: 'awaiting_tool_approval', detail: '' })), {}, lang)
+      expect(text('factory-detail-before')).toBe(said[lang])
+      expect(said[lang]).toContain(text('factory-detail-resume')) // the button by the name it has on this page
+      cleanup()
+    }
+  })
+
   it('says of a start that was not allowed that it is not the approval of the plan, and leads to the README too', async () => {
     const refused = detailOf(STOPPED, (one) => void Object.assign(one.request.attention!, { reason: 'awaiting_tool_approval', detail: 'intake: the approval to start the run was not given' }))
     await show(refused)
