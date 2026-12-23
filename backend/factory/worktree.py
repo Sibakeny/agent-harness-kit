@@ -23,6 +23,7 @@ import os
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import time
 from collections.abc import Callable, Mapping
@@ -30,6 +31,7 @@ from pathlib import Path
 
 from .model import _REPO, _REQUEST_ID, _SHA, _UNIT_ID
 from .redact import Redactor
+from .store import RECORD
 
 _BRANCH = re.compile(r"factory/req-[0-9a-f]{12}-u[1-9][0-9]?-[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?\Z")
 _DEFAULT_BRANCH = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,99}\Z")
@@ -47,6 +49,7 @@ _NOTHING_RUNS = (
     "-c", f"core.attributesFile={os.devnull}", "-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential",
 )
 OLDEST_GIT = (2, 32)  # the first that knows GIT_CONFIG_GLOBAL; one before it reads the home's settings and does not say so
+MAX_SETTINGS_BYTES = 1024 * 1024  # of one file of the owner's git settings
 GIT_SECONDS = 600
 BEAT_SECONDS = 20  # between two calls of `beat` while git works
 
@@ -100,8 +103,8 @@ def git_problem(environ: Mapping[str, str] | None = None) -> str | None:
     found = re.match(r"git version (\d{1,4})\.(\d{1,4})", said)
     if found and (int(found[1]), int(found[2])) >= OLDEST_GIT:
         return None
-    needed = "the factory needs git {}.{} or newer".format(*OLDEST_GIT)
-    return f"{needed}, and the one on this process's PATH is {found[1]}.{found[2]}" if found else f"{needed}, and the one on this process's PATH does not say its version"
+    said = f"is {found[1]}.{found[2]}" if found else "does not say its version"
+    return "the factory needs git {}.{} or newer, and the one on this process's PATH {}".format(*OLDEST_GIT, said)
 
 
 class Worktrees:
@@ -167,7 +170,7 @@ class Worktrees:
         for path in (half, old):  # what an earlier try left; the names are ours
             drop(path)
         half.parent.mkdir(parents=True, exist_ok=True)
-        self._git(half.parent, "clone", "--quiet", "--", self._remote, str(half), failed="the repository could not be cloned")
+        self._git(self._aside(), "clone", "--quiet", "--", self._remote, str(half), failed="the repository could not be cloned")
         if os.path.lexists(self.clone):
             os.replace(self.clone, old)
         os.replace(half, self.clone)
@@ -193,12 +196,26 @@ class Worktrees:
         """Put the clone's own settings back to what the factory's git writes there, before a git that would follow them runs."""
         config = ("config", "--file", str(self.clone / ".git/config"))
         failed = "the settings of the factory's clone could not be read or cleaned"
-        listed = self._git(self.clone.parent, *config, "--list", "-z", failed=failed, strip=False)
+        aside = self._aside()
+        listed = self._git(aside, *config, "--list", "-z", failed=failed, strip=False)
         found = [entry.partition("\n") for entry in listed.split("\0") if entry]
         for name in sorted({name for name, _, _value in found if not _OWN_SETTINGS.fullmatch(name)}):
-            self._git(self.clone.parent, *config, "--unset-all", name, failed=failed)
+            self._git(aside, *config, "--unset-all", name, failed=failed)
         if [value for name, _, value in found if name == "remote.origin.url"] != [self._remote]:
-            self._git(self.clone.parent, *config, "--replace-all", "remote.origin.url", self._remote, failed=failed)
+            self._git(aside, *config, "--replace-all", "remote.origin.url", self._remote, failed=failed)
+
+    def _aside(self) -> Path:
+        """Where a git runs that needs no repository: the folder of the record, which is closed to agents. In a folder a role can write
+        in, it would follow the settings of a `.git` there, and in the clone those `commondir` names. None above is found either
+        (`GIT_CEILING_DIRECTORIES`)."""
+        folder = self.root / RECORD
+        if not in_place(folder):
+            raise WorktreeError("a link stands in the place of the folder with the factory's record")
+        try:
+            folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        except OSError as error:
+            raise WorktreeError("the folder with the factory's record could not be made", str(error)) from None
+        return folder
 
     def _belongs(self, where: Path) -> bool:
         """Whether git in this folder works on the factory's clone, and on nothing a `.git` there may point at instead."""
@@ -245,31 +262,46 @@ class Worktrees:
             path = self.existing(request_id, unit_id, branch)
         except WorktreeError as error:
             return str(error)
-        if self._git(path, *self._ignore_list(), "status", "--porcelain", "--ignore-submodules=dirty", failed="the worktree could not be read"):
+        if self._git(path, *self._owners(), "status", "--porcelain", "--ignore-submodules=dirty", failed="the worktree could not be read"):
             return "the worktree has changes that are not committed"
         if self._git(path, "rev-list", "--count", f"{self.base}..HEAD", failed="the worktree could not be read") == "0":
             return "the branch has no commit of its own"
         return None
 
-    def _ignore_list(self) -> tuple[str, ...]:
-        """The owner's own list of ignored files, as the role's `git status` goes by it. Of the settings that name it only this one
-        value is taken, as a path: `config --file` prints it, and nothing else in there takes effect. Without one git looks at its
-        usual place in the home by itself."""
-        home, named = Path(self._env.get("HOME") or os.devnull), None
-        for file in (Path(self._env.get("XDG_CONFIG_HOME") or home / ".config") / "git/config", home / ".gitconfig"):  # the last one counts
-            value = self._try(self.clone.parent, "config", "--file", str(file), "--includes", "--get", "core.excludesFile")
-            named = named if value is None else value
-        return () if named is None else ("-c", f"core.excludesFile={named}")
+    def _owners(self) -> tuple[str, ...]:
+        """The two settings of the owner's that count here, as they do for a role's `git status`: which files to ignore, and how lines
+        end. Neither names a program. The two files they can stand in are read as text, and git takes the values out of it: nothing
+        in them takes effect. A file they include is not read; out of text git would read it, if it were not told. What is not a
+        plain file is not there: a pipe would be waited for."""
+        home = Path(self._env.get("HOME") or os.devnull)
+        usual = Path(self._env.get("XDG_CONFIG_HOME") or home / ".config") / "git"
+        ignored, ends = str(usual / "ignore"), ""
+        for file in (usual / "config", home / ".gitconfig"):  # the last one counts
+            text = _plain_text(file)
+            listed = self._try(self._aside(), "config", "--file", "-", "--no-includes", "--list", "-z", text=text) if text else None
+            for entry in (listed or "").split("\0"):
+                name, given, value = entry.partition("\n")
+                if name == "core.excludesfile":
+                    ignored = value
+                elif name == "core.autocrlf":
+                    ends = value.lower() if given else "true"
+        ignored = os.path.expanduser(f"{home}{ignored[1:]}" if ignored.startswith("~/") else ignored)
+        if not (os.path.isabs(ignored) and os.path.isfile(ignored)):
+            ignored = os.devnull  # said all the same: without it git opens what is in the usual place, a pipe too
+        return "-c", f"core.excludesFile={ignored}", "-c", f"core.autocrlf={ends if ends in ('true', 'yes', 'on', '1', 'input') else 'false'}"
 
     def pushed_head(self, branch: str) -> str | None:
         """The commit the branch points at on GitHub now, or None when it was not pushed."""
         if not _BRANCH.match(branch):
             raise WorktreeError("the branch has a wrong form")
         self._check_places()
-        self._own_settings()
-        answer = self._git(self.clone, "ls-remote", "--", self._remote, f"refs/heads/{branch}", failed="the pushed branch could not be read")
-        head = answer.split("\t", 1)[0]
-        return head if _SHA.match(head) else None
+        self._own_settings()  # for a role's next push from there; what is asked here does not go by them
+        answer = self._git(self._aside(), "ls-remote", "--", self._remote, f"refs/heads/{branch}", failed="the pushed branch could not be read")
+        for line in answer.splitlines():
+            head, _, name = line.partition("\t")
+            if name == f"refs/heads/{branch}" and _SHA.match(head):  # git also names every branch that only ends like it
+                return head
+        return None
 
     def diff(self, request_id: str, unit_id: str, head: str | None = None) -> str:
         """The unit's change against the default branch it started from: of `head`, a pushed commit, or of the worktree's.
@@ -331,15 +363,16 @@ class Worktrees:
             raise WorktreeError(failed, err)
         return out.strip() if strip else out
 
-    def _try(self, where: Path, *args: str) -> str | None:
-        code, out, _err = self._run(where, args)
+    def _try(self, where: Path, *args: str, text: str | None = None) -> str | None:
+        code, out, _err = self._run(where, args, text)
         return out.strip() if code == 0 else None
 
-    def _run(self, where: Path, args: tuple[str, ...]) -> tuple[int, str, str]:
+    def _run(self, where: Path, args: tuple[str, ...], text: str | None = None) -> tuple[int, str, str]:
         try:
             git = subprocess.Popen(
-                ["git", *_NOTHING_RUNS, "-C", str(where), *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, text=True,
-                encoding="utf-8", errors="replace", env=self._env, start_new_session=True,
+                ["git", *_NOTHING_RUNS, "-C", str(where), *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                stdin=subprocess.DEVNULL if text is None else subprocess.PIPE, text=True, encoding="utf-8", errors="replace", env=self._env,
+                start_new_session=True,
             )
         except OSError as error:  # no such program, or not allowed; or the folder is not there
             return 127, "", f"git could not be started: {error.strerror or type(error).__name__}"
@@ -347,9 +380,10 @@ class Worktrees:
         try:
             while True:
                 try:
-                    out, err = git.communicate(timeout=BEAT_SECONDS)
+                    out, err = git.communicate(text, timeout=BEAT_SECONDS)
                     return git.returncode, out, err
                 except subprocess.TimeoutExpired:
+                    text = None  # it goes on with what it has; given twice, it is refused
                     if time.monotonic() >= until:
                         return 124, "", "git did not come back in time"
                     self._beat()
@@ -357,6 +391,25 @@ class Worktrees:
             if git.poll() is None:  # out of time, or `beat` could not write: git and what it started end here
                 os.killpg(git.pid, signal.SIGKILL)
                 git.communicate()
+
+
+def _plain_text(path: Path) -> str | None:
+    """What a plain file says, or None. A link is followed: people keep their settings elsewhere. `O_NONBLOCK`: opening a pipe would
+    wait for its writer."""
+    try:
+        opened = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+    except OSError:
+        return None
+    try:
+        if not stat.S_ISREG(os.fstat(opened).st_mode):
+            return None
+        with os.fdopen(opened, "rb", closefd=False) as file:
+            content = file.read(MAX_SETTINGS_BYTES + 1)
+    except OSError:
+        return None
+    finally:
+        os.close(opened)
+    return content.decode("utf-8", "replace") if len(content) <= MAX_SETTINGS_BYTES else None
 
 
 def drop(path: Path) -> None:

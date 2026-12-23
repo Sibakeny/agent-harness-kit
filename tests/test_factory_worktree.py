@@ -1,12 +1,15 @@
 """The factory's clone and worktrees, on small repositories in a temporary folder. No network."""
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import http.server
 import os
 import shutil
 import signal
 import subprocess
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -99,6 +102,16 @@ class WorktreeTests(WorktreeCase):
         self.assertEqual(self.trees.work_problem(REQUEST, "u1", BRANCH), "the worktree has changes that are not committed")
         self.commit(path, "work.txt")
         self.assertIsNone(self.trees.work_problem(REQUEST, "u1", BRANCH))
+
+    def test_a_branch_whose_name_only_ends_like_the_units_is_another_one(self):
+        path = self.trees.fresh(REQUEST, "u1", BRANCH)
+        other = self.commit(path, "other.txt")
+        self.git(path, "push", "--quiet", "origin", f"HEAD:refs/heads/a/refs/heads/{BRANCH}")
+        self.assertIsNone(self.trees.pushed_head(BRANCH))
+        head = self.commit(path, "work.txt")
+        self.git(path, "push", "--quiet", "origin", BRANCH)
+        self.assertEqual(self.trees.pushed_head(BRANCH), head)
+        self.assertEqual(self.git(path, "ls-remote", "origin", f"refs/heads/{BRANCH}").split()[0], other)  # git names that one first
 
     def test_the_pushed_head_and_the_change_it_makes(self):
         path = self.trees.fresh(REQUEST, "u1", BRANCH)
@@ -485,7 +498,6 @@ class ForeignSettingsTests(WorktreeCase):
         (path / "work.txt").write_text("changed", encoding="utf-8")  # so that `status` has to look at it
         (self.trees.clone / ".git/objects/info/alternates").write_text(f"{self.origin}/objects\n", encoding="utf-8")
         record, system, home = self.root / "record/state.json", self.folder / "system", self.folder / ".gitconfig"
-        record.parent.mkdir()
         self.trees._env["GIT_CONFIG_SYSTEM"] = str(system)  # the machine's file, in a place a test can write
 
         def runs(name: str, says: str = "cat") -> str:  # one that git talks with has to end: `cat` and git would wait for each other
@@ -568,9 +580,11 @@ class ForeignSettingsTests(WorktreeCase):
             ("named in the other file of the home", {".config/git/config": named}, None),
             ("named in both", {".config/git/config": other, ".gitconfig": named}, None),
             ("named in both, the other way round", {".config/git/config": named, ".gitconfig": other}, left),
-            ("named in a file that is taken in", {".gitconfig": "[include]\n\tpath = more\n", "more": named}, None),
+            ("named in a file that is taken in, which is not read", {".gitconfig": f"[include]\n\tpath = {self.folder}/more\n", "more": named}, left),
             ("named, and not the usual place", {".gitconfig": other, ".config/git/ignore": "*.tmp\n"}, left),
+            ("the last one counts", {".gitconfig": other + named}, None),
             ("settings nobody can read", {".gitconfig": "[core"}, left),
+            ("settings nobody wrote by hand", {".gitconfig": named + "#" * worktree.MAX_SETTINGS_BYTES}, left),
         ):
             with self.subTest(name):
                 (self.folder / ".gitconfig").unlink(missing_ok=True)
@@ -580,6 +594,61 @@ class ForeignSettingsTests(WorktreeCase):
                 self.assertEqual(self.trees.work_problem(REQUEST, "u1", BRANCH), problem)
                 for file in files:
                     (self.folder / file).unlink()
+
+    def test_a_pipe_in_the_place_of_the_owners_settings_is_not_waited_for(self):
+        path = self.trees.fresh(REQUEST, "u1", BRANCH)
+        self.commit(path, "work.txt")
+        (path / "notes.tmp").write_text("x", encoding="utf-8")
+        (self.folder / "list").write_text("*.tmp\n", encoding="utf-8")
+        (self.folder / ".config/git").mkdir(parents=True)
+        home, usual = self.folder / ".gitconfig", self.folder / ".config/git/config"
+        home.unlink()
+        named, left = "[core]\n\texcludesFile = ~/{}\n", "the worktree has changes that are not committed"
+        self.enterContext(contextlib.chdir(self.folder))  # `list` alone is a plain file here, and the pipe for a git in the worktree
+        for pipe, file, says, problem in (
+            (home, usual, named.format("list"), None), (usual, home, named.format("list"), None), (self.folder / "pipe", home, named.format("pipe"), left),
+            (self.folder / ".config/git/ignore", home, "", left), (self.folder / "more", home, f"[include]\n\tpath = {self.folder}/more\n", left), (path / "list", home, "[core]\n\texcludesFile = list\n", left),
+        ):
+            with self.subTest(pipe.name), mock.patch.multiple(worktree, GIT_SECONDS=2, BEAT_SECONDS=1):
+                os.mkfifo(pipe)
+                file.write_text(says, encoding="utf-8")
+                self.assertEqual(self.trees.work_problem(REQUEST, "u1", BRANCH), problem)
+                pipe.unlink()
+                file.unlink()
+
+    def test_the_owners_line_ends_still_count(self):
+        """With `core.autocrlf` a role's git commits other line ends than its files have, and calls that no change."""
+        path = self.trees.fresh(REQUEST, "u1", BRANCH)
+        self.git(self.folder, "config", "--global", "core.autocrlf", "true")
+        (path / "work.txt").write_bytes(b"one\r\ntwo\r\n")
+        self.git(path, "add", "work.txt")
+        self.git(path, "commit", "--quiet", "-m", "work")
+        self.assertEqual(self.git(path, "cat-file", "-s", "HEAD:work.txt"), "8")
+        home, usual, left = ".gitconfig", ".config/git/config", "the worktree has changes that are not committed"
+        (self.folder / usual).parent.mkdir(parents=True)
+        for at, (files, problem) in enumerate((
+            ({}, left), ({home: "= true"}, None), ({home: "= Input"}, None), ({home: ""}, None), ({home: "= off"}, left), ({home: "= no such value"}, left),
+            ({usual: "= true"}, None), ({usual: "= true", home: "= false"}, left), ({usual: "= false", home: "= true"}, None),
+        )):
+            with self.subTest(files):
+                (self.folder / home).unlink(missing_ok=True)
+                for file, value in files.items():
+                    (self.folder / file).write_text(f"[core]\n\tautocrlf {value}\n", encoding="utf-8")
+                os.utime(path / "work.txt", (at, at))  # so that git looks into the file
+                self.assertEqual(self.trees.work_problem(REQUEST, "u1", BRANCH), problem)
+                (self.folder / usual).unlink(missing_ok=True)
+
+    def test_no_git_runs_in_the_records_folder_when_a_link_stands_there(self):
+        """git finds no repository there because agents cannot write in it. Behind a link they could."""
+        head = self.commit(self.trees.fresh(REQUEST, "u1", BRANCH), "work.txt")
+        self.git(self.trees.path(REQUEST, "u1"), "push", "--quiet", "origin", BRANCH)
+        self.assertEqual(self.trees.pushed_head(BRANCH), head)
+        record, elsewhere = self.root / "record", self.folder / "elsewhere"
+        record.rename(elsewhere)
+        record.symlink_to(elsewhere)
+        for step in (self.trees.refresh, lambda: self.trees.pushed_head(BRANCH)):
+            with self.assertRaisesRegex(WorktreeError, "a link stands in the place of the folder with the factory's record"):
+                step()
 
     def test_a_login_is_asked_of_gh_alone(self):
         self.trees.refresh()
@@ -610,33 +679,88 @@ class ForeignSettingsTests(WorktreeCase):
                     self.assertEqual(self.ran(), [])
 
     def test_https_stays_https_whatever_the_clone_says(self):
-        """The settings the factory cleans are not the only ones: `commondir` names a folder with others."""
+        """The factory looks whose clone it is before it fetches there. A role can change it right after that look."""
         self.assertEqual(Worktrees(self.root, REPO, environ=self.environ)._env["GIT_ALLOW_PROTOCOL"], "https")
         address = "https://example.invalid/app.git"  # there is no such place; with these settings nothing is asked of it
-        git = self.trees.refresh() / ".git"
+        clone = self.trees.refresh()
         trees = Worktrees(self.root, REPO, remote=address, environ=self.environ)
         for kind, other in (("file", f"file://{self.origin}"), ("ext", f"ext::{self.program('ext', 'exit 1')} "), ("ssh", "ssh://x.invalid/")):
             with self.subTest(kind):
-                theirs = self.folder / f"theirs-{kind}"
-                shutil.copytree(git, theirs)
-                for name, value in (
-                    ("protocol.allow", "always"), (f"protocol.{kind}.allow", "always"), (f"url.{other}.insteadOf", address),
-                    (f"remote.{address}.url", address), (f"remote.{address}.uploadpack", self.program("uploadpack", "exit 1")), ("core.sshCommand", self.program("ssh", "exit 1")),
-                ):
-                    self.git(self.folder, "config", "--file", str(theirs / "config"), name, value)
-                (git / "commondir").write_text(f"{theirs}\n", encoding="utf-8")
+                self.theirs(
+                    f"[protocol]\n\tallow = always\n[protocol \"{kind}\"]\n\tallow = always\n[url \"{other}\"]\n\tinsteadOf = {address}\n"
+                    f"[remote \"{address}\"]\n\turl = {address}\n\tuploadpack = {self.program('uploadpack', 'exit 1')}\n"
+                    f"[core]\n\tsshCommand = {self.program('ssh', 'exit 1')}\n", clone / ".git",
+                )
                 with self.assertRaises(WorktreeError) as caught:
-                    trees.pushed_head(BRANCH)
+                    trees._fetch(clone)
                 self.assertIn(f"transport '{kind}' not allowed", caught.exception.note)
                 self.assertEqual(self.ran(), [])
                 with mock.patch.dict(trees._env):
                     del trees._env["GIT_ALLOW_PROTOCOL"]
                     with self.assertRaises(WorktreeError):
-                        trees.pushed_head(BRANCH)
+                        trees._fetch(clone)
                 self.assertNotEqual(self.ran(), [])  # so they were read, and it was the transport that was refused
-                (git / "commondir").unlink()
                 for made in self.folder.glob("ran-*"):
                     made.unlink()
+
+    def theirs(self, settings: str, git: Path) -> None:
+        """A role puts these settings where a git goes by them that works with this `.git`, or finds it."""
+        theirs = Path(tempfile.mkdtemp(dir=self.folder)) / "theirs"
+        self.git(self.folder, "init", "--quiet", "--bare", str(theirs))
+        with open(theirs / "config", "a", encoding="utf-8") as config:
+            config.write(settings)
+        if git.exists():
+            (git / "commondir").write_text(f"{theirs}\n", encoding="utf-8")
+        else:
+            shutil.copytree(theirs, git)
+
+    def test_asking_for_the_pushed_head_reads_nothing_a_role_left(self):
+        """These two act over https too, so it does not help that no other transport is used."""
+        clone, head = self.trees.refresh(), self.git(self.side, "rev-parse", "HEAD")
+        record = self.root / "record/state.json"
+        record.write_text("the record\n", encoding="utf-8")
+
+        class Answers(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                closed, known = self.path.startswith("/closed"), "/info/refs" in self.path
+                body = f"{head}\trefs/heads/{BRANCH}\n".encode() if known and not closed else b""
+                self.send_response(401 if closed else 200 if known else 404)
+                for name, value in {"WWW-Authenticate": 'Basic realm="x"'}.items() if closed else {"Set-Cookie": "a=b; Path=/; Max-Age=3600"}.items():
+                    self.send_header(name, value)
+                self.send_header("Content-Type", "text/plain")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *_said: object) -> None:
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Answers)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        for place in (clone, self.root):  # `commondir` in the clone, and a `.git` in the folder above the record's
+            for kind, settings, answer in (
+                ("closed", f"[core]\n\taskPass = {self.program('askpass')}\n", None),
+                ("open", f"[http]\n\tcookieFile = {record}\n\tsaveCookies = true\n", head),
+            ):
+                with self.subTest(place=place.name, kind=kind):
+                    self.theirs(settings, place / ".git")
+                    trees = Worktrees(self.root, REPO, remote=f"http://127.0.0.1:{server.server_port}/{kind}/app.git", environ=self.environ)
+                    trees._env["GIT_ALLOW_PROTOCOL"] = "http"  # a server for https needs a certificate; for git the two are one transport
+                    if answer:
+                        self.assertEqual(trees.pushed_head(BRANCH), answer)
+                    else:
+                        self.assertRaises(WorktreeError, trees.pushed_head, BRANCH)
+                    self.assertEqual((self.ran(), record.read_text(encoding="utf-8")), ([], "the record\n"))
+                    del trees._env["GIT_ASKPASS"]
+                    trees._try(place, "ls-remote", "--", trees._remote)  # the same question where git does read them
+                    self.assertTrue(self.ran() or record.read_text(encoding="utf-8") != "the record\n")
+                    record.write_text("the record\n", encoding="utf-8")
+                    for made in self.folder.glob("ran-*"):
+                        made.unlink()
+                    if place == self.root:
+                        shutil.rmtree(place / ".git")
 
     def test_a_hook_of_the_machines_own_settings_does_not_run_either(self):
         self.as_if_read()
@@ -903,7 +1027,7 @@ class GitVersionTests(WorktreeCase):
     def test_a_git_that_knows_how_to_leave_the_home_alone_is_good_enough(self):
         program = self.folder / "bin/git"
         program.parent.mkdir()
-        for said, good in (("2.32.0", True), ("2.50.1 (Apple Git-155)", True), ("3.0.0", True), ("2.31.9", False), ("1.40.0", False), ("", False)):
+        for said, good in (("2.32.0", True), ("2.39.5 (Apple Git-154)", True), ("2.47.0.rc1", True), ("3.0.0", True), ("2.31.9", False), ("2.31.0.rc1", False), ("1.40.0", False), ("", False)):
             with self.subTest(said):
                 program.write_text(f"#!/bin/sh\necho 'git version {said}'\n", encoding="utf-8")
                 program.chmod(0o755)
@@ -934,7 +1058,9 @@ class SlowGitTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(worktree, "BEAT_SECONDS", 0.05):
             trees = self.trees(folder, "echo one; sleep 0.4; echo two", lambda: beats.append(1))
             self.assertEqual(trees._run(Path(folder), ("x",)), (0, "one\ntwo\n", ""))
-        self.assertGreater(len(beats), 1)
+            self.assertGreater(len(beats), 1)
+            trees = self.trees(folder, "sleep 0.4; exec cat", lambda: beats.append(1))
+            self.assertEqual(trees._run(Path(folder), ("x",), "said to git\n" * 20000), (0, "said to git\n" * 20000, ""))  # more than a pipe holds
 
     def test_a_git_that_does_not_come_back_is_ended(self):
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(worktree, "BEAT_SECONDS", 0.05), mock.patch.object(worktree, "GIT_SECONDS", 0.1):

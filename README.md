@@ -601,9 +601,11 @@ that is done, press "Resume" on the request's page.
 - `gh` signed in (`gh auth login`) as someone who can write to the repository.
 - `git` able to push to `https://github.com/owner/name.git` without asking for
   a password. `gh auth setup-git` sets that up. This is for the roles, whose
-  `git` goes by your settings. The factory's own `git` asks `gh` for its login.
-  It does not read the git settings of your home folder or of the machine, and
-  takes only the name of your list of ignored files from them.
+  `git` goes by your settings. The factory's own `git` asks `gh` for its login,
+  and follows no setting from your home folder or the machine, except which files
+  to ignore and how lines end. Those are `core.excludesFile` and `core.autocrlf`.
+  It looks for them in `~/.gitconfig` and `~/.config/git/config`, and not in a
+  file that one of these includes.
 - Checks that run on pull requests, such as a GitHub Actions workflow. Without
   any, nothing is merged: the factory waits for one, 30 minutes by default, and
   then counts the pull request as failed. Checks that did start get four times
@@ -912,6 +914,8 @@ pull request that changes `.github/workflows`.
   of a request, and say when part of it is not known.
 - Work on pull requests it did not open.
 - Work with a repository that needs a git filter, such as Git LFS or git-crypt.
+  The factory keeps seeing changes that are not committed there, so the unit
+  never counts as finished.
 - Use a proxy or a certificate that only your git settings name. A proxy in the
   environment, such as `HTTPS_PROXY`, still counts.
 
