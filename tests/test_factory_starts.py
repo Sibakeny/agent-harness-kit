@@ -116,7 +116,8 @@ class DefaultTests(unittest.TestCase):
         self.assertFalse(os.path.lexists(world.root / "starts"))
 
     def test_the_program_takes_the_old_way_unless_it_is_told_otherwise(self):
-        with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ), mock.patch("sys.stderr"):
+        there = mock.patch.object(resident.shutil, "which", return_value="/there")  # the machine that runs the tests may have no kirocrew
+        with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ), mock.patch("sys.stderr"), there:
             os.environ.pop("KIROCREW_SESSION_KEY", None)
             for more, wanted in (([], "cli"), (["--start-with", "cli"], "cli"), (["--start-with", "app"], "app")):
                 with mock.patch.object(resident, "build", side_effect=ValueError) as build:
