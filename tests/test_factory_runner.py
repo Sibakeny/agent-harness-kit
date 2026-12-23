@@ -1,6 +1,7 @@
 """The launcher over `kirocrew spawn`, the form of a role's outputs, and the redaction of what a machine said."""
 from __future__ import annotations
 
+import ast
 import json
 import os
 import re
@@ -22,6 +23,7 @@ from factory.runner import (
     COMPLETED, ENDED, FAILED, GONE, MODEL_LIMIT, MODEL_UNAVAILABLE, NOT_APPROVED, NOT_TAKEN, QUEUED, RUNNING, STOPPED, UNKNOWN, WAITING,
     Look, NotInForm, NotStarted, SpawnLauncher, Unsure,
 )
+from factory.starts import AppLauncher
 
 A, B, C = "1b5a1d8769d3601c", "2" * 16, "3" * 16
 LABEL = "Factory run: req-0123456789ab/-/plan_check_product/1"
@@ -156,6 +158,43 @@ class StartTests(LauncherCase):
                 self.assertEqual(run([str(self.records / name)])[0], 127)
         with mock.patch.object(runner, "COMMAND_SECONDS", 0.1):
             self.assertEqual(run(["sleep", "30"]), (124, "", ""))
+
+
+class CommandTests(LauncherCase):
+    """What the factory may tell Kiro Crew by a command: a start, and two that only read. No setting is written, and no question that
+    waits for a person is answered."""
+
+    READS = [["kirocrew", "spawn", "list"], ["kirocrew", "config", "get", "agent.approval_mode"]]
+
+    def test_every_call_of_either_launcher(self):
+        start = ["kirocrew", "spawn", "run", "--async", "--agent", "ahk-product", "--model", "haiku", LABEL]
+        for kind in (SpawnLauncher, AppLauncher):
+            with self.subTest(kind.__name__):
+                commands = Commands({"spawn run": (0, f"Spawned subagent {A}: {LABEL}\n", ""), "spawn list": (0, WAITS, ""), "config get": (0, "auto\n", "")})
+                launcher = SpawnLauncher(commands, self.records) if kind is SpawnLauncher else AppLauncher(self.records / "factory", commands, self.records, sleep=lambda seconds: None)
+                launcher.board()
+                launcher.approval_mode()
+                launcher.answer(A)
+                launcher.came_of(LABEL)
+                self.assertEqual(commands.calls, self.READS)
+                if kind is SpawnLauncher:
+                    launcher.start("ahk-product", "haiku", LABEL)
+                else:
+                    with self.assertRaises(runner.Busy):  # the app's backend starts it, and none is there
+                        launcher.start("ahk-product", "haiku", LABEL)
+                self.assertEqual(commands.calls[2:], [start] if kind is SpawnLauncher else [])
+
+    def test_no_other_command_is_in_the_code(self):
+        found = set()
+        for path in sorted((backend_path.ROOT / "backend").rglob("*.py")):
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                if isinstance(node, (ast.List, ast.Tuple)) and node.elts and isinstance(node.elts[0], ast.Constant) and node.elts[0].value == "kirocrew":
+                    found.add((path.name, *(one.value if isinstance(one, ast.Constant) else "..." for one in node.elts)))
+        self.assertEqual(found, {
+            ("runner.py", "kirocrew", "spawn", "run", "--async", "--agent", "...", "--model", "...", "..."),
+            *(("runner.py", *command) for command in self.READS),
+            ("resident.py", "kirocrew", "gh", "git"),  # no command: the programs that have to be there
+        })
 
 
 class BoardTests(LauncherCase):

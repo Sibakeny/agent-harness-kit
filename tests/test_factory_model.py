@@ -315,6 +315,35 @@ class DesignDocumentTest(unittest.TestCase):
             line = f"| `{row.state}` | `{row.event}` | {to} |"
             self.assertIn(line, text, line)
 
+    def test_every_moment_a_person_is_asked_is_in_one_table_with_when_and_how_often(self):
+        text = DESIGN.read_text(encoding="utf-8")
+        section = re.search(r"^### 4\.1 .*?(?=^##+ )", text, re.MULTILINE | re.DOTALL).group()
+        head, _ruler, *rows = [[cell.strip() for cell in line.strip("|").split("|")] for line in section.splitlines() if line.startswith("|")]
+        self.assertEqual(head[:4], ["場面", "出す側", "条件", "回数"])
+        self.assertEqual({row[0]: row[1] for row in rows}, {
+            "計画の承認": "工場",
+            "承認前の本文変更による作り直し": "工場",
+            "早すぎる・権限の無い承認ラベルの付け直し": "工場",
+            "計画ファイルの改変": "工場",
+            "開始の許可": "Kiro Crew",
+            "道具の許可": "Kiro Crew",
+            "要注意からの再開": "工場",
+        })
+        for row in rows:
+            with self.subTest(row[0]):
+                self.assertEqual((len(row), all(row)), (len(head), True))  # no cell is empty
+                self.assertRegex(row[3], "回|まで")
+
+    def test_what_says_that_one_approval_is_enough_says_that_the_starts_are_another_matter(self):
+        said = {DESIGN: ("人に求める承認は計画の 1 回だけ", "人の承認は 1 回（計画）", "計画の承認の 1 回だけ"), ROOT / "docs" / "spec.md": ("計画を 1 回承認するだけ",)}
+        for path, phrases in said.items():
+            lines = path.read_text(encoding="utf-8").splitlines()
+            for phrase in phrases:
+                with self.subTest(phrase):
+                    (line,) = [line for line in lines if phrase in line]
+                    self.assertRegex(line, "開始の許可.*別|別に.*開始の許可")
+                    self.assertIn("§4.1", line)
+
 
 if __name__ == "__main__":
     unittest.main()
