@@ -19,12 +19,14 @@ this module builds out of the repository's name, whatever `origin` says.
 """
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import shutil
 import signal
 import stat
 import subprocess
+import tempfile
 import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -277,8 +279,8 @@ class Worktrees:
         usual = Path(self._env.get("XDG_CONFIG_HOME") or home / ".config") / "git"
         ignored, ends = str(usual / "ignore"), ""
         for file in (usual / "config", home / ".gitconfig"):  # the last one counts
-            text = _plain_text(file)
-            listed = self._try(self._aside(), "config", "--file", "-", "--no-includes", "--list", "-z", text=text) if text else None
+            said = _plain_file(file)
+            listed = self._try(self._aside(), "config", "--file", "-", "--no-includes", "--list", "-z", said=said) if said else None
             for entry in (listed or "").split("\0"):
                 name, given, value = entry.partition("\n")
                 if name == "core.excludesfile":
@@ -363,27 +365,31 @@ class Worktrees:
             raise WorktreeError(failed, err)
         return out.strip() if strip else out
 
-    def _try(self, where: Path, *args: str, text: str | None = None) -> str | None:
-        code, out, _err = self._run(where, args, text)
+    def _try(self, where: Path, *args: str, said: bytes = b"") -> str | None:
+        code, out, _err = self._run(where, args, said)
         return out.strip() if code == 0 else None
 
-    def _run(self, where: Path, args: tuple[str, ...], text: str | None = None) -> tuple[int, str, str]:
+    def _run(self, where: Path, args: tuple[str, ...], said: bytes = b"") -> tuple[int, str, str]:
+        """`said` is what git reads as its input. It lies in a file: with a pipe, `communicate` of Python 3.12 does not send the rest
+        once it was called again after `BEAT_SECONDS`, and git would wait for it."""
         try:
-            git = subprocess.Popen(
-                ["git", *_NOTHING_RUNS, "-C", str(where), *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                stdin=subprocess.DEVNULL if text is None else subprocess.PIPE, text=True, encoding="utf-8", errors="replace", env=self._env,
-                start_new_session=True,
-            )
+            with tempfile.TemporaryFile() if said else contextlib.nullcontext(subprocess.DEVNULL) as stdin:
+                if said:
+                    stdin.write(said)
+                    stdin.seek(0)
+                git = subprocess.Popen(
+                    ["git", *_NOTHING_RUNS, "-C", str(where), *args], stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                    encoding="utf-8", errors="replace", env=self._env, start_new_session=True,
+                )
         except OSError as error:  # no such program, or not allowed; or the folder is not there
             return 127, "", f"git could not be started: {error.strerror or type(error).__name__}"
         until = time.monotonic() + GIT_SECONDS
         try:
             while True:
                 try:
-                    out, err = git.communicate(text, timeout=BEAT_SECONDS)
+                    out, err = git.communicate(timeout=BEAT_SECONDS)
                     return git.returncode, out, err
                 except subprocess.TimeoutExpired:
-                    text = None  # it goes on with what it has; given twice, it is refused
                     if time.monotonic() >= until:
                         return 124, "", "git did not come back in time"
                     self._beat()
@@ -393,7 +399,7 @@ class Worktrees:
                 git.communicate()
 
 
-def _plain_text(path: Path) -> str | None:
+def _plain_file(path: Path) -> bytes | None:
     """What a plain file says, or None. A link is followed: people keep their settings elsewhere. `O_NONBLOCK`: opening a pipe would
     wait for its writer."""
     try:
@@ -409,7 +415,7 @@ def _plain_text(path: Path) -> str | None:
         return None
     finally:
         os.close(opened)
-    return content.decode("utf-8", "replace") if len(content) <= MAX_SETTINGS_BYTES else None
+    return content if len(content) <= MAX_SETTINGS_BYTES else None
 
 
 def drop(path: Path) -> None:

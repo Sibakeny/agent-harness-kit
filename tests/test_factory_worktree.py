@@ -1060,7 +1060,7 @@ class SlowGitTests(unittest.TestCase):
             self.assertEqual(trees._run(Path(folder), ("x",)), (0, "one\ntwo\n", ""))
             self.assertGreater(len(beats), 1)
             trees = self.trees(folder, "sleep 0.4; exec cat", lambda: beats.append(1))
-            self.assertEqual(trees._run(Path(folder), ("x",), "said to git\n" * 20000), (0, "said to git\n" * 20000, ""))  # more than a pipe holds
+            self.assertEqual(trees._run(Path(folder), ("x",), b"said to git\n" * 20000), (0, "said to git\n" * 20000, ""))  # more than a pipe holds
 
     def test_a_git_that_does_not_come_back_is_ended(self):
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(worktree, "BEAT_SECONDS", 0.05), mock.patch.object(worktree, "GIT_SECONDS", 0.1):
