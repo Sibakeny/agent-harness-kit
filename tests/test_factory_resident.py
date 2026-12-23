@@ -647,6 +647,134 @@ class ApprovalTests(unittest.TestCase):
         self.assertNotIn("factory:approved", world.hub.issue_labels[42])
 
 
+def status_comment(world: World) -> str:
+    (path,) = [path for path in world.hub.comments[42].values() if path.endswith("status-comment.md")]
+    return Path(path).read_text(encoding="utf-8")
+
+
+def states_from_now_on(world: World) -> list[str]:
+    """The state of the request in every save from here on, also between two ticks' ends."""
+    states, save = [], world.store.save
+
+    def kept(state) -> None:
+        save(state)
+        states.append(state.requests[-1].state)
+
+    world.store.save = kept
+    return states
+
+
+class ApprovedOnceTests(unittest.TestCase):
+    """The factory asks for one approval per request, the plan's, and asks Kiro Crew for nothing that would answer a question for a person."""
+
+    DROPPED = "so that plan was dropped for a new one"
+
+    def test_nothing_that_goes_wrong_after_the_approval_asks_for_it_again(self):
+        world = World(self)
+        world.ask()
+        world.until_state("awaiting_approval")
+        world.approve()
+        states = states_from_now_on(world)
+        world.host.scripts["u1/implement"] = ["it broke"]
+        world.host.scripts["u1/review"] = [world.says("NOT-READY")]
+        world.host.scripts["u2/implement"] = ["it broke"] * 3
+        world.until(lambda: world.runs("implement"))
+        world.hub.edit_issue(42, "TITLE", "ANOTHER BODY")  # the label of the approval is still on the issue
+        world.until(lambda: world.request.units[0].state == "reviewing" and world.runs("fix"))
+        world.start()
+        world.hub.behind.add(world.request.units[0].pr.head)
+        world.until_state("needs_attention")
+        self.assertEqual((world.request.attention.reason, world.request.attention.unit_id), ("run_failed_repeatedly", "u2"))
+        world.start()
+        world.press("resume", world.request.id)
+        world.until_state("done")
+        kinds = world.kinds()
+        happened = {"run_failed": 4, "review_not_ready": 1, "branch_behind": 1, "input_changed": 1, "resumed": 1}
+        self.assertEqual({kind: kinds.count(kind) for kind in happened}, happened)
+        self.assertEqual((kinds.count("approved"), kinds.count("plan_check_ready")), (1, 1))
+        self.assertEqual(states[-1], "done")
+        self.assertNotIn("awaiting_approval", states[states.index("building"):])
+        self.assertEqual([event.kind for event in world.request.events if event.who.startswith("person:")], ["created", "approved", "resumed"])
+        self.assertTrue(all(unit.pr.merged_sha for unit in world.request.units))
+
+    def test_a_text_changed_before_the_approval_asks_for_a_new_one_and_says_why(self):
+        for left_on in (False, True):  # the factory takes the old label off, which may come late or be undone
+            with self.subTest(left_on=left_on):
+                world = World(self)
+                world.ask()
+                world.until_state("awaiting_approval")
+                world.tick()
+                self.assertNotIn(self.DROPPED, status_comment(world))
+                if left_on:
+                    world.hub.remove_label = lambda issue, label: None
+                world.approve()
+                world.hub.edit_issue(42, "TITLE", "ANOTHER BODY")
+                world.tick()
+                self.assertEqual(world.request.state, "intake")
+                self.assertIn(self.DROPPED, status_comment(world))
+                self.assertIn("`factory:approved` counts only when it is set after the new plan is ready", status_comment(world))
+                world.until_state("awaiting_approval")
+                for _ in range(3):
+                    world.tick()
+                    self.assertEqual("factory:approved" in world.hub.issue_labels[42], left_on)
+                    self.assertEqual((world.request.state, world.request.approval), ("awaiting_approval", None))
+                    self.assertIn(self.DROPPED, status_comment(world))
+                self.assertEqual((world.kinds().count("plan_check_ready"), world.runs("implement")), (2, []))
+                world.approve()
+                world.tick()
+                self.assertEqual((world.request.state, world.kinds().count("approved")), ("building", 1))
+                self.assertNotIn(self.DROPPED, status_comment(world))
+
+    def test_a_plan_that_nobody_saw_yet_is_not_said_to_be_dropped(self):
+        world = World(self)
+        world.ask()
+        world.until_state("plan_check")
+        world.hub.edit_issue(42, "TITLE", "ANOTHER BODY")
+        world.tick()
+        self.assertEqual(world.request.state, "intake")
+        self.assertNotIn(self.DROPPED, status_comment(world))
+        world.until_state("awaiting_approval")
+        world.hub.edit_issue(42, "TITLE", "A THIRD BODY")
+        world.tick()
+        self.assertIn(self.DROPPED, status_comment(world))
+        world.press("cancel", world.request.id)
+        world.tick()
+        self.assertEqual(world.request.state, "cancelled")
+        self.assertNotIn(self.DROPPED, status_comment(world))
+
+    def test_a_machine_that_asks_for_nothing_needs_the_one_approval_and_no_more(self):
+        world = World(self)
+        world.ask()
+        world.until_state("awaiting_approval")
+        world.approve()
+        warned = set()
+        while world.request.state != "done":
+            world.tick()
+            warned.update(world.status.warnings)
+            self.assertIs(world.status.unattended_possible, True)
+            self.assertNotIn("Waiting for a person", status_comment(world))
+            self.assertLess(world.now, T0 + 80 * 60)
+        self.assertEqual((warned, world.actions), (set(), 0))
+        self.assertEqual([event.kind for event in world.request.events if event.who.startswith("person:")], ["created", "approved"])
+        self.assertEqual((world.status.approval_mode, world.host.labels()), ("auto", WHOLE_WAY))
+
+    def test_kiro_crew_is_asked_to_read_and_to_start_and_for_nothing_else(self):
+        """No setting is written and no question is answered, also while every start waits for a person."""
+        world = World(self)
+        world.host.asks_to_start = True
+        world.ask()
+        while not world.store.load().requests or world.request.state != "done":
+            if world.store.load().requests and world.request.state == "awaiting_approval":
+                world.approve()
+            world.tick()
+            world.host.start_waiting()
+            self.assertLess(world.now, T0 + 200 * 60)
+        asked = {tuple(argv[:4]) for argv in world.host.commands}
+        self.assertEqual(asked, {("kirocrew", "config", "get", "agent.approval_mode"), ("kirocrew", "spawn", "run", "--async"), ("kirocrew", "spawn", "list")})
+        for argv in world.host.starts():
+            self.assertEqual((argv[4], argv[6], len(argv)), ("--agent", "--model", 9))  # a role, a model and the task, and no way around a question
+
+
 class TriggerTests(unittest.TestCase):
     def test_a_label_by_someone_without_write_permission_starts_nothing(self):
         world = World(self)
@@ -756,6 +884,10 @@ class StartApprovalTests(unittest.TestCase):
                 self.assertIn("approval to start the run was not given", world.request.attention.detail)
                 self.assertEqual(world.request.runs[0].status, "blocked_on_approval")
                 self.assertEqual(world.request.stage_failures, 0)
+                comment = status_comment(world)
+                for said in ("`awaiting_tool_approval`", "A role was not given permission to start.", "This is not the approval of the plan.", "Approvals"):
+                    self.assertIn(said, comment)
+                self.assertNotIn("Waiting for a person", comment)
                 world.host.asks_to_start = False
                 world.press("resume", world.request.id)
                 world.until_state("awaiting_approval")
@@ -823,6 +955,216 @@ class StartApprovalTests(unittest.TestCase):
         self.assertIn("not used", run.note)
         self.assertEqual((world.request.state, world.request.events), ("cancelled", events))
         self.assertEqual(len(world.host.runs), 1)
+
+    def test_the_issue_says_what_waits_from_the_tick_that_started_it_until_it_begins(self):
+        world = World(self)
+        world.host.asks_to_start = True
+        world.ask()
+        world.tick()
+        waits = "Waiting for a person: `intake` (`ahk-product`) may not start until somebody allows it under Approvals in the Kiro Crew dashboard. This is not the approval of the plan."
+        self.assertIn(waits, status_comment(world).splitlines())
+        self.assertEqual((world.request.runs[0].status, world.request.runs[0].note), ("starting", resident.WAITS))
+        self.assertIn("runs_waiting_for_start_approval", world.status.warnings)
+        self.assertEqual([argv[1:3] for argv in world.host.commands], [["spawn", "list"], ["config", "get"], ["spawn", "run"], ["spawn", "list"]])
+        writes = len(world.hub.writes)
+        for _ in range(3):
+            world.tick()
+            self.assertIn(waits, status_comment(world))
+        self.assertEqual(len(world.hub.writes), writes)  # it is said once, not in every tick
+        world.host.start_waiting()
+        world.tick(work=False)
+        self.assertEqual(world.request.runs[0].status, "running")
+        self.assertNotIn("Waiting for a person", status_comment(world))
+
+    def test_the_issue_names_the_unit_and_every_role_that_waits(self):
+        world = World(self, max_parallel_runs=2)
+        world.ask()
+        world.until_state("awaiting_approval")
+        world.approve()
+        world.host.asks_to_start = True
+        world.tick()
+        self.assertIn("Waiting for a person: `implement` of unit u1 (`ahk-developer`) may not start", status_comment(world))
+        world.host.start_waiting()
+        world.until(lambda: len(world.runs("security")) == 1 and len(world.runs("verify")) == 1, 5)
+        said = [line for line in status_comment(world).splitlines() if line.startswith("Waiting for a person")]
+        self.assertEqual(len(said), 2)
+        self.assertIn("`verify` of unit u1 (`ahk-quality`)", said[0])
+        self.assertIn("`security` of unit u1 (`ahk-devsecops`)", said[1])
+
+    def test_the_issue_of_a_cancelled_request_asks_nobody_for_a_start(self):
+        world = self.waiting()
+        self.assertIn("Waiting for a person", status_comment(world))
+        world.press("cancel", world.request.id)
+        world.tick()
+        self.assertEqual((world.request.state, world.request.runs[0].status), ("cancelled", "starting"))
+        self.assertIn("runs_waiting_for_start_approval", world.status.warnings)
+        self.assertNotIn("Waiting for a person", status_comment(world))
+
+    def one_of_two_refused(self) -> World:
+        """Two roles waited for their start, the first that were asked about. One was refused, which stopped the request; the other waits on."""
+        world = World(self, max_parallel_runs=2)
+        world.ask()
+        world.until_state("awaiting_approval")
+        world.approve()
+        world.tick()
+        world.host.asks_to_start = True
+        world.until(lambda: len(world.runs("security")) == 1 and len(world.runs("verify")) == 1, 5)
+        world.host.fail(world.runs("verify")[0].ref.id, "spawn rejected")
+        world.tick()
+        self.assertEqual((world.request.state, world.request.attention.reason), ("needs_attention", "awaiting_tool_approval"))
+        self.assertIn("Waiting for a person: `security` of unit u1", status_comment(world))  # it still does
+        self.assertIn("runs_waiting_for_start_approval", world.status.warnings)
+        return world
+
+    def test_a_stopped_request_asks_nobody_for_a_start_that_is_not_waited_for_any_more(self):
+        """The answer of a run that ended is taken when the request goes on. That nobody has to let it start is said at once."""
+        def allowed(world: World, run_id: str) -> None:
+            world.host.start_waiting()
+            world.host.work()  # it starts and ends before the next tick
+
+        def allowed_and_forgotten(world: World, run_id: str) -> None:
+            allowed(world, run_id)
+            world.tick()  # the record is there for an hour, so a tick sees it
+            world.host.forget(run_id)
+
+        ways = {  # what became of the other run -> the attempts of its stage once the request went on, and how often that stops it again
+            "allowed, and it ended": (allowed, [1], 0),
+            "allowed, it ended, and its record is gone": (allowed_and_forgotten, [1], 0),
+            "refused": (lambda world, run_id: world.host.fail(run_id, "spawn rejected"), [1, 2], 1),
+            "gone without a trace": (lambda world, run_id: world.host.forget(run_id), [1, 2], 1),
+        }
+        for name, (comes_to_pass, attempts, stops) in ways.items():
+            for restarted in (False, True):
+                with self.subTest(name, restarted=restarted):
+                    world = self.one_of_two_refused()
+                    (security,) = world.runs("security")
+                    comes_to_pass(world, security.ref.id)
+                    for _ in range(3):
+                        if restarted:
+                            world.start()
+                        world.tick()
+                        self.assertNotIn("Waiting for a person", status_comment(world))
+                        self.assertEqual((world.status.warnings, world.status.unattended_possible), ((), False))  # a person was asked, all the same
+                    (security,) = world.runs("security")
+                    self.assertEqual((security.status, security.note), ("starting", resident.WAITED))
+                    # And the request goes on as it would have: work that was done is taken, a start that was not given is no failure.
+                    world.host.asks_to_start = False
+                    world.press("resume", world.request.id)
+                    world.tick()
+                    self.assertEqual(world.request.state, "needs_attention" if stops else "building")
+                    if stops:
+                        self.assertEqual(world.request.attention.reason, "awaiting_tool_approval")
+                        world.press("resume", world.request.id)
+                    world.until_state("done")
+                    self.assertEqual([run.attempt for run in world.runs("security") if run.unit_id == "u1"], attempts)
+                    self.assertNotIn("run_failed", world.kinds())
+
+    def test_a_stopped_request_goes_on_asking_while_nobody_can_say_whether_the_run_still_waits(self):
+        world = self.one_of_two_refused()
+        world.host.down = True
+        for _ in range(3):
+            world.tick()
+            self.assertIn("Waiting for a person: `security` of unit u1", status_comment(world))
+            self.assertEqual(world.runs("security")[0].note, resident.WAITS)
+
+    def test_a_start_that_was_refused_was_not_one_without_a_person(self):
+        """Also when every role before it began without one."""
+        world = World(self)
+        world.ask()
+        world.until_state("planning")
+        self.assertIs(world.status.unattended_possible, True)
+        world.host.asks_to_start = True
+        world.until(lambda: world.status.warnings, 5)
+        world.host.fail(world.host.last(), "spawn rejected")
+        for _ in range(2):
+            world.tick()
+            self.assertEqual((world.request.state, world.status.warnings, world.status.unattended_possible), ("needs_attention", (), False))
+        world.host.asks_to_start = False
+        world.press("resume", world.request.id)
+        world.until_state("awaiting_approval")
+        self.assertIs(world.status.unattended_possible, True)
+
+    def test_a_start_a_person_allows_before_the_next_tick_was_still_not_one_without_a_person(self):
+        for restarted in (False, True):
+            with self.subTest(restarted=restarted):
+                world = World(self)
+                world.host.asks_to_start = True
+                world.ask()
+                world.tick()
+                self.assertIs(world.status.unattended_possible, False)
+                world.host.start_waiting()
+                if restarted:
+                    world.start()
+                world.tick(work=False)
+                self.assertEqual((world.request.runs[0].status, world.request.runs[0].note), ("running", ""))
+                self.assertEqual((world.status.unattended_possible, world.status.warnings), (False, ()))
+
+    def test_the_second_look_at_the_board_is_made_in_the_tick_of_a_start_and_can_fail(self):
+        def looks() -> int:
+            before = len(world.host.commands)
+            world.tick()
+            return sum(argv[1:3] == ["spawn", "list"] for argv in world.host.commands[before:])
+
+        def lists(*_argv):
+            raise RuntimeError("the list has a form nobody knows")
+
+        for broken in ("the gateway goes away", "the look raises"):
+            with self.subTest(broken):
+                world = World(self)
+                self.assertEqual(looks(), 1)  # nothing was started, so once is enough
+                world.host.asks_to_start = True
+                world.ask()
+                arrive, board = world.host.arrive, world.process.launcher.board
+
+                def and_then(argv):
+                    if broken.startswith("the gateway"):
+                        world.host.down = True
+                    else:
+                        world.process.launcher.board = lists
+                    return arrive(argv)
+
+                world.host.arrive = and_then
+                world.tick()
+                (run,) = world.request.runs
+                self.assertEqual((run.status, run.note, run.ref.id), ("starting", "", world.host.last()))
+                self.assertEqual(world.status.last_tick, world.now - 60)  # the tick went on to its end
+                self.assertIn("factory:intake", world.hub.issue_labels[42])
+                world.host.down, world.host.arrive, world.process.launcher.board = False, arrive, board
+                self.assertEqual(looks(), 1)
+                self.assertEqual(world.request.runs[0].note, resident.WAITS)  # the next tick sees it as before
+                world.host.start_waiting()
+                world.host.asks_to_start = False
+                world.until_state("awaiting_approval")
+                self.assertEqual(world.host.labels(), WHOLE_WAY[:5])
+
+    def test_what_the_tools_were_the_reason_for_is_not_kept_once_they_are_allowed(self):
+        for restarted in (False, True):
+            with self.subTest(restarted=restarted):
+                world = World(self)
+                world.host.mode = "normal"
+                world.tick()
+                self.assertIs(world.status.unattended_possible, False)
+                world.host.mode = "auto"
+                if restarted:
+                    world.start()
+                for _ in range(2):
+                    world.tick()
+                    self.assertIsNone(world.status.unattended_possible)  # nobody knows it before a run starts
+                world.ask()
+                world.until_state("planning")
+                self.assertIs(world.status.unattended_possible, True)
+
+    def test_what_a_start_was_the_reason_for_is_kept_by_the_next_process(self):
+        world = self.waiting()
+        world.host.start_waiting()
+        world.host.scripts["-/intake"] = ["hang"] * 10
+        world.tick()
+        self.assertEqual((world.request.runs[0].status, world.status.unattended_possible), ("running", False))
+        world.process.goodbye()
+        world.start()
+        for _ in range(2):
+            world.tick()
+            self.assertEqual((world.status.approval_mode, world.status.unattended_possible, world.status.warnings), ("auto", False, ()))
 
     def test_whether_the_factory_can_run_alone_is_said_when_it_is_known(self):
         world = World(self)
@@ -1716,6 +2058,65 @@ class FoundRunTests(unittest.TestCase):
                 run["state"] = "running"
                 world.tick(work=False)
                 self.is_now(world, "running", "")  # it is for the wait before the start only
+
+    def test_the_issue_asks_for_the_start_of_a_marked_run_too(self):
+        world = self.asked(True)
+        world.tick(work=False)
+        self.is_now(world, "starting", self.BOTH)
+        self.assertIn("Waiting for a person: `intake` (`ahk-product`) may not start", status_comment(world))
+        self.assertIs(world.status.unattended_possible, False)
+        world.host.start_waiting()
+        world.tick(work=False)
+        self.is_now(world, "running", "")
+        self.assertNotIn("Waiting for a person", status_comment(world))
+        self.assertIs(world.status.unattended_possible, False)
+
+    def test_a_marked_run_that_goes_on_waiting_is_not_written_down_again(self):
+        saves = []
+        for found in (False, True):
+            world = self.asked(found)
+            world.tick(work=False)
+            saved = self.saves(world)
+            world.tick(work=False)
+            saves.append(len(saved))
+        self.assertEqual(saves[1], saves[0])
+
+    def test_a_stopped_request_does_not_ask_for_a_marked_run_that_waits_no_more_and_keeps_the_mark(self):
+        for restarted in (False, True):
+            with self.subTest(restarted=restarted):
+                world = World(self, max_parallel_runs=2)
+                world.ask()
+                world.until_state("awaiting_approval")
+                world.approve()
+                world.tick()
+                world.host.asks_to_start = True
+                world.host.unanswered = UnansweredStartTests.ANSWERS["busy"]
+                world.until(lambda: len(world.runs("security")) == 1 and len(world.runs("verify")) == 1, 5)
+                world.host.unanswered = None
+                for argv in world.host.starts()[-2:]:
+                    world.host.arrive(argv)
+                world.tick()
+                (verify,), (security,) = world.runs("verify"), world.runs("security")
+                self.assertEqual((verify.note, security.note), (self.BOTH, self.BOTH))
+                world.host.fail(verify.ref.id, "spawn rejected")
+                world.tick()
+                self.assertEqual((world.request.state, world.request.attention.reason), ("needs_attention", "awaiting_tool_approval"))
+                self.assertIn("Waiting for a person: `security` of unit u1", status_comment(world))  # it still does
+                world.host.start_waiting()
+                world.host.work()  # it starts and ends before the next tick
+                for _ in range(2):
+                    if restarted:
+                        world.start()
+                    world.tick()
+                    (security,) = world.runs("security")
+                    self.assertEqual((security.status, security.note), ("starting", f"{resident.WAITED}; {resident.FOUND}"))
+                    self.assertNotIn("Waiting for a person", status_comment(world))
+                    self.assertIs(world.status.unattended_possible, False)
+                world.host.asks_to_start = False
+                world.press("resume", world.request.id)
+                world.until_state("done")
+                self.assertEqual([run.attempt for run in world.runs("security") if run.unit_id == "u1"], [1])  # work that was done is taken
+                self.assertNotIn("run_failed", world.kinds())
 
     def test_it_goes_the_same_way_as_a_run_without_the_mark(self):
         def queued(world: World) -> None:
