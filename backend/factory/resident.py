@@ -94,6 +94,7 @@ except ImportError:  # Windows: `main` says so and ends
     fcntl = None
 
 WAITS = "waits for a person to approve its start"  # a run's note while it does: it stays known after a restart
+FOUND = "found by the first line of its task"  # in a run's note while it starts: its id was read off the board, not given as the answer to its start
 UNANSWERED = "the start was not answered"  # a run's note from then on; without it a start was never asked for, as far as is known
 START_GRACE = 90  # seconds after a start whose fate is not known before the board's silence counts as "it never started"; more than a start may take
 CHECKS_PATIENCE = 4  # stage timeouts that checks which did start may take
@@ -726,7 +727,8 @@ class Resident:
         """Where one live run stands now, written down; and when it ended, what that means for the request."""
         look = self._look(request, run)
         if run.ref is None and look.state != runner.GONE and look.state != runner.UNKNOWN:
-            run = dataclasses.replace(run, ref=RunRef("subagent", self._board.find(self._label(request, run))))
+            # Anybody can write that first line, so the id is no proof that the run has the role the factory asked for: in one save with it.
+            run = dataclasses.replace(run, ref=RunRef("subagent", self._board.find(self._label(request, run))), note=FOUND)
             request = self._with(request, run)
             self._save(request)
         counts, timeout = self._counts(request, run), self.settings.stage_timeout_seconds
@@ -734,17 +736,17 @@ class Resident:
             self._keep_answer(request, run)  # at once: the record is gone in an hour, and a stopped request may wait longer
         if look.state == runner.WAITING and run.status == "starting":
             self._warnings.add("runs_waiting_for_start_approval")
-            if run.note != WAITS:
-                self._save(self._with(request, run, note=WAITS))
+            if not run.note.startswith(WAITS):
+                self._save(self._with(request, run, note=f"{WAITS}; {FOUND}" if run.note == FOUND else WAITS))
             return
         if look.state == runner.QUEUED and run.status == "starting":
             self._warnings.add("kiro_crew_busy")
-            if run.note == WAITS:  # not for a person any more, and the page would still say so
+            if run.note.startswith(WAITS):  # not for a person any more, and the page would still say so
                 self._let_start.add((request.id, run.id))
                 # The wait for a place is timed from here: how long the person took is not in it. As in `machine.run_started`,
                 # a run launched for an older text or visit keeps its time, or its answer would count.
                 since = self._since(request, run.unit_id)
-                run = dataclasses.replace(run, note="", started_at=run.started_at if run.started_at < since else self.now)
+                run = dataclasses.replace(run, note=FOUND if run.note.endswith(FOUND) else "", started_at=run.started_at if run.started_at < since else self.now)
                 request = self._with(request, run)
                 self._save(request)
             # Kiro Crew ends a start that no memory came free for by itself, after 1800 seconds unless it is set otherwise. That is
@@ -775,13 +777,13 @@ class Resident:
                 self._save(self._with(request, run, status="lost", ended_at=self.now, note="it never started"))
             return
         if look.state == runner.UNKNOWN and run.status == "starting":
-            if run.note == WAITS:
+            if run.note.startswith(WAITS):
                 self._warnings.add("runs_waiting_for_start_approval")  # it did when it was last seen, and a person has all the time there is
             elif self._unknown_for(request, run) >= timeout:
                 self._time_out(request, run, "Kiro Crew does not say whether the run started", counts)
             return
         if run.status == "starting":
-            waited = run.note == WAITS or (request.id, run.id) in self._let_start
+            waited = run.note.startswith(WAITS) or (request.id, run.id) in self._let_start
             if look.ending == runner.NOT_APPROVED or (look.state == runner.GONE and waited and not self._in_form(request, run)):
                 self._not_approved(request, run, look, counts)
                 return

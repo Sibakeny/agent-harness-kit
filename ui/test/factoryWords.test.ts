@@ -1,10 +1,12 @@
 /// <reference types="vite/client" />
 // The factory's pages speak Japanese and English from one file, as the page does.
 import { describe, expect, it } from 'vitest'
-import { WAITS } from '../src/factory/parts'
+import { FOUND, WAITS, asksToStart, meaning, nowOf } from '../src/factory/parts'
 import { FACTORY_TABLES, factoryWordsFor, nameOf, startCommand } from '../src/factory/words'
 import { ATTENTION_REASONS, EVENT_KINDS, MERGE_METHODS, OUTCOME_CODES, REQUEST_STATES, RUN_STATUSES, STAGES, TOKEN_SOURCES, UNIT_KINDS, UNIT_STATES, WARNINGS } from '../src/factoryTypes'
+import type { FactoryStatus, RequestDetail } from '../src/factoryTypes'
 import { TABLES } from '../src/words'
+import { example } from './factorySample'
 
 const JAPANESE = /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uff00-\uffef\u3000-\u303f]/
 
@@ -106,7 +108,32 @@ describe('the two factory word tables', () => {
   it('knows a run that waits for permission by the very note the factory writes, and explains only phrases it writes', () => {
     const factory = Object.values(import.meta.glob<string>('../../backend/factory/*.py', { query: '?raw', import: 'default', eager: true })).join('\n')
     expect(factory).toContain(`\nWAITS = "${WAITS}"`)
+    expect(factory).toContain(`\nFOUND = "${FOUND}"`)
     expect(Object.keys(FACTORY_TABLES.ja.phrases).filter((phrase) => !factory.includes(phrase))).toEqual([])
+  })
+
+  it('says of a run that was found by the first line of its task what that means, after that it waits', () => {
+    for (const table of [FACTORY_TABLES.ja, FACTORY_TABLES.en]) {
+      expect(table.phrases[FOUND]).toBeTruthy()
+      expect(meaning(FOUND, table)).toBe(table.phrases[FOUND])
+      expect(meaning(`${WAITS}; ${FOUND}`, table)).toBe(`${table.phrases[WAITS]}${table.hidden.and}${table.phrases[FOUND]}`)
+    }
+    expect(FACTORY_TABLES.ja.phrases[FOUND]).toContain('1 行目だけで見分けた実行')
+    expect(FACTORY_TABLES.en.phrases[FOUND]).toContain('only by the first line of its task')
+  })
+
+  it('says that a run waits for the person also when it was found by the first line of its task', () => {
+    const { request, current, now } = example<RequestDetail>('request-detail.json')
+    const status: FactoryStatus = { ...example<FactoryStatus>('status.json'), alive: true, warnings: ['runs_waiting_for_start_approval'] }
+    const role = request.runs[0].role
+    for (const [note, asks] of [[WAITS, true], [`${WAITS}; ${FOUND}`, true], [FOUND, false], ['', false]] as const) {
+      const starting = { ...request, runs: [{ ...request.runs[0], status: 'starting' as const, ended_at: null, note }] }
+      expect(asksToStart(starting, status), note).toBe(asks)
+      for (const table of [FACTORY_TABLES.ja, FACTORY_TABLES.en]) {
+        const stage = nameOf(table.stage, request.runs[0].stage)
+        expect(nowOf(starting, current, table, now, status), note).toBe(asks ? table.now.asking(stage, role) : table.now.starting(stage, role))
+      }
+    }
   })
 
   it('ask for what the README asks for: the same versions, and the full name of a model', () => {
