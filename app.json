@@ -71,7 +71,9 @@
       "/api/favorite-projects",
       "/api/agents/templates",
       "/api/agents/detail",
-      "=/api/spawn"
+      "=/api/spawn",
+      "=/api/approvals",
+      "/api/approvals/*/approve"
     ]
   },
   "agents": [

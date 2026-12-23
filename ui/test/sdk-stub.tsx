@@ -3,7 +3,12 @@
 
 import { forwardRef, useSyncExternalStore, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from 'react'
 
-export const APP_SDK_LEVEL = 7
+export let APP_SDK_LEVEL = 7
+
+/** For tests: a dashboard of another SDK level. The test that sets it sets it back. */
+export function setSdkLevel(level: number): void {
+  APP_SDK_LEVEL = level
+}
 
 // The dashboard's language, as a newer dashboard tells it: `activeLocale()`,
 // a hook that draws its caller again on a switch, and a date formatter.

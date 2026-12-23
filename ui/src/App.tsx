@@ -7,6 +7,7 @@ import { AgentDetail } from './AgentDetail'
 import { AgentList } from './AgentList'
 import { client as makeClient, failure } from './api'
 import { factoryClient } from './factory/api'
+import { APPROVALS_LEVEL, approvalsClient } from './factory/approvals'
 import { FactoryTab } from './factory/FactoryTab'
 import { useWaitingCount } from './factory/parts'
 import { KitPanel } from './KitPanel'
@@ -52,6 +53,7 @@ export default function AgentHarnessKit() {
   const [daysSaid, setDaysSaid] = useState<{ saved: true } | { thrown: unknown } | null>(null)
 
   const level = hostPart<number>('APP_SDK_LEVEL') ?? 0
+  const approvals = useMemo(() => (level >= APPROVALS_LEVEL ? approvalsClient(api) : null), [api, level])
   const Picker = level >= 7 ? hostPart<NonNullable<typeof sdk.ProjectPicker>>('ProjectPicker') : undefined
   // The app's version as the dashboard says it, for the request link. An older dashboard has no such hook; the link then
   // carries no version. Whether the host has the hook does not change while the page lives, so the hooks stay in one order.
@@ -225,7 +227,7 @@ export default function AgentHarnessKit() {
           <LiveGraph client={client} project={project} shown={tab === 'live'} />
         </div>
         <div role="tabpanel" id="ahk-panel-factory" aria-labelledby="ahk-tab-factory" hidden={tab !== 'factory'}>
-          <FactoryTab client={factory} useWords={useWords} shown={tab === 'factory'} />
+          <FactoryTab client={factory} approvals={approvals} useWords={useWords} shown={tab === 'factory'} />
         </div>
         <div role="tabpanel" id="ahk-panel-agents" aria-labelledby="ahk-tab-agents" hidden={tab !== 'agents'}>
           {listError ? (

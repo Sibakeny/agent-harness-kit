@@ -57,6 +57,12 @@ li[data-current="true"] > .ahk-f-stepname { color: var(--text-strong, var(--text
 .ahk-f-approve:focus { outline: 2px solid var(--accent); outline-offset: 2px; }
 .ahk-f-planhead { margin: 18px 0 4px; padding-top: 14px; border-top: 1px solid var(--border); }
 .ahk-f-tab .ahk-pre.ahk-f-text { max-height: min(60vh, 460px); white-space: break-spaces; }
+.ahk-f-text:focus-visible, .ahk-f-says:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ahk-f-start { position: relative; }
+.ahk-f-start:focus { outline: none; }
+.ahk-f-start .ahk-f-approve .ahk-note, .ahk-f-start .ahk-f-approve dt { color: var(--text); }
+.ahk-f-start > .ahk-notice, .ahk-f-approve > .ahk-notice, .ahk-f-says > .ahk-notice { margin: 12px 0 0; }
+.ahk-f-says { border-radius: 8px; }
 .ahk-f-whole { margin-top: 12px; }
 .ahk-f-whole > summary { cursor: pointer; font-size: 13px; color: var(--text); }
 .ahk-f-whole > summary + * { margin-top: 8px; }
