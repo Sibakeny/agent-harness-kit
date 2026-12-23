@@ -610,6 +610,36 @@ class FormTests(unittest.TestCase):
             with self.subTest(other):  # another run's line is not this one's
                 self.assertEqual(runner.report_in(f"{other}\nREADY\n", LABEL), f"{other}\nREADY\n")
 
+    def test_the_report_line_behind_what_was_said_on_the_way(self):
+        """Kiro Crew joins the remarks and the report without a line break. All four stages that answer are read this way."""
+        for stage, unit_id in self.REVIEWS:
+            label = runner.label("req-0123456789ab", unit_id, stage, 2)
+            line = runner.report_line(label)
+            name = runner.outputs_of(stage, unit_id)[0]
+            another = [runner.report_line(runner.label(*one)) for one in (
+                ("req-ba9876543210", unit_id, stage, 2), ("req-0123456789ab", "u2", stage, 2), ("req-0123456789ab", unit_id, "verify", 2),
+                ("req-0123456789ab", unit_id, stage, 1), ("req-0123456789ab", unit_id, stage, 22),
+            )]
+            for one, other in (runner.VERDICTS[stage], runner.VERDICTS[stage][::-1]):
+                report = f"{one}\n\n| 1 | Minor | a.py | x | y |\n\n{one}\n"
+                for before in (
+                    "", "読み終えました。今は、前提をコードと比べています。", "I've read the plan.I'm checking it against the code; next I'll write the report.", "I look around.\n", "I look around.\nNow the tests.",
+                    f"I will put `{line}` before the report.", f"I will put {line} before it.\nNow the tests.", f"The report comes after `{line}`\nNow the tests.", f"My line:\n\n{line}\n\nNow the tests.",  # only spoken of
+                    f"I think {other}.\n", *(f"{mark}\n{other}\n\nx\n\n{other}\n" for mark in another), *(f"I see {mark}\n" for mark in another),
+                ):
+                    with self.subTest(stage, one=one, before=before):
+                        self.put(name, runner.report_in(f"{before}{line}\n{report}", label))
+                        self.assertEqual((self.folder / name).read_text(encoding="utf-8"), report)
+                        self.assertEqual(runner.verdict(stage, self.folder, unit_id), one)
+                for answer in (  # no verdict, never the wrong one
+                    f"I look around.{report}", f"I look around.{another[0]}\n{report}", f"I look around.{line} {report}", f"I look around.{line} as follows\n{report}",
+                    f"I look around.{line}\n{other}\n\nx\n\n{other}\nOnce more.{line}\n{report}", f"{line}\n{other}: it loses data.{line}\n{report}", f"{line}\nIt loses data: {other}.{line}\n{report}",
+                    f"I look around.{line}\n{report}{line}\n", f"I look around.{line}\n{report}Once more.{line}\n{other}\n\nx\n\n{other}\n", f"I look around.{line}",
+                ):
+                    with self.subTest(stage, one=one, answer=answer):
+                        self.put(name, runner.report_in(answer, label))
+                        self.refused(stage, name, unit_id)
+
     def test_marking_as_data_once_and_for_all(self):
         write = lambda path, text: path.write_text(text, encoding="utf-8")  # noqa: E731
         for name, content in (("a.md", "text\n"), ("b.json", '{"x": 1, "notice": "mine"}')):

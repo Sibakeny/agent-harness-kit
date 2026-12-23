@@ -360,7 +360,8 @@ class World:
         if stage in runner.VERDICTS:
             good = runner.VERDICTS[stage][0]
             head = f"\nHead: {self.trees.pushed_head(self._branch(request_id, unit_id))}" if stage == "review" else ""
-            return f"I read the files first.\n{runner.report_line('Factory run: ' + request_id + '/' + label)}\n{good}{head}\n\n| 1 | none |\n\n{good}\n"
+            # No line break before the report line: Kiro Crew joins what a role says on the way as it comes.
+            return f"I read the files first.{runner.report_line('Factory run: ' + request_id + '/' + label)}\n{good}{head}\n\n| 1 | none |\n\n{good}\n"
         files = {
             "intake": {"requirements.md": "## Summary\nx\n## Requirements\nFR-1 x\n## Acceptance criteria\nx\n## Open questions\nNone\n", "intake.json": {"summary": "x", "requirements": [], "acceptance": [], "has_ui": True, "risks": []}},
             "design_plan": {"design.md": "The design\n", "design.json": {"components": [], "decisions": [], "files_touched": []}},
