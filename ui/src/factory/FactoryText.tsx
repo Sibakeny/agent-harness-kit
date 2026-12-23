@@ -4,6 +4,7 @@
 
 import { useMemo, useState } from 'react'
 import { TEXT_STATUSES, type RequestText, type TextOf, type TextStatus } from '../factoryTypes'
+import { Failure, Loading } from '../Screen'
 import type { Words } from '../words'
 import type { FactoryClient } from './api'
 import { marked } from './marked'
@@ -84,16 +85,16 @@ export function WholeText({ of, read, words, base }: { of: TextOf; read: TextRea
   const testId = `factory-text-${of}`
   if (state === 'reading') {
     return (
-      <p className="ahk-muted" data-state={state} data-testid={testId}>
+      <Loading data-state={state} data-testid={testId}>
         {words.text.reading}
-      </p>
+      </Loading>
     )
   }
   if (state !== 'recorded') {
     return (
-      <p className="ahk-notice" data-tone="error" role="status" data-state={state} data-testid={testId}>
+      <Failure role="status" data-state={state} data-testid={testId}>
         {state === 'failed' ? `${said(thrown, words, base)} ${words.text.again}` : words.text[of][state]}
-      </p>
+      </Failure>
     )
   }
   return (

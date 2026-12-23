@@ -354,7 +354,7 @@ class FrozenInput:
     """The title and body as they were at one moment, kept as a file and a hash. Stages read only this."""
 
     title: str
-    body_path: str  # relative to the request's folder; the file is marked as data, not instructions
+    body_path: str  # named like `StageRun.outputs`; the file is marked as data, not instructions
     hash: str  # sha256 of title, a line break, and the body
     taken_at: float
 
@@ -422,7 +422,9 @@ class StageRun:
     ref: RunRef | None
     started_at: float
     ended_at: float | None
-    outputs: tuple[str, ...]  # files the role wrote, relative to the request's folder
+    # The files the run left, relative to the request's folder. One that starts with `record/` was written by the factory itself,
+    # from the role's answer, and is relative to the factory's folder.
+    outputs: tuple[str, ...]
     note: str  # one redacted line on how it ended; never the task text
 
     def __post_init__(self):
@@ -803,7 +805,7 @@ class RequestDetail:
 
     now: str
     request: Request
-    folder_path: str  # where `request.folder` is on this machine: the outputs of the runs are named relative to it
+    folder_path: str  # where `request.folder` is on this machine; see `StageRun.outputs`
     cost: Cost
     current: Current
     outcomes: tuple[Outcome, ...]  # of the person's actions on this request, newest first

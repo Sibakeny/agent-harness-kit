@@ -10,12 +10,12 @@ import { example, fakeFactory, refusal, running, settledAs } from './factorySamp
 
 const ja = FACTORY_TABLES.ja
 
-async function show(over: Parameters<typeof fakeFactory>[0] = {}) {
+async function show(over: Parameters<typeof fakeFactory>[0] = {}, lang: 'ja' | 'en' = 'ja') {
   const fake = fakeFactory(over)
   const onOpen = vi.fn()
   const onStatus = vi.fn()
   await act(async () => {
-    render(<FactoryCreate client={fake.client} words={ja} base={TABLES.ja} shown onOpen={onOpen} onStatus={onStatus} />)
+    render(<FactoryCreate client={fake.client} words={FACTORY_TABLES[lang]} base={TABLES[lang]} shown onOpen={onOpen} onStatus={onStatus} />)
   })
   return { ...fake, onOpen, onStatus }
 }
@@ -281,6 +281,71 @@ describe('FactoryCreate', () => {
     })
     expect(text('factory-waiting')).toContain('工場が受け取るまで待っています')
     expect(screen.queryByTestId('factory-waiting-status')).toBeNull()
+  })
+
+  /** A factory that saw a role wait for a person before it started. */
+  const asked = (over: Partial<FactoryStatus> = {}) => async () => ({ ...running(true), unattended_possible: false, approval_mode: 'auto', ...over })
+
+  it('says before the button that Kiro Crew asks at every role start, apart from the approval, and where to read how to change it', async () => {
+    const said = {
+      ja: ['開始の許可が要ります（計画の承認とは別です）', 'ダッシュボードの Approvals に許可の問いを出します。', 'PR 1 本・画面なしの依頼で、少なくとも 10 回です。', 'ダッシュボードは開いたままにしてください。', 'その危険: README の「Let the roles start without asking」', '設定を変えたあとも、次の役が始まるまで、この注意は残ります。'],
+      en: ['Permission to start is needed (this is not the plan approval)', 'Kiro Crew asks under Approvals in the dashboard.', 'A request with one pull request and no screen asks at least 10 times.', 'Keep the dashboard open.', 'and the risks: "Let the roles start without asking" in the README', 'If you change the setting, this note stays until the next role starts.'],
+    }
+    for (const lang of ['ja', 'en'] as const) {
+      const { calls } = await show({ status: asked() }, lang)
+      const note = screen.getByTestId('factory-create-start-note')
+      for (const one of said[lang]) expect(note.textContent, one).toContain(one)
+      expect(note.querySelector('a')?.getAttribute('href')).toBe('https://github.com/Sibakeny/agent-harness-kit#let-the-roles-start-without-asking')
+      // Its name is in the README, beside what it opens on the whole machine.
+      expect(note.textContent).not.toMatch(/auto_approve|approval_mode|hooks/)
+      // A note, not an alarm: the page reads again every five seconds, and nothing is said aloud each time.
+      expect([note.getAttribute('role'), note.getAttribute('aria-live'), note.getAttribute('data-tone')]).toEqual(['note', null, null])
+      const button = screen.getByTestId('factory-create-send') as HTMLButtonElement
+      expect(note.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      expect(button.getAttribute('aria-describedby')).toBe(note.id)
+      expect(button.disabled).toBe(false)
+      // What is wrong with the form is said between the two, as near the button as before.
+      await act(async () => void fireEvent.click(button))
+      expect(note.compareDocumentPosition(screen.getByTestId('factory-create-missing')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      type('title', 'A')
+      type('body', 'A dark theme')
+      await act(async () => void fireEvent.click(button))
+      expect(calls.filter((call) => call.name === 'create')).toHaveLength(1)
+      cleanup()
+    }
+  })
+
+  it('keeps that note under the box that waits, and not in it, since the first role asks right after', async () => {
+    vi.useFakeTimers()
+    let actions: ActionList = example<ActionList>('actions.json')
+    await show({ status: asked(), actions: async () => actions })
+    type('title', 'A')
+    type('body', 'A dark theme')
+    await act(async () => void fireEvent.click(screen.getByTestId('factory-create-send')))
+    const under = (box: string) => {
+      const note = screen.getByTestId('factory-create-start-note')
+      expect(note.closest('[role="status"]')).toBeNull()
+      expect(screen.getByTestId(box).compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    }
+    under('factory-waiting')
+    actions = settledAs(true, 'taken')
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000)
+    })
+    under('factory-settled')
+  })
+
+  it('leaves the note out unless a permission to start is known to be needed, and shows it beside "not running"', async () => {
+    const unread = async () => Promise.reject(refusal(500, 'server_error', 'x'))
+    for (const status of [asked({ unattended_possible: true }), asked({ unattended_possible: null }), asked({ approval_mode: 'interactive' }), unread]) {
+      await show({ status })
+      expect(screen.queryByTestId('factory-create-start-note')).toBeNull()
+      expect(screen.getByTestId('factory-create-send').hasAttribute('aria-describedby')).toBe(false)
+      cleanup()
+    }
+    await show({ status: asked({ alive: false, approval_mode: '' }) })
+    expect(screen.getByTestId('factory-not-running')).toBeTruthy()
+    expect(screen.getByTestId('factory-create-start-note')).toBeTruthy()
   })
 
   it('waits as before when whether the factory runs cannot be read', async () => {

@@ -1,10 +1,10 @@
 """The whole text of a plan, or of the request itself, for the person who is about to approve it.
 
-The resident process and the roles keep both as files in the request's folder (`docs/factory.md`, section 6):
+The roles keep the plan, and the resident process the rest, as files (`docs/factory.md`, section 6):
 
-    requests/<id>/<PLAN_FILES>        the plan; its hash is `Request.plan_hash`
-    requests/<id>/input/input.md      the title and body as they were read; their hash is `Request.input.hash`
-    requests/<id>/frozen/...          the copies taken at the approval
+    requests/<id>/<PLAN_FILES>             the plan; its hash is `Request.plan_hash`
+    record/requests/<id>/input/input.md    the title and body as they were read; their hash is `Request.input.hash`
+    record/requests/<id>/frozen/...        the copies taken at the approval
 
 A text is given out only when it is the one the request records. The files are read, hashed the way the resident
 process hashes them, and compared with the hash in the state; a plan that is being written again, or was changed by
@@ -28,7 +28,7 @@ import paths
 from .api import Refused, _load, _request
 from .model import TEXTS, Request, RequestText
 from .ports import input_hash
-from .store import Store
+from .store import RECORD, Store
 
 # Everything an approval is of, in the order the hash takes it. The resident process hashes a plan with `plan_hash` too.
 PLAN_FILES = ("requirements.md", "design.md", "design.json", "plan.md", "units.json")
@@ -49,10 +49,12 @@ def request_text(store: Store, root: Path, request_id: str, of: str) -> RequestT
     if recorded is None:
         return RequestText(request.id, of, "none", None, {})
     status = "changed"
-    # The copies of the approval first: a role that runs after it could write over the others.
-    for folder in ("frozen", "" if of == "plan" else "input"):
+    kept, roles = Path(RECORD, "requests", request.id), Path("requests", request.id)
+    # The copies of the approval first: a role that runs after it could write over the plan. The last place of an input is that of
+    # an earlier version, until the resident process has started once and taken it over.
+    for folder in (kept / "frozen", *((roles,) if of == "plan" else (kept / "input", roles / "input"))):
         try:
-            found = _plan(root, request.id, folder) if of == "plan" else _input(root, request.id, folder, taken.title)
+            found = _plan(root, folder) if of == "plan" else _input(root, folder, taken.title)
         except _Unreadable:
             status = "unreadable"
             continue
@@ -69,10 +71,10 @@ def plan_hash(files: Mapping[str, bytes]) -> str:
     return whole.hexdigest()
 
 
-def _plan(root: Path, request_id: str, folder: str) -> tuple[str, dict[str, str]] | None:
+def _plan(root: Path, folder: Path) -> tuple[str, dict[str, str]] | None:
     files, room = {}, MAX_BYTES
     for name in PLAN_FILES:
-        content = _file(root, request_id, folder, name, room)
+        content = _file(root, folder / name, room)
         if content is None:
             return None
         files[name] = content
@@ -80,12 +82,12 @@ def _plan(root: Path, request_id: str, folder: str) -> tuple[str, dict[str, str]
     return plan_hash(files), {name: _text(content) for name, content in files.items()}
 
 
-def _input(root: Path, request_id: str, folder: str, recorded_title: str) -> tuple[str, dict[str, str]] | None:
+def _input(root: Path, folder: Path, recorded_title: str) -> tuple[str, dict[str, str]] | None:
     """The title and the body out of `input.md`: a line that says the file is data, `Title: <title>`, and the body.
 
     None too when the title is not the recorded one. The hash is of both in a row and does not say where the title ends,
     so a file cut at another line would have the right hash and show the first line of the body as part of the title."""
-    content = _file(root, request_id, folder, "input.md", MAX_BYTES)
+    content = _file(root, folder / "input.md", MAX_BYTES)
     if content is None:
         return None
     _mark, _, rest = _text(content).partition("\nTitle: ")
@@ -103,10 +105,10 @@ def _text(content: bytes) -> str:
         raise _Unreadable from None
 
 
-def _file(root: Path, request_id: str, folder: str, name: str, room: int) -> bytes | None:
+def _file(root: Path, name: Path, room: int) -> bytes | None:
     """The bytes of one plain file, or None when there is none. `O_NONBLOCK`: opening a pipe would wait for its writer."""
     try:
-        path = paths.inside(root, Path("requests", request_id, folder, name))  # refuses a link at any step
+        path = paths.inside(root, name)  # refuses a link at any step
         opened = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
     except (paths.BadRequest, FileNotFoundError, NotADirectoryError):
         return None

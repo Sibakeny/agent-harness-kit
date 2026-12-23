@@ -1,18 +1,34 @@
-// The factory tab holds the five pages behind one row of buttons and follows the dashboard's language.
+// The factory's screen shows one of its five pages, the nav beside it names four, and both follow the dashboard's language.
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
+import type { FactoryClient } from '../src/factory/api'
 import { FactoryTab } from '../src/factory/FactoryTab'
+import { useFactoryPlace } from '../src/factory/place'
 import { FACTORY_STYLES } from '../src/factory/styles'
+import { factoryWordsFor } from '../src/factory/words'
+import { SideNav } from '../src/SideNav'
 import { STYLES } from '../src/styles'
 import { useWords } from '../src/words'
 import type { FactoryStatus } from '../src/factoryTypes'
 import { example, fakeFactory } from './factorySample'
 import { setLocale } from './sdk-stub'
 
+/** The factory's screen beside the nav, on one place, as `App` puts them together while the factory is open. */
+function Factory({ client }: { client: FactoryClient }) {
+  const words = useWords()
+  const place = useFactoryPlace()
+  return (
+    <>
+      <SideNav words={words} factoryWords={factoryWordsFor(words)} view="factory" page={place.page} waiting={0} onView={() => undefined} onPage={place.go} />
+      <FactoryTab client={client} place={place} useWords={useWords} />
+    </>
+  )
+}
+
 async function show(over: Parameters<typeof fakeFactory>[0] = {}) {
   const fake = fakeFactory(over)
   await act(async () => {
-    render(<FactoryTab client={fake.client} useWords={useWords} />)
+    render(<Factory client={fake.client} />)
   })
   return fake
 }
@@ -24,7 +40,7 @@ describe('FactoryTab', () => {
     const buttons = ['list', 'create', 'settings', 'status'].map((name) => screen.getByTestId(`factory-page-${name}`))
     expect(buttons.map((one) => one.tagName)).toEqual(['BUTTON', 'BUTTON', 'BUTTON', 'BUTTON'])
     expect(buttons.map((one) => one.textContent)).toEqual(['依頼の一覧', '依頼を作る', '設定', '工場の状態'])
-    expect(buttons[0].getAttribute('aria-pressed')).toBe('true')
+    expect(buttons[0].getAttribute('aria-current')).toBe('page')
     await act(async () => {
       fireEvent.click(buttons[1])
     })
@@ -51,7 +67,7 @@ describe('FactoryTab', () => {
     })
     expect(screen.getByTestId('factory-detail')).toBeTruthy()
     expect(screen.getByTestId('factory-detail-title').textContent).toBe('Add a dark theme to the spend table')
-    expect(screen.getByTestId('factory-page-list').getAttribute('aria-pressed')).toBe('true') // the detail belongs to the list
+    expect(screen.getByTestId('factory-page-list').getAttribute('aria-current')).toBe('page') // the detail belongs to the list
     await act(async () => {
       fireEvent.click(screen.getByTestId('factory-detail-back'))
     })
@@ -100,7 +116,7 @@ describe('FactoryTab', () => {
     expect(calls.filter((call) => call.name === 'create')).toHaveLength(0)
   })
 
-  it('moves the focus to the page a button inside a page leads to, and leaves it on the row of buttons', async () => {
+  it('moves the focus to the page a button inside a page leads to, and leaves it on the nav', async () => {
     await show()
     const panel = screen.getByTestId('factory-panel')
     await press('factory-open-req-00000000cafe')
@@ -150,7 +166,7 @@ describe('FactoryTab', () => {
       render(
         <>
           <style>{STYLES}</style>
-          <FactoryTab client={client} useWords={useWords} />
+          <Factory client={client} />
         </>,
         { container: page },
       )

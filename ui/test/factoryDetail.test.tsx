@@ -74,7 +74,7 @@ describe('FactoryDetail', () => {
     expect(text('factory-unit-since-u1')).toContain(`「CI 待ち」になって ${since(detail.request.units[0].state_since)}`)
     expect(text('factory-unit-since-u2')).toContain('まだ')
     expect(text('factory-detail-approval')).toMatch(/^maintainer が issue のラベルから、.+ に承認$/)
-    expect(text('factory-detail-input')).toContain('requests/req-0123456789ab/frozen/input.md')
+    expect(text('factory-detail-input')).toContain('/data/agent-harness-kit/factory/record/requests/req-0123456789ab/frozen/input.md')
     expect(text('factory-detail-input')).toContain('aaaaaaa')
     expect(screen.getByTestId('factory-detail-plan').querySelectorAll('tbody tr')).toHaveLength(2)
     expect(text('factory-plan-u2')).toContain('Page: the request list')
@@ -256,6 +256,85 @@ describe('FactoryDetail', () => {
     expect(screen.queryByTestId('factory-detail-readme')).toBeNull()
   })
 
+  it('says of a start nobody allowed that the new question comes up on this page after "Resume", in both languages', async () => {
+    const said = {
+      ja: '次にすること: これは計画の承認とは別の、Kiro Crew の開始の許可です。ダッシュボードを開いたまま「再開」を押すと、新しい許可の問いがこのページに出ます。断る時とボタンが出ない時は、Approvals で答えてください。',
+      en: 'What to do next: This is Kiro Crew\'s permission to start, not the approval of the plan. Keep the dashboard open and press "Resume". The new question appears on this page, where you can allow it. To refuse, or if there is no button, use Approvals.',
+    }
+    for (const lang of ['ja', 'en'] as const) {
+      await show(detailOf(STOPPED, (one) => void Object.assign(one.request.attention!, { reason: 'awaiting_tool_approval', detail: '' })), {}, lang)
+      expect(text('factory-detail-before')).toBe(said[lang])
+      expect(said[lang]).toContain(text('factory-detail-resume')) // the button by the name it has on this page
+      cleanup()
+    }
+  })
+
+  it('says of a start that was not allowed that it is not the approval of the plan, and leads to the README too', async () => {
+    const refused = detailOf(STOPPED, (one) => void Object.assign(one.request.attention!, { reason: 'awaiting_tool_approval', detail: 'intake: the approval to start the run was not given' }))
+    await show(refused)
+    expect(text('factory-detail-attention')).toContain('止まっています: 役の開始の許可が出ないまま、止まりました。')
+    expect(text('factory-detail-why')).toContain('開始の許可が、出ませんでした')
+    expect(text('factory-detail-before')).toContain('これは計画の承認とは別の、Kiro Crew の開始の許可です。')
+    expect(screen.getByTestId('factory-detail-readme').getAttribute('href')).toBe('https://github.com/Sibakeny/agent-harness-kit#before-you-start-it')
+    cleanup()
+    await show(refused, {}, 'en')
+    expect(text('factory-detail-attention')).toContain('Stopped: A role was not given permission to start.')
+    expect(text('factory-detail-before')).toContain("This is Kiro Crew's permission to start, not the approval of the plan.")
+  })
+
+  /** A factory that saw a role wait for a person before it started. */
+  const asked = (over: Partial<FactoryStatus> = {}) => async () => ({ ...running(true), unattended_possible: false, approval_mode: 'auto', ...over })
+
+  it('says in the approve box, before the button, that Kiro Crew asks at every role start besides, and lets the plan be approved', async () => {
+    const { calls } = await show(awaiting(), { status: asked() })
+    const box = screen.getByTestId('factory-detail-approve-box')
+    const note = screen.getByTestId('factory-detail-start-note')
+    expect(box.contains(note)).toBe(true)
+    expect(note.getAttribute('role')).toBe('note')
+    for (const said of ['開始の許可が要ります（計画の承認とは別です）', 'Approvals', '計画を承認したあとも、PR 1 本につき少なくとも 5 回あります。', '次の役が始まるまで、この注意は残ります。']) expect(note.textContent, said).toContain(said)
+    expect(note.textContent).not.toContain('10 回') // how often from the start of a request is said on the page that starts one
+    expect(note.querySelector('a')?.getAttribute('href')).toBe('https://github.com/Sibakeny/agent-harness-kit#let-the-roles-start-without-asking')
+    // Under the ceiling, above the button, which it describes and does not stop.
+    const ceiling = [...box.querySelectorAll('p')].find((one) => one.textContent!.startsWith('費用の上限は'))!
+    const button = screen.getByTestId('factory-detail-approve') as HTMLButtonElement
+    expect(ceiling.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(note.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(button.getAttribute('aria-describedby')).toBe(note.id)
+    expect(button.disabled).toBe(false)
+    await press('factory-detail-approve')
+    expect(calls.find((call) => call.name === 'approve')?.args).toEqual([BUILDING, PLAN])
+    cleanup()
+    await show(awaiting(), { status: asked() }, 'en')
+    expect(text('factory-detail-start-note')).toContain('After you approve the plan, expect at least 5 more for each pull request.')
+  })
+
+  it('leaves that note out where no permission to start is known to be needed, and out of a request that does not wait for approval', async () => {
+    const unread = async () => Promise.reject(refusal(500, 'server_error', 'x'))
+    for (const status of [asked({ unattended_possible: true }), asked({ unattended_possible: null }), asked({ approval_mode: 'interactive' }), unread]) {
+      await show(awaiting(), { status })
+      expect(screen.queryByTestId('factory-detail-start-note')).toBeNull()
+      expect(screen.getByTestId('factory-detail-approve').hasAttribute('aria-describedby')).toBe(false)
+      cleanup()
+    }
+    for (const other of [BUILDING, STOPPED, DONE]) {
+      await show(detailOf(other), { status: asked() })
+      expect(screen.queryByTestId('factory-detail-start-note'), other).toBeNull()
+      cleanup()
+    }
+  })
+
+  it('takes the note away once a role started without a person, and leaves the focus where it was', async () => {
+    vi.useFakeTimers()
+    let possible = false
+    await show(awaiting(), { status: async () => ({ ...running(true), unattended_possible: possible, approval_mode: 'auto' }) })
+    expect(screen.getByTestId('factory-detail-start-note')).toBeTruthy()
+    screen.getByTestId('factory-detail-approve').focus()
+    possible = true
+    await pass(5000)
+    expect(screen.queryByTestId('factory-detail-start-note')).toBeNull()
+    expect(document.activeElement).toBe(screen.getByTestId('factory-detail-approve'))
+  })
+
   it('asks before cancelling, and sends the cancel only on yes', async () => {
     const { calls } = await show(detailOf(BUILDING))
     fireEvent.click(screen.getByTestId('factory-detail-cancel'))
@@ -399,6 +478,12 @@ describe('FactoryDetail', () => {
       await show(stopped('verify_failed_repeatedly', 'u1', [run('verify', 1, 'u1', ['units/u1/verification.md', 'units/u1/verification.json']), run('verify', 2, 'u1', []), run('security', 1, 'u1', ['units/u1/security.md'])], FOLDER), {}, 'en')
       expect(shown()).toEqual([`${FOLDER}/units/u1/verification.md`, `${FOLDER}/units/u1/verification.json`, `${FOLDER}/units/u1/security.md`])
       expect(text('factory-detail-files')).toContain('Files to read:')
+    })
+
+    it('are named where they are when the factory wrote them itself, in its record', async () => {
+      const own = 'record/requests/req-00000000cafe/units/u1/security.md'
+      await show(stopped('verify_failed_repeatedly', 'u1', [run('verify', 1, 'u1', ['units/u1/verification.md']), run('security', 1, 'u1', [own])], FOLDER))
+      expect(shown()).toEqual([`${FOLDER}/units/u1/verification.md`, `/data/factory/${own}`])
     })
 
     it('can be pasted into a shell when the folder has a blank or a quote in its name', async () => {
@@ -701,7 +786,7 @@ describe('FactoryDetail', () => {
     status.warnings = ['runs_waiting_for_start_approval']
     await show(starting, { status: async () => status })
     expect(text('factory-detail-now')).toBe('いま: u1: 実装（ahk-developer、あなたの許可待ち）')
-    expect(text('factory-detail-start')).toBe('役の実行が、始める許可を待っています。Kiro Crew のダッシュボードの Approvals で答えてください。')
+    expect(text('factory-detail-start')).toBe('役の実行が、開始の許可を待っています。Kiro Crew のダッシュボードの Approvals で答えてください。もう答えた時は、工場の次の回で表示が変わります。')
     expect(text('factory-run-u1:implement:1')).toContain('開始待ち')
     expect(text('factory-run-u1:implement:1')).not.toContain('動作中')
     cleanup()
@@ -711,7 +796,7 @@ describe('FactoryDetail', () => {
     for (const [one, over] of [[starting, {}], [queued, { status: async () => status }]] as const) {
       await show(one, over)
       expect(text('factory-detail-now')).toBe('いま: u1: 実装（ahk-developer が始まるのを待っています）')
-      expect(text('factory-detail-start')).toContain('Approvals に、始める許可が来ていないか見てください。')
+      expect(text('factory-detail-start')).toContain('Approvals に、開始の許可が来ていないか見てください。')
       cleanup()
     }
     // No run of this request is waiting to start, one going included: the factory's warning is about another request.

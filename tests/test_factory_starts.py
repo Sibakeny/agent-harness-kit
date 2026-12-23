@@ -168,10 +168,10 @@ class WholeWayTests(unittest.TestCase):
     def test_an_ask_is_whole_from_the_moment_it_is_there(self):
         world, seen, replace = AppWorld(self).intake(), [], os.replace
 
-        def spy(source, target):
+        def spy(source, target, **more):
             if str(target).endswith(".ask.json"):
                 seen.append((os.path.lexists(target), json.loads(Path(source).read_text(encoding="utf-8"))))
-            replace(source, target)
+            replace(source, target, **more)
 
         with mock.patch("os.replace", spy):
             world.until(lambda: world.begun)

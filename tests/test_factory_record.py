@@ -71,7 +71,7 @@ class BesideTheRecordTests(unittest.TestCase):
         world.until_state("awaiting_approval")
         # What the roles write in is the only thing outside: a file of the record that moves out shows here.
         self.assertEqual(set(os.listdir(world.root)) - set(CLOSED), {"requests"})
-        self.assertEqual(set(os.listdir(world.root / RECORD)), {".lock", "inbox", "lease.json", "lease.lock", "settled", "state.json"})
+        self.assertEqual(set(os.listdir(world.root / RECORD)), {".lock", "inbox", "lease.json", "lease.lock", "requests", "settled", "state.json"})
 
     def test_a_request_and_an_approval_somebody_left_there_start_no_role_and_merge_nothing(self):
         for place, states, runs, merged in ((".", [], 0, 0), (RECORD, ["done"], len(WHOLE_WAY), 2)):

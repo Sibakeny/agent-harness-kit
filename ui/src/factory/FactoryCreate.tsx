@@ -6,9 +6,10 @@
 import { Btn } from '@kirocrew/app-sdk/ui'
 import { useEffect, useState, type FormEvent } from 'react'
 import type { Action, Outcome } from '../factoryTypes'
+import { Failure, Screen } from '../Screen'
 import type { Words } from '../words'
 import { MAX_SENT_BYTES, sentBytes, type FactoryClient } from './api'
-import { NotRunning, said, useStatus, Waiting } from './parts'
+import { NotRunning, said, startNoteId, StartPermissionNote, useStatus, Waiting } from './parts'
 import { isRepo, type FactoryWords } from './words'
 
 export interface FactoryCreateProps {
@@ -100,82 +101,71 @@ export function FactoryCreate({ client, words, base, shown, onOpen, onStatus }: 
   }
 
   return (
-    <div className="ahk-card" data-testid="factory-create">
-      <h2>{words.create.heading}</h2>
-      <p className="ahk-muted">{words.create.intro}</p>
-      {/* Once something is sent, the waiting box says the same of it. */}
-      {action ? null : <NotRunning status={status} words={words} onStatus={onStatus} />}
-      {unread ? (
-        <p className="ahk-notice" data-tone="error" role="alert" data-testid="factory-create-unread">
-          {said(unread, words, base)}
-        </p>
-      ) : null}
-      {action ? (
-        <Waiting client={client} action={action} words={words} base={base} shown={shown} onStatus={onStatus} onSettled={setOutcome}>
-          {outcome !== undefined ? (
-            <div className="ahk-foot">
-              {outcome?.ok && outcome.request_id ? (
-                <Btn primary onClick={() => onOpen(outcome.request_id!)} data-testid="factory-create-open">
-                  {words.create.openNew}
-                </Btn>
+    <Screen data-testid="factory-create" title={words.create.heading} intro={words.create.intro}>
+      <div className="ahk-card">
+        {/* Once something is sent, the waiting box says the same of it. */}
+        {action ? null : <NotRunning status={status} words={words} onStatus={onStatus} />}
+        {unread ? <Failure data-testid="factory-create-unread">{said(unread, words, base)}</Failure> : null}
+        {action ? (
+          <>
+            <Waiting client={client} action={action} words={words} base={base} shown={shown} onStatus={onStatus} onSettled={setOutcome}>
+              {outcome !== undefined ? (
+                <div className="ahk-foot">
+                  {outcome?.ok && outcome.request_id ? (
+                    <Btn primary onClick={() => onOpen(outcome.request_id!)} data-testid="factory-create-open">
+                      {words.create.openNew}
+                    </Btn>
+                  ) : null}
+                  <Btn onClick={another} data-testid="factory-create-another">
+                    {words.create.another}
+                  </Btn>
+                </div>
               ) : null}
-              <Btn onClick={another} data-testid="factory-create-another">
-                {words.create.another}
+            </Waiting>
+            {/* The first role asks right after this. Outside the box: what is in it is read out each time it changes. */}
+            <StartPermissionNote status={status} words={words} where="create" />
+          </>
+        ) : (
+          <form onSubmit={(event) => void send(event)} data-testid="factory-create-form">
+            <label className="ahk-field">
+              {words.create.title}
+              <input type="text" value={title} onChange={(event) => setTitle(event.target.value)} data-testid="factory-create-title" />
+              <span className="ahk-note">{words.create.titleHint}</span>
+            </label>
+            <label className="ahk-field">
+              {words.create.body}
+              <textarea value={body} onChange={(event) => setBody(event.target.value)} rows={14} data-testid="factory-create-body" />
+              <span className="ahk-note">
+                {words.create.bodyHint} <span data-testid="factory-create-size">{words.create.size(inKb(size), inKb(MAX_SENT_BYTES))}</span>
+              </span>
+            </label>
+            {settingsRepo ? (
+              <div className="ahk-field">
+                {words.create.repo}
+                <span className="ahk-mono ahk-f-fixed" data-testid="factory-create-repo">
+                  {settingsRepo}
+                </span>
+                <span className="ahk-note">{words.create.repoHint}</span>
+              </div>
+            ) : (
+              <label className="ahk-field">
+                {words.create.repo}
+                <input type="text" value={repo} onChange={(event) => setRepo(event.target.value)} data-testid="factory-create-repo" />
+                <span className="ahk-note">{words.create.repoForm}</span>
+              </label>
+            )}
+            <StartPermissionNote status={status} words={words} where="create" />
+            {missing ? <Failure data-testid="factory-create-missing">{words.create[missing]}</Failure> : null}
+            {over > 0 ? <Failure data-testid="factory-create-too-big">{words.create.tooBig(inKb(over))}</Failure> : null}
+            {thrown ? <Failure data-testid="factory-create-error">{said(thrown, words, base)}</Failure> : null}
+            <div className="ahk-foot">
+              <Btn primary type="submit" busy={busy} aria-describedby={startNoteId(status, 'create')} data-testid="factory-create-send">
+                {busy ? words.create.sending : words.create.send}
               </Btn>
             </div>
-          ) : null}
-        </Waiting>
-      ) : (
-        <form onSubmit={(event) => void send(event)} data-testid="factory-create-form">
-          <label className="ahk-field">
-            {words.create.title}
-            <input type="text" value={title} onChange={(event) => setTitle(event.target.value)} data-testid="factory-create-title" />
-            <span className="ahk-note">{words.create.titleHint}</span>
-          </label>
-          <label className="ahk-field">
-            {words.create.body}
-            <textarea value={body} onChange={(event) => setBody(event.target.value)} rows={14} data-testid="factory-create-body" />
-            <span className="ahk-note">
-              {words.create.bodyHint} <span data-testid="factory-create-size">{words.create.size(inKb(size), inKb(MAX_SENT_BYTES))}</span>
-            </span>
-          </label>
-          {settingsRepo ? (
-            <div className="ahk-field">
-              {words.create.repo}
-              <span className="ahk-mono ahk-f-fixed" data-testid="factory-create-repo">
-                {settingsRepo}
-              </span>
-              <span className="ahk-note">{words.create.repoHint}</span>
-            </div>
-          ) : (
-            <label className="ahk-field">
-              {words.create.repo}
-              <input type="text" value={repo} onChange={(event) => setRepo(event.target.value)} data-testid="factory-create-repo" />
-              <span className="ahk-note">{words.create.repoForm}</span>
-            </label>
-          )}
-          {missing ? (
-            <p className="ahk-notice" data-tone="error" role="alert" data-testid="factory-create-missing">
-              {words.create[missing]}
-            </p>
-          ) : null}
-          {over > 0 ? (
-            <p className="ahk-notice" data-tone="error" role="alert" data-testid="factory-create-too-big">
-              {words.create.tooBig(inKb(over))}
-            </p>
-          ) : null}
-          {thrown ? (
-            <p className="ahk-notice" data-tone="error" role="alert" data-testid="factory-create-error">
-              {said(thrown, words, base)}
-            </p>
-          ) : null}
-          <div className="ahk-foot">
-            <Btn primary type="submit" busy={busy} data-testid="factory-create-send">
-              {busy ? words.create.sending : words.create.send}
-            </Btn>
-          </div>
-        </form>
-      )}
-    </div>
+          </form>
+        )}
+      </div>
+    </Screen>
   )
 }
