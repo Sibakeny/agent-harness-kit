@@ -10,7 +10,7 @@ import { REQUEST_STATES, UNIT_STATES, type Action, type Cost, type Current, type
 import { dollars, credits, when, type Words } from '../words'
 import type { FactoryClient } from './api'
 import { marked } from './marked'
-import { nameOf, type FactoryWords } from './words'
+import { nameOf, README_UNASKED, type FactoryWords } from './words'
 
 /** How often the pages read again: looser than the live picture's two seconds, since the factory moves in rounds of sixty. */
 export const EVERY_MS = 5000
@@ -252,6 +252,17 @@ export const asksToStart = (request: Request, status: FactoryStatus | null) => !
 export const waitsForPerson = (request: Request, status: FactoryStatus | null) => request.state === 'needs_attention' || request.state === 'awaiting_approval' || asksToStart(request, status)
 
 /**
+ * Why the factory cannot go on without a person: Kiro Crew asks before it starts a role (`start`), or before a role uses a tool
+ * (`tool`). Null while it can, and while that is not known. Where Kiro Crew asks for both, the answer is `tool`: the factory waits
+ * for the one and stops the request over the other. A factory that does not run is judged by what its last round saw.
+ */
+export function unattendedCause(status: FactoryStatus | null): 'start' | 'tool' | null {
+  if (status?.unattended_possible !== false) return null
+  // As `asks_before_tools` of backend/factory/runner.py has it: a setting that could not be read is not one that asks.
+  return status.approval_mode === '' || status.approval_mode === 'auto' ? 'start' : 'tool'
+}
+
+/**
  * An answer as a page may show it: every text in it with its marks (`marked.ts`), and the lists a broken one left out put
  * back empty, so a page shows the rest instead of going blank.
  */
@@ -401,6 +412,41 @@ export function NotRunning({ status, words, onStatus }: { status: FactoryStatus 
       <Btn onClick={onStatus} data-testid="factory-not-running-status">
         {words.pages.status}
       </Btn>
+    </div>
+  )
+}
+
+/** The places of the note below: its id, for the button it is about, and its name in the tests. */
+const START_NOTES = {
+  create: { id: 'ahk-f-start-note-create', testId: 'factory-create-start-note' },
+  approve: { id: 'ahk-f-start-note-approve', testId: 'factory-detail-start-note' },
+} as const
+
+/** The id of the note while it is drawn, for the `aria-describedby` of the button after it; nothing while it is not. */
+export const startNoteId = (status: FactoryStatus | null, where: keyof typeof START_NOTES) => (unattendedCause(status) === 'start' ? START_NOTES[where].id : undefined)
+
+/**
+ * That Kiro Crew asks before each role starts, apart from the approval of the plan, and where to read how to change it. Drawn
+ * only while the factory knows it to be so. It stops nothing, and is no live region: the pages read again every five seconds.
+ */
+export function StartPermissionNote({ status, words, where }: { status: FactoryStatus | null; words: FactoryWords; where: keyof typeof START_NOTES }) {
+  if (unattendedCause(status) !== 'start') return null
+  const note = words.startPermission
+  return (
+    <div className="ahk-notice" style={{ marginTop: 12 }} role="note" id={START_NOTES[where].id} data-testid={START_NOTES[where].testId}>
+      <p>
+        <strong>{note.heading}</strong>
+      </p>
+      <p>{note.every}</p>
+      <p>{note[where]}</p>
+      <p>{note.keepOpen}</p>
+      <p>
+        {note.off}{' '}
+        <Outward href={README_UNASKED} words={words}>
+          {note.link}
+        </Outward>
+      </p>
+      <p className="ahk-note">{note.lag}</p>
     </div>
   )
 }

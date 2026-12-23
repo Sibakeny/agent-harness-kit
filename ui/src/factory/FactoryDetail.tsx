@@ -10,7 +10,7 @@ import { dollars, type Words } from '../words'
 import type { FactoryClient } from './api'
 import type { ApprovalsClient } from './approvals'
 import { marked } from './marked'
-import { at, costNotes, costText, Detail, Each, filled, isLive, NotRunning, nowOf, Outward, RequestSteps, requestTone, said, saysMore, short, StateBadge, UnitSteps, unitTone, useEvery, useInOrder, useSettings, useStatus, Waiting } from './parts'
+import { at, costNotes, costText, Detail, Each, filled, isLive, NotRunning, nowOf, Outward, RequestSteps, requestTone, said, saysMore, short, startNoteId, StartPermissionNote, StateBadge, UnitSteps, unitTone, useEvery, useInOrder, useSettings, useStatus, Waiting } from './parts'
 import { useText, WholeText, type TextRead } from './FactoryText'
 import { StartApprovals } from './StartApprovals'
 import { nameOf, README_BEFORE, type FactoryWords } from './words'
@@ -368,6 +368,7 @@ export function FactoryDetail({ client, approvals = null, words, base, id, shown
                 </p>
               ) : null}
               {settings === undefined ? null : <p>{settings === null ? words.detail.approveCeilingUnread : words.detail.approveCeiling(dollars(settings.cost_ceiling_usd, base))}</p>}
+              <StartPermissionNote status={status} words={words} where="approve" />
               {failures >= UNREAD ? (
                 <p className="ahk-warn" data-testid="factory-detail-plan-unread">
                   {words.detail.planUnread}
@@ -382,7 +383,7 @@ export function FactoryDetail({ client, approvals = null, words, base, id, shown
                   {planText.hash !== null && failures < UNREAD && !cannotApprove ? (
                     // What is approved is the text on screen: its own hash is sent, which is the one the request holds or there is no text.
                     // Keyed by it: a press begun on one plan never lands on the button of the next.
-                    <Btn key={planText.hash} primary busy={busy === 'approve'} onClick={() => void press('approve', () => client.approve(id, planText.hash!))} data-testid="factory-detail-approve">
+                    <Btn key={planText.hash} primary busy={busy === 'approve'} onClick={() => void press('approve', () => client.approve(id, planText.hash!))} aria-describedby={startNoteId(status, 'approve')} data-testid="factory-detail-approve">
                       {busy === 'approve' ? words.detail.approving : words.detail.approvePlan}
                     </Btn>
                   ) : null}

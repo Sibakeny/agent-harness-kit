@@ -1,8 +1,9 @@
 // Whether the resident process is alive and what it saw on its last round:
-// the gateway, the approval mode, the GitHub token, the writes in the last
-// hour against the limit, the default branch's protection, its warnings, and
-// how many requests wait in the inbox. When it is not running, that, what to
-// know before starting it and the command to start it come first.
+// the gateway, the tool approval setting, whether it can go on without a
+// person and if not why, the GitHub token, the writes in the last hour against
+// the limit, the default branch's protection, its warnings, and how many
+// requests wait in the inbox. When it is not running, that, what to know
+// before starting it and the command to start it come first.
 
 import { Btn } from '@kirocrew/app-sdk/ui'
 import { useState } from 'react'
@@ -10,8 +11,8 @@ import type { FactoryStatus as Status, Settings } from '../factoryTypes'
 import type { Words } from '../words'
 import type { FactoryClient } from './api'
 import { marked } from './marked'
-import { at, Outward, said, useEvery, useInOrder } from './parts'
-import { ANY_REPO, nameOf, README, README_STOP, startCommand, type FactoryWords } from './words'
+import { at, Outward, said, unattendedCause, useEvery, useInOrder } from './parts'
+import { ANY_REPO, nameOf, README, README_STOP, README_UNASKED, startCommand, type FactoryWords } from './words'
 
 export interface FactoryStatusProps {
   client: FactoryClient
@@ -76,6 +77,7 @@ export function FactoryStatus({ client, words, base, shown }: FactoryStatusProps
     </ul>
   )
   const yesNo = (value: boolean | null, yes: string, no: string) => (value === null ? words.status.unknown : value ? yes : no)
+  const cause = unattendedCause(status)
 
   return (
     <div className="ahk-card" data-testid="factory-status">
@@ -160,7 +162,16 @@ export function FactoryStatus({ client, words, base, shown }: FactoryStatusProps
             <dt>{words.status.approvalMode}</dt>
             <dd className="ahk-mono">{status.approval_mode || words.now.nothing}</dd>
             <dt>{words.status.unattended}</dt>
-            <dd data-testid="factory-status-unattended">{yesNo(status.unattended_possible, words.status.unattendedYes, words.status.unattendedNo)}</dd>
+            <dd>
+              <span data-testid="factory-status-unattended">{yesNo(status.unattended_possible, words.status.unattendedYes, cause === 'start' ? words.status.unattendedNoStart : words.status.unattendedNoTool)}</span>
+              {cause === 'start' ? (
+                <div>
+                  <Outward href={README_UNASKED} words={words} testId="factory-status-unattended-how">
+                    {words.startPermission.link}
+                  </Outward>
+                </div>
+              ) : null}
+            </dd>
             <dt>{words.status.tokenSource}</dt>
             <dd data-testid="factory-status-token">{never ? words.status.tokenNever : nameOf(words.tokenSource, status.token_source)}</dd>
             <dt>{words.status.writes}</dt>
