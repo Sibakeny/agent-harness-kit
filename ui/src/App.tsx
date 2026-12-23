@@ -133,7 +133,7 @@ export default function AgentHarnessKit() {
   }
 
   return (
-    <>
+    <div className="ahk-root">
       <style>{STYLES}</style>
       <PageHeader
         title={words.title}
@@ -249,6 +249,6 @@ export default function AgentHarnessKit() {
           {tab === 'kit' || inventory ? <KitPanel client={client} onInstalled={() => void readAgents()} /> : null}
         </div>
       </div>
-    </>
+    </div>
   )
 }
