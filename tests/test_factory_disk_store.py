@@ -75,8 +75,9 @@ class Folder(unittest.TestCase):
     def setUp(self):
         made = tempfile.TemporaryDirectory(prefix="ahk-test-")
         self.addCleanup(made.cleanup)
-        self.folder = Path(made.name).resolve() / "data" / "factory"
-        self.store = disk_store.DiskStore(self.folder)
+        self.root = Path(made.name).resolve() / "data" / "factory"
+        self.folder = self.root / factory_store.RECORD
+        self.store = disk_store.DiskStore(self.root)
         # Waiting for the disk takes some milliseconds each time; ToDiskTest and the other programs below do wait.
         quick = mock.patch.object(disk_store.app_files, "_flush")
         self.flushed = quick.start()
@@ -84,7 +85,7 @@ class Folder(unittest.TestCase):
 
     def again(self) -> disk_store.DiskStore:
         """The same folder after a restart: nothing remembered."""
-        return disk_store.DiskStore(self.folder)
+        return disk_store.DiskStore(self.root)
 
     def put(self, name: str, content: str | bytes) -> Path:
         path = self.folder / name
@@ -227,6 +228,16 @@ class StateFileTest(Folder):
         self.assertEqual(self.folder.stat().st_mode & 0o777, 0o755)  # a read changes nothing
 
     @unittest.skipIf(os.name == "nt", "permission bits are POSIX")
+    def test_the_first_write_makes_both_folders_its_owners_alone(self):
+        """A press on the page may come before the factory ever ran, and the roles' files will be in the outer one."""
+        self.addCleanup(os.umask, os.umask(0o022))
+        self.store.post(approve())
+        self.assertEqual([folder.stat().st_mode & 0o777 for folder in (self.root, self.folder)], [0o700, 0o700])
+        self.root.chmod(0o755)
+        self.store.settle(taken(approve()))
+        self.assertEqual(self.root.stat().st_mode & 0o777, 0o700)
+
+    @unittest.skipIf(os.name == "nt", "permission bits are POSIX")
     def test_where_the_folder_cannot_be_closed_the_write_goes_on_and_says_so_once(self):
         self.folder.mkdir(parents=True)
         self.folder.chmod(0o755)
@@ -237,14 +248,25 @@ class StateFileTest(Folder):
         self.assertEqual(len(self.store.inbox()), 2)
         self.assertEqual(said.getvalue().count("could not be made its owner's alone"), 1)
 
-    def test_a_link_in_place_of_the_factorys_folder_is_not_written_through(self):
-        away = self.folder.parent / "away"
-        away.mkdir(parents=True)
-        away.chmod(0o755)
-        self.folder.symlink_to(away)
-        with self.assertRaises(OSError):
-            self.store.post(approve())
-        self.assertEqual((list(away.iterdir()), away.stat().st_mode & 0o777), ([], 0o755))
+    def test_a_link_in_place_of_the_factorys_folder_or_the_records_is_not_followed(self):
+        for name, link in (("factory", self.root), ("record", self.folder)):
+            with self.subTest(name):
+                away = self.root.parent / f"away-{name}"
+                theirs = disk_store.DiskStore(away)
+                theirs.save(dataclasses.replace(sample.sample_state(), revision=1))
+                theirs.post(approve())
+                link.parent.mkdir(parents=True, exist_ok=True)
+                link.symlink_to(away if link == self.root else theirs.folder)
+                before = sorted((str(path), path.stat().st_mtime_ns) for path in away.rglob("*"))
+                away.chmod(0o755), theirs.folder.chmod(0o755)
+                with self.assertRaisesRegex(disk_store.UnreadableState, "is a link"):
+                    self.store.load()
+                for refused in (self.store.inbox, self.store.outcomes, lambda: self.store.post(approve(2)), lambda: self.store.settle(taken(approve())), lambda: self.store.save(dataclasses.replace(sample.sample_state(), revision=2))):
+                    with self.assertRaisesRegex(OSError, "is a link"):
+                        refused()
+                self.assertEqual(sorted((str(path), path.stat().st_mtime_ns) for path in away.rglob("*")), before)
+                self.assertEqual((away.stat().st_mode & 0o777, theirs.folder.stat().st_mode & 0o777), (0o755, 0o755))
+                link.unlink()
 
     def test_a_save_looks_at_the_file_and_not_at_what_it_remembers(self):
         """Another state file with the same time, size and number, as a disk that uses numbers again can give."""
@@ -290,7 +312,7 @@ class CannotOpenTest(Folder):
                         with self.assertRaises(OSError) as caught:
                             call()
                         self.assertEqual((caught.exception.errno, caught.exception.strerror), (code, f"the factory's inbox/act-000000000001.json cannot be read: {os.strerror(code)}"))
-                        self.assertNotIn(str(self.folder), str(caught.exception))
+                        self.assertNotIn(str(self.root), str(caught.exception))
         self.assertEqual(self.store.inbox(), [approve(1)])  # and nothing was lost by it
 
     def test_an_outcome_and_the_folders_say_so_too(self):
@@ -504,7 +526,7 @@ class SettleTest(Folder):
 
 class TwoProgramsTest(Folder):
     def start(self, job: str, count: int) -> subprocess.Popen:
-        command = [sys.executable, "-I", "-c", OTHER_PROGRAM, str(backend_path.ROOT / "tests"), str(backend_path.BACKEND), str(self.folder), job, str(count)]
+        command = [sys.executable, "-I", "-c", OTHER_PROGRAM, str(backend_path.ROOT / "tests"), str(backend_path.BACKEND), str(self.root), job, str(count)]
         program = subprocess.Popen(command, stdout=subprocess.PIPE, text=True)
         self.addCleanup(program.stdout.close)
         self.addCleanup(program.wait)

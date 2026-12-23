@@ -36,6 +36,7 @@ from factory.model import STAGES, Malformed, RunRef, Settings, StageRun, empty_s
 from factory.runner import Busy, NotStarted, Unsure
 from factory.starter import Refused, Starter, start_role
 from factory.starts import GOOD_FOR, IN_USE, SILENT, WAIT, AppLauncher, name_of, place
+from factory.store import RECORD
 
 SECRET = "SECRET-OF-THE-APP-0123456789"
 TOKEN = "TOKEN+OF/THE=APP-0123456789"
@@ -161,7 +162,7 @@ class WholeWayTests(unittest.TestCase):
         self.assertEqual(world.begun, [(run.role, run.model, f"Factory run: {world.request.id}/{run.id.replace(':', '/')}") for run in world.request.runs])
         self.assertTrue(all(run.status == "finished" for run in world.request.runs))
         self.assertEqual((world.logged, world.status.warnings), ([], ()))
-        self.assertNotIn("ahk-factory", (world.root / "state.json").read_text(encoding="utf-8"))
+        self.assertNotIn("ahk-factory", (world.root / RECORD / "state.json").read_text(encoding="utf-8"))
         self.assertEqual(world.starts.stat().st_mode & 0o777, 0o700)
 
     def test_an_ask_is_whole_from_the_moment_it_is_there(self):
@@ -735,11 +736,17 @@ class RecordTests(unittest.TestCase):
         for text in ("", "{", json.dumps({"version": 99})):
             with self.subTest(text=text):
                 desk = Desk(self)
-                (desk.data / "factory/state.json").write_text(text, encoding="utf-8")
+                (desk.data / "factory" / RECORD / "state.json").write_text(text, encoding="utf-8")
                 desk.ask()
                 self.assertEqual((desk.look()["code"], desk.begun), ("no_record", []))
         desk = Desk(self)
-        (desk.data / "factory/state.json").unlink()
+        (desk.data / "factory" / RECORD / "state.json").unlink()
+        desk.ask()
+        self.assertEqual((desk.look()["code"], desk.begun), ("not_on_record", []))
+
+    def test_a_record_beside_the_closed_folder_starts_nothing(self):
+        desk = Desk(self)
+        (desk.data / "factory" / RECORD / "state.json").rename(desk.data / "factory" / "state.json")
         desk.ask()
         self.assertEqual((desk.look()["code"], desk.begun), ("not_on_record", []))
 

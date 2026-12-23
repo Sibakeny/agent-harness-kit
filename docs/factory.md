@@ -37,7 +37,7 @@ GitHub issue ──ラベル factory──┐                        ┌── i
 ```
 
 - 常駐プロセスは `tick`（既定 60 秒）ごとに 1 回だけ動く。1 tick で、要求ファイルを処理し、GitHub を読み、終わった実行を回収し、動かせる工程を起動し、状態を書き、issue の鏡（ラベルと状態コメント）を更新する（§7）。
-- バックエンドは state を読むだけ（`--start-with app` の時は、役の始まりも受け持つ。決定 7）。人の操作は `inbox/` に 1 ファイル 1 操作で置き、常駐プロセスが拾って結果（outcome）を返す（§8）。
+- バックエンドは state を読むだけ（`--start-with app` の時は、役の始まりも受け持つ。決定 7）。人の操作は `inbox/` に 1 ファイル 1 操作で置き、常駐プロセスが拾って結果（outcome）を返す（§8）。`state.json` と `inbox/` は、役に閉じたフォルダ `record/` の中に在る（決定 8）。
 - 役は何も GitHub に書かない。例外は `ahk-pipeline-deploy` の `git push`（自分の `factory/` ブランチだけ）。PR を開く・コメントする・ラベルを付ける・マージする、はすべて常駐プロセスのコードが行う（§11）。
 
 ## 2. 依頼と工程: 状態機械
@@ -333,7 +333,7 @@ cd <app>/backend && python3 -m factory.resident --data <app>/data --repo owner/n
 
 1 tick:
 
-1. **リース**: `<data>/factory/lease.lock` を、起動の時に 1 度だけ OS の鍵（`flock`）で取る。取れなければ別の常駐プロセスが動いているので、何もせず終わる（同じ役が同時に 2 つ動かない。Manual の単一実行リース）。鍵はプロセスが終わると、どんな終わり方でも OS が外す。横の `lease.json`（pid、heartbeat）は毎回書くが、人が見るための物で、誰もこれで判断しない。
+1. **リース**: `<data>/factory/record/lease.lock` を、起動の時に 1 度だけ OS の鍵（`flock`）で取る。取れなければ別の常駐プロセスが動いているので、何もせず終わる（同じ役が同時に 2 つ動かない。Manual の単一実行リース）。前の版の鍵 `<data>/factory/lease.lock` が在れば、それも取り、終わるまで持つ。前の版がまだ動いていれば、ここで分かる。無ければ作らない。役もここに書けるので、わざと握れば起動は止まる（嘘は通らない）。記録を見るのは、鍵を取った後。鍵はプロセスが終わると、どんな終わり方でも OS が外す。横の `lease.json`（pid、heartbeat）は毎回書くが、人が見るための物で、誰もこれで判断しない。
 2. **要求ファイル**: `inbox/` を古い順に読み、1 つずつ当てる（§8）。`approve` は、操作が運んできた `plan_hash` を `Approval.plan_hash` に入れて当てる（§4）。結果を `settled/` に書く（`Outcome.code` の名前は §8 の表）。
 3. **GitHub を読む**（書き込み予算の中で。読みは数えない）: 最初に、GitHub の既定ブランチの名前を読み、設定の `default_branch` と比べる。違う間と、GitHub が答えない間は、役を始めず、PR も作らず、マージもしない（§11）。もう動いている実行は回収する。(a) `trigger` ラベル付きの open issue を `since` カーソルから。候補ごとにタイムラインの `labeled` を読み、§3 の権限規則で新しい依頼を作る（`created` → `received`）。(b) `awaiting_approval` の依頼の issue に `approve` が付いたか（`approval_event(issue, since=依頼の state_since)`: 秒で比べ、同じ秒は有効、それより前のラベルは効かない。§4）、全依頼に `stop` が付いたか。(c) 終端でない依頼の本文ハッシュ。違えば `input_changed`（`at` は issue の更新時刻ではなく、常駐プロセスが気づいた時刻。その間に古い本文で始めた実行も数えないため。承認の前は取り込みからやり直し、要注意で止まっている依頼は再開したときに。承認の後は印だけ。§2.4）。(d) `awaiting_ci` の unit の head のチェック（REST の check-runs、commit statuses、check-suites）。1 つでも失敗なら `ci_red`。緑は、全部が success か skipped か neutral で終わり、success が 1 つ以上あり、GitHub Actions が動いているならその中に Actions の success があり、必須チェックの名前が全部そろった時。名前は、ルールセットと、昔からのブランチの保護の両方から読む。ルールが読めない時は「必須は無い」とは読まず、緑にしない（例外は、ルールを持てない無料プランの非公開リポジトリ。§11）。それ以外は待つ。チェックが 1 つも無いまま `stage_timeout_seconds` を過ぎたら `ci_red`（`detail: no check ran`）、始まったチェックが終わらないまま 4 倍を過ぎても `ci_red`（`the checks did not end`）。GitHub がチェックの様子を答えないまま `stage_timeout_seconds` を過ぎた時も `ci_red`（`GitHub does not say how the checks stand`）。(e) `merging` の unit。人が止めたかもしれないので、`stop` ラベル（issue からの依頼）と画面の操作を **その回に読めて、その依頼への操作を全部当てられた時だけ** 進む。取り消しを読んだのに保存できなかった回は、マージしない。PR の head とチェックをもう一度読み、draft なら `ready` にして次の回を待ち、同じ head で緑のままならマージする。ただし、`ready` にする前とマージの直前に、head が既定ブランチの今の先頭を含むかを GitHub に聞く（`compare`）。含まなければ何も書かず `branch_behind` で、これは `merge_failed` に数えない。工場がマージするのは **1 回の tick で 1 つまで**: マージのすぐ後は、GitHub が 1 つ前の commit を「今の先頭」と答えるかもしれないので、次の PR は次の tick で見る（答えの来なかったマージも、入ったかもしれないので 1 つに数える）。既定ブランチの名前も、ここでもう一度読む。head が違う、赤くなった、マージできないと GitHub が言う時は `merge_failed`。読めない、当てられない、進まない、のどれかのまま `stage_timeout_seconds` を過ぎた時も `merge_failed`。この時間に、既定ブランチの名前が食い違っていた間と、常駐プロセスが動いていなかった間は入れない（PR の作成が進まない時の時間も同じ）。(d) と (e) は、手順 4 の後に行う。(f) 進行中の unit の PR が、マージされずに閉じられていないか。閉じられていれば `pr_closed_by_person`。人が「再開」を押すまで、その PR は開き直さず、新しい PR も作らない。
    残る隙間: (e) の最後の確かめと GitHub のマージの間の短い時間に既定ブランチが動くと、遅れた head が入りうる。GitHub のマージには「この commit の上に」と頼む口が無い。ルールセットの必須チェックで「マージの前に最新にする」を求めれば、GitHub の側で塞がる。
@@ -360,18 +360,19 @@ cd <app>/backend && python3 -m factory.resident --data <app>/data --repo owner/n
 
 | ファイル | 書き手 | 読み手 | 中身 |
 |---|---|---|---|
-| `state.json` | 常駐プロセスだけ | バックエンド、常駐プロセス自身 | `FactoryState`（version、revision、settings、requests、status、cursor）。`store.write_atomic` と同じく一時ファイル → rename |
-| `inbox/<action id>.json` | バックエンド | 常駐プロセス | `Action`（`create` / `approve` / `resume` / `cancel` / `settings`、`by` は署名付き principal の ownerId）。`approve` の `data` は `{plan_hash}`、`resume` と `cancel` は `{}`。1 ファイル 1 操作、ファイル名が id |
-| `settled/<action id>.json` | 常駐プロセス | バックエンド | `Outcome`（`ok`、`request_id`、`code`）。新しい 200 件だけ残す |
-| `.lock` | 常駐プロセス、バックエンド | 同じ | 空のファイル。書く間だけ `flock` で持つ鍵。どちらのプログラムも、これを持ってから `state.json`、`inbox/`、`settled/` に書く。読む時は取らない。消さずに残るのが普通で、落ちたプロセスの鍵は OS が外す |
-| `lease.lock` | 常駐プロセス | 同じ | 空のファイル。常駐プロセスが動いている間ずっと持つ鍵（§7 手順 1）。`.lock` とは別の物 |
-| `lease.json` | 常駐プロセス | 人 | pid、heartbeat。判断には使わない |
+| `record/state.json` | 常駐プロセスだけ | バックエンド、常駐プロセス自身 | `FactoryState`（version、revision、settings、requests、status、cursor）。`store.write_atomic` と同じく一時ファイル → rename |
+| `record/inbox/<action id>.json` | バックエンド | 常駐プロセス | `Action`（`create` / `approve` / `resume` / `cancel` / `settings`、`by` は署名付き principal の ownerId）。`approve` の `data` は `{plan_hash}`、`resume` と `cancel` は `{}`。1 ファイル 1 操作、ファイル名が id |
+| `record/settled/<action id>.json` | 常駐プロセス | バックエンド | `Outcome`（`ok`、`request_id`、`code`）。新しい 200 件だけ残す |
+| `record/.lock` | 常駐プロセス、バックエンド | 同じ | 空のファイル。書く間だけ `flock` で持つ鍵。どちらのプログラムも、これを持ってから `state.json`、`inbox/`、`settled/` に書く。読む時は取らない。消さずに残るのが普通で、落ちたプロセスの鍵は OS が外す |
+| `record/lease.lock` | 常駐プロセス | 同じ | 空のファイル。常駐プロセスが動いている間ずっと持つ鍵（§7 手順 1）。`.lock` とは別の物 |
+| `record/lease.json` | 常駐プロセス | 人 | pid、heartbeat。判断には使わない |
 | `requests/<依頼 id>/...` | 常駐プロセス、役 | 役、常駐プロセス、画面（詳細の「ファイル」） | 凍結した入力、各工程の出力（§6） |
 | `requests/<依頼 id>/mirror.json` | 常駐プロセス | 常駐プロセス | 鏡の帳簿: issue 番号、状態コメントの id、最後に書いたラベルと本文の hash、最終報告を送ったか。共有の型（`Request`）には入れない |
 | `starts/` | 常駐プロセス、バックエンド | 同じ | `--start-with app` の時だけ使う。常駐プロセスが書く物: 使っている印 `in-use.json`、頼み `<名前>.ask.json`、取り下げた頼み `.withdrawn.json`。バックエンドが書く物: 生存の印 `alive.json`、取った頼み `.taken.json`、結果 `.answer.json`、鍵 `.lock`。`in-use.json` が 2 時間より新しい間だけ、バックエンドはここに書き、役を始める（決定 7）。形は `backend/factory/starts.py`。`app.json` の `agentReadOnlyDirs` で、役には閉じてある。Linux では Kiro Crew が、使っていない人の所にも、このフォルダを空で作る。印が無いので、空のまま |
 | `worktrees/<依頼 id>/<unit id>/` | 常駐プロセス（作成・削除）、役 | 役 | その unit の git worktree |
-| `repos/<owner>__<name>/` | 常駐プロセス | 常駐プロセス | 対象リポジトリの clone（worktree の元） |
+| `repos/<owner>__<name>/` | 常駐プロセス、役（worktree での commit は、この中の `.git` に入る） | 常駐プロセス、役 | 対象リポジトリの clone（worktree の元） |
 
+- **`record/` は役に閉じたフォルダ。** `app.json` の `agentReadOnlyDirs` に在る。名前は `backend/factory/store.py` の `RECORD` 1 つで、`tests/test_manifest.py` が宣言と結ぶ。役が書く物は、ここに置かない。`factory/` も `record/` も持ち主だけの物（0700）で、どちらのプログラムが先に作っても同じ。どちらかがリンクなら、読まないし書かない。
 - ストアの口はコードで決めてある（`backend/factory/store.py` の `Store`: `load` / `save` / `post` / `inbox` / `settle` / `outcomes`）。`save` は「保存されている revision + 1」でないと `StaleState` で断る。同じ id の `post` は `DuplicateAction`。この約束を `tests/factory_contract.py` が検査し、メモリ上の偽物 `MemoryStore` が通る。ディスクのストア（部品 1）は同じテストをそのまま通す。
 - バックエンドが `Action` を書いたあと画面は `GET /api/factory/actions` で `pending` と `settled` を読み、「工場が受け取るまで待っている」「受け取った（`taken`）」「断られた（`not_awaiting_approval` など）」を出す。常駐プロセスが止まっていれば `pending` のまま残り、状態ページの `alive: false` と一緒に見える。待てる操作は 200 件まで。
 - **生きているかの判断。** `alive` はバックエンドが答える時に決める: 常駐プロセスが最後に書いた `status.alive` が true で、`last_tick` と今の時計の差が 180 秒（`poll_seconds` の 3 倍がそれより長ければ、その長さ）以内。差は前後どちらも見るので、時計を戻しても死んだプロセスは生き返らない。pid は見ない。常駐プロセスは長い回の途中でも、約 30 秒ごとに `last_tick` を書く（大きな clone を待つ間も）。行儀よく終わる時は `alive: false` を書くので、すぐ「動いていない」になる。
@@ -446,12 +447,12 @@ cd <app>/backend && python3 -m factory.resident --data <app>/data --repo owner/n
 - **マージの待ち行列（merge queue）があるブランチには、マージしない。** 列に入った後で head が変わりうるので、`merge_failed` として止まる。
 - **必須チェックの警告。** 起動時と 1 日 1 回、既定ブランチのルールセット／保護を読む（`default_branch_protection() -> BranchProtection`）。「必須のステータスチェックが 1 つ以上あり、force push が禁止」を保護ありと読む（`protected`）。昔からのブランチの保護が force push を禁じているかは、管理の権限が無いと読めない。その時は「禁じていない」と見て、警告を出す（余分な警告になる事はあるが、足りなくはならない）。チェックの名前は決め打ちしない: 今の CI のジョブ名は `check (python 3.12)` と `check (python 3.14)`（`.github/workflows/check.yml`。まとめの `check` ジョブは main にもう無い）で、変わりうるから。無ければ `default_branch_protected: false` と警告 `default_branch_unprotected` を状態ページと状態コメントに出す。ルールセットを作るのはリポジトリの持ち主で、工場は警告するだけ（§16）。無料プランの非公開リポジトリには、GitHub がルール（ルールセットとブランチの保護）を持たせない（読むと 403「Upgrade to GitHub Pro or make this repository public to enable this feature.」）。工場はこれを「ルールは無い」と読んで動き、同じ警告を出す。そう読むのは、この文の時だけ。違う文で断られた時は（組織のプランの物など。どんな文かは確かめていない）、読めなかったと見て、緑にしない。そこで既定ブランチを守るのは工場自身の門だけ。工場自身の門（同じ head で CI 緑 + READY）はそれとは別に必ず掛かる。勧める設定: 必須チェックに CI のジョブ、force push と削除の禁止、人のレビュー必須は付けない（持ち主の決定）、bypass に誰も入れない。
 - **役の権限。** 書き込みツールを持たないのは 2 つのレビュー役と `ahk-devsecops`。シェル（`execute_bash`）を持つのは、この文書を書いた時点で `ahk-crew`、`ahk-developer`、`ahk-devsecops`、`ahk-pipeline-deploy`、`ahk-quality` の 5 役で、道具の承認が `auto` の機械では承認なしで動く。部品 3 はこの一覧を写さず、`kit/agents/<役>.json` の `tools` を読んで決める。守りはプロンプトではなく構造: 作業場所は worktree、入力はデータ、出力は決まったファイル、GitHub への書き込みはコードだけ、費用と時間と回数に上限。それでもシェルを持つ役が worktree の外を触ることは止められない。だから工場を動かす機械は、持ち主がそれを分かっている機械に限る（README の「Run the factory」に書いてある）。
-- **clone の中身の書き換えには、気付けない（限界）。** unit の worktree は、工場の clone と同じ `.git` を使う。シェルを持つ役は、その `.git/objects` のファイルも書き換えられる。git は差分を作る時に、中身が名前（hash）のとおりかを確かめない。だから `diff.patch` に偽の中身が出て、`ahk-devsecops` とレビュー役が、本当の変更と違う物を読む事がありうる。常駐プロセスは、clone の設定、hook、`git replace`、graft、commit graph、リンクによるごまかしは防ぐが、これは防げない。GitHub にある commit は本物なので、CI は本当の変更で動く。
+- **clone の中身の書き換えには、気付けない（限界）。** unit の worktree は、工場の clone と同じ `.git` を使う。シェルを持つ役は、その `.git/objects` のファイルも書き換えられる。git は差分を作る時に、中身が名前（hash）のとおりかを確かめない。だから `diff.patch` に偽の中身が出て、`ahk-devsecops` とレビュー役が、本当の変更と違う物を読む事がありうる。常駐プロセスは、hook、`git replace`、graft、commit graph、リンクによるごまかしと、clone の設定によるごまかしの多く（全部ではない。下の「閉じて止まるのは」）を防ぐが、これは防げない。GitHub にある commit は本物なので、CI は本当の変更で動く。
 - **実行環境の秘密は消せない（限界）。** 役の実行は、どちらの始め方でも gateway の環境の中で動く。常駐プロセスはその環境の変数や資格情報を取り除けないし、見えもしない。工場が守れるのは自分の記録（伏せ字）と自分が渡すもの（ファイル、パス）だけで、役が実行環境から読めるものは gateway を動かす持ち主の設定で決まる。
 - **fork からの PR は扱わない。** 工場が開く PR だけを見る。
 - **設定は人の操作でしか変わらない。** Kiro Crew の承認の設定は、始める承認も道具の承認（`agent.approval_mode`）も、工場は読むだけで変えない。待っている始める承認に工場が自分で答えることもしない。始める承認の要らない道（`--start-with app`）は、持ち主が起動の引数で選ぶ。
-- **役は、頼みの置き場には書けない。** 頼みの置き場 `starts/` は、`app.json` の `agentReadOnlyDirs` で全部のエージェントに閉じる。Kiro Crew は、エージェントのファイルの道具と、エージェントを動かすサンドボックスの両方で書き込みを断る。バックエンドのサンドボックスではこの 1 つだけが開き、常駐プロセスはサンドボックスの外なので、2 つとも書ける。`requests/` と `worktrees/` は、役が書く所なので開いたまま。この宣言の形が壊れていると、Kiro Crew は `data/` の全部を役に閉じ、工場は動かなくなる。だから `tests/test_manifest.py` が 1 字ずつ見る。
-- **役は、工場の記録と `inbox/` には書ける（限界）。** この 2 つは、まだ閉じていない。常駐プロセスは、`inbox/` のファイルを人が押した操作として読み、誰が置いたかは確かめない（`by` は記録に写すだけ）。`state.json` は毎回読み直す。だから悪い役（issue の文に従ってしまった役も）は、偽の依頼を作り、計画の承認を偽り、工場にほかの役を始めさせ、PR をマージさせられる。この穴はどちらの始め方にも在る。既定の道では、役の始まりごとに人へ聞くので、そこで気付ける。`--start-with app` では、人が見る機会が 1 度も無いまま進みうるので、重さが違う。この道は、信じられる役と issue でだけ使う。
+- **工場の記録と、頼みの置き場は、役に閉じてある。** `record/`（`state.json`、`inbox/`、`settled/`、鍵）と `starts/` は、`app.json` の `agentReadOnlyDirs` で全部のエージェントに閉じる。Kiro Crew は、エージェントのファイルの道具と、エージェントを動かすサンドボックスの両方で書き込みを断る。バックエンドのサンドボックスではこの 2 つだけが開く。常駐プロセスはサンドボックスの外。だから、どちらのプログラムも両方に書ける。`requests/`、`worktrees/`、`repos/` は、役が書く所なので開いたまま。この宣言の形が壊れていると、Kiro Crew は `data/` の全部を役に閉じ、工場は動かなくなる。だから `tests/test_manifest.py` が 1 字ずつ見る。
+- **閉じて止まるのは、記録と操作の置き場にファイルを置くか、書き換えるだけの偽り（限界）。** 置き場は `record/` で、前の版の置き場（`factory/` の直下）はもう読まない。だから、どちらに偽の操作のファイルや書き換えた `state.json` を置く道でも、依頼も承認も作れない。`record/` で止めているのは閉じる事だけで、常駐プロセスは、`record/inbox/` のファイルを誰が置いたかは確かめない（`by` は記録に写すだけ）。だから、サンドボックスの無い機械（切った時、Windows、macOS で kiro-cli 自身の物に任せた時）では、シェルを持つ役は書ける。閉じるのはアプリ自身のデータのフォルダの中だけなので、`AHK_DATA_DIR` でよそに置いたデータも開いたまま。サンドボックスが在っても、残る道は在る。工場の clone と worktree（`repos/`、`worktrees/`）は役が書ける所で、常駐プロセスはそこで `git` を動かす。そこに置いた git の設定で、工場に別のプログラムを動かさせられる。それはサンドボックスの外で動くので、`record/` にも書ける。`worktree.py` は clone の設定を元に戻し、リンクを断るが、この道の全部は塞がない。役は持ち主のアカウントでも動く。悪い役（issue の文に従ってしまった役も）は、持ち主のホームのファイルや、入れたアプリのプログラムを変えて、工場に別の物を動かさせられる。シェルが在れば、持ち主の `gh` のログインでラベルを付けられる。工場には本人の物と見分けられない。どの道でも、依頼や承認を偽り、工場にほかの役を始めさせ、PR をマージさせられる。この限界はどちらの始め方にも在る。既定の道では、役の始まりごとに人へ聞くので、そこで気付ける。`--start-with app` では、人が見る機会が 1 度も無いまま進みうるので、重さが違う。この道は、信じられる役と issue でだけ使う。
 
 ## 12. 画面と API
 
@@ -529,7 +530,7 @@ cd <app>/backend && python3 -m factory.resident --data <app>/data --repo owner/n
 ### 決定 2: 状態の正本はローカルの state.json、ラベルは鏡と入口
 
 - 文脈: Manual は状態を全部 GitHub（ラベル、コメント、PR）に置き、再起動は「読み直すだけ」。
-- 決定: 正本は `<data>/factory/state.json`。ラベルは入口（`trigger`、`approve`、`stop`）と鏡（`factory:<state>`）。
+- 決定: 正本は `<data>/factory/record/state.json`。ラベルは入口（`trigger`、`approve`、`stop`）と鏡（`factory:<state>`）。
 - 理由: (a) 画面から作る依頼には issue が無い。(b) 費用には実行の `ref` が要り、ラベルには置けない。(c) GitHub への書き込みに上限を置くなら、状態が進むたびに書くわけにいかない。(d) unit、実行、出来事の履歴をラベルで表せない。
 - 代償: 再起動の復旧は Manual より手間（§7）。state.json が消えると依頼の記録が消える（issue のコメントと PR に要点は残る）。これはアプリのデータフォルダのバックアップの問題として扱う。
 - 退けた案: 正本を GitHub に置き画面だけの依頼には issue を自動で切る → 持ち主の「issue を作らないケース」の文字どおりに反する（決定 3）。
@@ -565,10 +566,21 @@ cd <app>/backend && python3 -m factory.resident --data <app>/data --repo owner/n
 - 決定: 常駐プロセスに `--start-with app` を足す。既定は `cli` で、今のまま。`app` のとき、常駐プロセスは `<data>/factory/starts/` に頼みを 1 つ置き、バックエンドがそれを取って始め、実行の id か断りの理由を書き戻す。一覧と答えの読み取りは変えない。始めるのは工場専用の写し `agents/ahk-factory-<役>.json`（`ahk-crew` を除く 10 個）。工場の記録と工場のタブでは、名前も費用もキットの役のまま。「費用」と「いま」のタブは Kiro Crew の記録を読むので、写しの名前（`ahk-factory-developer` など）で出る。
 - 働く条件: 常駐プロセスは、起動の時、毎回の巡回、始まりのたびに、印 `starts/in-use.json` を新しくする。バックエンドが書き、頼みを取るのは、この印が 7200 秒より新しい間だけ（巡回の間隔に選べる一番長い値の 2 倍）。印が無ければ、何も書かず、何も始めない。フォルダが在るだけでは働かない。`cli` に戻した後は、頼みがもう来ないので何も始まらず、生存の印も長くて 2 時間で止まる。
 - 無くなる守り: (a) 役が始まる前に人が見る機会。(b) 役が使う道具ごとの承認。この道で始めた役は、全部の道具を承認済みで動く。
-- 代わりに置く守り: (a) 計画の承認は今のまま 1 回待つ（偽れる。下の「残ること」）。(b) 機械の道具の承認が `auto` でなければ、どの役も始めない（`unattended_not_possible`）。(c) バックエンドは、`state.json` に同じ実行が始まり待ちで載り、役とモデルも同じときだけ始める。(d) 1 つの実行の始まりは 1 回まで。取った頼みは、途中で落ちても二度と始めない。頼みは 45 秒で切れ、切れていないかは口に頼む直前にもう一度見る。止めた依頼や費用の上限に当たった依頼の頼みは始めない。(e) 同時の数は設定の上限まで、始まりは 1 時間に 120 回まで。(f) 頼みの置き場 `starts/` は、役に閉じる（§11）。Kiro Crew が混んでいて、まだ何も始まっていないと分かる時は、失敗に数えず、次の回にまた頼む。
+- 代わりに置く守り: (a) 計画の承認は今のまま 1 回待つ（偽る道は残る。§11 の限界）。(b) 機械の道具の承認が `auto` でなければ、どの役も始めない（`unattended_not_possible`）。(c) バックエンドは、`state.json` に同じ実行が始まり待ちで載り、役とモデルも同じときだけ始める。(d) 1 つの実行の始まりは 1 回まで。取った頼みは、途中で落ちても二度と始めない。頼みは 45 秒で切れ、切れていないかは口に頼む直前にもう一度見る。止めた依頼や費用の上限に当たった依頼の頼みは始めない。(e) 同時の数は設定の上限まで、始まりは 1 時間に 120 回まで。(f) 頼みの置き場 `starts/` と、照らし合わせる記録 `record/` は、役に閉じる（§11）。Kiro Crew が混んでいて、まだ何も始まっていないと分かる時は、失敗に数えず、次の回にまた頼む。
 - 退けた案: (i) 始める承認に工場が自分で答える → 決定 5 の (iv) と同じ理由。(ii) 口が断ったら `spawn run` に戻る → 黙って別の道になり、断りの理由が人に届かない。(iii) アプリの秘密の値を常駐プロセスに渡して、自分で口を呼ばせる → 秘密の置き場が増える。
-- 残ること: (c) の照合は、頼みの本文までは見ない。`state.json` は役も書ける所に在る。`starts/` を役に閉じる事で止まるのは、偽の頼みと、偽の答えと、偽の印。偽の答え（先に置かれた `<名前>.answer.json`）は、役を 1 度も始めずに工程を通せた。閉じる前にそこへ書けたのは、シェルを持つ役だけでなく、ファイルを書く道具だけの役もで、10 のうち 8 つ。止まらないのは、`state.json` と `inbox/` を使う道: 悪い役は、偽の依頼や計画の偽の承認で工場を動かせる（§11 の限界）。既定の道にも在る穴だが、この道では始まる前に人へ聞かないので、気付く機会が無い。Kiro Crew が再起動すると、順番を待っていた実行がもう一度人に聞くことがある。権限 `=/api/spawn` は画面のコードにも開き、そこから呼べば持ち主の頼みとして届く。画面が呼ばない事は `tests/test_manifest.py` が見る。どれもコードを読んで確かめた事で、本物の役では、まだ動かしていない。
-- 結果: 持ち主が選べば、計画の承認のほかは聞かれずに進む。選ばない人にも届くのは 3 つ: アプリを有効にすると写し 10 個がエージェントのフォルダに増える、更新の時に新しい権限の承認が出る、要る Kiro Crew が 0.16.1 からになる（宣言と権限を読んで確かめたのがこの版で、古い版が `agentReadOnlyDirs` を黙って読み飛ばすと置き場が開くから）。もう 1 つ、`data` か `data/factory` をリンクにすると、閉じる場所までの道がリンクを通るので、Kiro Crew は、このアプリの役に限らずエージェントの始まりを断る（コードを読んだだけで、本物では試していない）。入れ方と戻し方は README の「Start roles without being asked」。
+- 残ること: (c) の照合は、頼みの本文までは見ない。`starts/` を役に閉じる事で止まるのは、偽の頼みと、偽の答えと、偽の印。偽の答え（先に置かれた `<名前>.answer.json`）は、役を 1 度も始めずに工程を通せた。閉じる前にそこへ書けたのは、シェルを持つ役だけでなく、ファイルを書く道具だけの役もで、10 のうち 8 つ。記録と操作も閉じた（決定 8）。止まらないのは、工場の clone と worktree に置いた git の設定を使う道と、持ち主のアカウントを使う道（§11 の限界）。既定の道にも在るが、この道では始まる前に人へ聞かないので、気付く機会が無い。Kiro Crew が再起動すると、順番を待っていた実行がもう一度人に聞くことがある。権限 `=/api/spawn` は画面のコードにも開き、そこから呼べば持ち主の頼みとして届く。画面が呼ばない事は `tests/test_manifest.py` が見る。どれもコードを読んで確かめた事で、本物の役では、まだ動かしていない。
+- 結果: 持ち主が選べば、計画の承認のほかは聞かれずに進む。選ばない人にも届くのは 3 つ: アプリを有効にすると写し 10 個がエージェントのフォルダに増える、更新の時に新しい権限の承認が出る、要る Kiro Crew が 0.16.1 からになる（宣言と権限を読んで確かめたのがこの版で、古い版が `agentReadOnlyDirs` を黙って読み飛ばすと置き場が開くから）。もう 1 つ、`data`、`data/factory`、閉じたフォルダのどれかをリンクにすると、閉じる場所までの道がリンクを通るので、Kiro Crew は、このアプリの役に限らずエージェントの始まりを断る（コードを読んだだけで、本物では試していない）。入れ方と戻し方は README の「Start roles without being asked」。
+
+### 決定 8: 記録と操作は、役に閉じたフォルダ `record/` に置く
+
+- 前の形: `state.json`、`inbox/`、`settled/`、鍵は `factory/` にじかに在り、役も書けた。操作のファイルを 1 つ置けば、依頼や承認になった。
+- 決定: これらを `factory/record/` に移し、`agentReadOnlyDirs` で閉じる。`requests/`、`worktrees/`、`repos/` は動かさない。役が書く所だから。古い場所の物は、もう読まない。
+- 守る線: 記録と操作の置き場に（前の版の置き場でも）ファイルを置くか、書き換えるだけでは、人の操作を偽れない。それより先は守らない（§11 の限界）。同じ `factory/` の中でも、`repos/` と `worktrees/` に書く道は、この線の外。
+- **古い記録は、人が 1 度だけ移す。** 古い `factory/state.json` だけが在る時、常駐プロセスは 1 行言って終わる。黙って空から始めると、ラベルの付いた issue を全部もう一度取る。自分で移すと、役が置いた偽の記録を取り込む。両方在る時は `record/` の物で動き、ログに 1 行出す。断ると、役がファイルを 1 つ置くだけで起動を止められる。
+- 移す順は README の「Move the factory's record, once」。工場を止める、アプリを更新する、Kiro Crew を再起動する、中を見る、移す、始める。更新の前から動いていた役には、再起動まで、閉じる前のサンドボックスが残る。だから中を見るのは再起動の後。鍵の空のファイルのほかに何か在れば、何も移さない。移すのは `state.json` だけ。改名 1 回なので、途中で落ちても、前か後のどちらか。
+- 移すまで、画面の工場は空に見える。待っていた操作は引き継がないので、もう一度押す。移す前に書かれた嘘は、嘘のまま移る。だから、始める前に画面で依頼を見る。
+- 前の版に戻す時は、工場を止め、`record/state.json` を `factory/state.json` に戻してから古い版を入れる。戻し忘れると、空の工場として始まる。
+- 退けた案: (i) `factory/` を丸ごと閉じる → 役の書く所を全部外に出すことになり、動いている worktree が壊れる。(ii) 操作に署名を付ける → 鍵の置き場が要り、同じサンドボックスに頼る。古い署名付きの記録に戻す道も残る。(iii) その場で `inbox/` と `settled/` だけ閉じる → 前に置かれた偽物をそのまま読む。
 
 ## 15. 部品の分担
 
@@ -584,13 +596,15 @@ cd <app>/backend && python3 -m factory.resident --data <app>/data --repo owner/n
 
 統合する人だけが触る共有ファイル: `backend/server.py`（ルート追加と、`factory.api` の呼び出し）、`ui/src/App.tsx`（タブ追加）、`ui/src/api.ts`、`ui/src/types.ts`、`ui/src/words.ts`（タブ名 1 語）、`ui/dist`（再ビルド）、`app.json`（説明と highlights、版）、`README.md`（常駐プロセスの導入手順: 起動コマンド、launchd / systemd の雛形、権限、無人運転の注意。導入手順の置き場はここ）、`docs/spec.md`（工場の項目と合格条件、NFR1 の例外の追加）、`.github/`、そしてこの PR が置いた共有の契約: `docs/factory.md`（この文書）、`backend/factory/__init__.py`（モジュールの一覧）、`backend/factory/model.py`、`machine.py`、`store.py`、`ports.py`、`ui/src/factoryTypes.ts`、`tests/fixtures/factory/api/`。契約を変えたい部品は自分の PR で変えず、統合する人に頼む。
 
-`ahk-crew` のつなぎ込み（決定 4 の「人がチャットで聞けば state を読んで答える」）も統合する人の持ち物: `kit/agents/ahk-crew.json` の prompt に 1 段落足す（`<data>/factory/state.json` の場所、`FactoryState` の形、読むだけで書かないこと、承認は画面かラベルでしかできないこと）。キットの検査（`kirocrew agent validate`、`bash scripts/check.sh`）が通ることを確かめる。これで 11 役目の仕事が本物になる。
+`ahk-crew` のつなぎ込み（決定 4 の「人がチャットで聞けば state を読んで答える」）も統合する人の持ち物: `kit/agents/ahk-crew.json` の prompt に 1 段落足す（`<data>/factory/record/state.json` の場所、`FactoryState` の形、読むだけで書かないこと、承認は画面かラベルでしかできないこと）。キットの検査（`kirocrew agent validate`、`bash scripts/check.sh`）が通ることを確かめる。これで 11 役目の仕事が本物になる。
 
 順序: 開発は 5 つ同時に始められる（すべて `MemoryStore` と見本 JSON の上で完結する）。統合の順は 1 → 4 → 2・3 → 5。**先に入るべき部品は 1**（ディスクのストア）: 統合で常駐プロセスとバックエンドが同じファイルを読む土台で、他の部品の PR はこれが main に入るまでは `MemoryStore` でだけ動く。部品 3 は部品 2 の口を呼ぶが、口は `ports.py` にコードであり偽物も同じ場所にあるので、待たずに作れる。
 
 ## 16. 置いていないこと・開いている点
 
-- 本物での実走。本物の役で、GitHub のリポジトリの依頼を進めた事は、まだ無い。試したのは、偽の `gh`、偽の役、手元の git だけ。launchd と systemd の登録も試していない。`--start-with app` で本物の役を始めた事も、まだ無い。
+- 本物での実走。本物の役で、GitHub のリポジトリの依頼を進めた事は、まだ無い。試したのは、偽の `gh`、偽の役、手元の git だけ。launchd と systemd の登録も試していない。`--start-with app` で本物の役を始めた事も、まだ無い。本物の役が `record/` に書こうとして断られる所も、まだ見ていない（Kiro Crew のコードと、その規則の文で確かめただけ）。
+- 承認と開始のラベルを、持ち主のログインで付けた役と本人とで見分けること（§11 の限界）。
+- 役が書ける clone と worktree で、常駐プロセスが `git` を動かすこと（§11 の限界）。そこに置いた設定から別のプログラムが動く道を塞ぐのは、別の設計にする。
 - 別の machine user と、役の `git push` の資格情報の分離（今は持ち主の git ログイン。§11）。
 - revert の検出（Manual の release 工程）。マージ後に revert されても依頼は `done` のまま。
 - 画面から作った依頼をあとから issue に結び付けること。

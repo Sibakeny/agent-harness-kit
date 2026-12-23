@@ -1,11 +1,15 @@
 """The store on disk: `Store` over the files the resident process and the backend share.
 
-Under the factory's folder (`<app data>/factory/`, `docs/factory.md` section 8):
+In `record/` in the factory's folder (`<app data>/factory/`, `docs/factory.md` section 8):
 
     state.json              the whole `FactoryState`; the resident process alone writes it
     inbox/<action id>.json  one `Action` per file, until it is settled
     settled/<action id>.json its `Outcome`; the newest `KEEP_OUTCOMES` stay
     .lock                   held for the moment of a write; an empty file
+
+Who put an action there is not checked. `record/` is closed to agents by `agentReadOnlyDirs` in `app.json`, and that is
+all that keeps a role from posting one. What lies beside `record/`, where earlier versions kept these files and where
+roles can write, is not read.
 
 Every file is written beside its place and renamed into it (`store.write_atomic`), so a reader sees
 the version before or the version after, never a part, and reads take no lock. A write holds the
@@ -40,7 +44,7 @@ from typing import Any
 import store as app_files
 
 from .model import SCHEMA_VERSION, Action, FactoryState, Malformed, Outcome, empty_state, from_json, to_json
-from .store import KEEP_OUTCOMES, DuplicateAction, StaleState, Store, UnknownAction
+from .store import KEEP_OUTCOMES, RECORD, DuplicateAction, StaleState, Store, UnknownAction
 
 try:
     import fcntl
@@ -58,10 +62,12 @@ class UnreadableState(Exception):
 
 
 class DiskStore(Store):
-    """The store in `folder`, the factory's own folder. The folder is made by the first write, not by a read."""
+    """The store in `root`, the factory's own folder. Its files are in `folder`, the record's. Both folders are made by
+    the first write, not by a read."""
 
-    def __init__(self, folder: Path | str):
-        self.folder = Path(folder)
+    def __init__(self, root: Path | str):
+        self.root = Path(root)
+        self.folder = self.root / RECORD
         self._read_state: tuple[tuple[int, int, int], FactoryState] | None = None  # the state file last read, and which one it was
         self._said_open = False  # that the folder cannot be closed to others is said once, not with every write
 
@@ -73,6 +79,7 @@ class DiskStore(Store):
     def _load(self, known: tuple[tuple[int, int, int], FactoryState] | None) -> FactoryState:
         path = self.folder / "state.json"
         try:
+            self._no_link()
             found = _plain_file(path)
             which = (found.st_mtime_ns, found.st_size, found.st_ino)
             if known is not None and known[0] == which:
@@ -158,16 +165,23 @@ class DiskStore(Store):
 
     def _subfolder(self, name: str) -> Path:
         """`inbox` or `settled`. A link put in its place is not followed, like the app's backups folder."""
+        self._no_link()
         folder = self.folder / name
         if folder.is_symlink():
             raise OSError(errno.ELOOP, f"the factory's {name} folder is a link, which this app does not follow")
         return folder
 
+    def _no_link(self) -> None:
+        """Whoever puts a link in the place of the folder would choose what is read as the record."""
+        if self.root.is_symlink() or self.folder.is_symlink():
+            raise OSError(errno.ELOOP, "the factory's folder is a link, which this app does not follow")
+
     @contextmanager
     def _locked(self) -> Iterator[None]:
         """One writer at a time, over every program that uses this folder. Makes the folder when it is not there."""
-        self.folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-        self._close_to_others()
+        for folder in (self.root, self.folder):  # one by one: `parents` would make the first with the usual permissions
+            folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+            self._close_to_others(folder)
         with _THREADS:
             held = os.open(self.folder / ".lock", os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
             try:
@@ -177,16 +191,16 @@ class DiskStore(Store):
             finally:
                 os.close(held)  # and with it the lock
 
-    def _close_to_others(self) -> None:
-        """Take the folder from everyone but its owner, whoever made it first: the roles' files under `requests/` are
+    def _close_to_others(self, folder: Path) -> None:
+        """Take a folder from everyone but its owner, whoever made it first: the roles' files under `requests/` are
         as readable as each role left them. Where the system does not allow that, the write goes on and a line says so."""
-        found = os.lstat(self.folder)
+        found = os.lstat(folder)
         if stat.S_ISLNK(found.st_mode):
             raise OSError(errno.ELOOP, "the factory's folder is a link, which this app does not follow")
         if not stat.S_IMODE(found.st_mode) & 0o077 or fcntl is None:  # Windows: these permission bits are not its own
             return
         try:
-            self.folder.chmod(stat.S_IMODE(found.st_mode) & 0o700)
+            folder.chmod(stat.S_IMODE(found.st_mode) & 0o700)
         except OSError as error:
             if not self._said_open:
                 print(f"agent-harness-kit: the factory's folder could not be made its owner's alone ({error.strerror}).", file=sys.stderr, flush=True)

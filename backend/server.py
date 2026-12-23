@@ -262,7 +262,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 class Factory:
-    """The factory's routes, over the state and the actions in `<app data>/factory`.
+    """The factory's routes, over the state and the actions in `<app data>/factory/record`, and the texts beside it.
 
     Its modules are read at the first call: an app whose person has no factory starts as fast as it did without them.
     One of these is kept for the whole process, because the store remembers the state file it read last.
@@ -279,7 +279,7 @@ class Factory:
         from factory.model import to_json
 
         folder = paths.app_data_dir() / "factory"
-        if self._store is None or self._store.folder != folder:
+        if self._store is None or self._store.root != folder:
             self._store = DiskStore(folder)
         kept = self._store
         try:

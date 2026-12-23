@@ -25,6 +25,7 @@ from test_spend import row
 from factory import api, disk_store, model, texts
 from factory.model import from_json, to_json
 from factory.ports import input_hash
+from factory.store import RECORD
 
 EXAMPLES = backend_path.ROOT / "tests" / "fixtures" / "factory" / "api"
 NOW = sample.T0 + 7200  # the `now` of the examples
@@ -66,6 +67,7 @@ class FactoryCase(BackendCase):
         self.data.mkdir()
         self.enterContext(mock.patch.dict(os.environ, {"AHK_DATA_DIR": str(self.data)}))
         self.root = self.data / "factory"
+        self.record = self.root / RECORD
         self.folder = self.root / "requests" / ID
 
     def ask(self, method, route, data=None, **signed):
@@ -96,7 +98,7 @@ class FactoryCase(BackendCase):
         return from_json(model.RequestText, answer)
 
     def inbox(self) -> list[dict]:
-        return [json.loads(path.read_text(encoding="utf-8")) for path in sorted((self.root / "inbox").glob("*"))] if self.root.exists() else []
+        return [json.loads(path.read_text(encoding="utf-8")) for path in sorted((self.record / "inbox").glob("*"))] if self.root.exists() else []
 
 
 class WhoMayAskTest(FactoryCase):
@@ -149,7 +151,7 @@ class PressTest(FactoryCase):
         [written] = self.inbox()
         self.assertEqual(written, {"id": written["id"], "kind": "approve", "at": written["at"], "by": "person-77", "request_id": ID, "data": {"plan_hash": texts.plan_hash(PLAN_BYTES)}})
         self.assertEqual(first[1], {"action": written})
-        self.assertEqual([path.name for path in (self.root / "inbox").iterdir()], [written["id"] + ".json"])
+        self.assertEqual([path.name for path in (self.record / "inbox").iterdir()], [written["id"] + ".json"])
 
     def test_who_pressed_is_never_taken_from_the_request_itself(self):
         self.keep(waiting_request())
@@ -207,6 +209,28 @@ class ReadingTest(FactoryCase):
             self.assertEqual(self.ask("GET", route)[0], 404)
         self.assertEqual(list(self.data.iterdir()), [])
 
+    def test_a_record_beside_the_closed_folder_is_shown_nowhere_and_takes_no_press(self):
+        """Where an earlier version kept it, and where agents can write."""
+        store = self.keep(waiting_request())
+        store.post(model.Action("act-0000000000aa", "cancel", NOW, "owner-1", ID, {}))
+        self.write_texts()
+        for path in list(self.record.iterdir()):
+            path.rename(self.root / path.name)
+        self.assertEqual(self.ask("GET", "requests")[1]["requests"], [])
+        self.assertEqual(self.ask("GET", "status")[1]["inbox_pending"], 0)
+        self.assertEqual(self.ask("GET", "actions")[1], {"pending": [], "settled": []})
+        self.assertEqual(self.ask("GET", f"requests/text?id={ID}&of=plan")[0], 404)
+        self.assertEqual(self.ask("POST", "requests/approve", {"id": ID, "plan_hash": texts.plan_hash(PLAN_BYTES)})[0], 404)
+        self.assertEqual(self.ask("POST", "requests", {"title": "T", "body": "B"})[0], 200)
+        self.assertEqual((len(self.inbox()), len(os.listdir(self.root / "inbox"))), (1, 1))
+
+    def test_the_state_file_is_parsed_once_for_many_looks(self):
+        self.keep(waiting_request())
+        with mock.patch.object(disk_store, "_parse", wraps=disk_store._parse) as parse:
+            for _ in range(3):
+                self.ask("GET", "settings")
+        self.assertEqual(parse.call_count, 1)
+
     def test_the_answers_have_the_form_of_the_examples(self):
         detail = example("request-detail.json")
         store = self.keep(from_json(model.Request, detail["request"]), settings=from_json(model.Settings, example("settings.json")), status=dataclasses.replace(from_json(model.FactoryStatus, example("status.json")), last_tick=NOW - 5))
@@ -244,8 +268,8 @@ class ReadingTest(FactoryCase):
             self.assertEqual((cost["cost"], cost["runs_counted"], cost["runs_pending"]), (1.5, 1, 1))
 
     def test_a_state_that_cannot_be_read_says_so_on_every_page_that_needs_it(self):
-        self.root.mkdir()
-        (self.root / "state.json").write_text("{", encoding="utf-8")
+        self.record.mkdir(parents=True)
+        (self.record / "state.json").write_text("{", encoding="utf-8")
         for route in READS[:-1]:
             with self.subTest(route=route):
                 status, answer = self.ask("GET", route)
@@ -256,7 +280,7 @@ class ReadingTest(FactoryCase):
     def test_an_action_that_cannot_be_read_stops_the_buttons_and_no_page_but_its_list(self):
         self.keep(waiting_request())
         waiting = self.ask("POST", "requests/cancel", {"id": ID})[1]["action"]["id"]
-        path = self.root / "inbox" / f"{waiting}.json"
+        path = self.record / "inbox" / f"{waiting}.json"
         path.chmod(0)
         self.addCleanup(path.chmod, 0o600)
         status, answer = self.ask("GET", "status")
