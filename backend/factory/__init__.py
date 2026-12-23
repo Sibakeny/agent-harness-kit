@@ -38,7 +38,7 @@ The resident process alone:
     runner.py    starting a role, looking at the runs, and the form of what a role hands back
     starts.py    the second way to start one: asking the backend for it (`starter.py` uses its names and forms)
     briefs.py    the task text of every stage
-    worktree.py  the factory's clone and one worktree per unit
+    worktree.py  the factory's own copy of the repository, and a folder for each unit
     github.py    the real `GitHubApi`, over `gh`
     redact.py    secrets out of a text, and marks for what a person would not see
 
