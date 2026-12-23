@@ -27,7 +27,7 @@ Kiro Crew を使う開発者。まずは作者本人。ダッシュボードの�
 | キット | `kit/agents/ahk-*.json`（アプリ自身の写し） | 全文 |
 | アプリのデータ | `<app>/data/settings.json`、`tags.json`、`backups/` | 全文。アプリだけが書く。`backups/` は編集前の定義の丸ごとの写し（1 ファイルに 1 つ、アプリが有効な間に 30 日で消す、本人だけが読める） |
 | 実行の控え | `<app>/data/runs.json` | 全文。アプリだけが書く（下の「実行の控え」） |
-| 工場の記録 | `<app>/data/factory/` の `record/state.json`、`record/inbox/`、`record/settled/`、`requests/<依頼 id>/` の計画と依頼の文 | 画面が聞いたときだけ。バックエンドが書くのは `record/inbox/`（本人が押した操作 1 つにつき 1 ファイル）と、`starts/`（役の始まりの控え。下の「工場」）だけ。ほかは工場の常駐プロセスと役が書く |
+| 工場の記録 | `<app>/data/factory/` の `record/state.json`、`record/inbox/`、`record/settled/`、`record/requests/<依頼 id>/` の依頼の文と承認した計画、`requests/<依頼 id>/` の計画 | 画面が聞いたときだけ。バックエンドが書くのは `record/inbox/`（本人が押した操作 1 つにつき 1 ファイル）と、`starts/`（役の始まりの控え。下の「工場」）だけ。ほかは工場の常駐プロセスと役が書く |
 
 場所は環境変数で変えられる: `AHK_KIRO_HOME`（既定 `~/.kiro`）、`AHK_DATA_DIR`（既定 `<app>/data`）。テストはこれで見本の記録を使う。`KIRO_HOME` や `KIROCREW_HOME` で Kiro のフォルダを移していても、この版は付いていかず、`~/.kiro` を読む。`KIRO_HOME` 付きで起動した Kiro Crew は、エージェントをそのフォルダに保存する。そこでは、この機械のエージェントの保存とキットの導入を断り、理由を出す（409 `kiro_home_moved`）。頼むと、ダッシュボードはアプリが見ていないファイルを書き換えるから。プロジェクトのエージェントは編集できる。
 

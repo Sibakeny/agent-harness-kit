@@ -508,9 +508,13 @@ nothing below happens.
   writing in the folder with the factory's record and your presses on the page,
   and the factory no longer reads the place where an earlier version kept them.
   So a role cannot pass for you just by putting a file in one of these two
-  places, or by changing one there. Where Kiro Crew runs agents without its
-  sandbox, a role with a shell can still write in the first of them. It goes no
-  further than that, and other ways remain. The roles can write in the factory's clone
+  places, or by changing one there. The first of them also holds what the
+  factory itself writes about a request and goes by later, such as the change a
+  reviewer reads and the reviewer's answer, so a role cannot change those
+  either; what a role writes itself, such as the result of the checks it ran, is
+  that role's word. Where Kiro Crew runs agents without its sandbox, a role with
+  a shell can still write in the first of them. It goes no further than that, and
+  other ways remain. The roles can write in the factory's clone
   and worktrees, and the factory runs `git` there: git settings that a role
   leaves there can make the factory run another program. The roles also work
   under your account: one that goes wrong can change files in your home folder,
