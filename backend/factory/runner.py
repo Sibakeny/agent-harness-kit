@@ -438,14 +438,20 @@ def report_line(run_label: str) -> str:
 
 
 def report_in(answer: str, run_label: str) -> str:
-    """The report in a role's answer: what follows the first report line of this very run, else the whole answer. A second
-    report in it stays in it, and so does a remark after it: `verdict` reads the end too."""
+    """The report in a role's answer: what follows the report line of this very run, else the whole answer.
+
+    Kiro Crew joins what a role says on the way without a line break, so the report line may stand at the end of a line. A
+    role may also only speak of it. So it is the first one with a verdict word before the next one, else the first. Nothing
+    with such a word is passed over: a second report stays in the text, and so does a remark after it, for `verdict` to read.
+    """
     lines = answer.splitlines()
-    wanted = report_line(run_label)
-    for at, line in enumerate(lines):
-        if line.strip(" *`#") == wanted.strip(" *`#"):
-            return "\n".join(lines[at + 1:]).strip() + "\n"
-    return answer.strip() + "\n"
+    marks = [at for at, line in enumerate(lines) if line.rstrip(" *`#").endswith(report_line(run_label))]
+    if not marks:
+        return answer.strip() + "\n"
+    words = [word for pair in VERDICTS.values() for word in pair]
+    spans = zip(marks, [*marks[1:], len(lines)])
+    at = next((at for at, end in spans if any(word in line for line in lines[at + 1:end + 1] for word in words)), marks[0])
+    return "\n".join(lines[at + 1:]).strip() + "\n"
 
 
 def check_form(stage: str, folder: Path, unit_id: str | None) -> None:
