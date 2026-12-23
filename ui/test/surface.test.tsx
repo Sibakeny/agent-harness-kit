@@ -124,7 +124,7 @@ describe('the page', () => {
     expect(root.className).toBe('ahk-root')
     expect([root.getAttribute('role'), root.getAttribute('tabindex')]).toEqual([null, null])
     expect(root.contains(screen.getByRole('banner'))).toBe(true)
-    expect([...document.querySelectorAll('.ahk-page')].map((page) => page.parentElement)).toEqual([root])
+    expect([...document.querySelectorAll('.ahk-page')].map((page) => page.closest('.ahk-root'))).toEqual([root])
     expect(root.matches(RULES.light)).toBe(true)
     expect(root.matches(RULES.dark)).toBe(false)
     document.documentElement.dataset.theme = 'dark'

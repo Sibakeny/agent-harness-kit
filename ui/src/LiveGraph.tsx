@@ -321,54 +321,56 @@ export function LiveGraph({ client, project, shown, pollMs = POLL_MS }: LiveGrap
         </aside>
       </div>
       <h3>{words.live.tableLabel}</h3>
-      <table className="ahk-table" aria-label={words.live.tableLabel} data-testid="live-table">
-        <thead>
-          <tr>
-            <th scope="col">{words.list.name}</th>
-            <th scope="col">{words.live.kind}</th>
-            <th scope="col">{words.live.agent}</th>
-            <th scope="col">{words.live.state}</th>
-            <th scope="col">{words.live.started}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {nodes.map((node) => (
-            <tr key={node.id} aria-selected={selected === node.id}>
-              <td>
-                <button type="button" className="ahk-rowbtn" onClick={() => setSelected(node.id)} data-testid={`live-row-${node.id}`}>
-                  {node.label}
-                </button>
-              </td>
-              <td className="ahk-nowrap">{words.kind[node.kind] ?? node.kind}</td>
-              <td>{node.agent}</td>
-              <td className="ahk-nowrap">
-                <Badge variant={tone(node.state)}>{words.state[node.state]}</Badge>
-              </td>
-              <td className="ahk-nowrap">{when(node.started, words)}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      {edges.length ? (
-        <table className="ahk-table" aria-label={words.live.edgesLabel}>
+      <div className="ahk-scroll" role="region" aria-label={words.live.tableLabel} tabIndex={0}>
+        <table className="ahk-table" aria-label={words.live.tableLabel} data-testid="live-table">
           <thead>
             <tr>
-              <th scope="col">{words.live.from}</th>
-              <th scope="col">{words.live.to}</th>
-              <th scope="col">{words.live.at}</th>
+              <th scope="col">{words.list.name}</th>
+              <th scope="col">{words.live.kind}</th>
+              <th scope="col">{words.live.agent}</th>
+              <th scope="col">{words.live.state}</th>
+              <th scope="col">{words.live.started}</th>
             </tr>
           </thead>
           <tbody>
-            {edges.map((edge) => (
-              <tr key={`${edge.from}->${edge.to}`}>
-                <td>{byId.get(edge.from)?.label ?? edge.from}</td>
-                <td>{byId.get(edge.to)?.label ?? edge.to}</td>
-                <td className="ahk-nowrap">{when(edge.at, words)}</td>
+            {nodes.map((node) => (
+              <tr key={node.id} aria-selected={selected === node.id}>
+                <td>
+                  <button type="button" className="ahk-rowbtn" onClick={() => setSelected(node.id)} data-testid={`live-row-${node.id}`}>
+                    {node.label}
+                  </button>
+                </td>
+                <td className="ahk-nowrap">{words.kind[node.kind] ?? node.kind}</td>
+                <td>{node.agent}</td>
+                <td className="ahk-nowrap">
+                  <Badge variant={tone(node.state)}>{words.state[node.state]}</Badge>
+                </td>
+                <td className="ahk-nowrap">{when(node.started, words)}</td>
               </tr>
             ))}
           </tbody>
         </table>
-      ) : null}
+        {edges.length ? (
+          <table className="ahk-table" aria-label={words.live.edgesLabel}>
+            <thead>
+              <tr>
+                <th scope="col">{words.live.from}</th>
+                <th scope="col">{words.live.to}</th>
+                <th scope="col">{words.live.at}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {edges.map((edge) => (
+                <tr key={`${edge.from}->${edge.to}`}>
+                  <td>{byId.get(edge.from)?.label ?? edge.from}</td>
+                  <td>{byId.get(edge.to)?.label ?? edge.to}</td>
+                  <td className="ahk-nowrap">{when(edge.at, words)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ) : null}
+      </div>
     </div>
   )
 }
