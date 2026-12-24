@@ -133,9 +133,10 @@ old `kiro-cli` also reads the model in each agent's own file: update it with
 that way yet.
 
 **Programs.** `python3`, `git`, `gh` and `kirocrew` have to be on the `PATH` of
-your terminal. When `git`, `gh` or `kirocrew` is missing there, or `git` is too
-old, the factory says so in one line and does not start. The same goes for a
-data folder with a `:` in its path.
+your terminal; `command -v kirocrew` says whether the last one is there. When
+`git`, `gh` or `kirocrew` is missing there, or `git` is too old, the factory
+says so in one line and does not start. The same goes for a data folder with a
+`:` in its path.
 
 **The login of `git`.** `gh auth setup-git` lets `git` push without asking for a
 password. This is for the roles, whose `git` goes by your settings. The
@@ -352,8 +353,9 @@ Use this command rather than opening the file yourself: on Linux, Kiro Crew can
 hold back a change made past it until you apply it. And do not set `hooks` as a
 whole with `kirocrew config set hooks`: that drops everything else in it.
 
-**It still says `False`.** Look for the same setting in
-`~/.kiro/crew/config.local.json`: what is there wins.
+**After you set it,** run the command that reads it again. It now says `True`,
+and Kiro Crew goes by it without a restart. If it still says `False`, look for
+the same setting in `~/.kiro/crew/config.local.json`: what is there wins.
 
 **To see that it works,** wait until the next role has started. "Unattended
 operation" under "Factory status" then says "Possible". Until then it may go on
@@ -371,6 +373,15 @@ Started with `--start-with app`, the factory does not start a role with the
 `kirocrew` command. It asks the app's backend, and the backend asks Kiro Crew in
 the app's name. There is no switch for it on the page.
 
+- **The permission.** This way needs `=/api/spawn`. If you installed the app
+  with it from the beginning, you approved it when you enabled the app. After an
+  update that brought it, press "Approve new permissions" on the app's Details
+  page.
+- **An earlier version.** If the factory ran here with one, restart Kiro Crew
+  and [move its record](../README.md#move-the-factorys-record-once). That is
+  needed once.
+- **With launchd or systemd,** add `--start-with app` to the end of the last
+  line of `~/.config/agent-harness-kit/factory.sh`, and start it as before.
 - **The folders behind it.** Kiro Crew closes the folder for the asks,
   `data/factory/starts/`, and the one with the record and your presses,
   `data/factory/record/`, to the agents' file tools and in the sandbox they run
@@ -393,6 +404,9 @@ the app's name. There is no switch for it on the page.
 
 ## What stays after you stop it
 
+Stop the factory before you uninstall the app: launchd and systemd would
+otherwise keep trying to start a program that is gone.
+
 Started again, the factory goes on where it was. That includes its count of
 writes to GitHub, at most 60 an hour by default: a restart does not begin a new
 one.
@@ -411,10 +425,11 @@ it still merges.
 
 ## A token of its own, in detail
 
-This belongs to [A token of its own](../README.md#a-token-of-its-own). The
-factory hands the token to `gh` for its work on GitHub, and not to `git`. The
-factory's own `git` uses the login you gave `gh`, and the push, which a role
-makes, uses your git login.
+This belongs to [A token of its own](../README.md#a-token-of-its-own). As long
+as the factory uses your own `gh` login, its status page says so. The factory
+hands the token to `gh` for its work on GitHub, and not to `git`. The factory's
+own `git` uses the login you gave `gh`, and the push, which a role makes, uses
+your git login.
 
 | Permission | Access |
 |---|---|

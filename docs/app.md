@@ -128,10 +128,10 @@ though its keys, their order and its values stay as they were.
 **What is read-only here**
 
 - Kiro Crew's own agents: `kirocrew.json`, `kirocrew-worker.json` and the other
-  files Kiro Crew writes into `~/.kiro/agents/`. The list of names is from Kiro
-  Crew 0.15.0. A name that is not on it, such as your own
-  `kirocrew-custom.json`, stays editable, and a file of one of those names in a
-  project's `.kiro/agents/` is the project's.
+  files Kiro Crew writes into `~/.kiro/agents/`. The list of names is in
+  `backend/agents.py`, from Kiro Crew 0.15.0. A name that is not on it, such as
+  your own `kirocrew-custom.json`, stays editable, and a file of one of those
+  names in a project's `.kiro/agents/` is the project's.
 - A Markdown definition in `~/.kiro/agents/`: edit that file itself.
 - An agent whose name does not point at one file. When two files in the folder
   answer to the same name, the page tells you to edit the file.
@@ -179,9 +179,10 @@ workflow composer are left out, and what only works inside an AI-DLC workflow
 The page shows each agent as missing, unfinished, installed, or changed (its
 file is not what this version's kit holds). It previews every file it would
 write, and writes only when you press install. A file that already exists is
-overwritten only when you tick it. Overwriting puts back what the kit defines;
-MCP servers and skills you added to that agent stay. An install writes nothing
-outside `~/.kiro/agents/`, except the copy of a file it overwrites.
+overwritten only when you tick it, and the old file is backed up first.
+Overwriting puts back what the kit defines; MCP servers and skills you added to
+that agent stay. An install writes nothing outside `~/.kiro/agents/`, except the
+copy of a file it overwrites.
 
 - **Unfinished.** An install is two steps: the dashboard makes an empty agent
   and then fills it in. If the second step fails, what is left is that empty
@@ -326,7 +327,8 @@ starts no other program, and has no install script and no hook. This chapter is
 about the backend and the page. The factory is a second program, which only you
 start: [Running the factory](running-the-factory.md) says what it does. Of the
 two programs, Kiro Crew's trust prompt and its app sandbox cover the backend
-only.
+only. The factory runs outside both, like any program you start in a terminal.
+Unless you start it with `--start-with app`, the backend has no agent started.
 
 **What it reads**
 
