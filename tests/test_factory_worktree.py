@@ -10,6 +10,7 @@ import http.server
 import json
 import os
 import re
+import resource
 import shutil
 import signal
 import stat
@@ -1500,6 +1501,206 @@ class CopyTests(WorktreeCase):
                 self.trees.refresh()
 
 
+class TakeInTests(WorktreeCase):
+    """The newest default branch in a unit that stood still, and nothing of the unit lost."""
+
+    def as_it_is(self, path: Path) -> tuple:
+        return path.stat().st_ino, self.git(path, "rev-parse", "HEAD"), self.git(path, "status", "--porcelain", "--ignored"), self.all_of(path)
+
+    def not_taken(self, path: Path) -> None:
+        before = self.as_it_is(path)
+        self.assertFalse(self.trees.take_in(REQUEST, "u1", BRANCH))
+        self.assertEqual(self.as_it_is(path), before)
+
+    def test_it_is_merged_on_top_of_the_units_work(self):
+        path, head = self.pushed_unit()
+        newest = self.land("later.txt")
+        self.assertTrue(self.trees.take_in(REQUEST, "u1", BRANCH))
+        self.assertEqual(self.git(path, "log", "-1", "--format=%P|%an|%ae|%cn|%ce|%s"), f"{head} {newest}|t|t@example.invalid|t|t@example.invalid|Merge main into {BRANCH}")
+        self.assertEqual(sorted(one.name for one in path.iterdir()), [".git", "README", "later.txt", "work.txt"])
+        self.assertEqual((self.git(path, "symbolic-ref", "--short", "HEAD"), self.git(path, "status", "--porcelain")), (BRANCH, ""))
+        self.assertIsNone(self.trees.work_problem(REQUEST, "u1", BRANCH))
+        self.assertIn("+work.txt", self.trees.diff(REQUEST, "u1"))
+        self.assertNotIn("later.txt", self.trees.diff(REQUEST, "u1"))
+        self.assertEqual(self.trees.pushed_head(BRANCH), head)  # the factory pushes nothing
+        self.git(path, "push", "--quiet", "origin", BRANCH)  # and the role needs no force
+        self.assertEqual((list((self.root / "gone").iterdir()), self.warned), ([], []))
+        again = self.as_it_is(path)
+        self.assertTrue(self.trees.take_in(REQUEST, "u1", BRANCH))
+        self.assertEqual(self.as_it_is(path), again)
+
+    def test_a_unit_without_a_commit_gets_no_merge(self):
+        path = self.trees.fresh(REQUEST, "u1", BRANCH)
+        newest = self.land("later.txt")
+        self.assertTrue(self.trees.take_in(REQUEST, "u1", BRANCH))
+        self.assertEqual(self.git(path, "rev-parse", "HEAD"), newest)
+        self.assertEqual(self.trees.work_problem(REQUEST, "u1", BRANCH), "the branch has no commit of its own")
+
+    def test_nothing_changes_while_the_branch_holds_the_newest(self):
+        path, _head = self.pushed_unit()
+        (path / "loose.txt").write_text("x", encoding="utf-8")
+        for taken_by_a_role in (False, True):
+            if taken_by_a_role:
+                self.land("later.txt")
+                self.git(path, "fetch", "--quiet", "origin")
+                self.git(path, "merge", "--quiet", "--no-edit", "origin/main")
+            before = self.as_it_is(path)
+            self.assertTrue(self.trees.take_in(REQUEST, "u1", BRANCH))
+            self.assertEqual(self.as_it_is(path), before)
+
+    def test_what_needs_a_role_stays_as_it_is(self):
+        elsewhere = {  # commits that may be nowhere else, and that the unit's branch does not hold
+            "submodule": lambda path: (path / ".git/modules/lib").mkdir(parents=True),
+            "stash": lambda path: ((path / "half.txt").write_text("half done", encoding="utf-8"), self.git(path, "stash", "--include-untracked")),
+            "another branch": lambda path: self.git(path, "branch", "backup", "HEAD^"),
+            "another branch beside the unit's": lambda path: self.git(path, "branch", f"{BRANCH}-2"),
+            "a worktree of it": lambda path: self.git(path, "worktree", "add", "--quiet", "--detach", str(self.folder / "beside")),
+            "a repository in it": self.with_a_repository_in_it,
+        }
+        packed = {f"{name}, packed": name for name in ("stash", "another branch", "another branch beside the unit's")}
+        for name in ("conflict", "changed", "new file", "no common commit", *elsewhere, *packed):
+            with self.subTest(name):
+                path = self.trees.fresh(REQUEST, "u1", BRANCH)
+                self.commit(path, "work.txt")
+                if name == "conflict":
+                    (self.side / "work.txt").write_text("theirs", encoding="utf-8")
+                    self.git(self.side, "add", "work.txt")
+                self.land(f"later {name}.txt")
+                if name == "changed":
+                    (path / "work.txt").write_text("half done", encoding="utf-8")
+                elif name == "new file":
+                    (path / "half.txt").write_text("half done", encoding="utf-8")
+                elif name in elsewhere or name in packed:
+                    elsewhere[packed.get(name, name)](path)
+                    if name in packed:
+                        self.git(path, "pack-refs", "--all")
+                        self.assertFalse((path / ".git/refs/stash").exists() or (path / ".git/refs/heads/backup").exists())
+                elif name == "no common commit":
+                    other = self.git(self.side, "commit-tree", "-m", "anew", "HEAD^{tree}")
+                    self.git(self.side, "push", "--quiet", "--force", "origin", f"{other}:refs/heads/main")
+                self.not_taken(path)
+                self.git(self.side, "push", "--quiet", "--force", "origin", "HEAD:main")
+                if name == "conflict":
+                    self.git(self.side, "rm", "--quiet", "work.txt")
+                    self.land("without it.txt")
+
+    def with_a_repository_in_it(self, path: Path) -> None:
+        """One a role began in the unit's folder and added as it is: git keeps the name of its commit and nothing of what is in it."""
+        self.git(path, "init", "--quiet", "sub")
+        self.commit(path / "sub", "inner.txt")
+        self.git(path, "add", "sub")
+        self.git(path, "commit", "--quiet", "-m", "sub")
+
+    def test_what_a_role_put_back_or_took_away_is_no_reason_to_wait(self):
+        path, _head = self.pushed_unit()
+        (path / "README").write_text("half done", encoding="utf-8")
+        self.git(path, "stash")
+        self.git(path, "stash", "pop")
+        self.git(path, "commit", "--quiet", "--all", "-m", "done")
+        self.git(path, "branch", "backup/one")
+        for number, tidied in enumerate((False, True)):
+            if tidied:
+                self.git(path, "branch", "backup/one")
+                self.git(path, "gc", "--quiet")
+            self.git(path, "branch", "--quiet", "-D", "backup/one")
+            newest = self.land(f"later {number}.txt")
+            self.assertTrue(self.trees.take_in(REQUEST, "u1", BRANCH))
+            self.assertEqual(self.git(path, "log", "-1", "--format=%P").split()[1], newest)
+
+    def test_files_that_cannot_be_deleted_stop_nobody(self):
+        """A merge with conflicts, or a process that was killed, leaves a role's files in the closed folder. Here they are in a folder that
+        is deeper than the number of files this process may have open."""
+        path, left = self.trees.fresh(REQUEST, "u1", BRANCH), self.root / "record/git/making/new"
+        deep = path.joinpath(*["d"] * 150)
+        deep.mkdir(parents=True)
+        (deep / "x").write_text("x", encoding="utf-8")
+        self.git(path, "add", ".")
+        self.commit(path, "work.txt")
+        (self.side / "work.txt").write_text("theirs", encoding="utf-8")
+        self.git(self.side, "add", "work.txt")
+        self.land("later.txt")
+        most = resource.getrlimit(resource.RLIMIT_NOFILE)
+        resource.setrlimit(resource.RLIMIT_NOFILE, (100, most[1]))
+        self.addCleanup(resource.setrlimit, resource.RLIMIT_NOFILE, most)
+        for killed in (False, True):
+            with self.subTest(killed=killed):
+                self.warned.clear()
+                if killed:
+                    with mock.patch.object(Worktrees, "_merge", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+                        self.trees.take_in(REQUEST, "u1", BRANCH)
+                else:
+                    self.not_taken(path)
+                self.assertEqual((left.exists(), len(self.warned)), (killed, 0 if killed else 1))
+                for request in ("req-0123456789ac", "req-0123456789ad"):
+                    other = f"factory/{request}-u1-x"
+                    self.commit(self.trees.fresh(request, "u1", other), "own.txt")
+                    self.assertIsNone(self.trees.work_problem(request, "u1", other))
+                    self.assertFalse(left.exists())
+                self.assertEqual(len(self.warned), 1)
+                self.assertIn("could not be deleted: 1. They are in factory/gone", self.warned[0])
+                self.assertTrue((self.trees.refresh() / "later.txt").exists())
+                self.not_taken(path)
+
+    def test_a_folder_that_is_not_the_units_is_left_alone(self):
+        path = self.trees.fresh(REQUEST, "u1", BRANCH)
+        self.land("later.txt")
+        self.git(path, "switch", "--quiet", "-c", "elsewhere")
+        with self.assertRaisesRegex(WorktreeError, "not on the unit's branch"):
+            self.trees.take_in(REQUEST, "u1", BRANCH)
+        self.trees.remove(REQUEST, "u1")
+        with self.assertRaisesRegex(WorktreeError, "not there any more"):
+            self.trees.take_in(REQUEST, "u1", BRANCH)
+        self.assertFalse(path.exists())
+
+    def test_no_program_a_role_names_runs(self):
+        """Its settings, its hooks, and the names of a merge driver and a filter in the files of its commit."""
+        path = self.trees.fresh(REQUEST, "u1", BRANCH)
+        (path / ".gitattributes").write_text("* merge=m filter=f\n", encoding="utf-8")
+        (path / "README").write_text("one\n", encoding="utf-8")
+        self.git(path, "add", ".")
+        self.git(path, "commit", "--quiet", "-m", "work")
+        program = self.folder / "program.sh"
+        program.write_text(f"#!/bin/sh\ntouch '{self.folder}/ran'\ncat\n", encoding="utf-8")
+        program.chmod(0o755)
+        settings = f'[merge "m"]\n\tdriver = {program}\n[filter "f"]\n\tsmudge = {program}\n\tclean = {program}\n\trequired = true\n[commit]\n\tgpgSign = true\n[gpg]\n\tprogram = {program}\n'
+        for place in (path / ".git/config", self.folder / ".gitconfig"):
+            with open(place, "a", encoding="utf-8") as config:
+                config.write(settings)
+        for hook in ("pre-merge-commit", "commit-msg", "post-merge", "post-checkout"):
+            (path / ".git/hooks").mkdir(exist_ok=True)
+            shutil.copy(program, path / ".git/hooks" / hook)
+        newest = self.git(self.side, "commit-tree", "-p", "HEAD", "-m", "later", "HEAD^{tree}")
+        self.git(self.side, "push", "--quiet", "origin", f"{newest}:refs/heads/main")
+        self.assertTrue(self.trees.take_in(REQUEST, "u1", BRANCH))
+        self.assertFalse((self.folder / "ran").exists())
+        self.assertFalse((path / ".git/hooks").exists() or "driver" in (path / ".git/config").read_text(encoding="utf-8"))
+
+    def test_a_process_that_ends_while_the_folder_is_changed_loses_no_commit(self):
+        """At each move, and with a disk that says no in the place of it."""
+        rename, moves = os.rename, []
+
+        def counted(*args, **how) -> None:
+            moves.append(args)
+            if len(moves) == at:
+                raise problem
+            rename(*args, **how)
+
+        for problem in (KeyboardInterrupt(), OSError("no")):
+            for at in (1, 2):
+                with self.subTest(at=at, problem=problem):
+                    path = self.trees.fresh(REQUEST, "u1", BRANCH)
+                    head = self.commit(path, "work.txt")
+                    newest = self.land(f"later {at} {type(problem).__name__}.txt")
+                    moves.clear()
+                    with mock.patch.object(worktree.os, "rename", counted), self.assertRaises((KeyboardInterrupt, WorktreeError)):
+                        self.trees.take_in(REQUEST, "u1", BRANCH)
+                    self.assertEqual(path.exists(), at == 1)
+                    self.trees._take_away()  # what the next `refresh` does with the old folder
+                    self.assertTrue(self.trees.take_in(REQUEST, "u1", BRANCH))
+                    self.assertEqual(self.git(path, "log", "-1", "--format=%P"), f"{head} {newest}")
+                    self.trees.remove(REQUEST, "u1")
+
+
 class WhereGitRunsTests(WorktreeCase):
     """The one rule: the factory's git works on a repository in the closed folder, and a role's folder is read alone."""
 
@@ -1547,6 +1748,9 @@ class WhereGitRunsTests(WorktreeCase):
         self.assertIn("+work.txt", self.trees.diff(REQUEST, "u1", head))
         self.assertEqual(self.trees.existing(REQUEST, "u1", BRANCH), path)
         self.land("later.txt")
+        self.assertFalse(self.trees.take_in(REQUEST, "u1", BRANCH))
+        (path / "loose.txt").unlink()
+        self.assertTrue(self.trees.take_in(REQUEST, "u1", BRANCH))
         self.trees.refresh()
         self.trees.remove(REQUEST, "u1")
         return path
@@ -1702,6 +1906,15 @@ class EarlierVersionTests(WorktreeCase):
         self.assertEqual(self.trees.left(), [(REQUEST, "u1")])
         self.assertTrue(self.trees.remove(REQUEST, "u1"))
         self.assertEqual((self.trees.left(), self.path.exists(), self.warned), ([], False, []))
+
+    def test_a_unit_that_stood_still_over_the_update_gets_the_newest_default_branch(self):
+        head, before = self.commit(self.path, "work.txt"), self.all_of(self.old)
+        newest = self.land("later.txt")
+        self.assertTrue(self.trees.take_in(REQUEST, "u1", BRANCH))
+        self.assertEqual(self.git(self.path, "log", "-1", "--format=%P"), f"{head} {newest}")
+        self.assertTrue((self.path / ".git").is_dir())
+        self.assertIsNone(self.trees.work_problem(REQUEST, "u1", BRANCH))
+        self.assertEqual(self.all_of(self.old), before)
 
     def test_what_comes_after_it_has_the_new_form(self):
         other = f"factory/{REQUEST}-u2-page"

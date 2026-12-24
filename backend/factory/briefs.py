@@ -35,6 +35,12 @@ _COMMITS = (
     "No commit message has a word that closes an issue before its number, such as `Fix #12`, `Closes #12` or `Resolves #12`: "
     "write `Refs #12`.\n"
 )
+# For who commits, when the factory could not do it (`Worktrees.take_in`). `prepare_pr` does so every time.
+_TAKE_IN = (
+    "Before anything else, take in what {default_branch} got since this unit began. Commit what an earlier try left in the worktree, or drop "
+    "what is of no use. Then `git fetch origin` and merge origin/{default_branch}; do not rebase. When the merge has conflicts, resolve "
+    "them so that both changes stay, and say in implementation.md in which files and how."
+)
 # The checks of a pull request run as the pull request itself says, so a green one means only what the change left of them.
 _WEAKER_CHECKS = (
     "Look also for a change that makes the project's checks weaker: its CI configuration, a test, a linter or a type check that is "
@@ -131,7 +137,8 @@ BRIEFS: dict[str, Brief] = {
         "Get the unit's branch ready for a pull request. The factory opens the pull request and merges it; you do neither.\n"
         f"{_WORKTREE}\n"
         "1. `git fetch origin`. When origin/{branch} exists, merge it in if it has commits that are not here, then merge "
-        "origin/{default_branch}. When it does not exist yet, rebase on origin/{default_branch}. Never force a push.\n"
+        "origin/{default_branch}. When it does not exist yet, rebase on origin/{default_branch}, or merge it when the branch has a merge already. "
+        "Never force a push.\n"
         "When the rebase or a merge has conflicts, resolve them so that both changes stay. Say in pr-body.md that there were "
         "conflicts, in which files, and how you resolved them.\n"
         "2. Run the project's checks as its CI does. Build and commit what the project keeps built in the repository, if anything. "
@@ -159,10 +166,10 @@ BRIEFS: dict[str, Brief] = {
 
 def task(
     stage: str, label: str, folder: Path, kept: Path, unit_id: str | None, can_write: bool,
-    clone: Path, worktree: Path | None, branch: str, default_branch: str, head: str = "",
+    clone: Path, worktree: Path | None, branch: str, default_branch: str, head: str = "", taken_in: bool = True,
 ) -> str:
     """The whole task text of one run. `folder` is where the roles leave their files, `kept` where the factory keeps its own;
-    `can_write` says whether the role has a tool that writes."""
+    `can_write` says whether the role has a tool that writes, `taken_in` whether nothing of the default branch waits for this role."""
     brief = BRIEFS[stage]
     names = {
         "clone": str(clone),
@@ -188,6 +195,7 @@ def task(
         *(f"- {path}" for path in reads),
         "",
         brief.says.format(**names),
+        *([] if taken_in or stage not in ("implement", "fix") else [_TAKE_IN.format(**names)]),
         "",
     ]
     if stage in VERDICTS:

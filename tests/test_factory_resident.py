@@ -176,6 +176,9 @@ class Trees:
             raise WorktreeError("the unit's worktree is not there any more")
         return self.world.root / "worktrees" / request_id / unit_id
 
+    def take_in(self, request_id: str, unit_id: str, branch: str) -> bool:
+        return True
+
     def work_problem(self, request_id: str, unit_id: str, branch: str) -> str | None:
         return self.problem
 

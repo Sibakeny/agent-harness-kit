@@ -191,6 +191,7 @@ class Resident:
         self._board = runner.Board(False, False)
         self._mode = ""
         before, now = self.state.status.start_with, launcher.start_with
+        self._as_before = before == now  # else what the status says of running alone is about the other way, or about one nobody knows
         self._new_way = set() if before in (None, now) else {f"start_way_now_{now}"}  # for as long as this process lives
         for code in self._new_way:
             self._say(CHANGED_WAY[code])
@@ -311,7 +312,10 @@ class Resident:
             self._said_alive = now
             last = self.state.status
             warnings = tuple(sorted({one for one in last.warnings if one not in CHANGED_WAY} | self._new_way))
-            self._save(status=dataclasses.replace(last, alive=True, pid=os.getpid(), last_tick=now, start_with=self.launcher.start_with, warnings=warnings))
+            alone = last.unattended_possible if self._as_before or runner.asks_before_tools(last.approval_mode) else self._alone
+            self._save(status=dataclasses.replace(
+                last, alive=True, pid=os.getpid(), last_tick=now, start_with=self.launcher.start_with, unattended_possible=alone, warnings=warnings,
+            ))
 
     def goodbye(self) -> None:
         """The last word of a process that ends in order."""
@@ -1348,13 +1352,17 @@ class Resident:
     def _prepare(self, request: Request, run: StageRun) -> str:
         """The folder of code, the files the stage reads that code makes, a clean place for what it leaves; the task text."""
         folder, kept, trees, unit_id = self._folder(request), self._kept(request), self._git(), run.unit_id
-        worktree, branch, head = None, "", ""
+        worktree, branch, head, taken = None, "", "", True
         if unit_id is not None:
             if self._approved(request, kept) is None:
                 raise NotStarted("the copies of the approved plan or of the request's text were changed")
             unit = request.unit(unit_id)
             branch, own = unit.branch, kept / f"units/{unit_id}"
             begun = any(one.unit_id == unit_id and one.ref is not None for one in request.runs)
+            if begun and self._goes_on(request, run):
+                taken = trees.take_in(request.id, unit_id, branch)
+                if not taken:
+                    self._say(f"{request.id}: the newest `{self.settings.default_branch}` is not in {unit_id} yet: it has conflicts, a submodule, or work its branch does not hold (changes, a stash, another branch). A role takes it in")
             worktree = (trees.existing if begun else trees.fresh)(request.id, unit_id, branch)
             spec = {"notice": runner.DATA_MARK, **to_json(unit.spec)}
             self._write(own / "unit.json", json.dumps(spec, ensure_ascii=False, indent=1) + "\n")
@@ -1368,7 +1376,17 @@ class Resident:
         for name in runner.outputs_of(run.stage, unit_id):
             self._clear(self._left_in(request, run.stage) / name)  # what is there after the run is this run's
         can_write = self._role(run.role)[1]
-        return briefs.task(run.stage, self._label(request, run), folder, kept, unit_id, can_write, trees.clone, worktree, branch, self.settings.default_branch, head)
+        return briefs.task(run.stage, self._label(request, run), folder, kept, unit_id, can_write, trees.clone, worktree, branch, self.settings.default_branch, head, taken)
+
+    @staticmethod
+    def _goes_on(request: Request, run: StageRun) -> bool:
+        """Whether this run comes after a person's `resume` of its unit, which may have stood still for days, and before a role that
+        commits has done its stage since. Not one of the review: it is about the head on GitHub. Nor one beside a run that is at work
+        in the same folder."""
+        resumed = max((one.at for one in request.events if one.kind == "resumed"), default=0.0)
+        others = [one for one in request.runs if one.unit_id == run.unit_id and one.id != run.id]
+        done = any(one.status == "finished" and one.stage in ("implement", "fix", "prepare_pr") and one.started_at >= resumed for one in others)
+        return run.stage != "review" and resumed > request.unit(run.unit_id).started_at and not done and not any(one.status in LIVE for one in others)
 
     def _alive_runs(self) -> int:
         """The places that are taken. A run its request waits for has one from the moment it is written down, also while a
@@ -1606,7 +1624,8 @@ class Resident:
         ))
 
     def _unattended(self) -> bool | None:
-        """False while the machine asks a person before a run starts or before a tool; None until the first run started."""
+        """False while the machine asks a person before a run starts or before a tool; None until the first run started, and again
+        when the roles are started another way than before."""
         if runner.asks_before_tools(self._mode) or "runs_waiting_for_start_approval" in self._warnings:
             return False
         if self._alone is not None:
@@ -1614,7 +1633,7 @@ class Resident:
         before = self.state.status
         # A False from when the machine asked before a tool may have been about the tools alone. It does not any more, so nothing
         # is known before the next run starts.
-        return None if runner.asks_before_tools(before.approval_mode) else before.unattended_possible
+        return before.unattended_possible if self._as_before and not runner.asks_before_tools(before.approval_mode) else None
 
 
 def _private(folder: Path) -> None:

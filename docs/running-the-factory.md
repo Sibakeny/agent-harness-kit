@@ -316,7 +316,9 @@ record](../README.md#move-the-factorys-record-once).
 
 "Factory status" shows the start command with `--start-with app` when the
 factory was started that way last. If you start it the other way than before, the
-page and the log say so.
+page and the log say so. The first update to this version is the exception: the
+page does not know yet how you started the factory, so its command comes without
+`--start-with app` and nothing warns you. If you used it before, add it yourself.
 
 Requests that are open go on after an update. If `data/factory/repos/` is there,
 an earlier version made it: you can delete it once every request from before the
