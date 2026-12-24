@@ -53,6 +53,10 @@ class RedTest(unittest.TestCase):
 
     def test_passes(self):
         pass
+
+    @unittest.expectedFailure
+    def test_fails_as_expected(self):
+        self.assertEqual(1, 2)
 """
 DYING = """
 import os
@@ -81,9 +85,9 @@ class RunTestsTest(unittest.TestCase):
     def test_failures_errors_and_skips_are_counted_and_named_and_the_status_is_1(self):
         code, out, err = self.run_on({"green": GREEN, "red": RED}, workers="2")
         self.assertEqual(code, 1, out + err)
-        self.assertIn("\nRan 6 tests in ", out)
+        self.assertIn("\nRan 7 tests in ", out)
         self.assertIn("(2 modules in 2 pieces on 2 processes)", out)
-        self.assertIn("\nFAILED (failures=1, errors=1, skipped=1)\n", out)
+        self.assertIn("\nFAILED (failures=1, errors=1, skipped=1, expected failures=1)\n", out)  # unittest's own order
         self.assertIn("\nFAIL: test_red.RedTest.test_fails\n", out)
         self.assertIn("\nERROR: test_red.RedTest.test_errors\n", out)
         self.assertIn("\nskipped: test_green.GreenTest.test_skipped: not today\n", out)
@@ -96,6 +100,8 @@ class RunTestsTest(unittest.TestCase):
         self.assertIn("\nOK (skipped=1)\n", out)
         self.assertNotIn("FAIL", out)
         self.assertEqual(err, "")
+        self.assertEqual(out.count("== started tests/test_green.py\n"), 1)  # once, when the process starts
+        self.assertLess(out.index("== started tests/test_green.py\n"), out.index("== tests/test_green.py ("))
 
     def test_each_modules_output_is_printed_whole_under_its_own_heading(self):
         code, out, _ = self.run_on({"green": GREEN, "blue": BLUE}, workers="2")
@@ -111,9 +117,9 @@ class RunTestsTest(unittest.TestCase):
     def test_one_process_runs_the_plain_unittest_command(self):
         code, out, err = self.run_on({"green": GREEN, "red": RED}, workers="1")
         self.assertEqual(code, 1, out + err)
-        self.assertIn("Ran 6 tests in ", err)  # unittest's own report, on stderr, and no heading of this script's
-        self.assertIn("FAILED (failures=1, errors=1, skipped=1)", err)
-        self.assertNotIn("== tests/", out + err)
+        self.assertIn("Ran 7 tests in ", err)  # unittest's own report, on stderr, and no heading of this script's
+        self.assertIn("FAILED (failures=1, errors=1, skipped=1, expected failures=1)", err)
+        self.assertNotIn("== ", out + err)
         self.assertNotIn("processes", out + err)
         code, out, err = self.run_on({"green": GREEN}, workers="1")
         self.assertEqual(code, 0, out + err)
@@ -133,6 +139,11 @@ class RunTestsTest(unittest.TestCase):
         self.assertIn("(1 modules in 3 pieces on 2 processes)", out)
         for piece in (1, 2, 3):
             self.assertRegex("\n" + out, rf"\n== tests/test_six\.py \[{piece}/3\] \(\d+\.\ds, exit 0\)\n")
+            # Each piece says that it started, right away, before anything of its output: a run that hangs shows where.
+            self.assertLess(out.index(f"== started tests/test_six.py [{piece}/3]\n"), out.index(f"== tests/test_six.py [{piece}/3] ("))
+        self.assertEqual(out.count("== started "), 3)
+        # Two processes start at once, so two pieces say so before the first of them is done.
+        self.assertEqual(out[:out.index("\n== tests/test_six.py [")].count("== started "), 2, out)
         self.assertEqual(sorted(line for line in out.splitlines() if "says" in line), [f"test_{w} (test_six.SixTest.test_{w}) ... six says {w}" for w in "abcdef"])
         self.assertIn("\nRan 6 tests in ", out)
 
@@ -141,13 +152,15 @@ class RunTestsTest(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         module, result = Path(folder.name) / "test_red.py", Path(folder.name) / "result.json"
         module.write_text(RED, encoding="utf-8")
-        for piece, pieces, ids, code in ((1, 3, ["test_red.RedTest.test_fails"], 1), (0, 3, ["test_red.RedTest.test_errors"], 1), (2, 3, ["test_red.RedTest.test_passes"], 0), (0, 1, ["test_red.RedTest.test_errors", "test_red.RedTest.test_fails", "test_red.RedTest.test_passes"], 1)):
+        every = ["test_red.RedTest.test_errors", "test_red.RedTest.test_fails", "test_red.RedTest.test_fails_as_expected", "test_red.RedTest.test_passes"]
+        for piece, pieces, ids, code in ((1, 3, [every[1]], 1), (0, 3, [every[0], every[3]], 1), (2, 3, [every[2]], 0), (0, 1, every, 1)):
             with self.subTest(piece=piece, pieces=pieces):
                 done = subprocess.run([sys.executable, str(SCRIPT), "--one", str(module), str(piece), str(pieces), str(result)], capture_output=True, text=True, timeout=60)
                 counts = json.loads(result.read_text(encoding="utf-8"))
                 self.assertEqual((done.returncode, counts["ran"]), (code, len(ids)), done.stderr)
                 ran = sorted(line.split("(")[1].split(")")[0] for line in done.stderr.splitlines() if line.startswith("test_") and " ... " in line)
                 self.assertEqual(ran, ids, done.stderr)
+                self.assertEqual(counts["expected_failures"], sum(1 for one in ids if one.endswith("as_expected")))
 
     def test_a_folder_without_test_modules_is_a_failure(self):
         code, out, err = self.run_on({}, workers="2")

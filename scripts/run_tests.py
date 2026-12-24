@@ -5,8 +5,9 @@
 
 The test modules under tests/ (test_*.py) run in processes of their own, as many at once as the machine has CPUs, up
 to 8; TEST_WORKERS=<n> sets the number. A long module is cut into pieces, each a process of its own, so that no one
-module keeps every other process waiting at the end. The output of each process is printed whole once it has finished,
-so the lines of two never mix, and the end names every failure, error and skip with the number of tests run. Exit
+module keeps every other process waiting at the end. One line says when each process starts, so that a run that hangs
+still shows where; its output is printed whole once it has finished, so the lines of two never mix; and the end names
+every failure, error and skip with the number of tests run. Exit
 status 1 when a test failed or a process could not report, 0 otherwise.
 
 TEST_WORKERS=1 runs the one command this replaced, `python3 -m unittest discover -s tests -p 'test_*.py' -v`, as it is.
@@ -63,6 +64,7 @@ def run_one(module: Path, piece: int, pieces: int, result_file: Path) -> int:
         "errors": [test.id() for test, _ in result.errors],
         "unexpected_successes": [test.id() for test in result.unexpectedSuccesses],
         "skipped": [[test.id(), reason] for test, reason in result.skipped],
+        "expected_failures": len(result.expectedFailures),
     }), encoding="utf-8")
     return 0 if result.wasSuccessful() else 1
 
@@ -85,6 +87,8 @@ def main(environ=os.environ) -> int:
     def run(job):
         module, piece, pieces = job
         name = str(module) if pieces == 1 else f"{module} [{piece + 1}/{pieces}]"
+        with printing:
+            print(f"== started {name}", flush=True)
         with tempfile.TemporaryDirectory(prefix="run-tests-") as scratch:
             result_file = Path(scratch) / "result.json"
             with (Path(scratch) / "output.log").open("w+b") as log:
@@ -110,6 +114,7 @@ def main(environ=os.environ) -> int:
     errors = [name for counts in reported for name in counts["errors"]]
     unexpected = [name for counts in reported for name in counts["unexpected_successes"]]
     skipped = [(name, reason) for counts in reported for name, reason in counts["skipped"]]
+    expected = sum(counts["expected_failures"] for counts in reported)
     # A process that ended before its tests reported, or with a failing status that its counts do not explain.
     broken = [(name, code, counts) for name, code, counts in outcomes
               if counts is None or (code != 0 and not (counts["failures"] or counts["errors"] or counts["unexpected_successes"]))]
@@ -117,11 +122,12 @@ def main(environ=os.environ) -> int:
     print(f"Ran {sum(counts['ran'] for counts in reported)} tests in {time.monotonic() - started:.3f}s "
           f"({len(modules)} modules in {len(jobs)} pieces on {workers} processes)")
     print()
-    problems = [(name, len(found)) for name, found in (("failures", failures), ("errors", errors + broken), ("unexpected successes", unexpected)) if found]
-    if problems:
-        print("FAILED (" + ", ".join(f"{name}={count}" for name, count in problems + ([("skipped", len(skipped))] if skipped else [])) + ")")
-    else:
-        print("OK" + (f" (skipped={len(skipped)})" if skipped else ""))
+    problems = bool(failures or errors or unexpected or broken)
+    # The counts in unittest's own order, and only those that are not zero, as unittest prints them.
+    counted = (("failures", len(failures)), ("errors", len(errors) + len(broken)), ("skipped", len(skipped)),
+               ("expected failures", expected), ("unexpected successes", len(unexpected)))
+    told = ", ".join(f"{name}={count}" for name, count in counted if count)
+    print(("FAILED" if problems else "OK") + (f" ({told})" if told else ""))
     for name in failures:
         print(f"FAIL: {name}")
     for name in errors:

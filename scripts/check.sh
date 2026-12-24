@@ -4,35 +4,36 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-# The UI checks and the Python tests run at the same time. Each writes to a file of its own, and the two are printed
-# one after the other, so their lines never mix.
-ui_log="$(mktemp)"
-tests_log="$(mktemp)"
-trap 'rm -f "$ui_log" "$tests_log"' EXIT
-
+# The page's build runs first, by itself: it empties ui/dist and writes it again, and a Python test reads ui/dist.
+echo "== UI: build"
 (
   cd ui
   if [ ! -d node_modules ] || [ "${CI:-}" = "true" ]; then
     npm ci --no-audit --no-fund
   fi
+  npm run build
+)
+
+# Then the page's types and tests run at the same time as the Python tests. The Python tests, the long side, write to
+# the terminal as they go, so that a run that hangs shows where it is; the page's checks write to a file of their own
+# that is printed once both are done, so the lines of the two never mix.
+ui_log="$(mktemp)"
+trap 'rm -f "$ui_log"' EXIT
+(
+  cd ui
   npm run typecheck
   npm test
-  npm run build
 ) >"$ui_log" 2>&1 &
 ui_pid=$!
 
-python3 scripts/run_tests.py >"$tests_log" 2>&1 &
-tests_pid=$!
+echo "== tests"
+tests_status=0
+python3 scripts/run_tests.py || tests_status=$?
 
 ui_status=0
 wait "$ui_pid" || ui_status=$?
-echo "== UI: types, tests, build"
+echo "== UI: types, tests"
 cat "$ui_log"
-
-tests_status=0
-wait "$tests_pid" || tests_status=$?
-echo "== tests"
-cat "$tests_log"
 
 if [ "$ui_status" -ne 0 ] || [ "$tests_status" -ne 0 ]; then
   echo "failed: UI checks exit $ui_status, Python tests exit $tests_status" >&2

@@ -51,15 +51,17 @@ One command says pass or fail:
 bash scripts/check.sh
 ```
 
-It type-checks, tests and builds the page and runs the Python tests at the
-same time, then prints the two outputs one after the other; when `kirocrew` is
-on the `PATH`, it also validates the specs in `kit/agents/`, `agents/` and
-`dev-agents/`. The Python tests run through `python3 scripts/run_tests.py`:
-the modules under `tests/` in processes of their own, a long module cut into
-pieces, as many processes at once as the machine has CPUs (up to 8;
-`TEST_WORKERS=<n>` sets the number), each process's output printed whole, and
-the failures, errors and skips listed at the end. `TEST_WORKERS=1` runs them
-one after another with `python3 -m unittest discover -s tests`, as before.
+It builds the page first, then type-checks and tests it while the Python
+tests run; the Python tests write to the terminal as they go, and the page's
+checks are printed after them. When `kirocrew` is on the `PATH`, it also
+validates the specs in `kit/agents/`, `agents/` and `dev-agents/`. The Python
+tests run through `python3 scripts/run_tests.py`: the modules under `tests/`
+in processes of their own, a long module cut into pieces, as many processes at
+once as the machine has CPUs (up to 8; `TEST_WORKERS=<n>` sets the number). A
+line says when each process starts, its output is printed whole once it ends,
+and the failures, errors and skips are listed at the end. `TEST_WORKERS=1`
+runs them one after another with `python3 -m unittest discover -s tests`, as
+before.
 
 CI runs the same command on Ubuntu, with Python 3.12 (the one Kiro Crew ships
 for app backends) and 3.14. There it also fails when the committed `ui/dist`
