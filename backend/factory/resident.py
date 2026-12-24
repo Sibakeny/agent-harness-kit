@@ -1947,7 +1947,7 @@ def main(argv: list[str] | None = None) -> int:
     before = {name: signal.signal(name, stop) for name in (signal.SIGINT, signal.SIGTERM)}
     try:
         try:
-            resident = build(root, args.repo, log, args.start_with, launched_by=args.launched_by)
+            resident = build(root, args.repo, log, args.start_with, args.launched_by)
         except Exception as error:  # noqa: BLE001 - every reason not to start is said in one line
             log(f"cannot start: {redactor(root, args.repo).line(str(error))}")
             return 2

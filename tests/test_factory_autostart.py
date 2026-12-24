@@ -289,7 +289,7 @@ class ResidentTests(unittest.TestCase):
             for more, wanted in (([], "hand"), (["--launched-by", "hand"], "hand"), (["--launched-by", "launchd"], "launchd"), (["--launched-by", "systemd"], "systemd")):
                 with mock.patch.object(resident, "build", side_effect=ValueError) as build:
                     self.assertEqual(resident.main(["--data", folder, "--repo", REPO, *more]), 2)
-                self.assertEqual((build.call_args.args[3], build.call_args.kwargs), ("cli", {"launched_by": wanted}))
+                self.assertEqual((build.call_args.args[3:], build.call_args.kwargs), (("cli", wanted), {}))
             with self.assertRaises(SystemExit), mock.patch("sys.stderr", io.StringIO()):
                 resident.main(["--data", folder, "--repo", REPO, "--launched-by", "cron"])
 
