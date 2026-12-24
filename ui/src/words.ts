@@ -73,6 +73,8 @@ export interface Words {
     tagPlaceholder: string
     tagsNote: string
     pathLabel: string
+    /** On a narrow page the detail takes the place of the list. */
+    back: string
     markdownTools: string
   }
   spend: {
@@ -267,7 +269,7 @@ const JA: Words = {
     status: '状態',
     tags: 'タグ',
     never: 'まだ一度も',
-    pickOne: '行を選ぶと、右に能力と編集が出ます。',
+    pickOne: '行を選ぶと、能力と編集が出ます。',
     problems: '読めなかった定義ファイル',
     ledgerNote: '実行の記録は、このアプリが 10 分ごとに自分のデータ領域へ控えます（Kiro Crew は終わったサブエージェントの記録を約 1 時間で消すためです）。控えるのは、エージェント名、時刻、実行の ID、親のセッション、フォルダだけです。',
   },
@@ -295,6 +297,7 @@ const JA: Words = {
     tagPlaceholder: '新しいタグ',
     tagsNote: 'タグはこのアプリの中だけに保存され、定義ファイルには書きません。',
     pathLabel: 'ファイル',
+    back: '一覧へ戻る',
     markdownTools: 'Markdown の定義のツールは、ファイルの中で直してください。',
   },
   spend: {
@@ -542,6 +545,7 @@ const EN: Words = {
     tagPlaceholder: 'New tag',
     tagsNote: 'Tags are kept inside this app only; they are never written to the definition file.',
     pathLabel: 'File',
+    back: 'Back to the list',
     markdownTools: 'For a Markdown definition, change the tools in the file itself.',
   },
   spend: {

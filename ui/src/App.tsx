@@ -4,8 +4,7 @@
 import * as sdk from '@kirocrew/app-sdk'
 import { Btn, PageHeader } from '@kirocrew/app-sdk/ui'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react'
-import { AgentDetail } from './AgentDetail'
-import { AgentList } from './AgentList'
+import { AgentsPanel } from './AgentsPanel'
 import { client as makeClient, failure } from './api'
 import { factoryClient } from './factory/api'
 import { APPROVALS_LEVEL, approvalsClient } from './factory/approvals'
@@ -48,12 +47,12 @@ export default function AgentHarnessKit() {
   const [view, setView] = useState<View>('live')
   const place = useFactoryPlace()
   const waiting = useWaitingCount(factory, view === 'factory')
-  const frame = useRef<HTMLDivElement>(null)
   const page = useRef<HTMLDivElement>(null)
   const [inventory, setInventory] = useState<Inventory | null>(null)
   // What was thrown, not a sentence: the sentence is made when drawing, in the language of that moment.
   const [listError, setListError] = useState<unknown>(null)
   const [selected, setSelected] = useState<AgentRow | null>(null)
+  const [opens, setOpens] = useState(0)
   const [days, setDays] = useState('')
   const [daysSaid, setDaysSaid] = useState<{ saved: true } | { thrown: unknown } | null>(null)
 
@@ -126,12 +125,16 @@ export default function AgentHarnessKit() {
 
   const known = useMemo(() => new Set((inventory?.agents ?? []).map((row) => row.name)), [inventory])
 
+  const openRow = (row: AgentRow) => {
+    setSelected(row)
+    setOpens((before) => before + 1)
+  }
+
   const openAgent = (name: string) => {
     const row = inventory?.agents.find((one) => one.name === name)
     if (!row) return
-    setSelected(row)
+    openRow(row)
     show('agents')
-    frame.current?.querySelector<HTMLElement>('#ahk-nav-agents')?.focus()
   }
 
   const tagged = (tags: string[]) => {
@@ -180,7 +183,7 @@ export default function AgentHarnessKit() {
       />
       {/* Outside the frame: the picker is placed against the window, and a width container would take the window's place. */}
       {Picker && NARROWED.includes(view) ? <Picker open={picking} onOpenChange={setPicking} anchorRef={browse} startPath={project} onSelect={open} /> : null}
-      <div className="ahk-frame" ref={frame}>
+      <div className="ahk-frame">
         <div className="ahk-shell">
           <SideNav words={words} factoryWords={factoryWordsFor(words)} view={view} page={place.page} waiting={waiting} onView={show} onPage={place.go} />
           <div className="ahk-page" ref={page}>
@@ -230,10 +233,7 @@ export default function AgentHarnessKit() {
                 ) : null}
                 {!inventory && !listError ? <Loading>{words.loading}</Loading> : null}
                 {inventory ? (
-                  <div className="ahk-layout">
-                    <AgentList rows={inventory.agents} problems={inventory.problems} project={project} selected={selected?.name ?? null} onSelect={setSelected} />
-                    {selected ? <AgentDetail key={`${selected.origin}:${selected.path || selected.name}`} client={client} row={selected} project={project} onSaved={() => void readAgents()} onTags={tagged} /> : null}
-                  </div>
+                  <AgentsPanel client={client} inventory={inventory} project={project} selected={selected} opens={opens} onOpen={openRow} onSaved={() => void readAgents()} onTags={tagged} />
                 ) : null}
               </Screen>
             </section>
