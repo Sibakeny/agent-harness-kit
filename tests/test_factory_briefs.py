@@ -132,8 +132,12 @@ class BriefTests(unittest.TestCase):
                 self.assertIn("Do not run the command that runs all of the project's checks: the next stage runs it once, and the pull request's CI runs it again.", text)
                 self.assertNotRegex(text, r"[Rr]un the project's checks")
                 self.assertIn("which tests and checks you ran with their result", text)
+                self.assertIn("build it and commit it too: it is part of the change", text)  # else verify's build leaves the worktree dirty
         self.assertIn("Run also the test or check that a finding names", text_of("fix"))
         self.assertNotIn("Run also the test or check that a finding names", text_of("implement"))
+        for stage in STAGES:  # a red CI names the job that runs all of them, and ci.txt carries no log
+            with self.subTest(stage):
+                self.assertEqual("the red check it names is the job that runs all of the project's checks, run that command once" in text_of(stage), stage == "fix")
         for stage in STAGES:
             with self.subTest(stage):
                 self.assertEqual("run it yourself" in text_of(stage), stage == "verify")  # the one run of all of them
@@ -142,6 +146,8 @@ class BriefTests(unittest.TestCase):
         self.assertNotRegex(text, r"[Rr]un the project's checks as")
         self.assertIn("Build and commit what the project keeps built in the repository, if anything", text)
         self.assertIn("Only when you resolved a conflict, run the tests that cover the files you resolved.", text)
+        self.assertIn("1. When `git status` shows files that an earlier stage built and did not commit, commit them first; do not drop them. Then `git fetch origin`.", text)
+        self.assertIn("When the build fails, push all the same and say in pr-body.md that it failed and what it printed: CI catches it.", text)
 
     def test_the_reviewer_reads_whether_the_checks_pass_from_ci_and_the_verification(self):
         for name in ("units/u1/pr-body.md", "units/u1/verification.md"):
@@ -152,7 +158,7 @@ class BriefTests(unittest.TestCase):
         self.assertIn("Whether the checks pass, read from ci.txt and verification.md.", text)
         self.assertIn("the role that took it in and pushed ran no checks, and CI is what checked what it pushed", text)
         self.assertIn("When ci.txt is green and verification.md says that all passed, the checks are no finding.", text)
-        self.assertIn("When ci.txt is red, when verification.md has a failure, or when pr-body.md says that a test failed after a conflict was resolved, the verdict is NOT-READY", text)
+        self.assertIn("When ci.txt is red, when verification.md has a failure, or when pr-body.md says that a test failed after a conflict was resolved or that the build failed, the verdict is NOT-READY", text)
         self.assertNotIn("ran the checks again", text)
         self.assertNotIn("the CI may not run that check", text)
 

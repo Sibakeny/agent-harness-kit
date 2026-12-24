@@ -47,6 +47,8 @@ _OWN_CHECKS = (
     "Run the tests that cover what you changed, and the project's quick checks when it has them, such as a type check or a linter. "
     "Do not run the command that runs all of the project's checks: the next stage runs it once, and the pull request's CI runs "
     "it again.\n"
+    "When what you changed goes into something the project keeps built in the repository, such as a bundle under a `dist` folder, "
+    "build it and commit it too: it is part of the change.\n"
 )
 # The checks of a pull request run as the pull request itself says, so a green one means only what the change left of them.
 _WEAKER_CHECKS = (
@@ -118,7 +120,9 @@ BRIEFS: dict[str, Brief] = {
         f"{_WORKTREE} Do not push at all; a later stage does.\n"
         "Start with `git fetch origin`. When origin/{branch} has commits that are not here, a person added them: merge them in first.\n"
         f"{_OWN_CHECKS}"
-        "Run also the test or check that a finding names, when it is one you can run here, so that it passes now. "
+        "Run also the test or check that a finding names, when it is one you can run here, so that it passes now. One exception: when "
+        "the finding is ci.txt and the red check it names is the job that runs all of the project's checks, run that command once to "
+        "see what failed in it.\n"
         "Commit everything: at the end `git status` is clean.\n"
         f"{_COMMITS}"
         "implementation.md says what changed in the whole unit, which tests and checks you ran with their result, and what is left.",
@@ -146,14 +150,16 @@ BRIEFS: dict[str, Brief] = {
         ("{kept}/{u}/unit.json", "{u}/implementation.md", "{u}/verification.md"),
         "Get the unit's branch ready for a pull request. The factory opens the pull request and merges it; you do neither.\n"
         f"{_WORKTREE}\n"
-        "1. `git fetch origin`. When origin/{branch} exists, merge it in if it has commits that are not here, then merge "
+        "1. When `git status` shows files that an earlier stage built and did not commit, commit them first; do not drop them. "
+        "Then `git fetch origin`. When origin/{branch} exists, merge it in if it has commits that are not here, then merge "
         "origin/{default_branch}. When it does not exist yet, rebase on origin/{default_branch}, or merge it when the branch has a merge already. "
         "Never force a push.\n"
         "When the rebase or a merge has conflicts, resolve them so that both changes stay. Say in pr-body.md that there were "
         "conflicts, in which files, and how you resolved them.\n"
         "2. Do not run the project's checks: verification.md has their result, and the pull request's CI runs them again on what you "
         "push. Build and commit what the project keeps built in the repository, if anything: its CI configuration or its check script "
-        "says what is built and compared, such as a bundle under a `dist` folder. Run that build command alone, not the checks around it.\n"
+        "says what is built and compared, such as a bundle under a `dist` folder. Run that build command alone, not the checks around it. "
+        "When the build fails, push all the same and say in pr-body.md that it failed and what it printed: CI catches it.\n"
         "Only when you resolved a conflict, run the tests that cover the files you resolved. When a test fails, push all the same and "
         "say in pr-body.md which one fails and what it printed: the reviewer reads it, and the unit goes back to the developer.\n"
         "3. `git push origin {branch}`, with the branch named like this. `git status` is clean afterwards.\n"
@@ -171,7 +177,8 @@ BRIEFS: dict[str, Brief] = {
         "commit you were handed. verification.md is the one run of all of the project's checks on the unit's branch, before the default "
         "branch was taken in; the role that took it in and pushed ran no checks, and CI is what checked what it pushed. When ci.txt is "
         "green and verification.md says that all passed, the checks are no finding. When ci.txt is red, when verification.md has a "
-        "failure, or when pr-body.md says that a test failed after a conflict was resolved, the verdict is NOT-READY, and the findings "
+        "failure, or when pr-body.md says that a test failed after a conflict was resolved or that the build failed, the verdict is "
+        "NOT-READY, and the findings "
         "name the check. The change itself you judge whatever the checks say: what diff.patch does, whether it does what unit.json says, "
         "and what it breaks.\n"
         f"{_WEAKER_CHECKS}"
