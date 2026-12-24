@@ -8,6 +8,9 @@
 // is running (the card itself never changes size). When the person asked
 // their OS for less motion none of that runs; the state is then told by the
 // mark's shape, by colour, and by the table under the picture.
+//
+// The picture and what was chosen in it stand first. The same facts as tables
+// come after them, open to begin with, since they stand in for the picture.
 
 import { Badge, Btn } from '@kirocrew/app-sdk/ui'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -31,6 +34,9 @@ export interface LiveGraphProps {
   shown: boolean
   /** How often to read again; tests pass a small number or 0 for never. */
   pollMs?: number
+  /** The agents the list has: only the definition of one of these can be opened, and only with `onOpen`. */
+  known?: ReadonlySet<string>
+  onOpen?: (name: string) => void
 }
 
 function prefersReducedMotion(): boolean {
@@ -62,7 +68,7 @@ function Mark({ state, cx, cy }: { state: NodeState; cx: number; cy: number }) {
   return <path className="ahk-mark" data-mark="done" d={`M ${cx - 4.5} ${cy + 0.5} L ${cx - 1.25} ${cy + 3.75} L ${cx + 4.75} ${cy - 3.5}`} />
 }
 
-export function LiveGraph({ client, project, shown, pollMs = POLL_MS }: LiveGraphProps) {
+export function LiveGraph({ client, project, shown, pollMs = POLL_MS, known, onOpen }: LiveGraphProps) {
   const words = useWords()
   const [picture, setPicture] = useState<Picture | null>(null)
   // What was thrown, not a sentence: the sentence is made when drawing, in the language of that moment.
@@ -75,7 +81,7 @@ export function LiveGraph({ client, project, shown, pollMs = POLL_MS }: LiveGrap
   const flowing = useRef(new Map<string, number>())
   const fresh = useRef(new Map<string, number>())
   // The ids of the last picture; null until one was read, so the first picture does not "appear" all at once.
-  const known = useRef<Set<string> | null>(null)
+  const drawn = useRef<Set<string> | null>(null)
   const [, bump] = useState(0)
   const graph = useRef<SVGSVGElement>(null)
   const visible = () => typeof document === 'undefined' || document.visibilityState !== 'hidden'
@@ -86,8 +92,8 @@ export function LiveGraph({ client, project, shown, pollMs = POLL_MS }: LiveGrap
       since.current = next.now
       const now = Date.now()
       for (const edge of next.recent) flowing.current.set(edge.to, now + FLOW_MS)
-      if (known.current) for (const node of next.nodes) if (!known.current.has(node.id)) fresh.current.set(node.id, now + APPEAR_MS)
-      known.current = new Set(next.nodes.map((node) => node.id))
+      if (drawn.current) for (const node of next.nodes) if (!drawn.current.has(node.id)) fresh.current.set(node.id, now + APPEAR_MS)
+      drawn.current = new Set(next.nodes.map((node) => node.id))
       for (const marks of [flowing.current, fresh.current]) for (const [id, until] of marks) if (until <= now) marks.delete(id)
       setPicture(next)
       setError(null)
@@ -100,7 +106,7 @@ export function LiveGraph({ client, project, shown, pollMs = POLL_MS }: LiveGrap
     since.current = null
     flowing.current.clear()
     fresh.current.clear()
-    known.current = null
+    drawn.current = null
     setSelected(null)
     setPicture(null)
   }, [project])
@@ -108,7 +114,7 @@ export function LiveGraph({ client, project, shown, pollMs = POLL_MS }: LiveGrap
   // Switching between "recent" and "all" swaps most of the picture: that is not news, so nothing appears or flows for it.
   useEffect(() => {
     fresh.current.clear()
-    known.current = null
+    drawn.current = null
   }, [show])
 
   useEffect(() => {
@@ -154,6 +160,8 @@ export function LiveGraph({ client, project, shown, pollMs = POLL_MS }: LiveGrap
   const placed = useMemo(() => place(nodes, edges), [nodes, edges])
   const byId = useMemo(() => new Map(nodes.map((node) => [node.id, node])), [nodes])
   const chosen = selected ? byId.get(selected) ?? null : null
+  // The agent whose definition can be opened from here, if any.
+  const listed = chosen && onOpen && known?.has(chosen.agent) ? chosen.agent : ''
   const now = Date.now()
   const flows = (to: string) => !reduced && (flowing.current.get(to) ?? 0) > now
   const appears = (id: string) => !reduced && (fresh.current.get(id) ?? 0) > now
@@ -202,7 +210,6 @@ export function LiveGraph({ client, project, shown, pollMs = POLL_MS }: LiveGrap
             {hidden > 0 ? <span data-testid="live-hidden"> {words.live.hidden(hidden)}</span> : null}
           </p>
         ) : null}
-        {reduced ? <p className="ahk-note">{words.live.reduced}</p> : null}
         {!picture && !error ? <Loading>{words.loading}</Loading> : null}
         <div className="ahk-layout">
           <div className="ahk-graphcol">
@@ -231,7 +238,7 @@ export function LiveGraph({ client, project, shown, pollMs = POLL_MS }: LiveGrap
                   width={placed.width}
                   height={placed.height}
                   viewBox={`0 0 ${placed.width} ${placed.height}`}
-                  role="img"
+                  role="group"
                   aria-label={words.live.heading}
                   data-testid="live-graph"
                   data-reduced-motion={reduced ? 'true' : undefined}
@@ -276,6 +283,7 @@ export function LiveGraph({ client, project, shown, pollMs = POLL_MS }: LiveGrap
                           tabIndex={0}
                           role="button"
                           aria-label={`${words.live.select(name)}: ${words.kind[node.kind] ?? node.kind}, ${words.state[node.state]}`}
+                          aria-current={selected === node.id ? 'true' : undefined}
                           onClick={pick}
                           onKeyDown={(event) => {
                             if (event.key === 'Enter' || event.key === ' ') {
@@ -311,63 +319,75 @@ export function LiveGraph({ client, project, shown, pollMs = POLL_MS }: LiveGrap
               <li>{words.live.legendSub}</li>
               <li>{words.live.legendEdge}</li>
             </ul>
+            {reduced ? <p className="ahk-note">{words.live.reduced}</p> : null}
           </div>
           <aside className="ahk-card ahk-inset" aria-live="polite" data-testid="live-detail">
-            <h2>{words.live.detail}</h2>
+            <div className="ahk-agenthead">
+              <h2>{words.live.detail}</h2>
+              {listed ? (
+                <Btn onClick={() => onOpen?.(listed)} data-testid="live-open-agent">
+                  {words.live.openAgent}
+                  <span className="ahk-hidden">{words.live.openAgentOf(listed)}</span>
+                </Btn>
+              ) : null}
+            </div>
             {chosen ? <NodeDetail node={chosen} nodes={nodes} words={words} /> : <p className="ahk-muted">{words.live.pickNode}</p>}
           </aside>
         </div>
-        <h3>{words.live.tableLabel}</h3>
-        <div className="ahk-scroll" role="region" aria-label={words.live.tableLabel} tabIndex={0}>
-          <table className="ahk-table" aria-label={words.live.tableLabel} data-testid="live-table">
-            <thead>
-              <tr>
-                <th scope="col">{words.list.name}</th>
-                <th scope="col">{words.live.kind}</th>
-                <th scope="col">{words.live.agent}</th>
-                <th scope="col">{words.live.state}</th>
-                <th scope="col">{words.live.started}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {nodes.map((node) => (
-                <tr key={node.id} aria-selected={selected === node.id}>
-                  <td>
-                    <button type="button" className="ahk-rowbtn" onClick={() => setSelected(node.id)} data-testid={`live-row-${node.id}`}>
-                      {node.label}
-                    </button>
-                  </td>
-                  <td className="ahk-nowrap">{words.kind[node.kind] ?? node.kind}</td>
-                  <td>{node.agent}</td>
-                  <td className="ahk-nowrap">
-                    <Badge variant={tone(node.state)}>{words.state[node.state]}</Badge>
-                  </td>
-                  <td className="ahk-nowrap">{when(node.started, words)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          {edges.length ? (
-            <table className="ahk-table" aria-label={words.live.edgesLabel}>
+        {/* Always drawn, `open` never changed and only hidden: whether the person closed it is kept by the browser, over every reading. */}
+        <details className="ahk-live-tables" open hidden={nodes.length === 0} data-testid="live-tables">
+          <summary>{words.live.tableLabel}</summary>
+          <div className="ahk-scroll" role="region" aria-label={words.live.tableLabel} tabIndex={0}>
+            <table className="ahk-table" aria-label={words.live.tableLabel} data-testid="live-table">
               <thead>
                 <tr>
-                  <th scope="col">{words.live.from}</th>
-                  <th scope="col">{words.live.to}</th>
-                  <th scope="col">{words.live.at}</th>
+                  <th scope="col">{words.list.name}</th>
+                  <th scope="col">{words.live.kind}</th>
+                  <th scope="col">{words.live.agent}</th>
+                  <th scope="col">{words.live.state}</th>
+                  <th scope="col">{words.live.started}</th>
                 </tr>
               </thead>
               <tbody>
-                {edges.map((edge) => (
-                  <tr key={`${edge.from}->${edge.to}`}>
-                    <td>{byId.get(edge.from)?.label ?? edge.from}</td>
-                    <td>{byId.get(edge.to)?.label ?? edge.to}</td>
-                    <td className="ahk-nowrap">{when(edge.at, words)}</td>
+                {nodes.map((node) => (
+                  <tr key={node.id} aria-selected={selected === node.id}>
+                    <td>
+                      <button type="button" className="ahk-rowbtn" onClick={() => setSelected(node.id)} aria-current={selected === node.id ? 'true' : undefined} data-testid={`live-row-${node.id}`}>
+                        {node.label}
+                      </button>
+                    </td>
+                    <td className="ahk-nowrap">{words.kind[node.kind] ?? node.kind}</td>
+                    <td>{node.agent}</td>
+                    <td className="ahk-nowrap">
+                      <Badge variant={tone(node.state)}>{words.state[node.state]}</Badge>
+                    </td>
+                    <td className="ahk-nowrap">{when(node.started, words)}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
-          ) : null}
-        </div>
+            {edges.length ? (
+              <table className="ahk-table" aria-label={words.live.edgesLabel}>
+                <thead>
+                  <tr>
+                    <th scope="col">{words.live.from}</th>
+                    <th scope="col">{words.live.to}</th>
+                    <th scope="col">{words.live.at}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {edges.map((edge) => (
+                    <tr key={`${edge.from}->${edge.to}`}>
+                      <td>{byId.get(edge.from)?.label ?? edge.from}</td>
+                      <td>{byId.get(edge.to)?.label ?? edge.to}</td>
+                      <td className="ahk-nowrap">{when(edge.at, words)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : null}
+          </div>
+        </details>
       </div>
     </Screen>
   )

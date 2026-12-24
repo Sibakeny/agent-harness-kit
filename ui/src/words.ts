@@ -183,6 +183,9 @@ export interface Words {
     legendEdge: string
     reduced: string
     detail: string
+    openAgent: string
+    /** For a screen reader, after "Open definition": whose. */
+    openAgentOf: (name: string) => string
     pickNode: string
     kind: string
     agent: string
@@ -409,6 +412,8 @@ const JA: Words = {
     legendEdge: '線: 左から右への呼び出し',
     reduced: '「動きを減らす」設定のため、動きは止めて印と色だけで示しています。',
     detail: '選んだもの',
+    openAgent: '定義を開く',
+    openAgentOf: (name) => `（${name}）`,
     pickNode: '図の中のものを選ぶと、ここに詳しく出ます。',
     kind: '種類',
     agent: 'エージェント',
@@ -657,6 +662,8 @@ const EN: Words = {
     legendEdge: 'Line: a call, from left to right',
     reduced: 'Motion is off because of your reduced-motion setting; marks and colour tell the state.',
     detail: 'Selected',
+    openAgent: 'Open definition',
+    openAgentOf: (name) => ` (${name})`,
     pickNode: 'Choose something in the picture to see it here.',
     kind: 'Kind',
     agent: 'Agent',

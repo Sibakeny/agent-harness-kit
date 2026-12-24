@@ -1,10 +1,13 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
+import App from '../src/App'
 import { client } from '../src/api'
 import { CARD } from '../src/layout'
 import { LiveGraph, POLL_MS } from '../src/LiveGraph'
+import { NARROW_STYLES, STYLES } from '../src/styles'
 import type { Picture } from '../src/types'
 import { fakeBackend, picture } from './sample'
+import { setApi } from './sample-app'
 import { setLocale } from './sdk-stub'
 
 const ACTIVITY = '/apps/agent-harness-kit/api/activity'
@@ -269,5 +272,182 @@ describe('LiveGraph', () => {
     await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('バックエンドで問題'))
     act(() => setLocale('en')) // what went wrong is said again in the new language
     expect(screen.getByRole('alert').textContent).toContain('Something went wrong in the backend')
+  })
+})
+
+const at = (id: string) => screen.getByTestId(id)
+const press = (id: string) => fireEvent.click(at(id))
+const inOrder = (...all: Element[]) => all.slice(1).every((one, index) => !!(all[index].compareDocumentPosition(one) & Node.DOCUMENT_POSITION_FOLLOWING))
+/** New objects at each reading, as a real answer is, so that everything is drawn again. */
+const again = (over: Partial<Picture> = {}) => ({ [ACTIVITY]: () => structuredClone({ ...picture, ...over }) })
+const NOTHING: Partial<Picture> = { nodes: [], edges: [], recent: [], total: 0, counts: { running: 0, idle: 0, done: 0 } }
+
+type Props = Partial<Parameters<typeof LiveGraph>[0]>
+/** The sample picture, drawn, with `over` in place of any property. */
+async function draw(over: Props = {}, answers: Parameters<typeof fakeBackend>[0] = again()) {
+  const { api, gets } = fakeBackend(answers)
+  const view = render(<LiveGraph client={client(api)} project="" shown pollMs={0} {...over} />)
+  await waitFor(() => expect(gets.length).toBeGreaterThan(0))
+  await act(async () => undefined)
+  /** Wait until the picture was read twice more: the first of the two has been drawn by then. */
+  const reread = async () => {
+    const before = gets.length
+    await waitFor(() => expect(gets.length).toBeGreaterThanOrEqual(before + 2))
+  }
+  return { ...view, gets, reread }
+}
+
+describe('from what was chosen to its definition', () => {
+  const known = new Set(['ahk-developer', ''])
+  const open = () => screen.queryByTestId('live-open-agent')
+
+  it('leads there for an agent the list has, whether it was chosen in the picture or in the table, and says whose it is', async () => {
+    const onOpen = vi.fn()
+    await draw({ known, onOpen })
+    expect(open()).toBeNull() // nothing is chosen yet
+    fireEvent.click(screen.getAllByTestId('live-node')[1])
+    expect(screen.getByRole('button', { name: '定義を開く（ahk-developer）' })).toBe(open())
+    expect(inOrder(screen.getByRole('heading', { name: '選んだもの' }), open()!, at('live-task'))).toBe(true)
+    press('live-open-agent')
+    expect(onOpen.mock.calls).toEqual([['ahk-developer']])
+    press('live-row-bbbb')
+    expect(open()).toBeNull()
+    press('live-row-aaaa')
+    act(() => setLocale('en'))
+    expect(open()!.textContent).toBe('Open definition (ahk-developer)')
+  })
+
+  it('is not offered for an agent the list has not, for one without a name, and where there is no list or nowhere to go', async () => {
+    const onOpen = () => undefined
+    const nameless = again({ nodes: picture.nodes.map((node) => (node.id === 'aaaa' ? { ...node, agent: '' } : node)) })
+    const cases: [string, Props, Parameters<typeof fakeBackend>[0]?][] = [
+      ['not in the list', { known: new Set(['kirocrew']), onOpen }],
+      ['no name', { known, onOpen }, nameless],
+      ['no list', { onOpen }],
+      ['nowhere to go', { known }],
+    ]
+    for (const [why, props, answers] of cases) {
+      const { unmount } = await draw(props, answers)
+      press('live-row-aaaa')
+      expect(at('live-task').textContent, why).toBe('Review the page of the project')
+      expect(open(), why).toBeNull()
+      unmount()
+    }
+  })
+
+  it('stays the same button, with the focus on it, when the picture is read again, and goes when the agent leaves the picture', async () => {
+    let gone = false
+    const { reread } = await draw({ known, onOpen: () => undefined, pollMs: 20 }, { [ACTIVITY]: () => structuredClone(gone ? { ...picture, ...NOTHING } : picture) })
+    press('live-row-aaaa')
+    const button = open()!
+    button.focus()
+    await reread()
+    expect(open()).toBe(button)
+    expect(document.activeElement).toBe(button)
+    gone = true
+    await waitFor(() => expect(open()).toBeNull())
+    expect(at('live-detail').textContent).toContain('図の中のものを選ぶと')
+  })
+
+  it('stays, with the picture and the tables, when a later reading fails', async () => {
+    let broken = false
+    const failed = () => Promise.reject(Object.assign(new Error('x'), { status: 500, body: '{"error":"server_error"}' }))
+    await draw({ known, onOpen: () => undefined, pollMs: 20 }, { [ACTIVITY]: () => (broken ? failed() : structuredClone(picture)) })
+    press('live-row-aaaa')
+    broken = true
+    await screen.findByRole('alert')
+    expect([open() !== null, screen.getAllByTestId('live-node').length, (at('live-tables') as HTMLDetailsElement).hidden]).toEqual([true, 3, false])
+  })
+
+  it('opens the agents at that agent, with the focus on its heading, and what was chosen is there on the way back', async () => {
+    const { api, gets } = fakeBackend()
+    setApi(api)
+    render(<App />)
+    await screen.findByTestId('agent-table')
+    press('live-show-all')
+    fireEvent.click((await screen.findAllByTestId('live-node'))[1])
+    ;(at('live-tables') as HTMLDetailsElement).open = false // what a press on the summary does in a browser
+    press('live-open-agent')
+    expect(at('tab-agents').getAttribute('aria-current')).toBe('page')
+    expect(at('agents-panel').dataset.show).toBe('detail')
+    expect([document.activeElement, at('agent-heading').textContent]).toEqual([at('agent-heading'), '能力: ahk-developer'])
+    await screen.findByTestId('agent-description')
+    expect(gets.some((path) => path.includes('/agents/detail') && path.includes('ahk-developer.json'))).toBe(true)
+    press('tab-live')
+    expect(at('live-open-agent').textContent).toContain('ahk-developer')
+    expect([at('live-show-all').getAttribute('aria-pressed'), (at('live-tables') as HTMLDetailsElement).open]).toEqual(['true', false])
+  })
+})
+
+describe('the picture first, and the rest after it', () => {
+  const tables = () => at('live-tables') as HTMLDetailsElement
+
+  it('has both tables folded in one place under the picture, open at first, and closed for as long as the person has them closed', async () => {
+    const { reread } = await draw({ pollMs: 20 })
+    expect([tables().open, tables().hidden, tables().querySelector('summary')!.textContent]).toEqual([true, false, '図と同じ内容の表'])
+    expect([...tables().querySelectorAll('table')].map((table) => table.getAttribute('aria-label'))).toEqual(['図と同じ内容の表', '呼び出しの一覧'])
+    expect(tables().contains(screen.getByRole('region', { name: '図と同じ内容の表' }))).toBe(true)
+    expect(inOrder(at('live-graph'), at('live-detail'), tables())).toBe(true)
+    const box = tables()
+    box.open = false // what a press on the summary does in a browser
+    await reread()
+    press('live-show-all')
+    await reread()
+    expect([tables() === box, box.open]).toEqual([true, false])
+  })
+
+  it('hides the tables while there is nothing in the picture, and has them as they were left when there is', async () => {
+    let empty = true
+    await draw({ pollMs: 20 }, { [ACTIVITY]: () => structuredClone(empty ? { ...picture, ...NOTHING } : picture) })
+    expect([at('live-empty') !== null, tables().hidden]).toEqual([true, true])
+    empty = false
+    await waitFor(() => expect(tables().hidden).toBe(false))
+    tables().open = false
+    empty = true
+    await waitFor(() => expect(tables().hidden).toBe(true))
+    empty = false
+    await waitFor(() => expect(tables().hidden).toBe(false))
+    expect(tables().open).toBe(false)
+  })
+
+  it('hides the tables before the first picture was read', () => {
+    const { api } = fakeBackend({ [ACTIVITY]: () => new Promise(() => undefined) })
+    render(<LiveGraph client={client(api)} project="" shown pollMs={0} />)
+    expect(screen.getByText('読み込んでいます…')).toBeTruthy()
+    expect(tables().hidden).toBe(true)
+  })
+
+  it('has the legend, and why nothing moves, right under the frame of the picture', async () => {
+    reducedMotion(true)
+    await draw()
+    const column = at('live-frame').parentElement!
+    const [legend, still] = [screen.getByRole('list', { name: '凡例' }), screen.getByText(/^「動きを減らす」設定のため/)]
+    expect([...column.children]).toEqual([at('live-frame'), legend, still])
+  })
+
+  it('marks the one chosen, in the picture and in the table, for a screen reader too, which can reach into the picture', async () => {
+    await draw()
+    const marked = () => [...document.querySelectorAll<HTMLElement>('[aria-current]')].map((one) => [one.dataset.testid, one.getAttribute('aria-current')])
+    expect(marked()).toEqual([])
+    const nodes = screen.getAllByTestId('live-node')
+    fireEvent.keyDown(nodes[1], { key: 'Enter' })
+    expect(marked()).toEqual([['live-node', 'true'], ['live-row-aaaa', 'true']])
+    expect(nodes[1].getAttribute('aria-current')).toBe('true')
+    press('live-row-bbbb')
+    expect(marked()).toEqual([['live-node', 'true'], ['live-row-bbbb', 'true']])
+    expect(nodes[2].getAttribute('aria-current')).toBe('true')
+    // An image would be read as one thing, and the buttons in it left out.
+    expect(at('live-graph').getAttribute('role')).toBe('group')
+    expect(screen.getByRole('group', { name: 'いま動いているもの' })).toBe(at('live-graph'))
+  })
+
+  it('has the rules for a narrow page, where the detail comes under the picture, and for a seen focus on what opens', () => {
+    expect(STYLES).toMatch(/\.ahk-graphwrap \{[^}]*max-height: 560px;/)
+    const narrow = NARROW_STYLES.slice(NARROW_STYLES.indexOf('@container ahk-page (max-width: 719px)'))
+    expect(narrow).toContain('.ahk-graphwrap { max-height: min(560px, 50vh); }')
+    for (const summary of ['.ahk-live-tables > summary', '.ahk-parts summary', '.ahk-screen-more summary']) {
+      const rule = STYLES.split('\n').find((line) => line.includes(`${summary}:focus-visible`))
+      expect(rule, summary).toContain('outline: 2px solid var(--accent)')
+    }
   })
 })

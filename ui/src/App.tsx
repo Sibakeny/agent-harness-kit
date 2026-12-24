@@ -219,7 +219,7 @@ export default function AgentHarnessKit() {
             ) : null}
             {/* Every view stays drawn and is only hidden, so a choice or a half-written text is there on the way back. */}
             <section aria-label={words.tabs.live} hidden={view !== 'live'}>
-              <LiveGraph client={client} project={project} shown={view === 'live'} />
+              <LiveGraph client={client} project={project} shown={view === 'live'} known={known} onOpen={openAgent} />
             </section>
             <section aria-label={words.tabs.factory} hidden={view !== 'factory'}>
               <FactoryTab client={factory} approvals={approvals} place={place} useWords={useWords} shown={view === 'factory'} />

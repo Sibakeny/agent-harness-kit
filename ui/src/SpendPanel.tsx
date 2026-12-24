@@ -109,6 +109,17 @@ export function SpendPanel({ client, project, shown, known, onOpen }: SpendPanel
       supplement={
         current ? (
           <>
+            {/* These two are about the table, so they are left out where there is none. */}
+            {current.agents.length && current.total.unpriced > 0 ? (
+              <p className="ahk-note" data-testid="spend-unpriced">
+                {words.spend.unpricedNote(current.total.unpriced)}
+              </p>
+            ) : null}
+            {current.agents.length && hasCredits ? (
+              <p className="ahk-note" data-testid="spend-credits-note">
+                {words.spend.creditsNote}
+              </p>
+            ) : null}
             {current.elsewhere.turns > 0 ? (
               <p className="ahk-note" data-testid="spend-elsewhere">
                 {words.spend.elsewhere(units(current.elsewhere, words))}
@@ -165,16 +176,6 @@ export function SpendPanel({ client, project, shown, known, onOpen }: SpendPanel
                     <p>{words.spend.estimateWhy}</p>
                   </details>
                 </div>
-              ) : null}
-              {total.unpriced > 0 ? (
-                <p className="ahk-note" data-testid="spend-unpriced">
-                  {words.spend.unpricedNote(total.unpriced)}
-                </p>
-              ) : null}
-              {hasCredits ? (
-                <p className="ahk-note" data-testid="spend-credits-note">
-                  {words.spend.creditsNote}
-                </p>
               ) : null}
               {/* The table may be wider than the page: it scrolls, a shade at an edge says there is more, and the keyboard reaches it. */}
               <div className="ahk-scroll" role="region" aria-label={words.spend.tableLabel} tabIndex={0} data-testid="spend-scroll">
