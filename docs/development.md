@@ -89,14 +89,14 @@ excepted.
 ## The review agents
 
 `dev-agents/` holds the specs of the three review agents used while this app is
-worked on: one for the code, one for the page as a person meets it, and one for a
-new version as the App Store's maintainers meet it. They have the shell, to run
-the checks, and no file-writing tool; their prompts tell them not to change
+worked on: one for the code, one for the page as a person meets it, and one for
+a new version as the App Store's maintainers meet it. They have the shell, to
+run the checks, and no file-writing tool; their prompts tell them not to change
 files.
 
 They are not part of the app: `app.json` lists the ten copies in `agents/`, no
-other agent and no skill. The kit's agents are installed only from the page, when
-you press install.
+other agent and no skill. The kit's agents are installed only from the page,
+when you press install.
 
 ## The App Store
 
@@ -111,9 +111,9 @@ python3 scripts/store_check.py --local    # the commit checked out here, before 
 ```
 
 It clones the catalog and this repository into a temporary folder, runs the
-catalog's own tests and tools on the commit, and lists what a person still has to
-read. For an app the catalog does not list yet, it adds the entry a first listing
-asks for, and prints it. It posts nothing.
+catalog's own tests and tools on the commit, and lists what a person still has
+to read. For an app the catalog does not list yet, it adds the entry a first
+listing asks for, and prints it. It posts nothing.
 
 ## Pictures
 
@@ -129,8 +129,8 @@ All of them are under `assets/`. `app.json` lists what the App Store shows.
 **The six** show the page in an earlier layout: its views are tabs across the
 top, where there is a menu at the side now, the factory is not among them, and
 the kit's agents have the model `auto`. The page is as it was built from
-`ui/src/` then, in English, with made-up agents and chats and the dashboard's own
-stylesheet. Buttons and badges come from the dashboard at run time; in these
+`ui/src/` then, in English, with made-up agents and chats and the dashboard's
+own stylesheet. Buttons and badges come from the dashboard at run time; in these
 pictures a plain stand-in draws them. File paths are shown as a made-up home
 folder (`/Users/sam/.kiro`), not the folder the pictures were taken in. The
 script that drew them is not kept here: pictures taken from a running dashboard
@@ -139,12 +139,12 @@ can take their place.
 **The two of the factory** show the page as it is now. To take them again:
 
 1. Serve the committed `ui/dist/index.mjs` from a small server on `127.0.0.1`,
-   with the styles, fonts and components of an installed Kiro Crew, read from its
-   own files (it was 0.16.1). The server used for these is not kept here. Ask no
-   running app for anything.
+   with the styles, fonts and components of an installed Kiro Crew, read from
+   its own files (it was 0.16.1). The server used for these is not kept here.
+   Ask no running app for anything.
 2. Answer the page's calls with `fakeBackend` in `ui/test/sample.ts` and the
-   examples in `tests/fixtures/factory/api/`: `requests.json`, `status.json`, and
-   an empty list of actions.
+   examples in `tests/fixtures/factory/api/`: `requests.json`, `status.json`,
+   and an empty list of actions.
 3. Leave out the request in the state `received`, and give the other four titles
    that fit in two lines and numbers of their own:
 
@@ -157,8 +157,8 @@ can take their place.
 
 4. Set the language to English and the time zone to UTC, and press "Factory" in
    the menu.
-5. Use Chrome without a window, 1200 by 860 at scale 1, with a profile used once.
-   It needed `--no-sandbox`; open nothing but this page with it. Between the two
-   pictures change only `data-theme` on `<html>`.
+5. Use Chrome without a window, 1200 by 860 at scale 1, with a profile used
+   once. It needed `--no-sandbox`; open nothing but this page with it. Between
+   the two pictures change only `data-theme` on `<html>`.
 6. Look for mail addresses, folders of a machine and keys in the words on the
    page, and keep each file under 1 MB.
