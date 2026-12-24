@@ -345,6 +345,52 @@ class UnitStopsTest(unittest.TestCase):
         self.assertEqual((request.state, request.attention.reason), ("needs_attention", "run_failed_repeatedly"))
         self.assertEqual(request.unit("u1").resume_to, "fixing")
 
+    def lost(self, request, stage="fix", unit_id="u1", kind="run_failed", attempt=1):
+        """A run of this stage ended through no fault of its role."""
+        return machine.apply(request, event(kind, "clock" if kind == "run_timed_out" else "factory", request.updated_at + 1, unit_id, run=f"{unit_id or '-'}:{stage}:{attempt}", counted=False), SETTINGS)
+
+    def test_a_run_that_ended_through_no_fault_of_its_role_is_no_failure_and_has_a_limit_of_its_own(self):
+        fixing = machine.apply(self.request, event("ci_red", "github", self.t + 1, "u1", head=HEAD_1), SETTINGS)
+        planning = machine.apply(sample.issue_request(), event("intake_started", "factory", sample.T0 + 1), SETTINGS)
+        for start, stage, unit_id, state in ((fixing, "fix", "u1", "fixing"), (planning, "intake", None, "intake")):
+            with self.subTest(stage):
+                request = start
+                for attempt in range(1, machine.MAX_UNCOUNTED + 1):
+                    request = self.lost(request, stage, unit_id, ("run_failed", "run_timed_out")[attempt % 2], attempt)
+                    here = request if unit_id is None else request.unit(unit_id)
+                    self.assertEqual((here.state, here.stage_failures, len(machine.uncounted_ends(request, unit_id, f"{unit_id or '-'}:{stage}:9"))), (state, 0, attempt))
+                stopped = self.lost(request, stage, unit_id, attempt=machine.MAX_UNCOUNTED + 1)
+                self.assertEqual((stopped.state, stopped.attention.reason, stopped.attention.unit_id), ("needs_attention", "run_failed_repeatedly", unit_id))
+                resumed = machine.apply(stopped, event("resumed", "person:page", stopped.updated_at + 1), SETTINGS)
+                again = self.lost(resumed, stage, unit_id, attempt=machine.MAX_UNCOUNTED + 2)  # it counts from the start
+                here = again if unit_id is None else again.unit(unit_id)
+                self.assertEqual((here.state, here.stage_failures, len(machine.uncounted_ends(again, unit_id, f"{unit_id or '-'}:{stage}:9"))), (state, 0, 1))
+
+    def test_the_failures_of_a_role_and_the_other_ends_are_counted_apart(self):
+        def failed(request, **data):
+            return machine.apply(request, event("run_failed", "factory", request.updated_at + 1, "u1", **data), SETTINGS)
+
+        request = machine.apply(self.request, event("ci_red", "github", self.t + 1, "u1", head=HEAD_1), SETTINGS)
+        for data in ({"run": "u1:fix:3"}, {"run": "u1:fix:6", "counted": 0}):  # an old record says nothing of it, and only `False` takes a failure away
+            request = failed(self.lost(self.lost(request)), **data)
+        self.assertEqual((request.state, request.unit("u1").stage_failures), ("building", SETTINGS.stage_retries))
+        request = self.lost(request)
+        self.assertEqual(request.state, "building")
+        self.assertEqual(failed(request, run="u1:fix:8").attention.reason, "run_failed_repeatedly")
+
+    def test_each_stage_and_each_visit_of_a_state_has_its_own_count_of_ends_without_a_fault(self):
+        request = sample.to_building(sample.issue_request())
+        request = machine.apply(request, event("unit_started", "factory", request.updated_at + 1, "u1"), SETTINGS)
+        request = machine.apply(request, event("implement_done", "role:ahk-developer", request.updated_at + 1, "u1"), SETTINGS)
+        for attempt in range(1, machine.MAX_UNCOUNTED + 1):  # two side by side are lost together, each time
+            request = self.lost(self.lost(request, "verify", attempt=attempt), "security", attempt=attempt)
+        self.assertEqual((request.state, request.unit("u1").stage_failures), ("building", 0))
+        self.assertEqual(self.lost(request, "security").state, "needs_attention")
+        request = machine.apply(request, event("verify_failed", "factory", request.updated_at + 1, "u1"), SETTINGS)
+        request = machine.apply(request, event("fix_done", "role:ahk-developer", request.updated_at + 1, "u1"), SETTINGS)
+        self.assertEqual(request.unit("u1").state, "verifying")
+        self.assertEqual((self.lost(request, "security").state, machine.uncounted_ends(request, "u1", "u1:security:9")), ("building", []))
+
     def test_a_check_or_a_verdict_for_another_head_moves_nothing(self):
         request, t = self.request, self.t
         with self.assertRaises(machine.IllegalTransition):

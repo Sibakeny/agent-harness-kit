@@ -617,7 +617,7 @@ class BusyTests(Case):
                         warned.append("kiro_crew_busy" in world.status.warnings)
                         if world.request.state == "done":
                             break
-                    self.assertEqual((world.request.state, world.kinds().count("run_failed"), world.kinds().count("run_blocked_on_approval")), ("done", 0, 0))
+                    self.assertEqual((world.request.state, len(world.uncounted()), world.kinds().count("run_failed"), world.kinds().count("run_blocked_on_approval")), ("done", 5, 5, 0))
                     self.assertEqual([run.status for run in world.runs(where.partition("/")[2]) if run.unit_id in (None, "u1")], ["failed"] * 5 + ["finished"])
                     self.assertEqual(sum(warned), 5)
 
@@ -644,7 +644,7 @@ class BusyTests(Case):
         world.host.fail(first, self.MEMORY)
         world.host.queues = False
         world.until_state("awaiting_approval")
-        self.assertEqual((world.kinds().count("run_failed"), world.kinds().count("run_timed_out")), (0, 0))
+        self.assertEqual((world.uncounted(), world.kinds().count("run_failed"), world.kinds().count("run_timed_out")), (["-:intake:1"], 1, 0))
 
     def test_a_start_a_person_allowed_that_then_waits_for_a_place_does_not_wait_for_the_person(self):
         world = World(self)
@@ -753,11 +753,12 @@ class BusyTests(Case):
         self.assertEqual(world.request.runs[0].status, "timed_out")
         self.assertIn("free place", world.request.runs[0].note)
 
-    def test_every_other_refusal_still_counts(self):
+    def test_every_other_refusal_stops_the_request_after_a_while(self):
         world = World(self)
         world.ask()
         world.host.unanswered = (1, "", "Error: unknown agent 'ahk-product'\n")
         self.stopped(world, "run_failed_repeatedly", None)
+        self.assertEqual(world.uncounted(), [f"-:intake:{attempt}" for attempt in range(1, 7)])
         self.assertNotIn("kiro_crew_busy", world.status.warnings)
 
 

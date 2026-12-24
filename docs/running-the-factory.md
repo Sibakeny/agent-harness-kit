@@ -38,6 +38,11 @@ time this happens to one pull request, the request stops as "Needs attention".
 much, the request stops as "Needs attention", with the reason and what you can
 do. Once that is done, press "Resume" on the request's page.
 
+**Not every lost role is a failure.** One that was lost while the factory did not
+run, or that Kiro Crew did not start, is asked for again and not counted as a
+failure. The comment on the issue says so. The sixth time this happens to the
+same step, the request stops as "Needs attention" all the same.
+
 ## The factory's pages
 
 The Factory view shows each request: where it stands, its plan, its pull
@@ -279,7 +284,9 @@ What it says is in `journalctl --user -u agent-harness-kit-factory`.
 
 ### After an update of the app
 
-Start the factory anew, or the old program runs on.
+When no role is running, [stop the factory](../README.md#stop-it) before you
+update: a role that is cut off while the factory runs counts as a failure.
+Start the factory anew after it, or the old program runs on.
 
 - If it does not start and speaks of `factory/state.json`, first [move its
   record](../README.md#move-the-factorys-record-once).
@@ -317,8 +324,8 @@ update, and in `starts/` something the app or the factory left there when you
 used `--start-with app`. Look at what they name, take it away all the same, and
 run them again. If it was a press of yours, press again later.
 
-**After the move,** a review that was under way may be done again, which counts
-as one failed try, and a role that was sent back to mend something starts
+**After the move,** a review that was under way may be done again, which can
+count as one failed try, and a role that was sent back to mend something starts
 without the findings. If a request then stops as "Needs attention", press
 "Resume" and it goes on.
 
@@ -410,7 +417,7 @@ otherwise keep trying to start a program that is gone.
 
 Started again, the factory goes on where it was. That includes its count of
 writes to GitHub, at most 60 an hour by default: a restart does not begin a new
-one.
+one. A role that was lost meanwhile is started again, which is no failure.
 
 What it made stays until you remove it: its files under `data/factory/` in the
 app's folder, its labels, branches and pull requests on GitHub.
