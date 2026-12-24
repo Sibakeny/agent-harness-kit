@@ -17,7 +17,17 @@ is in Japanese and in English and follows the dashboard's language.
   <img alt="The live graph: a chat on the left, the subagents it started on the right, and the one you picked in words" src="assets/screenshots/live-light.png">
 </picture>
 
+This picture shows the page in its earlier layout. The one it has now is
+described below.
+
 ## What it does today
+
+The page has five views: Now, Factory, Agents, Spend and Kit. The nav at the
+left leads to them and shows where you are. While Factory is open, the factory's
+own pages stand under it, and from every view a number beside it says how many
+requests wait for you. Where the app has less than 760 pixels of width, the nav
+stands above the content. On Now, Agents and Spend you can pick a project; the
+factory and the kit do not go by it.
 
 - **Live graph.** Every session (chat, cron run) and every subagent is one
   card: a state mark, the agent's name, and one quiet second line (a chat's
@@ -33,18 +43,20 @@ is in Japanese and in English and follows the dashboard's language.
   a picture has at most 40 cards (running first, then the most recent); the
   page says how many more are not shown, and the counts above the picture are
   of everything. Pick a card to see its agent, folder, state and the task it
-  was given. The page reads Kiro Crew's records again every two seconds while
-  the tab is shown, so a change is on screen within three. With the OS setting
-  "reduce motion" nothing moves and the state is told by the marks and by
-  colour; under the graph the same picture is given as two tables for screen
-  readers.
+  was given, beside the picture or, on a narrow page, under it. "Open
+  definition" there leads to the agent on Agents, when it is in that list. The
+  page reads Kiro Crew's records again every two seconds while Now is shown, so
+  a change is on screen within three. With the OS setting "reduce motion"
+  nothing moves and the state is told by the marks and by colour. Under the
+  picture the same is given as two tables for screen readers, which you can fold
+  away.
 - **Inventory.** Every agent definition in `~/.kiro/agents/` and in the picked
   project's `.kiro/agents/` is listed, JSON and Markdown alike, with its
   origin (machine, project, kit, built-in), when it last ran, how many runs the
   records hold, and whether it is running or dormant. An agent name that only
   appears in the records, with no definition file, is listed as "undefined".
   Pick a project to keep only what ran there. Dormant means no run for longer
-  than the threshold (30 days by default, changed on the page).
+  than the threshold (30 days by default, changed on Agents).
 - **Run ledger.** Kiro Crew removes a finished subagent's record after about an
   hour (seven days after an abnormal end), and the session file that remains
   does not name the agent. So that an agent that ran this morning is not listed
@@ -119,7 +131,7 @@ is in Japanese and in English and follows the dashboard's language.
   the developer, the architect, both security and architecture reviewers
   and the deploy role, `sonnet` for product, design, delivery, quality and
   the product-lead reviewer. `auto` had run every role on the provider's
-  top tier, the slowest. Change a pin on the Agents page, or pass `model`
+  top tier, the slowest. Change a pin on Agents, or pass `model`
   on a single `spawn_run` to raise one run. An install
   is two steps, the dashboard makes an empty agent and then fills it in; if
   the second step fails, what is left is that empty agent, with no prompt and
@@ -187,14 +199,15 @@ is in Japanese and in English and follows the dashboard's language.
   agent selector. To make it the default for new chats, open Customize →
   Custom agents and pick it in "New sessions use" (this writes
   `agent.default_agent`).
-- **Factory.** The tab shows each request of the factory: where it stands, its
+- **Factory.** This view shows each request of the factory: where it stands, its
   plan, its pull requests, what it cost so far, and what waits for you. You can
   send a request, approve its plan, resume or cancel it, and change the
-  factory's settings. The tab does none of the work: it reads what the
+  factory's settings. The view does none of the work: it reads what the
   factory's own program wrote and leaves your presses in a folder for it. As
-  long as that program does not run, the tab says so and gives the command
-  that starts it. See [Run the factory](#run-the-factory).
-- **Requests to us.** A link at the top of the page, on every tab and before a
+  long as that program does not run, the view says so, and its page "Factory
+  status" gives the command that starts it. See
+  [Run the factory](#run-the-factory).
+- **Requests to us.** A link at the top of the page, in every view and before a
   project is picked, opens this repository's request form on GitHub in a new
   window, with the app's version filled in when the dashboard says it. The app
   sends nothing itself: you post the issue with your own GitHub account. The
@@ -205,7 +218,7 @@ is in Japanese and in English and follows the dashboard's language.
 
 | Part | Where | Job |
 |---|---|---|
-| Page | `ui/src/` | React. `api.ts` holds every call the page makes, with the two that have the dashboard save an agent. Built to `ui/dist/index.mjs`, which is committed: Kiro Crew loads that file. `LiveGraph.tsx` and `layout.ts` (the picture and where its cards go), `AgentList.tsx`, `AgentDetail.tsx`, `SpendPanel.tsx`, `KitPanel.tsx`; the factory's tab is in `factory/`, with its own `api.ts` and `words.ts`. Every sentence is in the two `words.ts`, in a Japanese and an English table of the same shape; the page uses the dashboard's language (`activeLocale()`), or the browser's on an older dashboard, and is drawn again when the language is switched. |
+| Page | `ui/src/` | React. `api.ts` holds every call the page makes, with the two that have the dashboard save an agent. Built to `ui/dist/index.mjs`, which is committed: Kiro Crew loads that file. `App.tsx` puts the views together, `SideNav.tsx` is the nav, and `Screen.tsx` the shape the views share. `LiveGraph.tsx` and `layout.ts` (the picture and where its cards go), `AgentsPanel.tsx` (`AgentList.tsx` and `AgentDetail.tsx`), `SpendPanel.tsx`, `KitPanel.tsx`; the factory's pages are in `factory/`, with their own `api.ts` and `words.ts`. Every sentence is in the two `words.ts`, in a Japanese and an English table of the same shape; the page uses the dashboard's language (`activeLocale()`), or the browser's on an older dashboard, and is drawn again when the language is switched. |
 | Backend | `backend/server.py` | Listens on `127.0.0.1` only. Kiro Crew forwards `/apps/agent-harness-kit/api/<path>` to it as `/api/<path>`. Bodies over 64 KB are refused; every failure is a JSON answer: a method the app does not use (405), a malformed length (400), and a request the HTTP library itself turns away. None of them repeats what was sent. |
 | Paths | `backend/paths.py` | The folders the app may read and write, and the check that a requested path stays inside them (no `..`, no symlink out). The home folder and its parents are refused as a project, by whatever spelling they are reached (other capitals, another path to the same folder). A project whose agents folder is the machine's own `~/.kiro/agents` is refused as well, so the backend never writes there. A project whose `.kiro` or `.kiro/agents` is itself a symbolic link is not followed: a project that came from somewhere else could point it at any folder. |
 | Definitions | `backend/agents.py` | Reads JSON and Markdown agent definitions into one shape and records what could not be read, with the reason. A file over 4 MB or nested deeper than 64 levels is such a file; the rest of the list still shows. From one folder it reads at most 16 MB and 2,000 definitions, and looks at no more than 20,000 files of any kind; what is past that is listed as not read. It keeps a digest of each file, not the file. |
@@ -339,7 +352,7 @@ already trusted. Before that it is refused with `app_execution_denied`.
 
 Your settings, tags and backups stay, and so do the kit's agents in your folder:
 an update of the app does not touch them. When the new version brings a newer
-kit, the Kit tab shows those agents as changed although you changed nothing.
+kit, the Kit view shows those agents as changed although you changed nothing.
 Tick Overwrite and install to bring them in line; the old file is backed up
 first. The ten copies for the factory are Kiro Crew's to renew, not yours. A
 factory that runs has to be [started anew](#keep-it-running).
@@ -379,15 +392,15 @@ order:
    )
    ```
 
-5. Open the Factory tab and look at your requests before you start anything.
+5. Open the Factory view and look at your requests before you start anything.
    They should stand as you left them, the approved plans above all: until now
    agents could write that file.
 6. Start the factory [as before](#keep-it-running), or
    [with `--start-with app`](#start-roles-without-being-asked).
-7. On the Kit tab, install `ahk-crew` again with Overwrite. The old one looks
+7. In the Kit view, install `ahk-crew` again with Overwrite. The old one looks
    for the record in the old place.
 
-From step 2 to step 4 the Factory tab is empty, as if the factory had never run.
+From step 2 to step 4 the Factory view is empty, as if the factory had never run.
 Nothing is lost. Do not press anything there until the requests are back. A
 press that still waited when you stopped the factory is not taken over: press
 again.
@@ -431,7 +444,7 @@ line of each file under `~/.kiro/crew/sessions/`, each `state.json` under
 chat text). With two exceptions, below, it writes only when you press a button on the
 page, and only to `~/.kiro/agents/`, the picked project's `.kiro/agents/`, and
 its own data folder (tags, the dormancy threshold, one backup per edited
-file, and what you pressed on the Factory tab). A backup is a whole copy of the definition as it was: if the definition
+file, and what you pressed in the Factory view). A backup is a whole copy of the definition as it was: if the definition
 holds a key, in an MCP server's settings for one, the copy holds it too. The
 copy can be read by you alone and is removed after 30 days. That removal
 runs only while the app is enabled: the backend does it when it starts, every
@@ -567,16 +580,16 @@ nothing below happens.
   instruction. That is no guarantee, so read an issue before you label it.
   GitHub's page does not show everything in it, and the roles read what it
   hides. A comment such as `<!-- ... -->` shows when you open the issue for
-  editing. Invisible characters do not show there either: the request's page on
-  the Factory tab marks them in the issue's text, and you can read it there
+  editing. Invisible characters do not show there either: the request's page in
+  the Factory view marks them in the issue's text, and you can read it there
   before you approve the plan. What the factory writes back, the plan included,
   is as public as the repository.
 - **The factory asks you to approve once, the plan. Kiro Crew asks on top of
   that, at every role start.** By default a person has to approve once each time
   the factory starts a role. A request with one pull request and no screen takes
   at least ten starts, more when something has to be fixed or the default branch
-  has moved on. You can allow each one in the app: open its request on the
-  Factory tab, read what Kiro Crew asks, and press "Allow". You can also answer
+  has moved on. You can allow each one in the app: open its request in the
+  Factory view, read what Kiro Crew asks, and press "Allow". You can also answer
   under Approvals in the dashboard. Go there to refuse, and when the request's
   page shows no button. After an update that asks for new permissions,
   [approve them](#what-it-adds-even-if-you-never-run-the-factory) on the app's
@@ -627,7 +640,7 @@ that is done, press "Resume" on the request's page.
 ### What it needs
 
 - macOS or Linux, with Kiro Crew running and this app installed and enabled.
-- The whole kit, installed from the app's Kit tab.
+- The whole kit, installed from the app's Kit view.
 - Claude Code as Kiro Crew's agent harness (Settings → Agent Harness). The kit
   names its models `opus` and `sonnet`. Kiro's own harnesses, the default one
   among them, use full names and may refuse the short ones; the role then ends
@@ -636,7 +649,7 @@ that is done, press "Resume" on the request's page.
   settings, such as `claude-opus-5.5`, before the first request.
   `kirocrew models` lists the names. An old `kiro-cli` also reads the model in
   each agent's own file: update it with `kiro-cli update`, or change those
-  models on the Agents page as well. Nobody has tried that way yet.
+  models on Agents as well. Nobody has tried that way yet.
 - `python3` 3.12 or newer, `git` 2.32 or newer, `gh` 2.48 or newer, and
   `kirocrew`, all on the `PATH` of your terminal. `command -v kirocrew` says
   whether it is there; if not, add `~/.kiro/crew/kirocrew-bin` to the `PATH`.
@@ -676,8 +689,8 @@ python3 -m factory.resident --data ~/.kiro/crew/apps/agent-harness-kit/data --re
 ```
 
 It prints `working on owner/name` and then looks around once a minute. In its
-first round it makes its labels in the repository. "Factory status" on the
-Factory tab shows that it runs, and its warnings.
+first round it makes its labels in the repository. "Factory status", under
+Factory in the nav, shows that it runs, and its warnings.
 
 Only one runs per data folder; a second one says so and ends. To give it
 another repository, finish or cancel the open requests, stop it, and start it
@@ -729,8 +742,8 @@ no harm.
 When the issue's text changes before the approval, the plan is made again. A
 change after the approval is not followed.
 
-On the page, open the Factory tab. "New request" sends a request without an
-issue; such a request can be approved only on the page. A request's own page
+On the page, open Factory. "New request", under it in the nav, sends a request
+without an issue; such a request can be approved only on the page. A request's own page
 has "Approve the plan" and "Cancel the request".
 
 Read the plan on that page before you approve it, by the button or by the
@@ -956,8 +969,8 @@ What changes:
 - **The factory uses the app's own copies of the roles**, such as
   `ahk-factory-developer`. What you change in `ahk-developer` and the other
   roles of the kit does not reach them. "Model per role" in the factory's
-  settings still counts. The Factory tab shows the kit's names; the Spend and
-  Now tabs show the copies under their own, `ahk-factory-developer` and so on.
+  settings still counts. The Factory view shows the kit's names; Spend and Now
+  show the copies under their own, `ahk-factory-developer` and so on.
 - **There is a limit.** The backend starts only what the factory's record says is
   due, and at most 120 roles an hour.
 - **After a restart of Kiro Crew you may be asked once more**, for a role that
@@ -1076,7 +1089,7 @@ How it works inside, with every state and limit, is in
 |---|---|
 | `icon.svg`, `icon.png` | The icon: three nodes and two lines on a dark rounded square. The PNG is 512 by 512, written by `python3 scripts/make_icon.py 512` with the standard library alone. |
 | `hero-light.svg`, `hero-dark.svg`, and a `.png` of each | The picture on store cards: the live graph as shapes, with no words. One drawing in the two themes' colours. `app.json` names the PNGs, the SVGs drawn at 1600 by 900: the store's catalog takes no SVG. |
-| `screenshots/` | Six views in light and in dark, 1200 wide, taken before the Factory tab was added: the live graph, an agent's capabilities, what each agent cost, the edit form, the kit, and the files an install would write. They show the page as it was built from `ui/src/` then, in English, with made-up agents and chats and the dashboard's own stylesheet. Buttons and badges come from the dashboard at run time; in these pictures a plain stand-in draws them. File paths are shown as a made-up home folder (`/Users/sam/.kiro`), not the folder the pictures were taken in. The script that drew them is not kept here: pictures taken from a running dashboard can take their place. |
+| `screenshots/` | Six pictures in light and in dark, 1200 wide. They show the page in its earlier layout, before the factory was added: the live graph, an agent's capabilities, what each agent cost, the edit form, the kit, and the files an install would write. The page is as it was built from `ui/src/` then, in English, with made-up agents and chats and the dashboard's own stylesheet. Buttons and badges come from the dashboard at run time; in these pictures a plain stand-in draws them. File paths are shown as a made-up home folder (`/Users/sam/.kiro`), not the folder the pictures were taken in. The script that drew them is not kept here: pictures taken from a running dashboard can take their place. |
 
 ## License
 
