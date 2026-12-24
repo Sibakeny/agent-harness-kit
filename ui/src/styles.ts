@@ -17,6 +17,12 @@
 // 24px at the sides and 40px below: `sticky` counts from inside that padding,
 // and the cards would show under a bar that stopped there.
 //
+// What the bar has to say (`.ahk-dock-messages`) grows to 40vh and then scrolls
+// by itself. While it says something, the page keeps that much more free below
+// what Tab goes to, or that would lie under the bar. Nothing is kept free while
+// the focus is in the bar: the browser would move the list to make room for a
+// button that is in sight already.
+//
 // The detail of an agent (`.ahk-agentpane`) stays beside the list and scrolls
 // by itself. 250px is what stands above it before the page is scrolled: the
 // dashboard's header, the page's own and the bars. On a narrow page it is at
@@ -136,6 +142,14 @@ export const STYLES = `${SURFACES}
 .ahk-dock { position: sticky; bottom: -40px; z-index: 2; margin: 12px -24px -40px; padding: 10px 24px; border-top: 1px solid var(--ahk-line); background: var(--ahk-card); color: var(--text); }
 .ahk-dock-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .ahk-page:has(.ahk-dock:not([hidden] *)) { scroll-padding-bottom: 96px; }
+.ahk-dock-messages { max-height: 40vh; overflow-y: auto; margin-bottom: 8px; }
+.ahk-dock-messages:empty { margin: 0; }
+.ahk-dock-messages:focus-visible, .ahk-plan h3:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.ahk-dock .ahk-notice { margin: 0; background: var(--ahk-inset); overflow-wrap: anywhere; }
+.ahk-dock .ahk-notice + .ahk-notice { margin-top: 8px; }
+.ahk-dock .ahk-notice p { margin: 4px 0; }
+.ahk-dock-count { font-size: 13px; font-variant-numeric: tabular-nums; }
+.ahk-dock-row .ahk-rowbtn { min-height: 32px; font-size: 13px; }
 .ahk-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
 .ahk-pre { font-family: var(--mono, monospace); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; padding: 8px 10px; border: 1px solid var(--ahk-line); border-radius: 8px; background: var(--ahk-inset); color: var(--text); max-height: 240px; overflow: auto; margin: 6px 0 0; }
 .ahk-kitrow { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px 12px; align-items: start; padding: 8px 10px; border: 1px solid var(--ahk-line); border-radius: 8px; margin-bottom: 6px; background: var(--ahk-inset); color: var(--text); }
@@ -189,6 +203,9 @@ export const STYLES = `${SURFACES}
 @keyframes ahk-flow { from { stroke-dashoffset: 28; } to { stroke-dashoffset: 0; } }
 @keyframes ahk-appear { from { opacity: 0; transform: translateX(-8px); } to { opacity: 1; transform: none; } }
 @media (max-height: 479px) { .ahk-dock { position: static; } .ahk-page:has(.ahk-dock:not([hidden] *)) { scroll-padding-bottom: 0; } }
+@media (min-height: 480px) { .ahk-page:has(.ahk-dock-messages:not(:empty):not([hidden] *)) { scroll-padding-bottom: calc(40vh + 96px); } }
+.ahk-page:has(.ahk-dock:not([hidden] *) :focus) { scroll-padding-bottom: 0; }
+@media (max-height: 479px) { .ahk-dock-messages { max-height: none; overflow-y: visible; } }
 @media (max-height: 479px) { .ahk-agentpane { position: static; } .ahk-agentpane > .ahk-card { max-height: none; } }
 @media (prefers-reduced-motion: reduce) { .ahk-pulse, .ahk-flow, .ahk-appear { animation: none; } .ahk-node { transition: none; } }
 `

@@ -156,6 +156,13 @@ export interface Words {
     written: string
     skipped: string
     nothingChosen: string
+    /** In the bar: how many are chosen, and how many of those would be left as they are. */
+    picked: (count: number) => string
+    skipping: (count: number) => string
+    /** The way from the bar to the files that would be written. */
+    seeFiles: string
+    /** The name of the box in the bar that holds what came of an install. */
+    messages: string
     afterInstall: string
     failed: string
     /** `file`: the second file in the folder that answers to the same name. */
@@ -361,7 +368,7 @@ const JA: Words = {
   },
   kit: {
     heading: 'キットの 11 エージェント',
-    intro: '導入先は ~/.kiro/agents/ です。書く前に、書くファイルと中身を下に出します。押すまでは何も書きません。',
+    intro: '導入先は ~/.kiro/agents/ です。書くファイルと中身を先に見せます。押すまでは何も書きません。',
     crewNote: 'ahk-crew が話し相手です。ほかの 10 役と Kiro Crew 自身のエージェントに、名前を指して仕事を渡します。',
     crewRowNote: '導入すると、Kiro Crew が自分の起動の設定を 2 つ足します。これは変更とは数えません。',
     missing: '未導入',
@@ -375,7 +382,7 @@ const JA: Words = {
     unfinishedHint: '選んで導入すると、中身が入ります',
     overwrite: '上書きする',
     preview: '書くファイル',
-    previewEmpty: '上に選ぶと、ここに書く内容が出ます。',
+    previewEmpty: 'エージェントを選ぶと、書く内容が出ます。',
     exists: 'すでにあります',
     willWrite: '新しく書きます',
     willFill: '作りかけ（中身が空）です。中身を入れます',
@@ -386,6 +393,10 @@ const JA: Words = {
     written: '書いたもの',
     skipped: '飛ばしたもの',
     nothingChosen: '導入するものを選んでください。',
+    picked: (count) => `選択中: ${count} 件`,
+    skipping: (count) => `うち ${count} 件は飛ばします`,
+    seeFiles: '書くファイルを見る',
+    messages: '導入の知らせ',
     afterInstall: 'Kiro Crew の Customize → Custom agents に出ます。まとめ役と話すには、新しいチャットでエージェントに ahk-crew を選んでください。',
     failed: '書けなかったもの',
     twin: (file) => `~/.kiro/agents/ に、同じ名前に答えるファイルがもう 1 つあります（${file}）。1 つにしてから、もう一度導入してください。`,
@@ -611,7 +622,7 @@ const EN: Words = {
   },
   kit: {
     heading: 'The kit’s 11 agents',
-    intro: 'The kit is installed into ~/.kiro/agents/. Before anything is written, the files and their contents are shown below. Nothing is written until you press Install.',
+    intro: 'The kit is installed into ~/.kiro/agents/. The files and their contents are shown first. Nothing is written until you press Install.',
     crewNote: 'ahk-crew is the one to talk to: it hands work to the other ten and to Kiro Crew’s own agents by name.',
     crewRowNote: 'When it is installed, Kiro Crew adds two launch settings of its own. They do not count as a change.',
     missing: 'Not installed',
@@ -625,7 +636,7 @@ const EN: Words = {
     unfinishedHint: 'Select it and install to fill it in',
     overwrite: 'Overwrite',
     preview: 'Files to write',
-    previewEmpty: 'Select agents above to see what would be written.',
+    previewEmpty: 'Select agents to see what would be written.',
     exists: 'Already exists',
     willWrite: 'Will be written as a new file',
     willFill: 'Unfinished (still empty): will be filled in',
@@ -636,6 +647,10 @@ const EN: Words = {
     written: 'Written',
     skipped: 'Skipped',
     nothingChosen: 'Choose what to install.',
+    picked: (count) => `${count} selected`,
+    skipping: (count) => `${count} will be skipped`,
+    seeFiles: 'See the files to write',
+    messages: 'Install messages',
     afterInstall: 'They appear in Kiro Crew under Customize → Custom agents. To talk to the coordinator, start a new chat and pick ahk-crew as its agent.',
     failed: 'Not written',
     twin: (file) => `Another file in ~/.kiro/agents/ answers to this name (${file}). Keep one, then install again.`,
