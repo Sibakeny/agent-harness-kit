@@ -398,10 +398,11 @@ a request then stops as "Needs attention", press "Resume" and it goes on.
 
 When the lines in step 4 say that something is there already, they moved
 nothing, because an agent may have put it there while the folders were still
-open. It need not be so. In `record/inbox/` it can be a press of your own from
-after the update, and in `starts/` something the app or the factory left there
-when you used `--start-with app`. Look at what they name, take it away all the
-same, and run them again. If it was a press of yours, press again later.
+open. That is not the only reason. In `record/inbox/` it can be a press of your
+own from after the update, and in `starts/` something the app or the factory
+left there when you used `--start-with app`. Look at what they name, take it
+away all the same, and run them again. If it was a press of yours, press again
+later.
 
 If the factory never ran for you, there is nothing to move. Should it still say
 that an earlier version kept its record there, do not move that file. It is not
@@ -541,20 +542,20 @@ nothing below happens.
   factory itself writes about a request and goes by later, such as the change a
   reviewer reads and the reviewer's answer, so a role cannot change those
   either; what the roles write themselves, such as the result of the checks, any
-  role can change. Where Kiro Crew runs agents without its sandbox, a role with
-  a shell can still write in the first of them. It goes no further than that, and
-  other ways remain. The roles can write in the factory's clone
-  and worktrees, and the factory runs `git` there: git settings that a role
-  leaves there can make the factory run another program, write over its own
-  record, or fetch from another server. The roles also work under your account:
-  one that goes wrong can change files in your home folder, or the programs of
-  this app, and so make the factory run something else. It can also set a label
-  with your `gh` login. Their instructions tell them not to stray; nothing on
-  the machine stops them. A ruleset on GitHub can keep them
-  from pushing: on the default branch, require your CI checks, require branches
-  to be up to date before merging, and block force pushes. The factory warns
-  when it sees no required check or no block on force pushes. GitHub gives a
-  private repository on its free plan no rules at all. The factory works there
+  role can change. The factory's own `git` works on a copy of the repository in
+  there too, and only reads the folders the roles work in. Whatever a role
+  leaves in those, that `git` runs no program for it and changes neither the
+  record nor your files. Where Kiro Crew runs agents without its sandbox, a role
+  with a shell can still write in the first of them. The protection goes no
+  further than that, and other ways remain. The roles work under your account:
+  one that goes wrong can change files in your home folder, such as the settings
+  of `gh`, or the programs of this app, and so make the factory run something
+  else. It can also set a label with your `gh` login. Their instructions tell
+  them not to stray; nothing on the machine stops them. A ruleset on GitHub can
+  keep them from pushing: on the default branch, require your CI checks, require
+  branches to be up to date before merging, and block force pushes. The factory
+  warns when it sees no required check or no block on force pushes. GitHub gives
+  a private repository on its free plan no rules at all. The factory works there
   too, but then only its own checks guard the default branch, and it says so on
   its status page and in its comment on the issue. If you need GitHub's guard,
   make the repository public or take a plan that has rulesets.
@@ -604,16 +605,17 @@ nothing below happens.
    `ahk-delivery` splits the work into units, one pull request each.
    `ahk-product-lead` and `ahk-architecture-reviewer` judge the plan.
 3. The factory stops and waits for you to approve the plan.
-4. It takes the units one after the other, each on a branch of its own, in the
-   factory's own clone of the repository. `ahk-design` specifies the screen when
-   there is one, `ahk-developer` builds, `ahk-quality` and `ahk-devsecops`
-   check, and `ahk-pipeline-deploy` pushes the branch. The factory opens a draft
-   pull request and waits for its checks, `ahk-architecture-reviewer` reviews
-   it, and the factory merges the commit that was reviewed. Right before the
-   merge it looks whether that commit holds the newest state of the default
-   branch. If it does not, nothing is merged: the branch is brought up to date,
-   and the checks and the review run again. The fifth time this happens to one
-   pull request, the request stops as "Needs attention".
+4. It takes the units one after the other, each on a branch of its own, in a
+   repository of its own that has the whole history. `ahk-design` specifies the
+   screen when there is one, `ahk-developer` builds, `ahk-quality` and
+   `ahk-devsecops` check, and `ahk-pipeline-deploy` pushes the branch. The
+   factory opens a draft pull request and waits for its checks,
+   `ahk-architecture-reviewer` reviews it, and the factory merges the commit
+   that was reviewed. Right before the merge it looks whether that commit holds
+   the newest state of the default branch. If it does not, nothing is merged:
+   the branch is brought up to date, and the checks and the review run again.
+   The fifth time this happens to one pull request, the request stops as "Needs
+   attention".
 5. After the last merge it writes a report on the issue. It does not close the
    issue.
 
@@ -638,8 +640,9 @@ that is done, press "Resume" on the request's page.
 - `python3` 3.12 or newer, `git` 2.32 or newer, `gh` 2.48 or newer, and
   `kirocrew`, all on the `PATH` of your terminal. `command -v kirocrew` says
   whether it is there; if not, add `~/.kiro/crew/kirocrew-bin` to the `PATH`.
-  When `git`, `gh` or `kirocrew` is missing there, or `git` is too old, the factory
-  says so in one line and does not start.
+  When `git`, `gh` or `kirocrew` is missing there, or `git` is too old, the
+  factory says so in one line and does not start. The same goes for a data
+  folder with a `:` in its path.
 - `gh` signed in (`gh auth login`) as someone who can write to the repository.
 - `git` able to push to `https://github.com/owner/name.git` without asking for
   a password. `gh auth setup-git` sets that up. This is for the roles, whose
@@ -833,6 +836,12 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/agent-harness-kit.factor
 If the second line fails, the old one may still be finishing its round. Wait a
 moment and run that line again.
 
+Requests that are open go on after an update. If `data/factory/repos/` is there,
+an earlier version made it: you can delete it once every request from before the
+update is done. Before you go back to an earlier version, finish or cancel the
+open requests. It does not know the folders of the units this version began, and
+a request with one of those stops as "Needs attention".
+
 ### Let the roles start without asking
 
 This is a setting of Kiro Crew, not of the factory. It covers everything Kiro
@@ -930,15 +939,16 @@ What changes:
 
 - **Nobody is asked before a role starts, nor before it uses a tool**, the shell
   included. The factory still waits for the approval of each plan.
-- **A role that goes wrong can drive the factory, and you may not notice.** Agents
-  cannot write in the folder for the asks, `data/factory/starts/`, nor in the one
-  with the record and your presses, `data/factory/record/`: Kiro Crew closes both
-  to their file tools and in the sandbox they run in. But a role runs under your
-  account, and [what else it can do with that](#before-you-start-it) can still
-  end in a request or an approval that is not yours. The factory would then start
-  more roles and merge what they make. That is so without `--start-with app` too,
-  but there, by default, you are asked before each start and can see it. Use this
-  way only with roles and issues you trust.
+- **A role that goes wrong can drive the factory, and you may not notice.** Kiro
+  Crew closes the folder for the asks, `data/factory/starts/`, and the one with
+  the record and your presses, `data/factory/record/`, to the agents' file tools
+  and in the sandbox they run in. Without that sandbox, a role with a shell can
+  write in both. With it, a role still runs under your account, and [what else
+  it can do with that](#before-you-start-it) can end in a request or an approval
+  that is not yours. The factory would then start more roles and merge what they
+  make. That is so without `--start-with app` too, but there, by default, you
+  are asked before each start and can see it. Use this way only with roles and
+  issues you trust.
 - **It works only where agents need no OK for their tools.** On a machine that
   is set to ask before an agent uses a tool, no role starts at all, and the
   request stops as "Needs attention" and says why. The factory reads that
@@ -999,7 +1009,11 @@ again, the factory goes on where it was. That includes its count of writes to
 GitHub, at most 60 an hour by default: a restart does not begin a new one.
 
 What it made stays until you remove it: its files under `data/factory/` in the
-app's folder, its labels, branches and pull requests on GitHub.
+app's folder, its labels, branches and pull requests on GitHub. The folder of a
+unit goes once its pull request is merged or its request has ended. Until then
+each one takes the room of the whole repository, history included. A folder that
+is locked against changes stays. If it is the one in `data/factory/checkouts/`,
+no plan can be made for any request until you unlock it.
 
 ### A token of its own
 
@@ -1045,6 +1059,9 @@ pull request that changes `.github/workflows`.
 - Work with a repository that needs a git filter, such as Git LFS or git-crypt.
   The factory keeps seeing changes that are not committed there, so the unit
   never counts as finished.
+- Go by the list of ignored files that one repository can keep for itself, in
+  `.git/info/exclude`. A file that only this list names counts as a change that
+  is not committed. `.gitignore` and your own list still count.
 - Use a proxy or a certificate that only your git settings name. A proxy in the
   environment, such as `HTTPS_PROXY`, still counts.
 
