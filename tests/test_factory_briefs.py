@@ -141,6 +141,7 @@ class BriefTests(unittest.TestCase):
         for stage in STAGES:
             with self.subTest(stage):
                 self.assertEqual("run it yourself" in text_of(stage), stage == "verify")  # the one run of all of them
+        self.assertIn("passed is true only when everything passed", text_of("verify"))  # what sends a unit whose checks fail to fixing
         text = text_of("prepare_pr")
         self.assertIn("2. Do not run the project's checks: verification.md has their result, and the pull request's CI runs them again on what you push.", text)
         self.assertNotRegex(text, r"[Rr]un the project's checks as")

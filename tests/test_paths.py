@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest import mock
 
 import backend_path  # noqa: F401
+from kiro_home import at_most
 
 import paths
 
@@ -171,6 +172,52 @@ class RootsTest(unittest.TestCase):
         finally:
             if before is not None:
                 os.environ["AHK_DATA_DIR"] = before
+
+
+class ReadPlainTest(unittest.TestCase):
+    def setUp(self):
+        made = tempfile.TemporaryDirectory(prefix="ahk-paths-")
+        self.addCleanup(made.cleanup)
+        self.folder = Path(made.name)
+        self.file = self.folder / "file"
+        self.file.write_bytes(b"one\r\ntwo")
+
+    def test_a_file_and_a_link_to_one_are_read_whole_or_as_far_as_asked(self):
+        link = self.folder / "link"
+        link.symlink_to(self.file)
+        for path in (self.file, link):
+            self.assertEqual((paths.read_plain(path), paths.read_plain(path, 3)), (b"one\r\ntwo", b"one"))
+        self.file.write_bytes(b"")
+        self.assertEqual(paths.read_plain(link), b"")
+
+    def test_what_is_no_file_is_an_error_at_once(self):
+        pipe = self.folder / "pipe"
+        os.mkfifo(pipe)
+        for name, target in {"a pipe": pipe, "a folder": self.folder, "a device": "/dev/null"}.items():
+            link = self.folder / f"link to {name}"
+            link.symlink_to(target)
+            for path in (Path(target), link):
+                with self.subTest(path.name), at_most(), self.assertRaises(OSError) as raised:
+                    paths.read_plain(path)
+                self.assertNotIsInstance(raised.exception, FileNotFoundError)  # which says that nothing is there
+
+    def test_nothing_there_and_a_link_to_nothing_are_not_found(self):
+        gone = self.folder / "gone"
+        (self.folder / "link").symlink_to(gone)
+        for path in (gone, self.folder / "link"):
+            with self.subTest(path.name), self.assertRaises(FileNotFoundError):
+                paths.read_plain(path)
+
+    def test_a_pipe_that_takes_the_files_place_just_before_it_is_opened_is_not_waited_for(self):
+        opened = os.open
+
+        def swapped(path, flags):
+            self.file.unlink()
+            os.mkfifo(self.file)
+            return opened(path, flags)
+
+        with at_most(), mock.patch.object(os, "open", swapped), self.assertRaisesRegex(OSError, "not a file"):
+            paths.read_plain(self.file)
 
 
 if __name__ == "__main__":

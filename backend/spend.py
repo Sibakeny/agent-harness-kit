@@ -334,7 +334,7 @@ def _shards(directory: Path, first: date, last: date, unclosed: set[date] | None
                 continue
             try:
                 found_there = entry.stat()
-                if not stat.S_ISREG(found_there.st_mode):  # opening a pipe would wait for its writer, and the factory with it
+                if not stat.S_ISREG(found_there.st_mode):  # a pipe or a folder is not opened; `_read` looks once more, at what it opened
                     raise ValueError("not a file")
                 stamp = (found_there.st_mtime_ns, found_there.st_size)
                 kept = _cache.get(str(entry))
@@ -372,8 +372,7 @@ def _day(entry: Path) -> date | None:
 
 def _read(path: Path) -> tuple[dict[Key, Sum], int, bool]:
     """One file's rows added up, how many lines were not a row, and whether the last line has no end."""
-    with path.open("rb") as handle:
-        raw = handle.read(MAX_SHARD_BYTES + 1)
+    raw = paths.read_plain(path, MAX_SHARD_BYTES + 1)
     if len(raw) > MAX_SHARD_BYTES:
         raise ValueError("the file is larger than 64 MB")
     lines = raw.split(b"\n")

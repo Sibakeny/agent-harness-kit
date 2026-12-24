@@ -100,7 +100,7 @@ def sync(now: float, alive: Callable[[int], bool] | None = None) -> bool:
 def _read() -> tuple[dict, bool]:
     """The ledger, and whether the file on disk was sound (an absent file is sound)."""
     try:
-        raw = json.loads(path().read_text(encoding="utf-8"))
+        raw = json.loads(paths.read_plain(path()).decode("utf-8"))
     except FileNotFoundError:
         return empty(), True
     except (OSError, ValueError, RecursionError):
