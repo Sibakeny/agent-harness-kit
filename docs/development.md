@@ -103,11 +103,17 @@ when you press install.
 The App Store installs the one commit its
 [catalog](https://github.com/kirodotdev/KiroCrewApps) names, so a new version
 reaches people only once a pull request there moves that commit. Before opening
-one, run what the catalog's maintainers run:
+one, run what the catalog's maintainers run. This looks at the head of `main` on
+GitHub:
 
 ```bash
-python3 scripts/store_check.py            # the head of main on GitHub
-python3 scripts/store_check.py --local    # the commit checked out here, before it is on GitHub
+python3 scripts/store_check.py
+```
+
+And this at the commit checked out here, before it is on GitHub:
+
+```bash
+python3 scripts/store_check.py --local
 ```
 
 It clones the catalog and this repository into a temporary folder, runs the

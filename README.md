@@ -71,9 +71,9 @@ amount marked "about" is [partly an estimate](docs/app.md#spend).
 
 The kit has eleven agents: a coordinator and
 [ten roles](docs/app.md#the-kit) from product and design to testing and
-deployment. You see every file before it is written, and a file that is there
-already is overwritten only when you tick it. No agent of the kit has a tool
-approved in advance.
+deployment. You see every file before it is written, and one that is there
+already is overwritten only when you tick it. No kit agent has a tool approved
+in advance.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/install-dark.png">
@@ -94,9 +94,8 @@ shell, file writing, the web, and Kiro Crew's core and cron tools.
 </picture>
 
 The Factory view shows where each request stands, its plan, its pull requests,
-its cost, and what waits for you. There you send a request, approve its plan,
-resume it or cancel it. The work is done by a second program that you start
-yourself: see [Run the factory](#run-the-factory).
+its cost, and what waits for you. There you send, approve, resume and cancel
+requests. The work itself needs [a program that you start](#run-the-factory).
 
 ## Install
 
@@ -128,9 +127,8 @@ trusted. Before that it is refused with `app_execution_denied`.
   stay off until you approve them on the app's Details page
   ([what each is for](docs/app.md#what-enabling-the-app-adds)).
 - **Two folders that are closed to agents,** `data/factory/record/` and
-  `data/factory/starts/` in the app's folder. Do not make either of them, or
-  `data` or `data/factory`, a link: Kiro Crew then refuses to start any agent,
-  not only this app's.
+  `data/factory/starts/` in the app's folder. Do not make either, or `data` or
+  `data/factory`, a link: Kiro Crew then refuses to start any agent at all.
 
 ### After an update
 
@@ -190,13 +188,12 @@ moved nothing, or the factory never ran here and asks for the move, see
 
 The app has a backend, a Python program that Kiro Crew starts on your machine.
 It listens on `127.0.0.1` only, starts no other program, and has no install
-script and no hook. The factory is a second program that only you start; it runs
+script and no hook. [The factory](#run-the-factory) is not part of it: it runs
 outside Kiro Crew's sandbox and does start others.
 
 - **It reads** the agent definitions in `~/.kiro/agents/` and in the picked
   project, and Kiro Crew's records under `~/.kiro/crew/`: the first line of each
-  session file, the state of each subagent, and the usage files. It reads no
-  message of a chat.
+  session file (no message of a chat), each subagent's state, and the usage files.
 - **It writes when you press a button:** to `~/.kiro/agents/`, to the picked
   project's `.kiro/agents/`, and to its own data folder.
 - **It writes by itself** only in its own data folder: a list of which agent ran
@@ -208,10 +205,11 @@ outside Kiro Crew's sandbox and does start others.
 - **It answers only you.** An agent, a cron job or another app that asks the
   backend through Kiro Crew is refused. An agent that can write files can still
   write to most of the app's data folder.
-- **Two permissions reach further than the factory.** With `/api/approvals` Kiro
-  Crew would let the page read every question that waits for your yes, and
-  answer it, whichever chat, agent or job asks. Only this app's code limits it to
-  the factory's roles, and to your press of the button.
+- **The three permissions reach further than the factory.** `/api/approvals` and
+  `/api/approvals/*/approve` would let the page read and approve every question
+  that waits for your yes, whichever chat, agent or job asks. With `/api/spawn`
+  it could start any agent as you. Only this app's code limits that: the page
+  starts no agent, and your press of its button approves the factory's roles only.
 
 The whole list: [what it reads and writes](docs/app.md#what-it-reads-and-writes)
 and [what the page may call](docs/app.md#what-the-page-may-call).
@@ -247,8 +245,9 @@ what you can do ([every step](docs/running-the-factory.md#what-happens)).
   change it. The factory looks at it only before it starts a role, so the last
   one can carry the amount past it. Amounts billed in credits are not counted.
 - **Agents read the issue's text.** They are told that it is data, which is no
-  guarantee: read an issue before you label it, hidden comments included. What
-  the factory writes back, the plan included, is as public as the repository.
+  guarantee: read an issue before you label it, hidden comments included. Only
+  the request's page marks invisible characters. What the factory writes back,
+  the plan included, is as public as the repository.
 - **The factory asks you to approve once, the plan. Kiro Crew asks on top of
   that, at every role start.** A request with one pull request and no screen
   takes at least ten starts. Allow each on the request's page or under
@@ -301,13 +300,14 @@ Factory in the menu, shows that it runs, and its warnings.
 
 On the page, open Factory: "New request" sends a request, and the request's own
 page has "Approve the plan" and "Cancel the request". On GitHub these are labels.
-They count only when a person with write permission sets them. Here 12 is the
-number of the issue:
+They count only when a person with write permission sets them. For issue 12, run
+only the line you need. The first asks, the second approves the plan, the third
+cancels:
 
 ```bash
-gh issue edit 12 --repo owner/name --add-label factory           # ask
-gh issue edit 12 --repo owner/name --add-label factory:approved  # approve the plan
-gh issue edit 12 --repo owner/name --add-label factory:stop      # cancel
+gh issue edit 12 --repo owner/name --add-label factory
+gh issue edit 12 --repo owner/name --add-label factory:approved
+gh issue edit 12 --repo owner/name --add-label factory:stop
 ```
 
 Approve once the comment on the issue says that the plan waits for you: a label
@@ -389,9 +389,11 @@ It is off unless you start the factory with `--start-with app`.
 Nobody has run it this way with real roles yet. To turn it on:
 
 1. When no role is running, [stop the factory](#stop-it).
-2. Open the app's Details on the Library page. If "Approve new permissions" is
+2. Update the app: `kirocrew app update agent-harness-kit`. If the factory has
+   run here, see if you must [move its record](#move-the-factorys-record-once).
+3. Open the app's Details on the Library page. If "Approve new permissions" is
    there, press it: without them Kiro Crew refuses every start.
-3. Start the factory with the argument at the end:
+4. Start the factory with the argument at the end:
 
    ```bash
    cd ~/.kiro/crew/apps/agent-harness-kit/backend
@@ -403,8 +405,7 @@ To go back, stop the factory and start it without `--start-with app`.
 ### Stop it
 
 **Disabling or uninstalling the app does not stop the factory,** because Kiro
-Crew did not start it. It goes on, merges included. Stop it first, in the way you
-started it:
+Crew did not start it. It goes on, merges included. Stop it first:
 
 - In a terminal: Ctrl-C. It finishes the round it is in and ends.
 - launchd: `launchctl bootout gui/$(id -u)/agent-harness-kit.factory`. Delete
@@ -423,8 +424,7 @@ on GitHub to the one repository, and stay signed in to `gh` all the same. See
 
 ## Development
 
-- Page: in `ui/src/`. React and `@kirocrew/app-sdk` come from the dashboard at
-  run time.
+- Page: `ui/src/`. React and `@kirocrew/app-sdk` come from the running dashboard.
 - [How it is put together](docs/development.md#how-it-is-put-together): every part
   of the app and its job. The same document has the store and the pictures.
 - In Japanese: [docs/spec.md](docs/spec.md), what the app has to do, and
