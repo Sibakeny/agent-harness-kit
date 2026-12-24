@@ -269,6 +269,7 @@ class TypeScriptTest(unittest.TestCase):
         self.assertEqual(consts["UNIT_KINDS"], list(model.UNIT_KINDS))
         self.assertEqual(consts["ACTION_KINDS"], list(model.ACTION_KINDS))
         self.assertEqual(consts["TOKEN_SOURCES"], list(model.TOKEN_SOURCES))
+        self.assertEqual(consts["START_WAYS"], list(model.START_WAYS))
         self.assertEqual(consts["MERGE_METHODS"], list(model.MERGE_METHODS))
         self.assertEqual(consts["WARNINGS"], list(model.WARNINGS))
         self.assertEqual(consts["OUTCOME_CODES"], list(model.OUTCOME_CODES))

@@ -32,7 +32,7 @@ import kit
 import server
 from factory import machine, resident, runner, starter, starts
 from factory.disk_store import DiskStore
-from factory.model import STAGES, Malformed, RunRef, Settings, StageRun, empty_state
+from factory.model import STAGES, START_WAYS, Malformed, RunRef, Settings, StageRun, empty_state
 from factory.runner import Busy, NotStarted, Unsure
 from factory.starter import Refused, Starter, start_role
 from factory.starts import GOOD_FOR, IN_USE, SILENT, WAIT, AppLauncher, name_of, place
@@ -59,8 +59,10 @@ class AppWorld(World):
             self.store = DiskStore(self.root)
             self.store.save(dataclasses.replace(empty_state(), revision=1, settings=self.settings))
         super().start()
-        self.process.launcher = AppLauncher(self.root, self.host, self.host.records, lambda pid: True, lambda: self.now, self.wait)
         self.new_backend()
+
+    def launcher(self) -> runner.Launcher:
+        return AppLauncher(self.root, self.host, self.host.records, lambda pid: True, lambda: self.now, self.wait)
 
     def new_backend(self) -> None:
         self.starter = Starter(self.folder, self.begin, lambda: self.now)
@@ -149,6 +151,109 @@ class DefaultTests(unittest.TestCase):
                 process = resident.build(world.root, REPO, world.logged.append, *way)
                 self.assertIs(type(process.launcher), kind)
                 self.assertEqual(os.path.lexists(world.root / "starts"), kind is AppLauncher)
+
+
+class SwitchedWorld(AppWorld):
+    """A world whose next resident process can be started the other way, over the record of the one before."""
+
+    def __init__(self, case: unittest.TestCase, way: str):
+        self.way = way
+        super().__init__(case)
+
+    def launcher(self) -> runner.Launcher:
+        return super().launcher() if self.way == "app" else World.launcher(self)
+
+    def again(self, way: str) -> None:
+        self.way = way
+        self.logged.clear()
+        self.start()
+
+    @property
+    def said(self) -> tuple[str | None, tuple[str, ...]]:
+        return self.status.start_with, self.status.warnings
+
+
+class StartWayTests(unittest.TestCase):
+    """How the factory was started is on its record, and a start the other way is said."""
+
+    def test_the_status_says_how_this_process_starts_the_roles_and_keeps_it_once_it_ended(self):
+        for way in START_WAYS:
+            with self.subTest(way):
+                world = SwitchedWorld(self, way)
+                self.assertIsNone(world.status.start_with)  # nobody has started anything yet
+                world.tick()
+                self.assertEqual((world.said, world.logged), ((way, ()), []))
+                world.process.goodbye()
+                self.assertEqual((world.status.alive, world.said), (False, (way, ())))
+
+    def test_a_start_the_other_way_is_one_line_in_the_log_and_a_warning_for_as_long_as_that_process_lives(self):
+        for before, now, how in (("app", "cli", "start it with `--start-with app`"), ("cli", "app", "start it without `--start-with app`")):
+            with self.subTest(now):
+                world = SwitchedWorld(self, before)
+                world.tick()
+                world.again(now)
+                (line,) = world.logged  # said at the start, before the first tick
+                self.assertIn(how, line)
+                world.host.down = True
+                world.tick()
+                self.assertEqual(world.status.warnings, ("gateway_unreachable", f"start_way_now_{now}"))
+                world.host.down = False  # a warning that passes does not stay with this one
+                for _ in range(3):
+                    world.tick()
+                    self.assertEqual(world.said, (now, (f"start_way_now_{now}",)))
+                world.process.goodbye()
+                self.assertEqual(world.said, (now, (f"start_way_now_{now}",)))
+                self.assertEqual(world.logged, [line])
+                world.again(now)  # as it was last: nothing changed
+                world.tick()
+                self.assertEqual((world.said, world.logged), ((now, ()), []))
+                world.again(before)
+                world.tick()
+                self.assertEqual((world.said, len(world.logged)), ((before, (f"start_way_now_{before}",)), 1))
+
+    def test_a_process_that_is_stopped_before_its_first_tick_has_said_it_too(self):
+        world = SwitchedWorld(self, "app")
+        world.tick()
+        world.again("cli")
+        world.process.goodbye()
+        self.assertEqual(world.said, ("cli", ("start_way_now_cli",)))
+
+    def test_a_long_first_tick_does_not_show_how_the_last_process_was_started(self):
+        world = SwitchedWorld(self, "app")
+        world.tick()
+        world.again("cli")
+        world.now += resident.BEAT_EVERY
+        world.process.beat()
+        self.assertEqual((world.status.alive, world.said), (True, ("cli", ("start_way_now_cli",))))
+        world.again("cli")
+        world.now += resident.BEAT_EVERY
+        world.process.beat()  # the warning on record is the last process's, and so is the change
+        self.assertEqual(world.said, ("cli", ()))
+
+    def test_a_record_that_does_not_say_or_says_what_nobody_knows_gives_no_warning(self):
+        for way in START_WAYS:
+            for left in (None, "robot", 7, ["app"], {"way": "app"}):
+                with self.subTest(way, left=left):
+                    world = SwitchedWorld(self, "app")
+                    world.tick()
+                    path = world.root / RECORD / "state.json"
+                    data = json.loads(path.read_text(encoding="utf-8"))
+                    self.assertEqual(data["cursor"].pop("start_with"), "app")
+                    if left is not None:
+                        data["cursor"]["start_with"] = left
+                    path.write_text(json.dumps(data), encoding="utf-8")
+                    world.again(way)
+                    self.assertIsNone(world.status.start_with)
+                    world.tick()
+                    self.assertEqual((world.said, world.logged), ((way, ()), []))
+
+    def test_the_real_program_goes_by_the_record_and_leaves_the_repository_out_of_it(self):
+        """Also with another repository, which the program puts on the record before it looks at how it was started."""
+        with mock.patch("factory.github.run_gh", lambda args, stdin, env, folder: (0, b'{"login": "factory-bot"}', b"")):
+            world, said = World(self), []
+            for repo, way, lines in ((REPO, "app", 0), (REPO, "app", 0), ("other/place", "cli", 1), ("other/place", "cli", 1), (REPO, "app", 2)):
+                resident.build(world.root, repo, said.append, way).goodbye()
+                self.assertEqual((DiskStore(world.root).load().status.start_with, len(said)), (way, lines))
 
 
 class WholeWayTests(unittest.TestCase):

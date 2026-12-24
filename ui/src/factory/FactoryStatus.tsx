@@ -1,11 +1,11 @@
 // Whether the resident process is alive and what it saw on its last round:
-// the gateway, the tool approval setting, whether it can go on without a
-// person and if not why, the GitHub token, the writes in the last hour against
-// the limit, the default branch's protection, its warnings, and how many
-// requests wait in the inbox. When it is not running, that and the command to
-// start it come first, then what to know before the first start: the line right
-// before the command sends a person who never started it there. When it runs,
-// what it saw and its warnings come first.
+// the gateway, the tool approval setting, how it starts the roles, whether it
+// can go on without a person and if not why, the GitHub token, the writes in
+// the last hour against the limit, the default branch's protection, its
+// warnings, and how many requests wait in the inbox. When it is not running,
+// that and the command to start it come first, then what to know before the
+// first start: the line right before the command sends a person who never
+// started it there. When it runs, what it saw and its warnings come first.
 
 import { Btn } from '@kirocrew/app-sdk/ui'
 import { useState } from 'react'
@@ -15,7 +15,7 @@ import type { Words } from '../words'
 import type { FactoryClient } from './api'
 import { marked } from './marked'
 import { at, Outward, said, unattendedCause, useEvery, useInOrder } from './parts'
-import { ANY_REPO, nameOf, README, README_STOP, README_UNASKED, startCommand, type FactoryWords } from './words'
+import { isRepo, nameOf, README, README_BY_APP, README_STOP, README_UNASKED, startCommand, type FactoryWords } from './words'
 
 export interface FactoryStatusProps {
   client: FactoryClient
@@ -27,7 +27,7 @@ export interface FactoryStatusProps {
 /** The warnings that ask for something now, the most pressing first. One this page does not know comes after them. */
 const PRESSING = ['runs_waiting_for_start_approval', 'gateway_unreachable', 'default_branch_mismatch', 'inbox_unreadable', 'timed_out_run_still_alive', 'github_unreachable', 'request_step_failed']
 /** The ones to know of: they pass by themselves, or stay for as long as the person leaves things so. Last, and not in the danger colour. */
-const CALM = ['kiro_crew_busy', 'github_writes_waiting', 'token_is_owner_login', 'default_branch_unprotected']
+const CALM = ['start_way_now_cli', 'start_way_now_app', 'kiro_crew_busy', 'github_writes_waiting', 'token_is_owner_login', 'default_branch_unprotected']
 const rank = (warning: string) => (CALM.includes(warning) ? PRESSING.length + 1 + CALM.indexOf(warning) : PRESSING.includes(warning) ? PRESSING.indexOf(warning) : PRESSING.length)
 
 export function FactoryStatus({ client, words, base, shown }: FactoryStatusProps) {
@@ -56,7 +56,8 @@ export function FactoryStatus({ client, words, base, shown }: FactoryStatusProps
   }
   useEvery(shown, read, [client])
 
-  const command = startCommand(settings?.repo)
+  // The way the factory was started last, also of one that stopped: pasted, the command starts it as it was.
+  const way = status?.start_with ?? null
   // Nothing has looked at anything yet: what the answer holds then are blanks, not findings.
   const never = !!status && !status.alive && status.last_tick === null
   const warnings = [...(status?.warnings ?? [])].sort((a, b) => rank(a) - rank(b))
@@ -88,16 +89,22 @@ export function FactoryStatus({ client, words, base, shown }: FactoryStatusProps
       <h3>{words.status.startCommand}</h3>
       {never ? <p data-testid="factory-status-read-first">{words.status.readFirst}</p> : null}
       <pre className="ahk-pre" data-testid="factory-status-command">
-        {command}
+        {startCommand(settings?.repo, way)}
       </pre>
       <p className="ahk-note" data-testid="factory-status-command-python">
         {words.status.startPython}
       </p>
-      {command.endsWith(ANY_REPO) ? (
+      {!isRepo(settings?.repo ?? '') ? (
         <p className="ahk-note" data-testid="factory-status-command-repo">
           {words.status.startRepo}
         </p>
       ) : null}
+      <p className="ahk-note" data-testid="factory-status-other-way">
+        {words.status.otherWay[way ?? 'cli']}{' '}
+        <Outward href={README_BY_APP} words={words}>
+          {words.status.otherWay.readme}
+        </Outward>
+      </p>
       <p className="ahk-note">{words.status.startNote}</p>
     </div>
   )
@@ -150,6 +157,8 @@ export function FactoryStatus({ client, words, base, shown }: FactoryStatusProps
         <dd data-testid="factory-status-gateway">{yesNo(status.gateway_reachable, words.status.gatewayYes, words.status.gatewayNo)}</dd>
         <dt>{words.status.approvalMode}</dt>
         <dd className="ahk-mono">{status.approval_mode || words.now.nothing}</dd>
+        <dt>{words.status.startWay}</dt>
+        <dd data-testid="factory-status-start-way">{way ? words.status.startWays[way] : words.status.unknown}</dd>
         <dt>{words.status.unattended}</dt>
         <dd>
           <span data-testid="factory-status-unattended">{yesNo(status.unattended_possible, words.status.unattendedYes, cause === 'start' ? words.status.unattendedNoStart : words.status.unattendedNoTool)}</span>

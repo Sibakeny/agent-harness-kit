@@ -284,25 +284,39 @@ What it says is in `journalctl --user -u agent-harness-kit-factory`.
 
 ### After an update of the app
 
-When no role is running, [stop the factory](../README.md#stop-it) before you
-update: a role that is cut off while the factory runs counts as a failure.
-Start the factory anew after it, or the old program runs on.
+Stop the factory for the update and start it again after it, or the old program
+runs on. Leave the launchd job and the systemd service set up: the commands here
+only stop them for now, those under ["Stop it"](../README.md#stop-it) are for
+good.
 
-- If it does not start and speaks of `factory/state.json`, first [move its
-  record](../README.md#move-the-factorys-record-once).
-- If you start it with `--start-with app`, first approve what the update asks
-  for.
+1. When no role is running, stop the factory: a role that is cut off while the
+   factory runs counts as a failure.
 
-In a terminal, stop it and start it again. For systemd it is
-`systemctl --user restart agent-harness-kit-factory`. For launchd:
+   | Where it runs | Stop it for the update |
+   |---|---|
+   | A terminal | Ctrl-C |
+   | launchd | `launchctl bootout gui/$(id -u)/agent-harness-kit.factory` |
+   | systemd | `systemctl --user stop agent-harness-kit-factory` |
 
-```bash
-launchctl bootout gui/$(id -u)/agent-harness-kit.factory
-launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/agent-harness-kit.factory.plist
-```
+2. Update the app: `kirocrew app update agent-harness-kit`.
+3. Open the app's Details on the Library page. If "Approve new permissions" is
+   there, press it. With `--start-with app`, no role starts without them.
+4. Start the factory the way you started it before:
 
-If the second line fails, the old one may still be finishing its round. Wait a
-moment and run that line again.
+   | Where it runs | Start it again |
+   |---|---|
+   | A terminal | The same command as before |
+   | launchd | `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/agent-harness-kit.factory.plist` |
+   | systemd | `systemctl --user start agent-harness-kit-factory` |
+
+If the launchd line in step 4 fails, the old one may still be finishing its
+round. Wait a moment and run that line again. If the factory does not start and
+speaks of `factory/state.json`, first [move its
+record](../README.md#move-the-factorys-record-once).
+
+"Factory status" shows the start command with `--start-with app` when the
+factory was started that way last. If you start it the other way than before, the
+page and the log say so.
 
 Requests that are open go on after an update. If `data/factory/repos/` is there,
 an earlier version made it: you can delete it once every request from before the

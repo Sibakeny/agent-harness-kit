@@ -3,7 +3,7 @@ import { act, cleanup, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { FactoryStatus } from '../src/factory/FactoryStatus'
 import { FACTORY_TABLES, startCommand } from '../src/factory/words'
-import type { FactoryStatus as Status } from '../src/factoryTypes'
+import type { FactoryStatus as Status, Settings } from '../src/factoryTypes'
 import { TABLES } from '../src/words'
 import { example, fakeFactory, later, refusal, running } from './factorySample'
 
@@ -216,9 +216,55 @@ describe('FactoryStatus', () => {
     expect(said[0]).toBe('役の実行が、開始の許可を待っています。一覧からその依頼を開くと、詳細ページで許可できます。断る時とボタンが出ない時は、Kiro Crew のダッシュボードの Approvals で答えてください。')
     expect(said[1]).toBe('Kiro Crew に届きません。Kiro Crew を起動してください。')
     expect(said[2]).toContain('「設定」の「既定ブランチ」を直してください。')
-    expect(said[3]).toContain('待つだけでかまいません。')
+    expect(said[3]).toContain('待つだけでかまいません。ただし、')
     expect(said[4]).toMatch(/^既定ブランチを守る決まりが足りません。GitHub のルールセットで/)
     expect(said[4]).not.toContain('「check」')
+  })
+
+  it('gives the command for the way the factory was started last, whether it runs or not, and one line on the other way', async () => {
+    const plain = startCommand('example-org/example-app')
+    const said = {
+      ja: { cli: ['kirocrew のコマンドで始めます（初めの設定では、役が始まるたびに許可を聞かれます）', '--start-with app を付けます'], app: ['アプリを通して始めます（役が始まる時も、道具を使う時も、聞かれません）', '--start-with app を外します'], none: ['不明', '--start-with app を付けます'] },
+      en: { cli: ['With the kirocrew command (unless you changed it, you are asked each time a role starts)', 'add --start-with app'], app: ['Through the app (you are not asked before a role starts or uses a tool)', 'leave out --start-with app'], none: ['Unknown', 'add --start-with app'] },
+    }
+    for (const lang of ['ja', 'en'] as const) {
+      for (const alive of [true, false]) {
+        for (const [way, command] of [['cli', plain], ['app', `${plain} --start-with app`], [null, plain], [undefined, plain]] as const) {
+          const name = `${lang} ${alive} ${way}`
+          // A backend from before it was on the record leaves the name out.
+          await show({ status: async () => ({ ...running(alive), start_with: way }) as Status }, lang)
+          expect(text('factory-status-command'), name).toBe(command)
+          const [fact, other] = said[lang][way ?? 'none']
+          expect(text('factory-status-start-way'), name).toBe(fact)
+          expect(text('factory-status-other-way'), name).toContain(other)
+          expect(screen.getByTestId('factory-status-other-way').querySelector('a')?.getAttribute('href'), name).toBe('https://github.com/Sibakeny/agent-harness-kit#start-roles-without-being-asked')
+          cleanup()
+        }
+      }
+    }
+    // The line on `owner/name` goes by the repository, and not by how the command ends.
+    for (const way of ['cli', 'app'] as const) {
+      await show({ status: async () => ({ ...running(false), start_with: way }), settings: async () => ({ ...example<Settings>('settings.json'), repo: '' }) })
+      expect(text('factory-status-command'), way).toBe(startCommand(undefined, way))
+      expect(screen.queryByTestId('factory-status-command-repo'), way).not.toBeNull()
+      cleanup()
+    }
+  })
+
+  it('says that the factory was started another way than last time, what that changes and how to go back, and not in the danger colour', async () => {
+    const said = {
+      ja: { cli: ['今は付けずに動いています', '開始の許可を聞かれます', '--start-with app を付けて始めて'], app: ['今は付けて動いています', '聞かれません', '--start-with app を外して始めて'] },
+      en: { cli: ['now runs without --start-with app', 'asks for your permission each time a role starts', 'start it with --start-with app'], app: ['now runs with --start-with app', 'You are not asked', 'start it without --start-with app'] },
+    }
+    for (const lang of ['ja', 'en'] as const) {
+      for (const way of ['cli', 'app'] as const) {
+        await show({ status: async () => ({ ...running(true), start_with: way, warnings: ['kiro_crew_busy', `start_way_now_${way}`, 'gateway_unreachable'] }) }, lang)
+        const rows = [...screen.getByTestId('factory-status-warnings').querySelectorAll('li')]
+        for (const part of said[lang][way]) expect(rows[1].textContent, `${lang} ${way}`).toContain(part)
+        expect(rows.map((one) => one.className)).toEqual(['ahk-warn', '', ''])
+        cleanup()
+      }
+    }
   })
 
   it('says why it cannot go on without a person: the permission to start, with the way to the README, or the tool approval setting', async () => {

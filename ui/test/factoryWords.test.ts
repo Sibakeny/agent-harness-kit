@@ -2,8 +2,8 @@
 // The factory's pages speak Japanese and English from one file, as the page does.
 import { describe, expect, it } from 'vitest'
 import { FOUND, WAITS, asksToStart, meaning, nowOf, unattendedCause } from '../src/factory/parts'
-import { FACTORY_TABLES, factoryWordsFor, nameOf, README, README_BEFORE, README_STOP, README_UNASKED, startCommand } from '../src/factory/words'
-import { ATTENTION_REASONS, EVENT_KINDS, MERGE_METHODS, OUTCOME_CODES, REQUEST_STATES, RUN_STATUSES, STAGES, TOKEN_SOURCES, UNIT_KINDS, UNIT_STATES, WARNINGS } from '../src/factoryTypes'
+import { FACTORY_TABLES, factoryWordsFor, nameOf, README, README_BEFORE, README_BY_APP, README_STOP, README_UNASKED, startCommand } from '../src/factory/words'
+import { ATTENTION_REASONS, EVENT_KINDS, MERGE_METHODS, OUTCOME_CODES, REQUEST_STATES, RUN_STATUSES, STAGES, START_WAYS, TOKEN_SOURCES, UNIT_KINDS, UNIT_STATES, WARNINGS } from '../src/factoryTypes'
 import type { FactoryStatus, RequestDetail } from '../src/factoryTypes'
 import { TABLES } from '../src/words'
 import { example } from './factorySample'
@@ -54,6 +54,7 @@ describe('the two factory word tables', () => {
       expect(Object.keys(table.eventKind).sort()).toEqual([...EVENT_KINDS].sort())
       expect(Object.keys(table.unitKind).sort()).toEqual([...UNIT_KINDS].sort())
       expect(Object.keys(table.tokenSource).sort()).toEqual([...TOKEN_SOURCES].sort())
+      expect(Object.keys(table.status.startWays).sort()).toEqual([...START_WAYS].sort())
       expect(Object.keys(table.mergeMethod).sort()).toEqual([...MERGE_METHODS].sort())
       for (const name of WARNINGS) expect(table.warnings[name], name).toBeTruthy()
       for (const code of OUTCOME_CODES) expect(table.outcomes[code], code).toBeTruthy()
@@ -95,7 +96,7 @@ describe('the two factory word tables', () => {
     expect(once).toHaveLength(1)
     expect(once[0]).toContain('The factory asks you to approve once, the plan. Kiro Crew asks on top of that, at every role start.')
     expect(once[0]).toContain('A request with one pull request and no screen takes at least ten starts')
-    for (const way of [README_UNASKED, '#start-roles-without-being-asked']) expect(once[0]).toContain(`](#${way.split('#')[1]})`)
+    for (const way of [README_UNASKED, README_BY_APP]) expect(once[0]).toContain(`](#${way.split('#')[1]})`)
   })
 
   it('call a role that was not allowed to start by that, and not by the approval of a tool or of the plan', () => {
@@ -139,7 +140,7 @@ describe('the two factory word tables', () => {
 
   it('lead to parts of the README that are there', () => {
     const anchors = [...readme.matchAll(/^#{2,3} (.+)$/gm)].map(([, heading]) => heading.toLowerCase().replace(/[^a-z0-9 -]/g, '').replaceAll(' ', '-'))
-    for (const address of [README, README_BEFORE, README_STOP, README_UNASKED]) expect(anchors, address).toContain(address.split('#')[1])
+    for (const address of [README, README_BEFORE, README_BY_APP, README_STOP, README_UNASKED]) expect(anchors, address).toContain(address.split('#')[1])
   })
 
   it('never advise changing the approval setting: that is the owner’s choice', () => {
@@ -251,10 +252,20 @@ describe('the two factory word tables', () => {
   it('give the start command in the form the resident process takes, and only a repository in it', () => {
     const app = '~/.kiro/crew/apps/agent-harness-kit'
     expect(startCommand('Some-Org/some.app_1')).toBe(`cd ${app}/backend && python3 -m factory.resident --data ${app}/data --repo Some-Org/some.app_1`)
+    // How the roles are started goes by the record; without a word on it, and by the command, there is nothing to add.
+    expect(startCommand('a/b', 'app')).toBe(`${startCommand('a/b')} --start-with app`)
+    for (const way of ['cli', null, undefined] as const) expect(startCommand('a/b', way), String(way)).toBe(startCommand('a/b'))
     // The form the backend takes: an owner of a company's own GitHub can have these.
     for (const repo of ['a_company/b', 'a.b/c_d', 'a/b.c-d']) expect(startCommand(repo)).toMatch(new RegExp(` --repo ${repo.replaceAll('.', '\\.')}$`))
     // It is pasted into a shell: nothing that is not a repository's name gets into it.
     for (const odd of [undefined, '', 'owner', 'a/b/c', 'a/b; echo x', 'a/$(x)', '-x/y', 'a/-b', 'a/b\nc', 'a/b\n', `a/${'b'.repeat(101)}`]) expect(startCommand(odd), odd).toMatch(/--repo owner\/name$/)
+  })
+
+  it('say after how many starts that never began a request stops, as the factory counts them', () => {
+    const machine = Object.values(import.meta.glob<string>('../../backend/factory/machine.py', { query: '?raw', import: 'default', eager: true }))[0]
+    const times = 1 + Number(machine.match(/^MAX_UNCOUNTED = (\d+)$/m)?.[1])
+    expect(ja.get('warnings.kiro_crew_busy')).toContain(`同じ工程で ${times} 回あると、依頼は「${ja.get('requestState.needs_attention')}」で止まります。`)
+    expect(en.get('warnings.kiro_crew_busy')).toContain(`${times} times for one stage, the request stops as "${en.get('requestState.needs_attention')}".`)
   })
 
   it('follow the language of the page’s own table', () => {

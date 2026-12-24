@@ -68,6 +68,7 @@ from . import briefs, machine, runner
 from .cost import unknown_of
 from .model import (
     STAGES,
+    START_WAYS,
     REQUEST_STATES,
     TERMINAL_REQUEST_STATES,
     Action,
@@ -106,6 +107,13 @@ WAITED = "a person was asked to approve its start"  # its note once it does not 
 UNANSWERED = "the start was not answered"  # a run's note from then on; without it a start was never asked for, as far as is known
 LOST = "it was lost while the factory did not run"
 NOT_COUNTED = "not counted as a failure"  # said of a run that ended through no fault of its role, on the record and on the issue
+# Said once when a process starts the roles another way than the one before it did, by the warning that stays on the page meanwhile.
+CHANGED_WAY = {
+    "start_way_now_cli": "this time the factory was started without `--start-with app`, and last time with it: Kiro Crew may ask you before each role starts. "
+    "To go back, stop it and start it with `--start-with app` at the end",
+    "start_way_now_app": "this time the factory was started with `--start-with app`, and last time without it: nobody is asked before a role starts or uses a tool. "
+    "To go back, stop it and start it without `--start-with app`",
+}
 START_GRACE = 90  # seconds after a start whose fate is not known before the board's silence counts as "it never started"; more than a start may take
 CHECKS_PATIENCE = 4  # stage timeouts that checks which did start may take
 PROTECTION_EVERY = 86400
@@ -122,7 +130,7 @@ BEFORE_RESUMING = {
     "verify_failed_repeatedly": "Read the verification report.",
     "run_failed_repeatedly": "Check on the factory's status page that Kiro Crew runs and that the kit is installed.",
     "awaiting_tool_approval": "A role was not given permission to start. This is not the approval of the plan. Keep the Kiro Crew dashboard open and resume. "
-    "The new question appears on the request's page (the app's Factory tab), where you can allow it. To refuse, or if there is no button there, answer under Approvals.",
+    "The new question appears on the request's page (the app's Factory view), where you can allow it. To refuse, or if there is no button there, answer under Approvals.",
     "unattended_not_possible": "This machine asks a person before a role uses a tool, so the factory cannot run alone on it.",
     "cost_ceiling": "Raise the cost ceiling in the factory's settings, or cancel.",
     "merge_failed_repeatedly": "Look at the pull request.",
@@ -182,7 +190,11 @@ class Resident:
         self.now = clock()
         self._board = runner.Board(False, False)
         self._mode = ""
-        self._warnings: set[str] = set()
+        before, now = self.state.status.start_with, launcher.start_with
+        self._new_way = set() if before in (None, now) else {f"start_way_now_{now}"}  # for as long as this process lives
+        for code in self._new_way:
+            self._say(CHANGED_WAY[code])
+        self._warnings: set[str] = set(self._new_way)
         self._notes: dict[str, set[str]] = {}
         self._known: dict[tuple[str, str], float] = {}  # when a run was last seen on a board, for as long as we live
         self._alone: bool | None = None  # whether the run that started last, or was seen waiting for its start, did without a person
@@ -222,7 +234,7 @@ class Resident:
             )
         self._behind = behind >= START_GRACE
         # A request may stand still for as long. The page's words for this code send a person to the log, which has the reason.
-        self._warnings = {"request_step_failed"} if self._behind else set()
+        self._warnings = self._new_way | ({"request_step_failed"} if self._behind else set())
         self._notes = {}
         self._heard = set()
         self._asked_for = set()
@@ -292,11 +304,14 @@ class Resident:
 
     def beat(self) -> None:
         """Say in the middle of a long tick (a clone, a slow GitHub) that the process lives. Every step calls it first, and
-        git's waits do. It is safe between any two saves: it changes the status and nothing else."""
+        git's waits do. It is safe between any two saves: it changes the status and nothing else. How this process starts the
+        roles is said with it, or a long first tick would show how the last one did."""
         now = self.clock()
         if abs(now - self._said_alive) >= BEAT_EVERY:
             self._said_alive = now
-            self._save(status=dataclasses.replace(self.state.status, alive=True, pid=os.getpid(), last_tick=now))
+            last = self.state.status
+            warnings = tuple(sorted({one for one in last.warnings if one not in CHANGED_WAY} | self._new_way))
+            self._save(status=dataclasses.replace(last, alive=True, pid=os.getpid(), last_tick=now, start_with=self.launcher.start_with, warnings=warnings))
 
     def goodbye(self) -> None:
         """The last word of a process that ends in order."""
@@ -1585,7 +1600,7 @@ class Resident:
         writes = {} if self._budget is None else {"writes": self._budget.times(self.clock())}
         self._save(cursor=writes, status=FactoryStatus(
             alive=alive, pid=os.getpid() if alive else None, version=self.version, last_tick=self.clock(), gateway_reachable=self._board.reachable,
-            approval_mode=self._mode, unattended_possible=self._unattended(), token_source=self.token_source,
+            approval_mode=self._mode, start_with=self.launcher.start_with, unattended_possible=self._unattended(), token_source=self.token_source,
             github_writes_last_hour=self.github.writes_last_hour(self.clock()) if self.github is not None else 0,
             default_branch_protected=protected, github_default_branch=self._goes_into, warnings=tuple(sorted(self._warnings)), inbox_pending=pending,
         ))
@@ -1866,7 +1881,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python3 -m factory.resident", description="The software factory's resident process.")
     parser.add_argument("--data", required=True, type=Path, help="the app's data folder, such as <app>/data")
     parser.add_argument("--repo", required=True, help="the GitHub repository the factory works on: owner/name")
-    parser.add_argument("--start-with", choices=("cli", "app"), default="cli", help="who starts the roles: the kirocrew command (cli, the default), or the app's backend")
+    parser.add_argument("--start-with", choices=START_WAYS, default="cli", help="who starts the roles: the kirocrew command (cli, the default), or the app's backend")
     args = parser.parse_args(argv)
 
     def log(line: str) -> None:

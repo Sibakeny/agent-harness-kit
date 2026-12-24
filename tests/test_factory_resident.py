@@ -284,9 +284,12 @@ class World:
         self.hub.budget = WriteBudget(self.hub.budget.per_hour)
         self.process = resident.Resident(
             self.store, lambda settings: self.hub, lambda request, now: self.cost_of(request, now),
-            runner.SpawnLauncher(self.host, self.host.records, lambda pid: True), lambda settings, beat: self.trees, self.root,
+            self.launcher(), lambda settings, beat: self.trees, self.root,
             clock=lambda: self.now, redact=self.redactor({}), version="test", log=self.logged.append,
         )
+
+    def launcher(self) -> runner.Launcher:
+        return runner.SpawnLauncher(self.host, self.host.records, lambda pid: True)
 
     def redactor(self, environ: dict) -> Redactor:
         return Redactor(environ, ((str(self.root), "<factory>"),), keep=REPO)

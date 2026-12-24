@@ -5,6 +5,7 @@
   "last_tick": 1798001300.0,
   "gateway_reachable": true,
   "approval_mode": "auto",
+  "start_with": "cli",
   "unattended_possible": true,
   "token_source": "env",
   "github_writes_last_hour": 7,

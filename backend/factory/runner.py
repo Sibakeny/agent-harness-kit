@@ -105,6 +105,7 @@ class Unsure(Exception):
 
 
 class Launcher:
+    start_with = "cli"  # which of `model.START_WAYS` it is
     approves_tools = False  # whether every tool of a run it starts is approved, whatever the machine is set to
 
     def start(self, role: str, model: str, task: str) -> str:

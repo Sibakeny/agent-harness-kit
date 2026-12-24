@@ -139,6 +139,23 @@ class StateFileTest(Folder):
             with self.assertRaises(disk_store.UnreadableState):
                 self.again().load()
 
+    def test_how_the_factory_was_started_stands_where_earlier_versions_pass_over_it(self):
+        """They refuse a status with a name they do not know, and with it the whole record."""
+        known = {"alive", "pid", "version", "last_tick", "gateway_reachable", "approval_mode", "unattended_possible", "token_source", "github_writes_last_hour",
+                 "default_branch_protected", "github_default_branch", "warnings", "inbox_pending"}
+        state = sample.sample_state()
+        for at, way in enumerate(("app", "cli", None), 1):
+            store = self.again()
+            store.save(dataclasses.replace(state, revision=at, status=dataclasses.replace(state.status, start_with=way)))
+            data = json.loads((self.folder / "state.json").read_bytes())
+            self.assertEqual(set(data["status"]), known)
+            self.assertEqual(data["cursor"], state.cursor | ({"start_with": way} if way else {}))
+            read = self.again().load()
+            self.assertEqual((read.status.start_with, read.cursor), (way, state.cursor))
+        self.put("state.json", json.dumps({**data, "cursor": None}))
+        with self.assertRaises(disk_store.UnreadableState):
+            self.again().load()
+
     def test_a_link_a_folder_or_a_pipe_in_place_of_the_state_is_not_read(self):
         elsewhere = self.put("elsewhere.json", json.dumps({"version": 1}))
         state = self.folder / "state.json"
