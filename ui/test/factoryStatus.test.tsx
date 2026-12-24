@@ -105,15 +105,50 @@ describe('FactoryStatus', () => {
   /** What the backend answers for a data folder nothing ever ran in. */
   const never = { ...running(false), pid: null, version: '', last_tick: null, gateway_reachable: null, unattended_possible: null, approval_mode: '', token_source: 'none', github_writes_last_hour: 0, default_branch_protected: null, warnings: [], inbox_pending: 0 } satisfies Status
 
-  it('tells a person who never started it what it is, what it needs and what to look out for, before the command', async () => {
+  it('tells a person who never started it what it is, what it needs and what to look out for, right under the command', async () => {
     await show({ status: async () => never })
-    expect(text('factory-status-dead')).toBe('まだ一度も動かしていません。下の「始める前に」を読んでから、その下のコマンドで起動してください。')
+    expect(text('factory-status-dead')).toBe('まだ一度も動かしていません。起動する前に「始める前に」を読んでください。')
     const before = screen.getByTestId('factory-status-before') as HTMLDetailsElement
     expect(before.open).toBe(true)
-    expect(before.compareDocumentPosition(screen.getByTestId('factory-status-command')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(screen.getByTestId('factory-status-command').compareDocumentPosition(before) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     for (const said of ['別のプログラム', 'Kiro Crew 0.16.1 以上', 'git 2.32 以上', 'Claude Code', '「役ごとのモデル」', 'キット全部', 'gh 2.48 以上', 'PR で動くチェック', 'まだ試していません', 'あなたの権限で', 'だれも見ないまま', '費用がかかります', '開始の許可を聞きます', '工場は止まりません']) expect(before.textContent, said).toContain(said)
     expect(before.querySelector('a')?.getAttribute('href')).toBe('https://github.com/Sibakeny/agent-harness-kit#run-the-factory')
     expect(text('factory-status-tick')).toBe('まだ一度も')
+  })
+
+  it('says right before the command, to a person who never started it, what to read first', async () => {
+    for (const [lang, said] of [['ja', '初めて起動する時は、先に「始める前に」を読んでください。'], ['en', 'Before the first start, read "Before you start it".']] as const) {
+      await show({ status: async () => never }, lang)
+      expect(text('factory-status-read-first')).toBe(said)
+      expect(screen.getByTestId('factory-status-command').previousElementSibling).toBe(screen.getByTestId('factory-status-read-first'))
+      // The name it gives is the name of that part.
+      expect(said).toContain(screen.getByTestId('factory-status-before').querySelector('summary')!.textContent!)
+      cleanup()
+    }
+    for (const alive of [true, false]) {
+      await show({ status: async () => running(alive) })
+      expect(screen.queryByTestId('factory-status-read-first'), String(alive)).toBeNull()
+      cleanup()
+    }
+  })
+
+  it('has "not running" and the command at the top of one that does not run, and what it saw at the top of one that does', async () => {
+    const PARTS = ['alive', 'dead', 'command', 'before', 'stop', 'facts', 'warnings'].map((part) => `factory-status-${part}`)
+    const seen = () => [...screen.getByTestId('factory-status').querySelectorAll<HTMLElement>('[data-testid]')].map((one) => one.dataset.testid!).filter((id) => PARTS.includes(id)).map((id) => id.replace('factory-status-', ''))
+    const heads = () => [...screen.getByTestId('factory-status').querySelectorAll('.ahk-f-group > h3')].map((one) => one.textContent)
+    for (const status of [never, { ...running(false), warnings: [] }]) {
+      await show({ status: async () => status })
+      expect(seen()).toEqual(['alive', 'dead', 'command', 'before', 'stop', 'facts', 'warnings'])
+      expect(heads()).toEqual(['起動コマンド', '止め方', '状態の一覧', '警告'])
+      // What the person has to know of the command stands right under it, before anything else.
+      const after = screen.getByTestId('factory-status-command').parentElement!
+      expect(after.contains(screen.getByTestId('factory-status-command-python'))).toBe(true)
+      expect(after.lastElementChild!.textContent).toContain('エージェントの子としては起動しないでください。')
+      cleanup()
+    }
+    await show({ status: async () => ({ ...running(true), warnings: [] }) })
+    expect(seen()).toEqual(['alive', 'facts', 'warnings', 'command', 'stop'])
+    expect(heads()).toEqual(['状態の一覧', '警告', '起動コマンド', '止め方'])
   })
 
   it('never says of a factory that did not run that there is no warning or that GitHub is not touched', async () => {

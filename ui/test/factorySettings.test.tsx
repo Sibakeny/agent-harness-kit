@@ -213,4 +213,80 @@ describe('FactorySettings', () => {
     await save()
     expect(calls.find((call) => call.name === 'saveSettings')?.args).toEqual([{ role_models: { 'ahk-crew': 'opus', 'ahk-quality': 'sonnet' } }])
   })
+
+  /** The heading of each group of the form, and how a screen reader names that group. */
+  const groups = () => [...screen.getByTestId('factory-settings-form').querySelectorAll('[role="group"][aria-labelledby]')].map((one) => [one.querySelector('h3')!.textContent, document.getElementById(one.getAttribute('aria-labelledby')!) === one.querySelector('h3')])
+  /** The box in the bar that says what is wrong. */
+  const messages = () => screen.getByTestId('factory-settings-dock').querySelector<HTMLElement>('.ahk-dock-messages')!
+  /** What a field is marked with, and the sentence that mark leads to. */
+  const marksOf = (name: string) => [field(name).getAttribute('aria-invalid'), (field(name).getAttribute('aria-describedby') ?? '').split(' ').filter(Boolean).map((id) => document.getElementById(id)?.textContent).join(' ')]
+
+  it('is one card in four groups, with the button in the bar at its end', async () => {
+    await show()
+    const form = screen.getByTestId('factory-settings-form')
+    const dock = screen.getByTestId('factory-settings-dock')
+    expect(form.matches('.ahk-screen-body > form.ahk-card')).toBe(true)
+    expect(groups()).toEqual([['リポジトリとマージ', true], ['ラベル', true], ['上限', true], ['役ごとのモデル', true]])
+    // How many fields each has, the repository that cannot change among them.
+    expect([...form.querySelectorAll('.ahk-f-group')].map((one) => one.querySelectorAll('.ahk-field').length)).toEqual([3, 4, 10, 10])
+    expect(form.lastElementChild).toBe(dock)
+    expect(dock.contains(screen.getByTestId('factory-settings-save'))).toBe(true)
+    expect(screen.getByTestId('factory-settings-save').getAttribute('type')).toBe('submit')
+    expect([messages().childNodes.length, messages().hasAttribute('tabindex'), messages().hasAttribute('role')]).toEqual([0, false, false])
+  })
+
+  it('moves the focus to the number that is wrong and marks it until it is typed in, and stays at the button when nothing changed', async () => {
+    await show()
+    const button = screen.getByTestId('factory-settings-save')
+    button.focus()
+    await save()
+    expect(messages().contains(screen.getByTestId('factory-settings-told'))).toBe(true)
+    expect(document.activeElement).toBe(button)
+    for (const name of ['cost_ceiling_usd', 'max_parallel_runs']) {
+      type(name, '0')
+      button.focus()
+      await save()
+      expect(document.activeElement, name).toBe(field(name))
+      expect(marksOf(name)).toEqual(['true', text('factory-settings-told')])
+      expect([messages().tabIndex, messages().getAttribute('role'), messages().getAttribute('aria-label')]).toEqual([0, 'group', 'フォームの知らせ'])
+      expect(screen.getByTestId('factory-settings-form').querySelectorAll('[aria-invalid]')).toHaveLength(1)
+      type(name, '1')
+      expect(marksOf(name)).toEqual([null, ''])
+      expect(text('factory-settings-told')).toContain('で書いてください。') // the range is still there to read
+    }
+  })
+
+  it('says in the bar that a save was refused, and at the top of the card that the settings could not be read', async () => {
+    await show({ saveSettings: async () => Promise.reject(refusal(500, 'server_error', 'x')) })
+    type('poll_seconds', '30')
+    const button = screen.getByTestId('factory-settings-save')
+    button.focus()
+    await save()
+    expect(messages().contains(screen.getByTestId('factory-settings-error'))).toBe(true)
+    expect([document.activeElement, field('poll_seconds').value]).toEqual([button, '30'])
+    cleanup()
+    await show({ settings: async () => Promise.reject(refusal(500, 'server_error', 'x')) })
+    expect(screen.queryByTestId('factory-settings-dock')).toBeNull()
+    expect(screen.getByTestId('factory-settings-error').parentElement!.matches('.ahk-screen-body > .ahk-card')).toBe(true)
+  })
+
+  it('moves the focus to the card that waits after a save, and not when a save was waiting as the page was opened', async () => {
+    await show()
+    type('poll_seconds', '30')
+    screen.getByTestId('factory-settings-save').focus()
+    await save()
+    expect(document.activeElement).toBe(screen.getByTestId('factory-waiting').closest('.ahk-card[tabindex="-1"]'))
+    cleanup()
+    const [pending] = example<ActionList>('actions.json').pending
+    await show({ actions: async () => ({ pending: [{ ...pending, kind: 'settings', request_id: null, data: {} }], settled: [] }) })
+    expect(screen.getByTestId('factory-waiting')).toBeTruthy()
+    expect(document.activeElement).toBe(document.body)
+  })
+
+  it('saves once, also when Enter is pressed in a field while it is being saved', async () => {
+    const { calls } = await show({ saveSettings: () => new Promise(() => undefined) })
+    type('poll_seconds', '30')
+    for (let press = 0; press < 3; press += 1) await act(async () => void fireEvent.submit(screen.getByTestId('factory-settings-form')))
+    expect(calls.filter((call) => call.name === 'saveSettings')).toHaveLength(1)
+  })
 })

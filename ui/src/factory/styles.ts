@@ -1,5 +1,6 @@
 // The factory pages' own look, on top of the page's `STYLES`: the stepper that
-// says where a request or a unit is, the list's columns, the attention box.
+// says where a request or a unit is, the list's columns, the attention box, the
+// groups of a form with the bar at its lower edge.
 // Every colour is a theme variable or one of the `--ahk-*` made from them in
 // `surface.ts`, and every background is set with its text colour, as the page's
 // own styles do. Motion is one pulse on the step a role
@@ -46,7 +47,11 @@ li[data-current="true"] > .ahk-f-stepname { color: var(--text-strong, var(--text
 .ahk-f-unit { display: flex; align-items: center; gap: 8px; margin: 2px 0; font-size: 12px; white-space: nowrap; }
 .ahk-f-unit .ahk-mono { min-width: 22px; }
 .ahk-f-unit .ahk-f-steps { min-width: 154px; }
-.ahk-f-cell-now { min-width: 120px; max-width: 220px; overflow-wrap: anywhere; }
+.ahk-table td.ahk-f-cell-title { min-width: 140px; }
+.ahk-table td.ahk-f-cell-now { min-width: 180px; max-width: 280px; }
+.ahk-f-why { margin-top: 4px; }
+.ahk-card .ahk-f-turns { margin: 0 0 10px; font-size: 14px; font-weight: 600; color: var(--text-strong, var(--text)); }
+.ahk-f-turn { display: inline-block; padding: 1px 6px; border: 1px solid var(--accent); border-radius: 3px; background: var(--accent-subtle); color: var(--text-strong, var(--text)); font-size: 12px; font-weight: 700; white-space: nowrap; }
 .ahk-table td.ahk-f-cell-text { min-width: 140px; }
 .ahk-table td.ahk-f-cell-name { overflow-wrap: normal; }
 .ahk-table td.ahk-f-cell-files { min-width: 190px; }
@@ -90,6 +95,12 @@ li[data-current="true"] > .ahk-f-stepname { color: var(--text-strong, var(--text
 .ahk-f-timeline li::before { content: ""; position: absolute; left: -6px; top: 8px; width: 10px; height: 10px; border-radius: 999px; background: var(--ahk-card); border: 2px solid var(--border-strong, var(--border)); box-sizing: border-box; }
 .ahk-f-timeline li[data-tone="warn"]::before { border-color: var(--danger); background: var(--danger); }
 .ahk-f-timeline li[data-tone="ok"]::before { border-color: var(--ok, var(--accent)); background: var(--ok, var(--accent)); }
+.ahk-f-group ~ .ahk-f-group { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--ahk-line); }
+.ahk-f-group > h3 { margin: 0 0 4px; font-size: 14px; font-weight: 600; color: var(--text-strong, var(--text)); overflow-wrap: anywhere; }
+.ahk-f-group + .ahk-f-before { margin-top: 12px; }
+.ahk-f-tab .ahk-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ahk-f-tab .ahk-card[tabindex] { scroll-margin-top: 12px; }
+.ahk-f-tab .ahk-card > .ahk-dock { margin: 16px -18px -16px; padding: 10px 18px; border-radius: 0 0 11px 11px; }
 .ahk-f-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 4px 20px; }
 .ahk-f-form .ahk-field { margin-top: 8px; }
 .ahk-f-tab .ahk-field > input[type="text"], .ahk-f-tab .ahk-field > input[type="number"] { margin-left: 0; }
@@ -105,11 +116,14 @@ li[data-current="true"] > .ahk-f-stepname { color: var(--text-strong, var(--text
 `
 
 /**
- * What changes where the content is narrow: the names of a request's steps go, and the plan's table is stacked. A style
- * element of its own that comes after `FACTORY_STYLES`, as the page has it (`NARROW_STYLES` of `../styles.ts`).
+ * What changes where the content is narrow: the list's first columns get narrower, the names of a request's steps go, and
+ * the plan's table is stacked. A style element of its own that comes after `FACTORY_STYLES`, as the page has it
+ * (`NARROW_STYLES` of `../styles.ts`).
  */
 export const FACTORY_NARROW_STYLES = `
 @container ahk-page (max-width: 639px) {
+  .ahk-table td.ahk-f-cell-title { min-width: 120px; }
+  .ahk-table td.ahk-f-cell-now { min-width: 150px; }
   .ahk-f-headline > .ahk-grow { flex-basis: 100%; order: 1; }
   .ahk-f-steps[data-size="large"] .ahk-f-stepname { display: none; }
   .ahk-f-steps[data-size="large"] li + li::before { width: 7px; }

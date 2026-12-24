@@ -2,6 +2,9 @@
 // method, the four labels, the limits, and a model per role. Saving sends only
 // the fields that changed, as an action the resident process takes on its
 // next round; the box waits for it and reads the settings again.
+//
+// The form is the card itself, in four groups, and its last part is the bar that stays in sight with the button and what
+// is wrong. While a save waits there is no form, and what the backend refused is said at the top of the card.
 
 import { Btn } from '@kirocrew/app-sdk/ui'
 import { useEffect, useState, type FormEvent } from 'react'
@@ -9,7 +12,7 @@ import { MERGE_METHODS, ROLES, type Action, type Labels, type Outcome, type Sett
 import { Failure, Loading, Screen } from '../Screen'
 import type { Words } from '../words'
 import type { FactoryClient } from './api'
-import { said, STAGE_ROLE, Waiting } from './parts'
+import { FormDock, said, STAGE_ROLE, useFormFocus, Waiting, wrongBy } from './parts'
 import type { FactoryWords } from './words'
 
 export interface FactorySettingsProps {
@@ -49,6 +52,13 @@ const LABEL_KEYS: { key: keyof Labels; word: 'labelTrigger' | 'labelApprove' | '
   { key: 'stop', word: 'labelStop' },
   { key: 'state_prefix', word: 'labelStatePrefix' },
 ]
+
+/** The ids that tie a heading to its group, and a field that is wrong to the sentence that says how. */
+const REPO = 'ahk-f-settings-repo'
+const LABELS = 'ahk-f-settings-labels'
+const LIMITS = 'ahk-f-settings-limits'
+const MODELS = 'ahk-f-settings-models'
+const TOLD = 'ahk-f-settings-told'
 
 /** The form's text for every field, as typed. */
 interface Draft {
@@ -97,9 +107,12 @@ export function FactorySettings({ client, words, base, shown = true, onStatus }:
   const [draft, setDraft] = useState<Draft | null>(null)
   const [thrown, setThrown] = useState<unknown>(null)
   const [told, setTold] = useState<'nothingChanged' | { badNumber: NumberField } | null>(null)
+  // The number that sentence is about, until something is typed in it. The sentence stays: it says the range.
+  const [wrong, setWrong] = useState<NumberField | null>(null)
   const [busy, setBusy] = useState(false)
   const [action, setAction] = useState<Action | null>(null)
   const [outcome, setOutcome] = useState<Outcome | null | undefined>(undefined)
+  const focus = useFormFocus()
 
   const read = async () => {
     try {
@@ -124,17 +137,23 @@ export function FactorySettings({ client, words, base, shown = true, onStatus }:
 
   const save = async (event: FormEvent) => {
     event.preventDefault()
-    if (!settings || !draft) return
+    // Enter in a field saves as the button does, also while the button is at work.
+    if (!settings || !draft || busy) return
     setTold(null)
     setThrown(null)
     const { body, bad } = changes(settings, draft)
-    if (bad) return setTold({ badNumber: bad })
+    setWrong(bad)
+    if (bad) {
+      setTold({ badNumber: bad })
+      return focus.refused()
+    }
     if (!Object.keys(body).length) return setTold('nothingChanged')
     setBusy(true)
     try {
       const accepted = await client.saveSettings(body)
       setAction(accepted.action)
       setOutcome(undefined)
+      focus.sent()
     } catch (error) {
       setThrown(error ?? new Error('unknown'))
     } finally {
@@ -154,26 +173,15 @@ export function FactorySettings({ client, words, base, shown = true, onStatus }:
   }
   const set = (change: (before: Draft) => Draft) => setDraft((before) => (before ? change(before) : before))
 
+  const errorNotice = thrown ? <Failure data-testid="factory-settings-error">{said(thrown, words, base)}</Failure> : null
+
   return (
     <Screen data-testid="factory-settings" title={words.settings.heading} intro={words.settings.intro}>
-      <div className="ahk-card">
-        {thrown ? <Failure data-testid="factory-settings-error">{said(thrown, words, base)}</Failure> : null}
-        {!settings && !thrown ? <Loading>{base.loading}</Loading> : null}
-        {action ? (
-          <Waiting key={action.id} client={client} action={action} words={words} base={base} shown={shown} onStatus={onStatus} onSettled={settled}>
-            {outcome !== undefined ? (
-              <div className="ahk-foot">
-                {outcome?.ok ? <span data-testid="factory-settings-saved">{words.settings.saved}</span> : null}
-                <Btn onClick={() => setAction(null)} data-testid="factory-settings-again">
-                  {words.settings.heading}
-                </Btn>
-              </div>
-            ) : null}
-          </Waiting>
-        ) : null}
-        {/* The page says what is wrong with a number in its own words, so the browser's own bubble is not asked for (noValidate). */}
-        {settings && draft && !action ? (
-          <form onSubmit={(event) => void save(event)} noValidate data-testid="factory-settings-form">
+      {settings && draft && !action ? (
+        // The page says what is wrong with a number in its own words, so the browser's own bubble is not asked for (noValidate).
+        <form className="ahk-card" ref={focus.form} onSubmit={(event) => void save(event)} noValidate data-testid="factory-settings-form">
+          <div className="ahk-f-group" role="group" aria-labelledby={REPO}>
+            <h3 id={REPO}>{words.settings.groupRepo}</h3>
             <div className="ahk-f-form">
               <div className="ahk-field">
                 {words.settings.repo}
@@ -197,7 +205,9 @@ export function FactorySettings({ client, words, base, shown = true, onStatus }:
                 </select>
               </label>
             </div>
-            <h3>{words.settings.labels}</h3>
+          </div>
+          <div className="ahk-f-group" role="group" aria-labelledby={LABELS}>
+            <h3 id={LABELS}>{words.settings.labels}</h3>
             <div className="ahk-f-form">
               {LABEL_KEYS.map(({ key, word }) => (
                 <label key={key} className="ahk-field">
@@ -206,17 +216,33 @@ export function FactorySettings({ client, words, base, shown = true, onStatus }:
                 </label>
               ))}
             </div>
-            <h3>{words.settings.limits}</h3>
+          </div>
+          <div className="ahk-f-group" role="group" aria-labelledby={LIMITS}>
+            <h3 id={LIMITS}>{words.settings.limits}</h3>
             <div className="ahk-f-form">
               {NUMBERS.map((key) => (
                 <label key={key} className="ahk-field">
                   {words.settings[key]}
-                  <input type="number" min={RANGES[key][0]} max={RANGES[key][1]} step={key === 'cost_ceiling_usd' ? 0.5 : 1} value={draft.numbers[key]} onChange={(event) => set((before) => ({ ...before, numbers: { ...before.numbers, [key]: event.target.value } }))} data-testid={`factory-settings-${key}`} />
+                  <input
+                    type="number"
+                    min={RANGES[key][0]}
+                    max={RANGES[key][1]}
+                    step={key === 'cost_ceiling_usd' ? 0.5 : 1}
+                    value={draft.numbers[key]}
+                    onChange={(event) => {
+                      set((before) => ({ ...before, numbers: { ...before.numbers, [key]: event.target.value } }))
+                      setWrong((before) => (before === key ? null : before))
+                    }}
+                    {...wrongBy(wrong === key && TOLD)}
+                    data-testid={`factory-settings-${key}`}
+                  />
                   {key === 'cost_ceiling_usd' ? <span className="ahk-note">{words.cost.ceilingNote}</span> : null}
                 </label>
               ))}
             </div>
-            <h3>{words.settings.roleModels}</h3>
+          </div>
+          <div className="ahk-f-group" role="group" aria-labelledby={MODELS}>
+            <h3 id={MODELS}>{words.settings.roleModels}</h3>
             <p className="ahk-note">{words.settings.roleModelsNote}</p>
             <div className="ahk-f-form">
               {RUN_ROLES.map((role) => (
@@ -226,15 +252,42 @@ export function FactorySettings({ client, words, base, shown = true, onStatus }:
                 </label>
               ))}
             </div>
-            {told ? <Failure data-testid="factory-settings-told">{told === 'nothingChanged' ? words.settings.nothingChanged : badText(told.badNumber)}</Failure> : null}
-            <div className="ahk-foot">
-              <Btn primary type="submit" busy={busy} data-testid="factory-settings-save">
-                {busy ? words.settings.saving : words.settings.save}
-              </Btn>
-            </div>
-          </form>
-        ) : null}
-      </div>
+          </div>
+          <FormDock
+            testId="factory-settings-dock"
+            words={words}
+            messages={[
+              told ? (
+                <Failure id={TOLD} data-testid="factory-settings-told">
+                  {told === 'nothingChanged' ? words.settings.nothingChanged : badText(told.badNumber)}
+                </Failure>
+              ) : null,
+              errorNotice,
+            ]}
+          >
+            <Btn primary type="submit" busy={busy} data-testid="factory-settings-save">
+              {busy ? words.settings.saving : words.settings.save}
+            </Btn>
+          </FormDock>
+        </form>
+      ) : (
+        <div className="ahk-card" ref={focus.card} tabIndex={action ? -1 : undefined}>
+          {errorNotice}
+          {!settings && !thrown ? <Loading>{base.loading}</Loading> : null}
+          {action ? (
+            <Waiting key={action.id} client={client} action={action} words={words} base={base} shown={shown} onStatus={onStatus} onSettled={settled}>
+              {outcome !== undefined ? (
+                <div className="ahk-foot">
+                  {outcome?.ok ? <span data-testid="factory-settings-saved">{words.settings.saved}</span> : null}
+                  <Btn onClick={() => setAction(null)} data-testid="factory-settings-again">
+                    {words.settings.heading}
+                  </Btn>
+                </div>
+              ) : null}
+            </Waiting>
+          ) : null}
+        </div>
+      )}
     </Screen>
   )
 }
