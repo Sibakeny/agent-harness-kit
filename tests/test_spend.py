@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest import mock
 
 import backend_path  # noqa: F401
-from kiro_home import NOW, PROJECT_A, PROJECT_B, fixture_home, never_alive
+from kiro_home import NOW, PROJECT_A, PROJECT_B, at_most, fixture_home, never_alive
 
 import activity
 import ledger
@@ -259,24 +259,36 @@ class BrokenTest(unittest.TestCase):
             (folder / f"{TODAY}.txt").write_text("x")
             self.assertEqual(build()["total"]["cost"], 1.0)
 
-    def test_a_pipe_or_a_folder_in_a_files_place_is_said_and_never_opened(self):
-        # A pipe is opened only once somebody writes to it. The factory reads these files before it starts a role, and would stand still.
+    def test_a_pipe_or_a_folder_in_a_files_place_is_said_and_never_read(self):
+        # Opening a pipe waits for its writer. The factory reads these files before it starts a role, and would stand still.
         with fixture_home() as home:
             shard(home, [row(cost=1.0)])
             folder = home / "crew" / "usage" / "tokens"
             pipe, inner = folder / f"{TODAY - timedelta(days=1)}.jsonl", folder / f"{TODAY - timedelta(days=2)}.jsonl"
             os.mkfifo(pipe)
             inner.mkdir()
-            opened = Path.open
-
-            def only_files(path, *args, **kwargs):
-                self.assertTrue(path.is_file(), path.name)  # fails here instead of waiting for ever
-                return opened(path, *args, **kwargs)
-
-            with mock.patch.object(Path, "open", only_files):
+            linked = folder / f"{TODAY - timedelta(days=3)}.jsonl"
+            linked.symlink_to(pipe)
+            with at_most():
                 answer = build()
         self.assertEqual(answer["total"]["cost"], 1.0)
-        self.assertEqual(answer["problems"], [{"name": inner.name, "reason": "not a file"}, {"name": pipe.name, "reason": "not a file"}])
+        self.assertEqual(answer["problems"], [{"name": one.name, "reason": "not a file"} for one in (linked, inner, pipe)])
+
+    def test_a_pipe_that_takes_a_files_place_after_it_was_looked_at_is_not_waited_for(self):
+        with fixture_home() as home:
+            shard(home, [row(cost=1.0)], 1)
+            path = shard(home, [row(cost=2.0)])
+            read = spend._read
+
+            def swapped(entry):
+                if entry.name == path.name:
+                    entry.unlink()
+                    os.mkfifo(entry)
+                return read(entry)
+
+            with at_most(), mock.patch.object(spend, "_read", swapped):
+                answer = build()
+        self.assertEqual((answer["total"]["cost"], answer["problems"]), (1.0, [{"name": path.name, "reason": "not a file"}]))
 
     def test_only_a_file_named_exactly_by_the_iso_date_is_read(self):
         """`2026-12-7.jsonl` is not a file Kiro Crew writes; read as a day, it would take the place of `2026-12-07.jsonl`."""

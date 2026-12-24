@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import signal
 import tempfile
 from contextlib import contextmanager
 from pathlib import Path
@@ -46,6 +47,24 @@ def fixture_home(now: float = NOW):
                     os.environ.pop(key, None)
                 else:
                     os.environ[key] = value
+
+
+@contextmanager
+def at_most(seconds: float = 5):
+    """Fail when what runs inside takes longer, instead of waiting for ever as on a pipe nobody writes to.
+
+    It is an AssertionError: the code under test takes a TimeoutError, which is an OSError, for a file it cannot read.
+    """
+    def late(*_):
+        raise AssertionError(f"still waiting after {seconds} seconds")
+
+    before = signal.signal(signal.SIGALRM, late)
+    signal.setitimer(signal.ITIMER_REAL, seconds)
+    try:
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, before)
 
 
 def set_clocks(home: Path, now: float) -> None:

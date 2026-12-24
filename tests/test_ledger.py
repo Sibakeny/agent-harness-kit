@@ -10,7 +10,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 import backend_path  # noqa: F401
-from kiro_home import DAY, NOW, PROJECT_A, PROJECT_B, fixture_home, never_alive
+from kiro_home import DAY, NOW, PROJECT_A, PROJECT_B, at_most, fixture_home, never_alive
 from signing import SECRET
 from test_backend import BackendCase, _load_server
 
@@ -177,6 +177,20 @@ class BrokenFileTest(unittest.TestCase):
                     self.assertTrue(ledger.sync(NOW, never_alive))
                     mended = json.loads(runs_file().read_text(encoding="utf-8"))
                     self.assertEqual(sorted(mended["runs"]), ["aaaa", "bbbb"])
+
+    def test_a_pipe_in_its_place_reads_as_empty_at_once_and_the_next_sync_mends_it(self):
+        # Opening a pipe waits for its writer: the list and the graph would never answer, and the timer would stand still.
+        for linked in (False, True):
+            with self.subTest(linked=linked), fixture_home() as home, at_most():
+                pipe = home / "pipe" if linked else runs_file()
+                os.mkfifo(pipe)
+                if linked:
+                    runs_file().symlink_to(pipe)
+                self.assertEqual(ledger.load(), ledger.empty())
+                self.assertEqual(rows()["ahk-developer"]["run_count"], 1)  # the list still answers
+                self.assertTrue(ledger.sync(NOW, never_alive))
+                self.assertEqual(sorted(ledger.load()["runs"]), ["aaaa", "bbbb"])
+                self.assertFalse(ledger.sync(NOW, never_alive))
 
     def test_one_bad_entry_is_dropped_and_the_rest_is_kept(self):
         with fixture_home() as home:

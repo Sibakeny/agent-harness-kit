@@ -66,7 +66,7 @@ GitHub issue ──ラベル factory──┐                        ┌── i
 | `designing` | kind が `ui` の unit だけ。画面の仕様を書く | `ahk-design`（`design`） |
 | `implementing` | 専用 worktree で実装する。走らせるのは変えた所に関わるテストと速い検査だけ | `ahk-developer`（`implement`） |
 | `verifying` | 全検査を走らせ（unit の中で役が全検査を走らせるのはここの 1 回だけ）、セキュリティを読む | `ahk-quality`（`verify`）、`ahk-devsecops`（`security`） |
-| `fixing` | 所見や赤い CI をファイルで受けて直す。走らせるのは変えた所と所見に関わるテストと速い検査だけ | `ahk-developer`（`fix`） |
+| `fixing` | 所見や赤い CI をファイルで受けて直す。走らせるのは変えた所と所見に関わるテストと速い検査だけ（例外は §6 の `fix`） | `ahk-developer`（`fix`） |
 | `preparing_pr` | 既定ブランチを取り込み（§6）、リポジトリに入れて保つ生成物を build して commit し、branch を push し、PR の文を書く。検査は走らせない（CI に任せる）。PR を開く/更新するのはコード | `ahk-pipeline-deploy`（`prepare_pr`） |
 | `awaiting_ci` | コードが head のチェックを待つ | なし |
 | `reviewing` | diff と、検査の結果（`verification.md` と CI の `ci.txt`）をファイルで渡してレビュー | `ahk-architecture-reviewer`（`review`） |
@@ -672,7 +672,8 @@ cd <app>/backend && python3 -m factory.resident --data <app>/data --repo owner/n
 - 役の答えの要約を人向けにもう 1 段整えること（`ahk-crew` を 1 回だけ使う案は決定 4 で退けた。必要になれば設定で「最終報告に `ahk-crew` の要約を足す」を入れる）。
 - 既定ブランチのルールセット（必須チェック 1 つ以上、force push と削除の禁止）はリポジトリの持ち主が GitHub で作る。工場は読んで警告するだけで、無くても動く（§11）。
 - 無人で動かすかどうかは持ち主が自分で選ぶこと（Kiro Crew の設定か、`--start-with app`）。工場は設定を変えない。説明は README の「Run the factory」にある。
-- 道具の承認が要る機械（`agent.approval_mode` が `auto` でない）での実走と、非同期の実行が道具の承認待ちで刈られたときに記録フォルダに何が残るかの確認（試しは `auto` の機械で、同期の実行でだけ行った）。この機械では承認モードを変えないので試さず、既定（時間切れ扱い）で進む（§7 手順 4）。
+- 道具の承認が要る機械での実走と、非同期の実行が道具の承認待ちで刈られたときに記録フォルダに何が残るかの確認。どちらも試した記録が無い。今は既定（時間切れ扱い）で進む（§7 手順 4）。
+- CI が動かさない検査を、既定ブランチを取り込んだ後にもう一度走らせること。`verify` の全検査は取り込みの前で、取り込んだ後の全検査は CI だけ（§6）。このリポジトリでは `kirocrew agent validate` がそれに当たり（CI の機械に `kirocrew` が無い）、unit が `fixing` へ戻らない限り、取り込んだ後はだれも走らせない。
 - 最終報告のあとに issue を閉じる設定。初版は閉じない（§5）。足すなら `Settings` の項目、`GitHubApi.close_issue`、TypeScript、画面の設定ページを統合する人が一緒に足す。
 - 時間切れの実行を工場が自分で止めること。gateway の秘密ファイルを読まずに止める口ができたら（§7 手順 4）。
 - 「学び」の工程（Manual の learn）。実行の記録が貯まってから。
