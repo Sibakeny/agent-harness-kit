@@ -361,4 +361,5 @@ than in English.
 - The words are those of the Japanese tables in `ui/src/words.ts` and
   `ui/src/factory/words.ts`. A button has its English name beside it the first
   time.
-- A link to a document in English is followed by `(英語)`.
+- A link to one of this repository's documents in English is followed by `(英語)`.
+  A link to another site is not.
