@@ -1,7 +1,8 @@
-// One request whole: where it is on its path, why it stopped and what to do
-// next, the whole plan and its approval button while it waits for one, each unit's
-// pull request and state, every run, every event, and the results of the
-// buttons pressed here. Read again every five seconds.
+// One request whole, what a person needs first at the top: where it is on its
+// path and what they are to decide (why it stopped and what to do next, or the
+// whole plan and its approval button), then each unit's pull request and state,
+// the plan, what it cost and what was approved, and the history: every run, every
+// event, and the results of the buttons pressed here. Read again every five seconds.
 
 import { Btn } from '@kirocrew/app-sdk/ui'
 import { Fragment, useEffect, useRef, useState } from 'react'
@@ -264,7 +265,7 @@ export function FactoryDetail({ client, approvals = null, words, base, id, shown
             )}
           </p>
         ) : (
-          <>
+          <div className="ahk-f-nowline">
             {request.state === 'cancelled' ? null : (
               <p className="ahk-muted" data-testid="factory-detail-now">
                 {words.list.now}: {nowOf(request, current, words, detail.now, status)}
@@ -275,7 +276,7 @@ export function FactoryDetail({ client, approvals = null, words, base, id, shown
                 {inState(nameOf(words.requestState, request.state), requestSince)}
               </p>
             ) : null}
-          </>
+          </div>
         )}
         <StartApprovals approvals={approvals} request={request} status={status} words={words} base={base} shown={shown} cancelling={cancelling} />
 
@@ -289,11 +290,6 @@ export function FactoryDetail({ client, approvals = null, words, base, id, shown
               {words.detail.attentionSince(at(attention.since, base))}
               {attention.unit_id ? ` · ${words.detail.attentionUnit(attention.unit_id)}` : ''} · {words.detail.attentionResumeTo(nameOf(words.requestState, attention.resume_to))}
             </p>
-            {saysMore(attention) ? (
-              <p data-testid="factory-detail-why">
-                <strong>{words.detail.attentionDetail}:</strong> <Detail text={attention.detail} words={words} />
-              </p>
-            ) : null}
             <p data-testid="factory-detail-before">
               <strong>{words.detail.attentionBefore}:</strong> {(request.source.kind === 'page' && known.beforeFromPage) || known.before}
             </p>
@@ -301,6 +297,14 @@ export function FactoryDetail({ client, approvals = null, words, base, id, shown
               <p>
                 <Outward href={README_BEFORE} words={words} testId="factory-detail-readme">
                   {known.readme}
+                </Outward>
+              </p>
+            ) : null}
+            {stoppedPr ? (
+              <p>
+                <strong>{words.detail.attentionPr}:</strong>{' '}
+                <Outward href={stoppedPr.url} words={words} testId="factory-detail-attention-pr">
+                  {words.list.pr(stoppedPr.number)}
                 </Outward>
               </p>
             ) : null}
@@ -314,14 +318,6 @@ export function FactoryDetail({ client, approvals = null, words, base, id, shown
                 ))}
               </div>
             ) : null}
-            {stoppedPr ? (
-              <p>
-                <strong>{words.detail.attentionPr}:</strong>{' '}
-                <Outward href={stoppedPr.url} words={words} testId="factory-detail-attention-pr">
-                  {words.list.pr(stoppedPr.number)}
-                </Outward>
-              </p>
-            ) : null}
             {free ? (
               <div className="ahk-foot">
                 {attention.actions.includes('resume') ? (
@@ -331,6 +327,12 @@ export function FactoryDetail({ client, approvals = null, words, base, id, shown
                 ) : null}
                 {attention.actions.includes('cancel') ? cancelButton() : null}
               </div>
+            ) : null}
+            {/* After the buttons: it can be long, and would push them out of the first screen. */}
+            {saysMore(attention) ? (
+              <p data-testid="factory-detail-why">
+                <strong>{words.detail.attentionDetail}:</strong> <Detail text={attention.detail} words={words} />
+              </p>
             ) : null}
           </div>
         ) : null}
@@ -425,6 +427,62 @@ export function FactoryDetail({ client, approvals = null, words, base, id, shown
         {thrown ? <Failure data-testid="factory-detail-error">{said(thrown, words, base)}</Failure> : null}
       </div>
 
+      <div className="ahk-card">
+        <h2>{words.detail.units}</h2>
+        {request.units.length ? (
+          request.units.map((unit) => (
+            <div key={unit.spec.id} className="ahk-kitrow ahk-f-unitrow" data-testid={`factory-unit-${unit.spec.id}`}>
+              <span className="ahk-mono">{unit.spec.id}</span>
+              <div>
+                <div className="ahk-f-head" style={{ marginBottom: 6 }}>
+                  <strong>{unit.spec.title}</strong>
+                  <StateBadge name={unit.state} table={words.unitState} tone={unitTone(unit.state)} testId={`factory-unit-state-${unit.spec.id}`} />
+                </div>
+                <UnitSteps unit={unit} request={request} words={words} size="large" showNames testId={`factory-unit-steps-${unit.spec.id}`} />
+                <p className="ahk-f-sub" data-testid={`factory-unit-pr-${unit.spec.id}`}>
+                  {unit.pr ? (
+                    <>
+                      <Outward href={unit.pr.url} words={words} testId={`factory-unit-pr-link-${unit.spec.id}`}>
+                        {words.list.pr(unit.pr.number)}
+                      </Outward>
+                      {unit.pr.draft ? ` · ${words.detail.draft}` : ''}
+                      {unit.pr.merged_sha ? ` · ${words.detail.mergedAs(short(unit.pr.merged_sha))}` : ` · ${short(unit.pr.head)}`}
+                    </>
+                  ) : (
+                    words.detail.unitNoPr
+                  )}
+                  {' · '}
+                  {words.detail.branch} <span className="ahk-mono">{unit.branch}</span>
+                </p>
+                {byUnit(unit).length ? (
+                  <p className="ahk-warn" data-testid={`factory-unit-counts-${unit.spec.id}`}>
+                    {byUnit(unit)
+                      .map(([name, count]) => `${name} ${count}`)
+                      .join(' · ')}
+                  </p>
+                ) : null}
+              </div>
+              <span className="ahk-f-sub ahk-nowrap ahk-f-since" data-testid={`factory-unit-since-${unit.spec.id}`}>
+                {unit.started_at ? at(unit.started_at, base) : words.time.notYet}
+                {inState('', unitSince(unit)) ? <><br />{inState(nameOf(words.unitState, unit.state), unitSince(unit))}</> : null}
+              </span>
+            </div>
+          ))
+        ) : (
+          <Empty small data-testid="factory-detail-units-none">
+            {words.detail.unitsNone}
+          </Empty>
+        )}
+      </div>
+
+      {awaiting ? null : (
+        <div className="ahk-card">
+          <h2>{words.detail.plan}</h2>
+          {plan()}
+          {request.plan_hash ? closedText('plan', planText) : null}
+        </div>
+      )}
+
       <div className="ahk-f-two">
         <div className="ahk-card">
           <h2>{words.cost.heading}</h2>
@@ -474,151 +532,99 @@ export function FactoryDetail({ client, approvals = null, words, base, id, shown
         </div>
       </div>
 
-      {awaiting ? null : (
-        <div className="ahk-card">
-          <h2>{words.detail.plan}</h2>
-          {plan()}
-          {request.plan_hash ? closedText('plan', planText) : null}
-        </div>
-      )}
-
       <div className="ahk-card">
-        <h2>{words.detail.units}</h2>
-        {request.units.length ? (
-          request.units.map((unit) => (
-            <div key={unit.spec.id} className="ahk-kitrow ahk-f-unitrow" data-testid={`factory-unit-${unit.spec.id}`}>
-              <span className="ahk-mono">{unit.spec.id}</span>
-              <div>
-                <div className="ahk-f-head" style={{ marginBottom: 6 }}>
-                  <strong>{unit.spec.title}</strong>
-                  <StateBadge name={unit.state} table={words.unitState} tone={unitTone(unit.state)} testId={`factory-unit-state-${unit.spec.id}`} />
-                </div>
-                <UnitSteps unit={unit} request={request} words={words} size="large" showNames testId={`factory-unit-steps-${unit.spec.id}`} />
-                <p className="ahk-f-sub" data-testid={`factory-unit-pr-${unit.spec.id}`}>
-                  {unit.pr ? (
-                    <>
-                      <Outward href={unit.pr.url} words={words} testId={`factory-unit-pr-link-${unit.spec.id}`}>
-                        {words.list.pr(unit.pr.number)}
-                      </Outward>
-                      {unit.pr.draft ? ` · ${words.detail.draft}` : ''}
-                      {unit.pr.merged_sha ? ` · ${words.detail.mergedAs(short(unit.pr.merged_sha))}` : ` · ${short(unit.pr.head)}`}
-                    </>
-                  ) : (
-                    words.detail.unitNoPr
-                  )}
-                  {' · '}
-                  {words.detail.branch} <span className="ahk-mono">{unit.branch}</span>
-                </p>
-                {byUnit(unit).length ? (
-                  <p className="ahk-warn" data-testid={`factory-unit-counts-${unit.spec.id}`}>
-                    {byUnit(unit)
-                      .map(([name, count]) => `${name} ${count}`)
-                      .join(' · ')}
-                  </p>
-                ) : null}
-              </div>
-              <span className="ahk-f-sub ahk-nowrap ahk-f-since" data-testid={`factory-unit-since-${unit.spec.id}`}>
-                {unit.started_at ? at(unit.started_at, base) : words.time.notYet}
-                {inState('', unitSince(unit)) ? <><br />{inState(nameOf(words.unitState, unit.state), unitSince(unit))}</> : null}
-              </span>
-            </div>
-          ))
-        ) : (
-          <Empty small data-testid="factory-detail-units-none">
-            {words.detail.unitsNone}
-          </Empty>
-        )}
-      </div>
-
-      <div className="ahk-card">
-        <h2>{words.detail.runs}</h2>
-        <p className="ahk-note" data-testid="factory-detail-runs-folder">
-          {words.detail.folder}: <span className="ahk-mono">{folder}</span>
-        </p>
-        {request.runs.length ? (
-          <div className="ahk-scroll" role="region" aria-label={words.detail.runs} tabIndex={0}>
-            <table className="ahk-table" data-testid="factory-detail-runs">
-              <thead>
-                <tr>
-                  <th scope="col">{words.detail.eventUnit}</th>
-                  <th scope="col">{words.detail.runStage}</th>
-                  <th scope="col">{words.detail.runRole}</th>
-                  <th scope="col">{words.detail.runModel}</th>
-                  <th scope="col">{words.detail.runStatus}</th>
-                  <th scope="col">{words.detail.runStarted}</th>
-                  <th scope="col" className="ahk-num">{words.detail.runTook}</th>
-                  <th scope="col">{words.detail.runOutputs}</th>
-                  <th scope="col">{words.detail.runNote}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {request.runs.map((run) => (
-                  <tr key={run.id} data-testid={`factory-run-${run.id}`}>
-                    <td className="ahk-mono">{run.unit_id ?? words.now.nothing}</td>
-                    <td className="ahk-nowrap">
-                      {nameOf(words.stage, run.stage)}
-                      {run.attempt > 1 ? <span className="ahk-note"> ({words.detail.runAttempt(run.attempt)})</span> : null}
-                    </td>
-                    <td className="ahk-mono ahk-f-cell-name">{run.role}</td>
-                    <td className="ahk-mono ahk-f-cell-name">{run.model}</td>
-                    <td className="ahk-nowrap">
-                      <StateBadge name={run.status} table={words.runStatus} tone={isLive(run) ? 'aim' : run.status === 'finished' ? 'ok' : (['failed', 'timed_out', 'blocked_on_approval', 'lost'] as string[]).includes(run.status) ? 'warn' : 'unknown'} />
-                    </td>
-                    <td className="ahk-nowrap">{at(run.started_at, base)}</td>
-                    <td className="ahk-num">{run.ended_at === null && isLive(run) ? run.status === 'starting' ? words.time.notYet : words.time.soFar(words.time.duration(Math.max(0, seconds(run.started_at, null)))) : words.time.duration(Math.max(0, seconds(run.started_at, run.ended_at)))}</td>
-                    <td className="ahk-mono ahk-f-cell-files"><Each texts={run.outputs} by=", " /></td>
-                    <td className="ahk-f-cell-text">{run.note && run.note !== IN_FORM ? <Detail text={run.note} words={words} /> : null}</td>
+        {/* `open` is only where it starts: it never changes, so a read leaves what the person closed closed. */}
+        <details open className="ahk-f-history" data-testid="factory-detail-history">
+          <summary>{words.detail.history}</summary>
+          <h2>{words.detail.runs}</h2>
+          <p className="ahk-note" data-testid="factory-detail-runs-folder">
+            {words.detail.folder}: <span className="ahk-mono">{folder}</span>
+          </p>
+          {request.runs.length ? (
+            <div className="ahk-scroll" role="region" aria-label={words.detail.runs} tabIndex={0}>
+              <table className="ahk-table" data-testid="factory-detail-runs">
+                <thead>
+                  <tr>
+                    <th scope="col">{words.detail.eventUnit}</th>
+                    <th scope="col">{words.detail.runStage}</th>
+                    <th scope="col">{words.detail.runRole}</th>
+                    <th scope="col">{words.detail.runModel}</th>
+                    <th scope="col">{words.detail.runStatus}</th>
+                    <th scope="col">{words.detail.runStarted}</th>
+                    <th scope="col" className="ahk-num">{words.detail.runTook}</th>
+                    <th scope="col">{words.detail.runOutputs}</th>
+                    <th scope="col">{words.detail.runNote}</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ) : (
-          <Empty small data-testid="factory-detail-runs">
-            {words.detail.runsNone}
-          </Empty>
-        )}
-      </div>
+                </thead>
+                <tbody>
+                  {request.runs.map((run) => (
+                    <tr key={run.id} data-testid={`factory-run-${run.id}`}>
+                      <td className="ahk-mono">{run.unit_id ?? words.now.nothing}</td>
+                      <td className="ahk-nowrap">
+                        {nameOf(words.stage, run.stage)}
+                        {run.attempt > 1 ? <span className="ahk-note"> ({words.detail.runAttempt(run.attempt)})</span> : null}
+                      </td>
+                      <td className="ahk-mono ahk-f-cell-name">{run.role}</td>
+                      <td className="ahk-mono ahk-f-cell-name">{run.model}</td>
+                      <td className="ahk-nowrap">
+                        <StateBadge name={run.status} table={words.runStatus} tone={isLive(run) ? 'aim' : run.status === 'finished' ? 'ok' : (['failed', 'timed_out', 'blocked_on_approval', 'lost'] as string[]).includes(run.status) ? 'warn' : 'unknown'} />
+                      </td>
+                      <td className="ahk-nowrap">{at(run.started_at, base)}</td>
+                      <td className="ahk-num">{run.ended_at === null && isLive(run) ? run.status === 'starting' ? words.time.notYet : words.time.soFar(words.time.duration(Math.max(0, seconds(run.started_at, null)))) : words.time.duration(Math.max(0, seconds(run.started_at, run.ended_at)))}</td>
+                      <td className="ahk-mono ahk-f-cell-files"><Each texts={run.outputs} by=", " /></td>
+                      <td className="ahk-f-cell-text">{run.note && run.note !== IN_FORM ? <Detail text={run.note} words={words} /> : null}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <Empty small data-testid="factory-detail-runs">
+              {words.detail.runsNone}
+            </Empty>
+          )}
 
-      <div className="ahk-f-two">
-        <div className="ahk-card">
-          <h2>{words.detail.events}</h2>
-          {request.events.length ? (
-            <ol className="ahk-f-timeline" data-testid="factory-detail-events">
-              {[...request.events].reverse().map((event: FactoryEvent, index) => (
-                <li key={`${event.at}-${event.kind}-${index}`} data-tone={eventTone(event.kind)}>
-                  <span className="ahk-f-sub">{at(event.at, base)}</span> · <strong>{nameOf(words.eventKind, event.kind)}</strong> · {whoSaid(event.who, words)}
-                  {event.unit_id ? (
-                    <>
-                      {' '}
-                      · <span className="ahk-mono">{event.unit_id}</span>
-                    </>
-                  ) : null}
-                </li>
-              ))}
-            </ol>
-          ) : (
-            <Empty small data-testid="factory-detail-events">
-              {words.detail.eventsNone}
-            </Empty>
-          )}
-        </div>
-        <div className="ahk-card">
-          <h2>{words.detail.outcomes}</h2>
-          {outcomes.length ? (
-            <ul className="ahk-f-timeline" data-testid="factory-detail-outcomes">
-              {outcomes.map((one) => (
-                <li key={one.action_id} data-tone={one.ok ? 'ok' : 'warn'}>
-                  <span className="ahk-f-sub">{at(one.at, base)}</span> · {nameOf(words.outcomes, one.code)} <span className="ahk-mono">{one.action_id}</span>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <Empty small data-testid="factory-detail-outcomes">
-              {words.detail.outcomesNone}
-            </Empty>
-          )}
-        </div>
+          <div className="ahk-f-two">
+            <div>
+              <h2>{words.detail.events}</h2>
+              {request.events.length ? (
+                <ol className="ahk-f-timeline" data-testid="factory-detail-events">
+                  {[...request.events].reverse().map((event: FactoryEvent, index) => (
+                    <li key={`${event.at}-${event.kind}-${index}`} data-tone={eventTone(event.kind)}>
+                      <span className="ahk-f-sub">{at(event.at, base)}</span> · <strong>{nameOf(words.eventKind, event.kind)}</strong> · {whoSaid(event.who, words)}
+                      {event.unit_id ? (
+                        <>
+                          {' '}
+                          · <span className="ahk-mono">{event.unit_id}</span>
+                        </>
+                      ) : null}
+                    </li>
+                  ))}
+                </ol>
+              ) : (
+                <Empty small data-testid="factory-detail-events">
+                  {words.detail.eventsNone}
+                </Empty>
+              )}
+            </div>
+            <div>
+              <h2>{words.detail.outcomes}</h2>
+              {outcomes.length ? (
+                <ul className="ahk-f-timeline" data-testid="factory-detail-outcomes">
+                  {outcomes.map((one) => (
+                    <li key={one.action_id} data-tone={one.ok ? 'ok' : 'warn'}>
+                      <span className="ahk-f-sub">{at(one.at, base)}</span> · {nameOf(words.outcomes, one.code)} <span className="ahk-mono">{one.action_id}</span>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <Empty small data-testid="factory-detail-outcomes">
+                  {words.detail.outcomesNone}
+                </Empty>
+              )}
+            </div>
+          </div>
+        </details>
       </div>
     </div>
   )

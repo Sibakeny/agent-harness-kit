@@ -258,6 +258,8 @@ export interface FactoryWords {
     mergedAs: (sha: string) => string
     branch: string
     counts: { ci_red: string; not_ready: string; verify_failed: string; merge_failed: string; stage_failures: string }
+    /** What opens and closes the runs, the events and the results; it names them, for when they are closed. */
+    history: string
     runs: string
     runsNone: string
     runStage: string
@@ -551,7 +553,7 @@ const JA: FactoryWords = {
     },
     run_failed_repeatedly: {
       what: '役の実行が、結果を出さずに何度も終わりました。',
-      before: '理由は、上の「詳細」と、下の「実行」の表の「メモ」にあります。時間が足りない時は、「設定」の「工程 1 回の上限（秒）」を上げます。Kiro Crew に届かない時は、Kiro Crew を起動します。それから再開します。',
+      before: '理由は、「詳細」と、下の「実行」の表の「メモ」にあります。時間が足りない時は、「設定」の「工程 1 回の上限（秒）」を上げます。Kiro Crew に届かない時は、Kiro Crew を起動します。それから再開します。',
     },
     awaiting_tool_approval: {
       what: '役の開始の許可が出ないまま、止まりました。',
@@ -831,6 +833,7 @@ const JA: FactoryWords = {
     mergedAs: (sha) => `マージ済み ${sha}`,
     branch: 'branch',
     counts: { ci_red: 'CI 赤', not_ready: 'NOT-READY', verify_failed: '検査不合格', merge_failed: 'マージ失敗', stage_failures: 'やり直し' },
+    history: '履歴（実行・出来事・操作の結果）',
     runs: '実行',
     runsNone: '実行はまだありません。',
     runStage: '工程',
@@ -1101,7 +1104,7 @@ const EN: FactoryWords = {
     },
     run_failed_repeatedly: {
       what: 'Runs kept ending with no result.',
-      before: 'The reason is in the detail above, and in the Note column under Runs. If it took too long, raise "Time limit of one stage run (seconds)" in Settings. If Kiro Crew cannot be reached, start Kiro Crew. Then resume.',
+      before: 'The reason is in "Detail", and in the Note column under Runs. If it took too long, raise "Time limit of one stage run (seconds)" in Settings. If Kiro Crew cannot be reached, start Kiro Crew. Then resume.',
     },
     awaiting_tool_approval: {
       what: 'A role was not given permission to start.',
@@ -1381,6 +1384,7 @@ const EN: FactoryWords = {
     mergedAs: (sha) => `merged as ${sha}`,
     branch: 'branch',
     counts: { ci_red: 'CI red', not_ready: 'NOT-READY', verify_failed: 'verify failed', merge_failed: 'merge failed', stage_failures: 'retries' },
+    history: 'History (runs, events, button results)',
     runs: 'Runs',
     runsNone: 'No runs yet.',
     runStage: 'Stage',

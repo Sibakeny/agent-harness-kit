@@ -901,6 +901,133 @@ describe('FactoryDetail', () => {
   })
 })
 
+describe('the order of a request’s page', () => {
+  afterEach(() => vi.useRealTimers())
+  /** The parts with these test ids stand one after the other, none inside another. */
+  const inOrder = (...ids: string[]) => {
+    const parts = ids.map((id) => screen.getByTestId(id))
+    for (const [index, part] of parts.slice(1).entries()) expect(parts[index].compareDocumentPosition(part), `${ids[index]}, then ${ids[index + 1]}`).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+  }
+  const card = (id: string) => screen.getByTestId(id).closest('.ahk-card')!
+  const FOLDER = '/data/factory/requests/req-00000000cafe'
+  /** A stop with everything its box can hold but the link to the README, which is for other reasons. */
+  const stopped = (reason = 'verify_failed_repeatedly') =>
+    detailOf(STOPPED, (one) => {
+      const run = (stage: string, outputs: string[]) => ({ ...example<RequestDetail>('request-detail.json').request.runs[0], id: `u1:${stage}:1`, stage: stage as never, attempt: 1, unit_id: 'u1', outputs })
+      Object.assign(one.request.attention!, { reason, unit_id: 'u1', detail: 'what the factory wrote of it' })
+      one.request.runs = [run('verify', ['units/u1/verification.md', 'units/u1/verification.json']), run('security', ['units/u1/security.md'])]
+      one.request.plan_hash = PLAN
+      one.folder_path = FOLDER
+    })
+
+  it('is the state and what to decide, the units, the plan, the cost, the history', async () => {
+    await show(detailOf(BUILDING))
+    inOrder('factory-detail-state', 'factory-detail-steps', 'factory-detail-now', 'factory-detail-since', 'factory-start', 'factory-detail-cancel', 'factory-unit-u1', 'factory-unit-u2', 'factory-detail-plan', 'factory-detail-whole-plan', 'factory-detail-cost', 'factory-detail-approval', 'factory-detail-input', 'factory-detail-history')
+    // The first card has the state and the decision, and nothing after it is in it.
+    expect(card('factory-detail-cancel')).toBe(card('factory-detail-state'))
+    for (const id of ['factory-unit-u1', 'factory-detail-plan', 'factory-detail-cost', 'factory-detail-history']) expect(card(id), id).not.toBe(card('factory-detail-state'))
+    cleanup()
+    await show(stopped())
+    inOrder('factory-detail-since', 'factory-detail-attention', 'factory-unit-u1', 'factory-detail-plan', 'factory-detail-cost', 'factory-detail-history')
+    expect(card('factory-detail-attention')).toBe(card('factory-detail-state'))
+  })
+
+  it('has why a request stopped, what to do, what to look at and the buttons before the long detail', async () => {
+    await show(stopped())
+    inOrder('factory-detail-before', 'factory-detail-attention-pr', 'factory-detail-files', 'factory-detail-resume', 'factory-detail-cancel', 'factory-detail-why')
+    const box = screen.getByTestId('factory-detail-attention')
+    expect(box.querySelector('h3')!.compareDocumentPosition(screen.getByTestId('factory-detail-before'))).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(box.lastElementChild).toBe(screen.getByTestId('factory-detail-why'))
+    cleanup()
+    await show(stopped('unattended_not_possible'))
+    inOrder('factory-detail-before', 'factory-detail-readme', 'factory-detail-attention-pr', 'factory-detail-resume', 'factory-detail-cancel', 'factory-detail-why')
+    cleanup()
+    // The sentence that sends the person to the detail names it as the page does, and no longer says where it is.
+    for (const lang of ['ja', 'en'] as const) {
+      await show(stopped('run_failed_repeatedly'), {}, lang)
+      const name = FACTORY_TABLES[lang].detail.attentionDetail
+      expect(text('factory-detail-before')).toContain(lang === 'ja' ? `理由は、「${name}」と、下の「実行」の表の「メモ」にあります。` : `The reason is in "${name}", and in the Note column under Runs.`)
+      expect(text('factory-detail-why')).toContain(`${name}:`)
+      cleanup()
+    }
+  })
+
+  it('has the whole plan before the button that approves it, all in the first card, and no second plan further on', async () => {
+    await show(awaiting())
+    inOrder('factory-detail-plan-heading', 'factory-detail-plan', 'factory-text-plan', 'factory-detail-whole-input', 'factory-detail-approve-box', 'factory-detail-units-none', 'factory-detail-cost', 'factory-detail-history')
+    inOrder('factory-text-plan', 'factory-detail-approve', 'factory-detail-cancel')
+    for (const id of ['factory-detail-plan', 'factory-text-plan', 'factory-detail-approve']) expect(card(id), id).toBe(card('factory-detail-state'))
+    expect(screen.getAllByTestId('factory-detail-plan')).toHaveLength(1)
+    expect(screen.queryByTestId('factory-detail-whole-plan')).toBeNull()
+  })
+
+  it('has nothing to decide, not even an empty box, on a request that is over', async () => {
+    for (const state of ['done', 'cancelled'] as const) {
+      await show(detailOf(DONE, (one) => {
+        one.request.state = state
+        delete (one.request as { state_since?: number }).state_since
+      }))
+      for (const id of ['factory-detail-attention', 'factory-detail-approve-box', 'factory-detail-cancel']) expect(screen.queryByTestId(id), `${state} ${id}`).toBeNull()
+      expect(card('factory-detail-state').querySelector('.ahk-foot'), state).toBeNull()
+      inOrder('factory-detail-state', 'factory-unit-u1', 'factory-detail-plan', 'factory-detail-cost', 'factory-detail-history')
+      cleanup()
+    }
+  })
+
+  it('is the order Tab goes in on a stopped request too', async () => {
+    await show(stopped('unattended_not_possible'))
+    const page = screen.getByTestId('factory-detail')
+    const named = (one: Element) => one.getAttribute('data-testid') ?? one.getAttribute('aria-label') ?? one.closest('[data-testid]')!.getAttribute('data-testid')
+    expect([...page.querySelectorAll('button, a[href], summary, [tabindex="0"]')].map(named)).toEqual([
+      'factory-detail-back',
+      'factory-detail-source',
+      'factory-detail-readme',
+      'factory-detail-attention-pr',
+      'factory-detail-resume',
+      'factory-detail-cancel',
+      'factory-unit-pr-link-u1',
+      ja.detail.plan,
+      'factory-detail-whole-plan',
+      'factory-detail-whole-input',
+      'factory-detail-history',
+      ja.detail.runs,
+    ])
+  })
+
+  it('folds the runs, the events and the results into one history, open at first, and says what is in it', async () => {
+    for (const [lang, said] of [['ja', '履歴（実行・出来事・操作の結果）'], ['en', 'History (runs, events, button results)']] as const) {
+      await show(detailOf(BUILDING), {}, lang)
+      const history = screen.getByTestId('factory-detail-history') as HTMLDetailsElement
+      expect([history.tagName, history.open]).toEqual(['DETAILS', true])
+      const [summary] = history.children
+      expect([summary.tagName, summary.textContent, summary.children.length]).toEqual(['SUMMARY', said, 0]) // no heading in it
+      const { runs, events, outcomes } = FACTORY_TABLES[lang].detail
+      expect([...history.querySelectorAll('h2')].map((one) => one.textContent)).toEqual([runs, events, outcomes])
+      for (const id of ['factory-detail-runs-folder', 'factory-detail-runs', 'factory-detail-events', 'factory-detail-outcomes']) expect(history.contains(screen.getByTestId(id)), id).toBe(true)
+      expect(history.querySelector('.ahk-card')).toBeNull() // no card in a card
+      cleanup()
+    }
+  })
+
+  it('leaves the history closed or open as the person left it, whatever is read again', async () => {
+    vi.useFakeTimers()
+    let state: RequestDetail['request']['state'] = 'awaiting_approval'
+    const { calls } = await show(awaiting(), { detail: async () => (state === 'building' ? detailOf(BUILDING) : awaiting()) })
+    const history = screen.getByTestId('factory-detail-history') as HTMLDetailsElement
+    history.open = false
+    await pass(5000)
+    state = 'building' // what is over the history changes too
+    await pass(5000)
+    expect(text('factory-detail-state')).toBe('製作中')
+    expect(calls.filter((call) => call.name === 'detail')).toHaveLength(3)
+    expect(screen.getByTestId('factory-detail-history')).toBe(history)
+    expect(history.open).toBe(false)
+    history.open = true
+    await pass(5000)
+    expect(history.open).toBe(true)
+  })
+})
+
 describe('the whole text on a request', () => {
   afterEach(() => vi.useRealTimers())
   const D = 'd'.repeat(64)
