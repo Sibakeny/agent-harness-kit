@@ -22,6 +22,9 @@
 // dashboard's header, the page's own and the bars. On a narrow page it is at
 // least as tall as the page, so that it can be brought to the top of the page
 // while its text is still being read.
+//
+// There the picture takes no more than half of the window's height: what was
+// chosen in it comes under it, and its heading should be in sight.
 
 import { SURFACES } from './surface'
 
@@ -179,6 +182,9 @@ export const STYLES = `${SURFACES}
 .ahk-sublabel { font-size: 11px; fill: var(--ahk-quiet); pointer-events: none; }
 .ahk-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin: 8px 0 0; padding: 0; list-style: none; font-size: 12px; color: var(--ahk-quiet); }
 .ahk-legend li { display: inline-flex; align-items: center; gap: 5px; }
+.ahk-live-tables { margin-top: 12px; }
+.ahk-live-tables > summary { padding: 6px 0; cursor: pointer; font-size: 13px; font-weight: 500; color: var(--ahk-quiet); }
+.ahk-live-tables > summary:focus-visible, .ahk-parts summary:focus-visible, .ahk-screen-more summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }
 @keyframes ahk-pulse { 0% { transform: scale(1); opacity: 0.55; } 70%, 100% { transform: scale(2.6); opacity: 0; } }
 @keyframes ahk-flow { from { stroke-dashoffset: 28; } to { stroke-dashoffset: 0; } }
 @keyframes ahk-appear { from { opacity: 0; transform: translateX(-8px); } to { opacity: 1; transform: none; } }
@@ -210,6 +216,7 @@ export const NARROW_STYLES = `
 }
 @container ahk-page (max-width: 719px) {
   .ahk-layout { grid-template-columns: minmax(0, 1fr); }
+  .ahk-graphwrap { max-height: min(560px, 50vh); }
   .ahk-agents[data-show="detail"] > .ahk-card { display: none; }
   .ahk-agents[data-show="list"] > .ahk-agentpane { display: none; }
   .ahk-agents-hint { display: inline; }

@@ -44,6 +44,24 @@ describe('SpendPanel', () => {
     expect(screen.getByTestId('spend-unpriced').textContent).toBe('額の記録が無く、見積もりもできない応答が 2 回あります。回数には数え、額には入れていません。')
   })
 
+  it('has the sums, what "about" means and the table in that order, and every other note after them', async () => {
+    show(spend)
+    await waitFor(() => screen.getByTestId('spend-table'))
+    const order = ['spend-total', 'spend-estimated', 'spend-table', 'spend-unpriced', 'spend-credits-note'].map((id) => screen.getByTestId(id))
+    order.push(screen.getByText(/usage\/tokens/))
+    for (const [index, one] of order.slice(1).entries()) expect(order[index].compareDocumentPosition(one) & Node.DOCUMENT_POSITION_FOLLOWING, one.textContent!.slice(0, 20)).toBeTruthy()
+    expect(order.map((one) => one.closest('.ahk-screen-more') !== null)).toEqual([false, false, false, true, true, true])
+    expect(screen.getByTestId('spend-total').nextElementSibling).toBe(screen.getByTestId('spend-estimated'))
+    expect(screen.getByTestId('spend-estimated').nextElementSibling).toBe(screen.getByTestId('spend-scroll'))
+  })
+
+  it('leaves out the notes about a table where there is none, and says where the numbers would come from', async () => {
+    show({ ...spend, agents: [] }) // the total still has credits, and answers without an amount
+    await waitFor(() => screen.getByTestId('spend-empty'))
+    for (const id of ['spend-unpriced', 'spend-credits-note', 'spend-total', 'spend-table']) expect(screen.queryByTestId(id), id).toBeNull()
+    expect(document.querySelector('.ahk-screen-more')!.textContent).toMatch(/^Kiro Crew が応答のたびに書く使用量の記録/) // and no stray 0 before it
+  })
+
   it('says what dollars are, and that a name can be pressed; a name that cannot says why', async () => {
     show(spend)
     await waitFor(() => screen.getByTestId('spend-table'))
