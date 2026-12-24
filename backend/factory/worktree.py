@@ -203,7 +203,7 @@ class Worktrees:
     def take_in(self, request_id: str, unit_id: str, branch: str) -> bool:
         """Merge the newest default branch into the unit's, as the role does that gets the pull request ready: on top of what is there,
         never a rebase. True when the unit's branch holds it now, also when it did before and nothing was done. False when that is a
-        role's to do, and then the folder stays as it is: there are conflicts, or work in it that no commit of the unit has. Called while
+        role's to do, and then the folder stays as it is: there are conflicts, or work in it that the branch does not hold. Called while
         no role works in the folder: a new one takes its place, without the files git ignores."""
         path = self.path(request_id, unit_id)
         self._check_branch(request_id, unit_id, branch)
@@ -214,12 +214,12 @@ class Worktrees:
         head = self._bring(path, branch)
         if self._try("merge-base", "--is-ancestor", _BASE, head) is not None:
             return True
-        # The commits of a submodule may be in this folder alone.
-        if self._loose(path, head, "the worktree could not be read") or os.path.lexists(path / ".git/modules"):
+        if self._loose(path, head, "the worktree could not be read") or self._more(path, branch, head):
             return False
         try:
             aside = self._hand_out(path, branch, head, merge=True)
         except NotMerged:
+            self._clear()
             return False
         self._take_away(aside)
         return True
@@ -254,6 +254,19 @@ class Worktrees:
             return bool(self._git(*owners, "diff", *plain, head, "--", failed=failed, env=files) or self._git(*owners, "ls-files", "--others", "--exclude-standard", failed=failed, env=files))
         finally:
             drop(look)
+
+    def _more(self, path: Path, branch: str, head: str) -> bool:
+        """Whether a unit's folder may have commits that are nowhere else and that its branch does not hold: a stash, another branch, a
+        worktree or a repository within it. In a worktree of an earlier version `.git` is a file: those stay in the clone of then."""
+        own, (first, _, name) = path / ".git", branch.partition("/")
+        if any(os.path.lexists(own / one) for one in ("refs/stash", "modules", "worktrees")):
+            return True
+        if not (_only(own / "refs/heads", first) and _only(own / "refs/heads" / first, name)):
+            return True
+        packed = (line.partition(" ")[2] for line in _text(own / "packed-refs", MAX_BRANCHES_BYTES).splitlines())
+        if any(one == "refs/stash" or one.startswith("refs/heads/") and one != f"refs/heads/{branch}" for one in packed):
+            return True
+        return re.search("^160000 ", self._git("ls-tree", "-r", head, failed="the worktree could not be read"), re.MULTILINE) is not None
 
     def pushed_head(self, branch: str) -> str | None:
         """The commit the branch points at on GitHub now, or None when it was not pushed."""
@@ -381,6 +394,7 @@ class Worktrees:
         failed = "the folder for the role could not be made"
         if not in_place(path):
             raise WorktreeError("a link stands in the place of the folder for the role")
+        self._clear()
         new, start = self._empty("new"), f"refs/remotes/origin/{self._default}"
         inside = {"failed": failed, "where": new, "git_dir": new / ".git"}
         self._git("init", "--quiet", "--template=", "--object-format=sha1", **inside)
@@ -404,6 +418,19 @@ class Worktrees:
                 return aside
         except OSError as error:
             raise WorktreeError(failed, str(error)) from None
+
+    def _clear(self) -> None:
+        """Take away what a merge with conflicts, or a process that was killed, left in `making/new`. It has the files of a role's commit,
+        and a role can make them so that they cannot be deleted: a folder deeper than the number of files this process may have open.
+        So it goes the way of a role's folder, and what stays of it in `factory/gone` stops nobody."""
+        if not os.path.lexists(self._making / "new"):
+            return
+        try:
+            with _opened(self.root, *self._making.relative_to(self.root).parts) as parent:
+                aside = self._put_aside("new", parent)
+        except OSError as error:
+            raise WorktreeError("the folder with the factory's record could not be written", str(error)) from None
+        self._take_away(aside)
 
     def _merge(self, start: str, branch: str, head: str, new: Path) -> None:
         """The default branch into the unit's, in a folder that is not handed out yet. The commit is by who wrote the unit's last one: git
@@ -597,6 +624,16 @@ def _points_at(store: Path, name: str) -> str | None:
         said = next((commit for commit, _, found in listed if found == name), "")
     said = said.strip()
     return said if _SHA.match(said) else None
+
+
+def _only(folder: Path, name: str) -> bool:
+    """Whether a folder has nothing in it but what has this name. True also when there is no such folder."""
+    try:
+        return set(os.listdir(folder)) <= {name}
+    except (FileNotFoundError, NotADirectoryError):
+        return True
+    except OSError:
+        return False
 
 
 @contextlib.contextmanager

@@ -10,6 +10,7 @@ import http.server
 import json
 import os
 import re
+import resource
 import shutil
 import signal
 import stat
@@ -1548,7 +1549,16 @@ class TakeInTests(WorktreeCase):
             self.assertEqual(self.as_it_is(path), before)
 
     def test_what_needs_a_role_stays_as_it_is(self):
-        for name in ("conflict", "changed", "new file", "submodule", "no common commit"):
+        elsewhere = {  # commits that may be nowhere else, and that the unit's branch does not hold
+            "submodule": lambda path: (path / ".git/modules/lib").mkdir(parents=True),
+            "stash": lambda path: ((path / "half.txt").write_text("half done", encoding="utf-8"), self.git(path, "stash", "--include-untracked")),
+            "another branch": lambda path: self.git(path, "branch", "backup", "HEAD^"),
+            "another branch beside the unit's": lambda path: self.git(path, "branch", f"{BRANCH}-2"),
+            "a worktree of it": lambda path: self.git(path, "worktree", "add", "--quiet", "--detach", str(self.folder / "beside")),
+            "a repository in it": self.with_a_repository_in_it,
+        }
+        packed = {f"{name}, packed": name for name in ("stash", "another branch", "another branch beside the unit's")}
+        for name in ("conflict", "changed", "new file", "no common commit", *elsewhere, *packed):
             with self.subTest(name):
                 path = self.trees.fresh(REQUEST, "u1", BRANCH)
                 self.commit(path, "work.txt")
@@ -1560,8 +1570,11 @@ class TakeInTests(WorktreeCase):
                     (path / "work.txt").write_text("half done", encoding="utf-8")
                 elif name == "new file":
                     (path / "half.txt").write_text("half done", encoding="utf-8")
-                elif name == "submodule":  # its commits may be nowhere else
-                    (path / ".git/modules/lib").mkdir(parents=True)
+                elif name in elsewhere or name in packed:
+                    elsewhere[packed.get(name, name)](path)
+                    if name in packed:
+                        self.git(path, "pack-refs", "--all")
+                        self.assertFalse((path / ".git/refs/stash").exists() or (path / ".git/refs/heads/backup").exists())
                 elif name == "no common commit":
                     other = self.git(self.side, "commit-tree", "-m", "anew", "HEAD^{tree}")
                     self.git(self.side, "push", "--quiet", "--force", "origin", f"{other}:refs/heads/main")
@@ -1570,6 +1583,63 @@ class TakeInTests(WorktreeCase):
                 if name == "conflict":
                     self.git(self.side, "rm", "--quiet", "work.txt")
                     self.land("without it.txt")
+
+    def with_a_repository_in_it(self, path: Path) -> None:
+        """One a role began in the unit's folder and added as it is: git keeps the name of its commit and nothing of what is in it."""
+        self.git(path, "init", "--quiet", "sub")
+        self.commit(path / "sub", "inner.txt")
+        self.git(path, "add", "sub")
+        self.git(path, "commit", "--quiet", "-m", "sub")
+
+    def test_what_a_role_put_back_or_took_away_is_no_reason_to_wait(self):
+        path, _head = self.pushed_unit()
+        (path / "README").write_text("half done", encoding="utf-8")
+        self.git(path, "stash")
+        self.git(path, "stash", "pop")
+        self.git(path, "commit", "--quiet", "--all", "-m", "done")
+        self.git(path, "branch", "backup/one")
+        for number, tidied in enumerate((False, True)):
+            if tidied:
+                self.git(path, "branch", "backup/one")
+                self.git(path, "gc", "--quiet")
+            self.git(path, "branch", "--quiet", "-D", "backup/one")
+            newest = self.land(f"later {number}.txt")
+            self.assertTrue(self.trees.take_in(REQUEST, "u1", BRANCH))
+            self.assertEqual(self.git(path, "log", "-1", "--format=%P").split()[1], newest)
+
+    def test_files_that_cannot_be_deleted_stop_nobody(self):
+        """A merge with conflicts, or a process that was killed, leaves a role's files in the closed folder. Here they are in a folder that
+        is deeper than the number of files this process may have open."""
+        path, left = self.trees.fresh(REQUEST, "u1", BRANCH), self.root / "record/git/making/new"
+        deep = path.joinpath(*["d"] * 150)
+        deep.mkdir(parents=True)
+        (deep / "x").write_text("x", encoding="utf-8")
+        self.git(path, "add", ".")
+        self.commit(path, "work.txt")
+        (self.side / "work.txt").write_text("theirs", encoding="utf-8")
+        self.git(self.side, "add", "work.txt")
+        self.land("later.txt")
+        most = resource.getrlimit(resource.RLIMIT_NOFILE)
+        resource.setrlimit(resource.RLIMIT_NOFILE, (100, most[1]))
+        self.addCleanup(resource.setrlimit, resource.RLIMIT_NOFILE, most)
+        for killed in (False, True):
+            with self.subTest(killed=killed):
+                self.warned.clear()
+                if killed:
+                    with mock.patch.object(Worktrees, "_merge", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+                        self.trees.take_in(REQUEST, "u1", BRANCH)
+                else:
+                    self.not_taken(path)
+                self.assertEqual((left.exists(), len(self.warned)), (killed, 0 if killed else 1))
+                for request in ("req-0123456789ac", "req-0123456789ad"):
+                    other = f"factory/{request}-u1-x"
+                    self.commit(self.trees.fresh(request, "u1", other), "own.txt")
+                    self.assertIsNone(self.trees.work_problem(request, "u1", other))
+                    self.assertFalse(left.exists())
+                self.assertEqual(len(self.warned), 1)
+                self.assertIn("could not be deleted: 1. They are in factory/gone", self.warned[0])
+                self.assertTrue((self.trees.refresh() / "later.txt").exists())
+                self.not_taken(path)
 
     def test_a_folder_that_is_not_the_units_is_left_alone(self):
         path = self.trees.fresh(REQUEST, "u1", BRANCH)

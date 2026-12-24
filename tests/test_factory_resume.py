@@ -177,7 +177,7 @@ class LeftToARoleTests(ResumeCase):
         world.until(lambda: seen)
         self.assertEqual(seen, [("u1/fix/4", False, True)])
         self.assertEqual(world.trees.log()[1:], before)  # and what the role made now is on top of it
-        self.assertIn("the newest `main` is not in u1 yet: it has conflicts, or work that is not committed. A role takes it in", "\n".join(world.logged))
+        self.assertIn("the newest `main` is not in u1 yet: it has conflicts, a submodule, or work its branch does not hold (changes, a stash, another branch). A role takes it in", "\n".join(world.logged))
 
     def test_a_conflict_that_a_role_cannot_solve_waits_for_the_one_that_takes_the_branch_in(self):
         world = self.stopped_in("verifying", "verify")

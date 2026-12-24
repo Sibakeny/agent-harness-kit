@@ -1362,7 +1362,7 @@ class Resident:
             if begun and self._goes_on(request, run):
                 taken = trees.take_in(request.id, unit_id, branch)
                 if not taken:
-                    self._say(f"{request.id}: the newest `{self.settings.default_branch}` is not in {unit_id} yet: it has conflicts, or work that is not committed. A role takes it in")
+                    self._say(f"{request.id}: the newest `{self.settings.default_branch}` is not in {unit_id} yet: it has conflicts, a submodule, or work its branch does not hold (changes, a stash, another branch). A role takes it in")
             worktree = (trees.existing if begun else trees.fresh)(request.id, unit_id, branch)
             spec = {"notice": runner.DATA_MARK, **to_json(unit.spec)}
             self._write(own / "unit.json", json.dumps(spec, ensure_ascii=False, indent=1) + "\n")
