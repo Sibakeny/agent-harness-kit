@@ -1059,7 +1059,7 @@ var ne = s(function({ rows: e, problems: n, project: r, selected: i, onSelect: a
 									children: s.origin[e.origin] ?? e.origin
 								}),
 								/* @__PURE__ */ g("td", {
-									className: "ahk-nowrap",
+									className: "ahk-model",
 									children: e.model ? /* @__PURE__ */ g("span", {
 										className: "ahk-chip ahk-mono",
 										children: e.model
@@ -2127,7 +2127,7 @@ var ot = "~/.kiro/crew/apps/agent-harness-kit", st = "https://github.com/Sibaken
 				],
 				careLabel: "気を付ける事",
 				care: [
-					"本物のリポジトリでは、まだ試していません。まちがって入っても困らないリポジトリで始めてください。",
+					"このアプリ自身のリポジトリの外では、まだ使っていません。まちがって入っても困らないリポジトリで始めてください。",
 					"工場が聞く承認は、計画の 1 回だけです。これとは別に、初めの設定では、役が 1 回始まるたびに、Kiro Crew があなたに開始の許可を聞きます（PR 1 本・画面なしの依頼で少なくとも 10 回）。依頼の詳細ページか Approvals で答えます。計画の承認のあとは、だれも見ないまま既定ブランチに入ります。",
 					"役は、あなたの権限で、この機械の上で動きます。どの役も、ほかのファイルを読めます。レビュー役 2 つのほかは、書き換えもできます。シェルを持つ役は、あなたの git のログインで push もできます。",
 					"費用がかかります。上限は「設定」で、依頼ごとの額を決めます。",
@@ -2736,7 +2736,7 @@ var ot = "~/.kiro/crew/apps/agent-harness-kit", st = "https://github.com/Sibaken
 				],
 				careLabel: "What to look out for",
 				care: [
-					"It has not been tried on a real repository yet. Begin with one where a wrong merge does no harm.",
+					"It has not been used outside this app's own repository yet. Begin with a repository where a wrong merge does no harm.",
 					"The factory asks for one approval, the plan. Separately, unless you changed it, Kiro Crew asks for your permission each time a role starts: at least 10 times for a request with one pull request and no screen. You answer on the request's page or under Approvals. After the plan is approved, pull requests are merged and nobody looks at them.",
 					"The roles run on this machine as you. All of them can read other files on it, and all but the two reviewers can change them. Those with a shell can also push with your git login.",
 					"It costs money. Settings has the ceiling for each request.",
@@ -7111,6 +7111,7 @@ var om = "var(--text-strong, var(--text))", sm = {
 .ahk-table th.ahk-num, .ahk-table td.ahk-num { text-align: right; padding-right: 16px; white-space: nowrap; overflow-wrap: normal; font-variant-numeric: tabular-nums; }
 .ahk-table td.ahk-who { min-width: 168px; }
 .ahk-table .ahk-who + th, .ahk-table .ahk-who + td { padding-left: 14px; }
+.ahk-table td.ahk-model { min-width: 9ch; }
 .ahk-apart { border-collapse: separate; border-spacing: 0; }
 .ahk-table .ahk-who { position: sticky; left: 0; z-index: 1; background: linear-gradient(var(--ahk-card), var(--ahk-card)) 0 1px no-repeat; box-shadow: 1px 0 0 var(--ahk-line); }
 .ahk-meter { display: inline-block; width: 96px; height: 8px; margin-right: 10px; border-radius: 999px; background: var(--ahk-line); vertical-align: middle; overflow: hidden; }
@@ -7161,7 +7162,8 @@ var om = "var(--text-strong, var(--text))", sm = {
 .ahk-chipbtn { border: 0; background: transparent; color: var(--ahk-quiet); font: inherit; font-size: 11px; cursor: pointer; padding: 0 0 0 4px; }
 .ahk-chipbtn:hover { color: var(--ahk-bad); }
 .ahk-field { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; font-size: 12px; color: var(--ahk-quiet); }
-.ahk-page .ahk-field > input, .ahk-page .ahk-field > textarea, .ahk-page .ahk-field > select { width: 100%; margin-left: 0; padding: 7px 10px; }
+.ahk-page .ahk-field > input, .ahk-page .ahk-field > textarea, .ahk-page .ahk-field > select { width: 100%; padding: 7px 10px; }
+.ahk-page label.ahk-field > input, .ahk-page label.ahk-field > select { margin-left: 0; }
 .ahk-page .ahk-field > textarea { min-height: 180px; font-family: var(--mono, monospace); font-size: 12px; resize: vertical; }
 .ahk-checks { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 4px 0 0; padding: 0; border: 0; font-size: 13px; color: var(--text); }
 .ahk-checks legend { padding: 0; font-size: 12px; color: var(--ahk-quiet); margin-bottom: 4px; }

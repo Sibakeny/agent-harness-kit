@@ -64,12 +64,12 @@ GitHub issue ──ラベル factory──┐                        ┌── i
 |---|---|---|
 | `queued` | 順番と依存先を待つ | なし |
 | `designing` | kind が `ui` の unit だけ。画面の仕様を書く | `ahk-design`（`design`） |
-| `implementing` | 専用 worktree で実装する | `ahk-developer`（`implement`） |
-| `verifying` | 検査を走らせ、セキュリティを読む | `ahk-quality`（`verify`）、`ahk-devsecops`（`security`） |
-| `fixing` | 所見や赤い CI をファイルで受けて直す | `ahk-developer`（`fix`） |
-| `preparing_pr` | 既定ブランチを取り込み（§6）、ローカルの門を通し、branch を push し、PR の文を書く。PR を開く/更新するのはコード | `ahk-pipeline-deploy`（`prepare_pr`） |
+| `implementing` | 専用 worktree で実装する。走らせるのは変えた所に関わるテストと速い検査だけ | `ahk-developer`（`implement`） |
+| `verifying` | 全検査を走らせ（unit の中で役が全検査を走らせるのはここの 1 回だけ）、セキュリティを読む | `ahk-quality`（`verify`）、`ahk-devsecops`（`security`） |
+| `fixing` | 所見や赤い CI をファイルで受けて直す。走らせるのは変えた所と所見に関わるテストと速い検査だけ（例外は §6 の `fix`） | `ahk-developer`（`fix`） |
+| `preparing_pr` | 既定ブランチを取り込み（§6）、リポジトリに入れて保つ生成物を build して commit し、branch を push し、PR の文を書く。検査は走らせない（CI に任せる）。PR を開く/更新するのはコード | `ahk-pipeline-deploy`（`prepare_pr`） |
 | `awaiting_ci` | コードが head のチェックを待つ | なし |
-| `reviewing` | diff とテスト結果をファイルで渡してレビュー | `ahk-architecture-reviewer`（`review`） |
+| `reviewing` | diff と、検査の結果（`verification.md` と CI の `ci.txt`）をファイルで渡してレビュー | `ahk-architecture-reviewer`（`review`） |
 | `merging` | コードが、緑で READY だった head に固定してマージ。その head が既定ブランチの今の先頭を含む時だけ | なし |
 | `merged` | 終端 |  |
 | `failed` | 終端。依頼は `needs_attention`（そこで取り消したら `cancelled`） | |
@@ -321,11 +321,11 @@ Manual の流儀（キーは固定、値は設定で変えられる）を借り�
 | `ahk-product-lead` | `plan_check_product`（`plan_check`） | `input/input.md`、`requirements.md`、`plan.md`、`units.json` | `plan-check-product.md`。1 行目と最後の行が、同じ判定（`READY` か `NOT-READY`）だけ。間に所見の表 |
 | `ahk-architecture-reviewer` | `plan_check_architecture`（`plan_check`） | `requirements.md`、`design.md`、`design.json`、`plan.md`、`units.json` | `plan-check-architecture.md`。1 行目と最後の行が、同じ判定（`READY` か `NOT-READY`）だけ。間に所見の表。両方 READY で `plan_check_ready`、どちらかが NOT-READY で `plan_check_not_ready`（所見 2 つを次の `design_plan` に渡す） |
 | `ahk-design` | `design`（`designing`、kind が `ui` の unit だけ） | `requirements.md`、`plan.md`、その unit の `UnitSpec`、既存の画面のソースの絶対パス | `units/<u>/design.md`（`## Screens` `## States` `## Accessibility` の見出し） |
-| `ahk-developer` | `implement`（`implementing`）、`fix`（`fixing`） | worktree の絶対パス、`UnitSpec`、`units/<u>/design.md`（画面のある unit だけ）、`requirements.md`、計画の `design.md`。`fix` では加えて `units/<u>/findings/`（レビュー所見、検査の報告、CI ログ `ci.txt`） | worktree に commit（`git status` がきれいで `origin/main..HEAD` に 1 つ以上）、`units/<u>/implementation.md`（変えたもの、走らせたもの、残り）。push はしない |
-| `ahk-quality` | `verify`（`verifying`） | worktree の絶対パス、`UnitSpec`（`done_when`）、`implementation.md`。リポジトリの検査コマンドは役が README、scripts、CI の設定から見つける | `units/<u>/verification.md`、`units/<u>/verification.json` `{passed: bool, command, summary, failures:[...]}`。実際に走らせた出力を引用する |
+| `ahk-developer` | `implement`（`implementing`）、`fix`（`fixing`） | worktree の絶対パス、`UnitSpec`、`units/<u>/design.md`（画面のある unit だけ）、`requirements.md`、計画の `design.md`。`fix` では加えて `units/<u>/findings/`（レビュー所見、検査の報告、CI ログ `ci.txt`） | worktree に commit（`git status` がきれいで `origin/main..HEAD` に 1 つ以上）、`units/<u>/implementation.md`（変えたもの、走らせたテストと検査とその結果、残り）。走らせるのは変えた所に関わるテストと、型検査や linter のような速い検査だけで、全検査のコマンドは走らせない（全検査は `verify` が 1 回、CI がもう 1 回）。`fix` では加えて所見が名指す検査。例外は 1 つ: 所見が赤い `ci.txt` で、名指すのが全検査のジョブなら（`ci.txt` にはジョブ名だけでログが無い）、その時だけ全検査のコマンドを 1 回走らせて落ちた所を見る。変更がリポジトリに入れて保つ生成物（`ui/dist` など）に及ぶなら、それも build して commit する（変更の一部）。push はしない |
+| `ahk-quality` | `verify`（`verifying`） | worktree の絶対パス、`UnitSpec`（`done_when`）、`implementation.md`。リポジトリの検査コマンドは役が README、scripts、CI の設定から見つける | `units/<u>/verification.md`、`units/<u>/verification.json` `{passed: bool, command, summary, failures:[...]}`。実際に走らせた出力を引用する。unit の中で役が全検査を走らせるのはこの 1 回だけ（以前は `implement`、`prepare_pr`、`fix` も走らせ、1 unit に同じ全検査が 4〜6 回走っていた。今は verify の 1 回と CI） |
 | `ahk-devsecops` | `security`（`verifying`） | worktree の絶対パス、`units/<u>/diff.patch`（既定ブランチから分かれた後の差分）、`UnitSpec` | `units/<u>/security.md`。1 行目と最後の行が、同じ判定（`APPROVE` か `REQUEST_CHANGES`）だけ。間に所見の表。`verification.json.passed` かつ `APPROVE` で `verify_passed`、それ以外は `verify_failed` |
-| `ahk-pipeline-deploy` | `prepare_pr`（`preparing_pr`） | worktree の絶対パス、branch 名（コードが検査済み）、`implementation.md`、`verification.md`、PR 本文に入れる固定の行 | 既定ブランチを取り込み（まだ push していなければ rebase、push 済みか、もうマージの commit があるなら merge。force push はしない）、検査コマンドを走らせ、必要なら `ui/dist` などの生成物を commit し、`git push origin <branch>` し（rebase でも merge でも、衝突は両方の変更が残るように直し、どのファイルで衝突し、どう直したかを `pr-body.md` に書く。検査が赤でも push し、どの検査が赤いかを `pr-body.md` に書く。赤い CI か、それを読んだレビューが、unit を `fixing` へ戻す）、`units/<u>/pr-title.txt`（1 行）、`units/<u>/pr-body.md`、`units/<u>/pr.json` `{branch, head}`。常駐プロセスが `git ls-remote` で head を確かめ、`gh api` で draft の PR を開き（同じ branch の PR がもうあれば題名と本文を直し）`pr_ready`。題名と本文は標準入力の JSON で渡す |
-| `ahk-architecture-reviewer` | `review`（`reviewing`） | `units/<u>/diff.patch`、`verification.md`、`pr-body.md`（既定ブランチを取り込んだ後の検査で赤い物があれば、ここに書いてある。あれば、`ci.txt` が緑でも `NOT-READY`。CI がその検査を動かさない事があるため）、`ci.txt`（チェックの要約）、`design.md`、`plan.md`、`UnitSpec`。シェルを持たないので全部ファイル | `units/<u>/review.md`。1 行目と最後の行が、同じ判定（`READY` か `NOT-READY`）だけ。2 行目が `Head: <sha>`（コードが PR の今の head と照合）。間に所見の表 |
+| `ahk-pipeline-deploy` | `prepare_pr`（`preparing_pr`） | worktree の絶対パス、branch 名（コードが検査済み）、`implementation.md`、`verification.md`、PR 本文に入れる固定の行 | 前の工程が build して commit していない生成物があれば先に commit し（捨てない。`verify` の全検査が `ui/dist` を書き換える事がある）、既定ブランチを取り込み（まだ push していなければ rebase、push 済みか、もうマージの commit があるなら merge。force push はしない）、検査コマンドは走らせず（結果は `verification.md` に在り、push した物は CI が検査する）、必要なら `ui/dist` などリポジトリに入れて保つ生成物を build して commit し（build が失敗しても push し、`pr-body.md` にその事を書く。CI が捕まえる）、`git push origin <branch>` し（rebase でも merge でも、衝突は両方の変更が残るように直し、どのファイルで衝突し、どう直したかを `pr-body.md` に書く。衝突を解いた時だけ、その箇所に関わるテストを走らせ、赤でも push し、どのテストが赤いかを `pr-body.md` に書く。赤い CI か、それを読んだレビューが、unit を `fixing` へ戻す）、`units/<u>/pr-title.txt`（1 行）、`units/<u>/pr-body.md`、`units/<u>/pr.json` `{branch, head}`。常駐プロセスが `git ls-remote` で head を確かめ、`gh api` で draft の PR を開き（同じ branch の PR がもうあれば題名と本文を直し）`pr_ready`。題名と本文は標準入力の JSON で渡す |
+| `ahk-architecture-reviewer` | `review`（`reviewing`） | `units/<u>/diff.patch`、`verification.md`（`verify` の全検査 1 回の結果）、`ci.txt`（その head の CI のチェックの要約）、`pr-body.md`（衝突を解いた後のテストで赤い物があれば、また build が失敗していれば、ここに書いてある）、`design.md`、`plan.md`、`UnitSpec`。検査の合否は `ci.txt` と `verification.md` で見る: 両方通っていれば検査は所見にならず、どちらかが赤いか、`pr-body.md` が衝突後のテストの赤か build の失敗を言えば `NOT-READY`。コードの問題は検査と別に見る。シェルを持たないので全部ファイル | `units/<u>/review.md`。1 行目と最後の行が、同じ判定（`READY` か `NOT-READY`）だけ。2 行目が `Head: <sha>`（コードが PR の今の head と照合）。間に所見の表 |
 | `ahk-crew` | （輪の外） | | まとめ役は人と話し、`@kirocrew-core` の spawn で仕事を配る役。工場の中に置くと状態機械が二重になり費用も増えるので入れない。最終報告はコードの雛形（§9 の費用、unit と PR の一覧、実行の一覧）で作る。人が `ahk-crew` とのチャットで「工場の依頼 X はどうなった」と聞けば、`ahk-crew` は state.json を読んで答えられる（読むだけ） |
 
 `ahk-devsecops` とレビュー役の task 文には、CI の設定や検査を弱める変更が無いかを見る事も書く。PR のチェックは、PR 自身の設定で動くから。
@@ -624,7 +624,7 @@ cd <app>/backend && python3 -m factory.resident --data <app>/data --repo owner/n
 - 無くなる守り: (a) 役が始まる前に人が見る機会。(b) 役が使う道具ごとの承認。この道で始めた役は、全部の道具を承認済みで動く。
 - 代わりに置く守り: (a) 計画の承認は今のまま 1 回待つ（偽る道は残る。§11 の限界）。(b) 機械の道具の承認が `auto` でなければ、どの役も始めない（`unattended_not_possible`）。(c) バックエンドは、`state.json` に同じ実行が始まり待ちで載り、役とモデルも同じときだけ始める。(d) 1 つの実行の始まりは 1 回まで。取った頼みは、途中で落ちても二度と始めない。頼みは 45 秒で切れ、切れていないかは口に頼む直前にもう一度見る。止めた依頼や費用の上限に当たった依頼の頼みは始めない。(e) 同時の数は設定の上限まで、始まりは 1 時間に 120 回まで。(f) 頼みの置き場 `starts/` と、照らし合わせる記録 `record/` は、役に閉じる（§11）。Kiro Crew が混んでいて、まだ何も始まっていないと分かる時は、失敗に数えず、次の回にまた頼む。
 - 退けた案: (i) 始める承認に工場が自分で答える → 決定 5 の (iv) と同じ理由。(ii) 口が断ったら `spawn run` に戻る → 黙って別の道になり、断りの理由が人に届かない。(iii) アプリの秘密の値を常駐プロセスに渡して、自分で口を呼ばせる → 秘密の置き場が増える。
-- 残ること: (c) の照合は、頼みの本文までは見ない。`starts/` を役に閉じる事で止まるのは、偽の頼みと、偽の答えと、偽の印。偽の答え（先に置かれた `<名前>.answer.json`）は、役を 1 度も始めずに工程を通せた。閉じる前にそこへ書けたのは、シェルを持つ役だけでなく、ファイルを書く道具だけの役もで、10 のうち 8 つ。記録と操作も閉じた（決定 8）。止まらない道も残る。持ち主のアカウントを使う道、サンドボックスの無い機械、`AHK_DATA_DIR` でよそに置いたデータ（§11 の限界）。既定の道にも在るが、この道では始まる前に人へ聞かないので、気付く機会が無い。Kiro Crew が再起動すると、順番を待っていた実行がもう一度人に聞くことがある。権限 `=/api/spawn` は画面のコードにも開き、そこから呼べば持ち主の頼みとして届く。画面が呼ばない事は `tests/test_manifest.py` が見る。どれもコードを読んで確かめた事で、本物の役では、まだ動かしていない。
+- 残ること: (c) の照合は、頼みの本文までは見ない。`starts/` を役に閉じる事で止まるのは、偽の頼みと、偽の答えと、偽の印。偽の答え（先に置かれた `<名前>.answer.json`）は、役を 1 度も始めずに工程を通せた。閉じる前にそこへ書けたのは、シェルを持つ役だけでなく、ファイルを書く道具だけの役もで、10 のうち 8 つ。記録と操作も閉じた（決定 8）。止まらない道も残る。持ち主のアカウントを使う道、サンドボックスの無い機械、`AHK_DATA_DIR` でよそに置いたデータ（§11 の限界）。既定の道にも在るが、この道では始まる前に人へ聞かないので、気付く機会が無い。Kiro Crew が再起動すると、順番を待っていた実行がもう一度人に聞くことがある。権限 `=/api/spawn` は画面のコードにも開き、そこから呼べば持ち主の頼みとして届く。画面が呼ばない事は `tests/test_manifest.py` が見る。どれもコードを読んで確かめた事で、本物の役で 1 つずつ試してはいない。この道そのものは、このアプリ自身のリポジトリで本物の役に使った。
 - 結果: 持ち主が選べば、計画の承認のほかは聞かれずに進む。選ばない人にも届くのは 3 つ: アプリを有効にすると写し 10 個がエージェントのフォルダに増える、更新の時に新しい権限の承認が出る、要る Kiro Crew が 0.16.1 からになる（宣言と権限を読んで確かめたのがこの版で、古い版が `agentReadOnlyDirs` を黙って読み飛ばすと置き場が開くから）。もう 1 つ、`data`、`data/factory`、閉じたフォルダのどれかをリンクにすると、閉じる場所までの道がリンクを通るので、Kiro Crew は、このアプリの役に限らずエージェントの始まりを断る（コードを読んだだけで、本物では試していない）。入れ方と戻し方は README の「Start roles without being asked」。
 
 ### 決定 8: 記録と操作は、役に閉じたフォルダ `record/` に置く
@@ -660,7 +660,7 @@ cd <app>/backend && python3 -m factory.resident --data <app>/data --repo owner/n
 
 ## 16. 置いていないこと・開いている点
 
-- 本物での実走。本物の役で、GitHub のリポジトリの依頼を進めた事は、まだ無い。試したのは、偽の `gh`、偽の役、手元の git だけ。launchd と systemd の登録も試していない。`--start-with app` で本物の役を始めた事も、まだ無い。本物の役が `record/` に書こうとして断られる所も、まだ見ていない（Kiro Crew のコードと、その規則の文で確かめただけ）。
+- 本物での実走は、このアプリ自身のリポジトリだけ。実績は [`releases/0.2.0.md`](releases/0.2.0.md)。よそのリポジトリ、launchd と systemd、fine-grained token では試していない。本物の役が `record/` に書こうとして断られる所も、まだ見ていない（Kiro Crew のコードと、その規則の文で確かめただけ）。
 - 承認と開始のラベルを、持ち主のログインで付けた役と本人とで見分けること（§11 の限界）。
 - `gh` の設定と、持ち主のホームのほかのファイルを、役から守ること（§11 の限界）。
 - 前の版の worktree を読む分（`worktree.py` の `_before_us`）を消すこと。1 つ後の版でよい。
@@ -672,7 +672,8 @@ cd <app>/backend && python3 -m factory.resident --data <app>/data --repo owner/n
 - 役の答えの要約を人向けにもう 1 段整えること（`ahk-crew` を 1 回だけ使う案は決定 4 で退けた。必要になれば設定で「最終報告に `ahk-crew` の要約を足す」を入れる）。
 - 既定ブランチのルールセット（必須チェック 1 つ以上、force push と削除の禁止）はリポジトリの持ち主が GitHub で作る。工場は読んで警告するだけで、無くても動く（§11）。
 - 無人で動かすかどうかは持ち主が自分で選ぶこと（Kiro Crew の設定か、`--start-with app`）。工場は設定を変えない。説明は README の「Run the factory」にある。
-- 道具の承認が要る機械（`agent.approval_mode` が `auto` でない）での実走と、非同期の実行が道具の承認待ちで刈られたときに記録フォルダに何が残るかの確認（試しは `auto` の機械で、同期の実行でだけ行った）。この機械では承認モードを変えないので試さず、既定（時間切れ扱い）で進む（§7 手順 4）。
+- 道具の承認が要る機械での実走と、非同期の実行が道具の承認待ちで刈られたときに記録フォルダに何が残るかの確認。どちらも試した記録が無い。今は既定（時間切れ扱い）で進む（§7 手順 4）。
+- CI が動かさない検査を、既定ブランチを取り込んだ後にもう一度走らせること。`verify` の全検査は取り込みの前で、取り込んだ後の全検査は CI だけ（§6）。このリポジトリでは `kirocrew agent validate` がそれに当たり（CI の機械に `kirocrew` が無い）、unit が `fixing` へ戻らない限り、取り込んだ後はだれも走らせない。
 - 最終報告のあとに issue を閉じる設定。初版は閉じない（§5）。足すなら `Settings` の項目、`GitHubApi.close_issue`、TypeScript、画面の設定ページを統合する人が一緒に足す。
 - 時間切れの実行を工場が自分で止めること。gateway の秘密ファイルを読まずに止める口ができたら（§7 手順 4）。
 - 「学び」の工程（Manual の learn）。実行の記録が貯まってから。

@@ -47,7 +47,7 @@ from typing import NamedTuple
 import paths
 
 # Kiro Crew's own agents: the exact file names Kiro Crew writes into ~/.kiro/agents (the two mate specs go to
-# ~/.kiro/mates/agents). Copied from OWNED_KIRO_AGENT_FILES in kiro_crew/agent_files.py of Kiro Crew 0.15.0; this
+# ~/.kiro/mates/agents). Copied from OWNED_KIRO_AGENT_FILES in kiro_crew/agent_files.py of Kiro Crew 0.16.1; this
 # app does not import kiro_crew. The dashboard refuses to change any of them (template_read_only, "runtime") and
 # `kirocrew setup` writes them anew, so here they are read only. It is a list of whole names, not a prefix: a
 # person's own `kirocrew-custom.json` is not on it and stays editable. A file of one of these names in a project's
@@ -133,7 +133,7 @@ def digest_of(raw: dict) -> str:
 
 # Kiro Crew's own two servers (its spawn, memory, learning and scheduling tools). When a saved `tools` list names
 # one (`@kirocrew-core`, or one of its tools as `@kirocrew-core/spawn_run`), the dashboard writes an entry for it
-# under `mcpServers` itself (Kiro Crew 0.15.0, `control_plane_declarations` in dashboard/handlers/agent_templates.py);
+# under `mcpServers` itself (Kiro Crew 0.16.1, `control_plane_declarations` in dashboard/handlers/agent_templates.py);
 # a spec file never has to carry one. What it writes (agent_materialization/managed_mcp.py, `managed_mcp_spec_entry`):
 # `command` and `args`, how the server starts on this machine; `env`, Kiro Crew's own KIROCREW_* variables when the
 # install needs them; and `"type": "registry"` on a governed install. Kiro Crew writes those anew at every session

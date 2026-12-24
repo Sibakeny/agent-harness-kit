@@ -18,7 +18,7 @@ Japanese.
 | Records | `backend/activity.py` | Reads the first line of each `~/.kiro/crew/sessions/*.jsonl` (at most 256 KB of it) and each `~/.kiro/crew/subagents/*/state.json` (whole, at most 1 MB), decides what is running, and counts runs per agent. No session file is read past its first line, so no message of a chat is read. A record that cannot be read, or holds a number that is not a time, is listed as a problem or shown without that time; the others still show. |
 | Inventory and graph | `backend/inventory.py`, `backend/graph.py` | Join definitions and records into the list and the graph; filter by project. The graph answers what is recent (or everything, with `show=all`), at most 40 nodes, with the totals of what it left out. |
 | Run ledger | `backend/ledger.py` | `runs.json` under the app's data folder: which agent ran as which subagent, kept after Kiro Crew removes the record. Written by a timer in `server.py` (at start and every 600 seconds), never by a request. |
-| Spend | `backend/spend.py` | Adds up `~/.kiro/crew/usage/tokens/<day>.jsonl` per agent, model and use. It reads the files named exactly by a day (`2026-12-19.jsonl`) of the last 90 days (each at most 64 MB), again only when one changed, and writes nothing. A line that is not a row is counted and reported; the others still count. |
+| Spend | `backend/spend.py` | Adds up `~/.kiro/crew/usage/tokens/<day>.jsonl` per agent, model and use. It reads the files named exactly by a day (`2026-12-19.jsonl`) of the last 90 days (each at most 64 MB), again only when one changed, and writes nothing. A line that is not a row is counted and reported; the others still count. What has such a name and is no file, such as a pipe, is reported and not read. |
 | Edits | `backend/edits.py` | Changes description, model, prompt and tools in a project's definition file; for one in `~/.kiro/agents` it makes the same checks and the backup, and the page has the dashboard save it. The dashboard finds an agent by name, so the edit is refused when the name is not a plain one, when another entry in the folder answers to it (a hidden file and a link count), or when the file is one the dashboard would not read by that name (a link, one file under two names, a file in a folder below, a file the disk spells another way than it was asked for: the dashboard compares names letter for letter). After the save the page reads the agent again and reports a difference. There is a version check so a stale page cannot overwrite a newer file (409). Before anything is written the result is read back: it must be the file as it was plus exactly what was asked. A value with a line break in a Markdown definition is written quoted on one line, so it cannot become a second field. A Markdown definition whose frontmatter is not one field a line (YAML allows more) is shown but not edited here. |
 | Kit | `backend/kit.py`, `kit/agents/` | The eleven specs, their install state, the preview plan, and what to ask the dashboard to save. A kit agent that is there already is handed to the dashboard only when its name means that one file; otherwise it is reported and left as it is. The state is judged on the file without what the dashboard writes into the two `mcpServers` entries for `@kirocrew-core` and `@kirocrew-cron` and Kiro Crew rebuilds at every session start (`agents.comparable`); a restriction written there by hand still counts. |
 | App data | `backend/store.py` | `settings.json`, `tags.json` and `backups/` under the app's data folder; atomic writes that keep the replaced file's permissions. A backup is the whole file as it was, so it holds whatever the definition held, a key in an MCP server's settings included. It can be read by you alone, and the app makes the `backups` folder yours alone as well (where the system does not allow that, the copy is still made and is still yours alone); the next backup of the same file replaces it, and it is removed after 30 days, while the app is enabled ([more on that](app.md#what-it-reads-and-writes)). Backups are made one at a time, so two saves at once do not remove each other's copy. Only files named the way the app names a backup are removed; a `backups` folder that is a link is not used. |
@@ -51,9 +51,17 @@ One command says pass or fail:
 bash scripts/check.sh
 ```
 
-It type-checks, tests and builds the page, runs the Python tests
-(`python3 -m unittest discover -s tests`), and, when `kirocrew` is on the
-`PATH`, validates the specs in `kit/agents/`, `agents/` and `dev-agents/`.
+It builds the page first, then type-checks and tests it while the Python
+tests run; the Python tests write to the terminal as they go, and the page's
+checks are printed after them. When `kirocrew` is on the `PATH`, it also
+validates the specs in `kit/agents/`, `agents/` and `dev-agents/`. The Python
+tests run through `python3 scripts/run_tests.py`: the modules under `tests/`
+in processes of their own, a long module cut into pieces, as many processes at
+once as the machine has CPUs (up to 8; `TEST_WORKERS=<n>` sets the number). A
+line says when each process starts, its output is printed whole once it ends,
+and the failures, errors and skips are listed at the end. `TEST_WORKERS=1`
+runs them one after another with `python3 -m unittest discover -s tests`, as
+before.
 
 CI runs the same command on Ubuntu, with Python 3.12 (the one Kiro Crew ships
 for app backends) and 3.14. There it also fails when the committed `ui/dist`
@@ -121,6 +129,9 @@ catalog's own tests and tools on the commit, and lists what a person still has
 to read. For an app the catalog does not list yet, it adds the entry a first
 listing asks for, and prints it. It posts nothing.
 
+The record of each version, in Japanese, is in [`docs/releases/`](releases/): what
+was checked, the text of the pull request, and the steps that publish it.
+
 ## Pictures
 
 All of them are under `assets/`. `app.json` lists what the App Store shows.
@@ -132,17 +143,168 @@ All of them are under `assets/`. `app.json` lists what the App Store shows.
 | `screenshots/live-*.png`, `agents-*.png`, `spend-*.png`, `edit-*.png`, `kit-*.png`, `install-*.png` | Store and README | Six pictures, each in light and in dark, 1200 wide: the live graph, an agent's capabilities, what each agent cost, the edit form, the kit, and the files an install would write. |
 | `screenshots/factory-light.png`, `factory-dark.png` | README only | The factory's list of requests, 1200 by 860. |
 
-**The six** show the page in an earlier layout: its views are tabs across the
-top, where there is a menu at the side now, the factory is not among them, and
-the kit's agents have the model `auto`. The page is as it was built from
-`ui/src/` then, in English, with made-up agents and chats and the dashboard's
-own stylesheet. Buttons and badges come from the dashboard at run time; in these
-pictures a plain stand-in draws them. File paths are shown as a made-up home
-folder (`/Users/sam/.kiro`), not the folder the pictures were taken in. The
-script that drew them is not kept here: pictures taken from a running dashboard
-can take their place.
+**The six** show the page as it is now, drawn from the committed
+`ui/dist/index.mjs` with made-up answers and never from a running app. Take all
+twelve again in one go, so that they agree with each other. Neither the server
+nor the script is kept here: they lean on the inside of Kiro Crew, which changes
+with its versions. What they have to do is below.
 
-**The two of the factory** show the page as it is now. To take them again:
+*The server.* It listens on `127.0.0.1` only and serves one HTML page, the
+committed `ui/dist/index.mjs`, `fakeBackend` from `ui/test/sample.ts` (Node's
+`stripTypeScriptTypes` makes it plain JavaScript), and the dashboard's own files
+from `kiro_crew/static/dist` of an installed Kiro Crew (it was 0.16.1). The HTML
+page
+
+1. has the stylesheets and the import map of the dashboard's `index.html`, and
+   none of its scripts,
+2. puts the app into a box 100vh high, `display: flex; flex-direction: column`,
+   so that the menu's ground reaches the lower edge,
+3. sets `mc-lang` to `en` in `localStorage`, then imports
+   `assets/shared-modules-*.js`. That fills `window.__kirocrew_modules` with the
+   dashboard's React, SDK and components, which the import map leads to. React
+   says once that a container is missing: that is the dashboard's own start,
+   which has no place on this page,
+4. replaces two parts of `@kirocrew/app-sdk` there: `useAppApi` answers from
+   `fakeBackend`, with the data below given by path, and `useAppInfo` says the
+   app's name and version. `ProjectPicker` stays the real one, closed,
+5. imports the app and draws it into the box with the `createRoot` of the
+   dashboard's React,
+6. has the rule
+   `*, *::before, *::after { animation: none !important; transition: none !important }`.
+   Do not ask for reduced motion instead: the live graph then says under the
+   picture that motion is off.
+
+*The browser.* Chrome without a window, a profile used once, `--hide-scrollbars`,
+the language `en-US` and the time zone UTC. The window is 1350 wide at scale 8/9,
+which makes a PNG exactly 1200 wide; at 1200 and scale 1 the menu leaves the live
+graph too little room. If a PNG is not 1200 wide, change the scale and never the
+picture. Started from an agent's shell, Chrome hung without `--no-sandbox`. Open
+nothing but this page with it.
+
+*What to press.* Load the page anew for each row. A name in the second column is a
+`data-testid`. The height is that of the window, a multiple of 9.
+
+| Picture | Press, in this order | Ready when | Height, PNG |
+|---|---|---|---|
+| `live` | `tab-live`, then the card `[aria-label="Select ahk-developer: Subagent, Running"]` | `live-detail` says "Implement the CSV export" | 972, 864 |
+| `agents` | `tab-agents`, `agent-open-ahk-developer` | `agent-detail` shows the start of the prompt | 972, 864 |
+| `spend` | `tab-spend`, the `summary` in `spend-row-ahk-developer` | `spend-table` is there and the breakdown is open | 1008, 896 |
+| `edit` | `tab-agents`, `agent-open-ahk-developer`, `agent-edit` | `agent-form` is there | 1080, 960 |
+| `kit` | `tab-kit`, `kit-select-missing` | `kit-plan-ahk-quality` is there, `kit-install` can be pressed | 1008, 896 |
+| `install` | `tab-kit`, `kit-select-missing`, `kit-see-files` | as for `kit` | 972, 864 |
+
+The card is an SVG shape without `click()`: send it a `click` event that bubbles.
+Wait for each thing to be there before you press it. For every picture wait also
+until the text of `tab-factory-waiting` starts with 2 (words for a screen reader
+follow it), which comes later than the page, and until the fonts are in
+(`document.fonts.ready`).
+
+*Right before each picture:*
+
+1. Scroll `.ahk-page` to its top, except for `install`.
+2. Take the focus off (`document.activeElement.blur()`), set `scrollLeft` of every
+   `input` to 0 (the form opens with its first field scrolled to the end), and
+   move the mouse to the lower left corner.
+3. Collect the words on the page: `document.body.innerText`, the values of the
+   visible inputs, text areas and selects, and the text in the SVG.
+4. Take the light one, change only `data-theme` on `<html>`, and take the dark
+   one. The words of the two must be the same.
+
+*The data.* `now` is `2026-12-23T18:10:20Z` in every answer, no project is chosen
+(`project` is empty), `problems` is empty, and a file is at
+`/Users/sam/.kiro/agents/<name>.json`. Times below are UTC, in December 2026
+unless they say otherwise. The paths are those under
+`/apps/agent-harness-kit/api`.
+
+`/activity`: `show` is `recent`, `window_seconds` 3600, `limit` 40, `total` 15,
+`hidden` 6, `recent` and `agents` empty, and `counts` has 3 running, 5 idle, 7
+done. Every folder is `/work/demo-shop`. There are two chats, A and B, and an edge
+from each to what it started, at the time that one started. The text is the `label` of a
+chat and the `task_preview` of a subagent, whose `label` is its agent. `updated`
+is 18:10 for what is running and two minutes after the start for the rest. Seven
+subagents are the most the picture has room for.
+
+| Started by | Agent | State | Started on the 23rd | Text |
+|---|---|---|---|---|
+| nothing: chat A | `ahk-crew` | running | 17:54 | Add CSV export to the reports page |
+| A | `ahk-quality` | running | 18:04 | Write and run tests against the export. |
+| A | `ahk-developer` | running | 18:03 | Implement the CSV export endpoint and its tests. |
+| A | `ahk-architecture-reviewer` | done | 17:59 | Review the design for hidden dependencies. |
+| A | `ahk-architect` | done | 17:57 | Design the export module and its contract. |
+| A | `ahk-product` | done | 17:55 | Turn the request into requirements. |
+| nothing: chat B | `kirocrew` | idle | 17:20 | Fix the flaky login test |
+| B | `ahk-quality` | done | 17:30 | Run the login test 50 times and report. |
+| B | `ahk-developer` | done | 17:22 | Find why the login test fails on CI. |
+
+`/agents`: `dormant_days` is 30, `sessions` and `subagents` are empty, and the
+rows are in this order. The kit's eleven have the description, model and tools of
+`kit/agents/*.json`, the ten copies those of `agents/*.json`. The other four are
+`sonnet` with a one-line description.
+
+| Agent | Origin | State | Runs | Last active | Tags |
+|---|---|---|---|---|---|
+| `ahk-crew` | `kit` | running | 3 | 23rd, 18:10 | |
+| `ahk-developer` | `kit` | running | 2 | 23rd, 18:10 | build |
+| `ahk-quality` | `kit` | running | 2 | 23rd, 18:10 | build, review |
+| `ahk-architect` | `kit` | idle | 1 | 23rd, 17:59 | |
+| `ahk-architecture-reviewer` | `kit` | idle | 1 | 23rd, 18:01 | review |
+| `ahk-delivery` | `kit` | idle | 1 | 23rd, 13:10 | |
+| `ahk-design` | `kit` | idle | 1 | 21st, 15:30 | |
+| `ahk-devsecops` | `kit` | idle | 1 | 20th, 11:00 | |
+| `ahk-pipeline-deploy` | `kit` | idle | 1 | 23rd, 14:10 | |
+| `ahk-product` | `kit` | idle | 1 | 23rd, 17:56 | |
+| `ahk-product-lead` | `kit` | idle | 1 | 22nd, 09:40 | review |
+| `data-checker` | `machine` | idle | 1 | 11th, 18:10 | |
+| `docs-writer` | `machine` | idle | 1 | 19th, 18:10 | docs |
+| `kirocrew` | `builtin`, read-only | idle | 1 | 23rd, 17:48 | |
+| the ten `ahk-factory-*`, by name | `machine` | dormant | 0 | never | |
+| `release-notes` | `machine` | dormant | 0 | never | |
+
+`/agents/detail`: `ahk-developer` as `kit/agents/ahk-developer.json` has it,
+`format` `json`, not read-only.
+
+`/spend`: `days` is 30, `since` `2026-11-24`, `recorded` true, `unpriced` 0
+everywhere, and `elsewhere` is all zeros. `total` is the sum of the rows. Each row
+has one entry in `models` and one in `uses`, with the row's own amounts. `last` is
+"Last active" above, and the 23rd, 18:00 for the row without a name.
+
+| Agent | `cost` | `estimated` | `credits` | `turns` | `tokens` | Model | Use |
+|---|---|---|---|---|---|---|---|
+| `ahk-developer` | 144.00 | 48.00 | 0 | 80 | 10200000 | `opus` | `subagent` |
+| `ahk-crew` | 136.00 | 42.00 | 0 | 180 | 9480000 | `opus` | `dashboard` |
+| `ahk-quality` | 80.00 | 40.00 | 0 | 80 | 6390000 | `sonnet` | `subagent` |
+| `kirocrew` | 59.40 | 0 | 0 | 180 | 3160000 | `sonnet` | `dashboard` |
+| `ahk-architect` | 38.00 | 0 | 0 | 20 | 2020000 | `opus` | `subagent` |
+| an empty name | 0.32 | 0 | 0 | 80 | 42500 | `sonnet` | `bg:chat_title` |
+| `docs-writer` | 0 | 0 | 14 | 40 | 21200 | `sonnet` | `subagent` |
+
+`/kit` and `/kit/plan`: the eleven files of `kit/agents/`, by file name, each with
+its name, description and tools, the state `missing`, `exists` false, and the
+file's own text as `content`.
+
+`/factory/requests` and `/factory/status`: those of the two pictures of the
+factory, steps 2 and 3 below. They give the 2 in the menu.
+
+*Afterwards* look at all twelve, and check that
+
+- the menu has the factory in it, the kit's agents have no model `auto`, and
+  nothing says "Loading…" or shows an empty frame or a red notice,
+- these are whole inside the window, above the bar at the lower edge where there
+  is one: the counts, all nine cards and the legend (`live`), the kit's eleven
+  rows and one dormant row (`agents`), all seven rows and the notes under them
+  (`spend`), the form down to Save and Cancel (`edit`), six rows (`kit`), the
+  eleven files (`install`). If not, make the window higher by 9 at a time, the
+  same for light and dark,
+- no table or graph is wider than its frame,
+- the words collected have no mail address, no key, no folder but `/Users/sam`,
+  and no name of a person, a machine or a private repository,
+- each file is 1200 wide, at most 1 MiB, and has no `tEXt`, `iTXt`, `zTXt`, `tIME`
+  or `eXIf` chunk.
+
+If one of the twelve fails, commit none of them.
+
+**The two of the factory** have a window and a scale of their own, in step 5. To
+take them again:
 
 1. Serve the committed `ui/dist/index.mjs` from a small server on `127.0.0.1`,
    with the styles, fonts and components of an installed Kiro Crew, read from
@@ -210,4 +372,5 @@ than in English.
 - The words are those of the Japanese tables in `ui/src/words.ts` and
   `ui/src/factory/words.ts`. A button has its English name beside it the first
   time.
-- A link to a document in English is followed by `(英語)`.
+- A link to one of this repository's documents in English is followed by `(英語)`.
+  A link to another site is not.

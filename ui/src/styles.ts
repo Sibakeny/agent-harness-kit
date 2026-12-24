@@ -140,6 +140,7 @@ export const STYLES = `${SURFACES}
 .ahk-table th.ahk-num, .ahk-table td.ahk-num { text-align: right; padding-right: 16px; white-space: nowrap; overflow-wrap: normal; font-variant-numeric: tabular-nums; }
 .ahk-table td.ahk-who { min-width: 168px; }
 .ahk-table .ahk-who + th, .ahk-table .ahk-who + td { padding-left: 14px; }
+.ahk-table td.ahk-model { min-width: 9ch; }
 .ahk-apart { border-collapse: separate; border-spacing: 0; }
 .ahk-table .ahk-who { position: sticky; left: 0; z-index: 1; background: linear-gradient(var(--ahk-card), var(--ahk-card)) 0 1px no-repeat; box-shadow: 1px 0 0 var(--ahk-line); }
 .ahk-meter { display: inline-block; width: 96px; height: 8px; margin-right: 10px; border-radius: 999px; background: var(--ahk-line); vertical-align: middle; overflow: hidden; }
@@ -190,7 +191,8 @@ export const STYLES = `${SURFACES}
 .ahk-chipbtn { border: 0; background: transparent; color: var(--ahk-quiet); font: inherit; font-size: 11px; cursor: pointer; padding: 0 0 0 4px; }
 .ahk-chipbtn:hover { color: var(--ahk-bad); }
 .ahk-field { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; font-size: 12px; color: var(--ahk-quiet); }
-.ahk-page .ahk-field > input, .ahk-page .ahk-field > textarea, .ahk-page .ahk-field > select { width: 100%; margin-left: 0; padding: 7px 10px; }
+.ahk-page .ahk-field > input, .ahk-page .ahk-field > textarea, .ahk-page .ahk-field > select { width: 100%; padding: 7px 10px; }
+.ahk-page label.ahk-field > input, .ahk-page label.ahk-field > select { margin-left: 0; }
 .ahk-page .ahk-field > textarea { min-height: 180px; font-family: var(--mono, monospace); font-size: 12px; resize: vertical; }
 .ahk-checks { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 4px 0 0; padding: 0; border: 0; font-size: 13px; color: var(--text); }
 .ahk-checks legend { padding: 0; font-size: 12px; color: var(--ahk-quiet); margin-bottom: 4px; }
