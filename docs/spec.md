@@ -186,9 +186,9 @@ Kiro Crew は、正常に終わったサブエージェントの記録（`subage
 
 ## 入れていないもの
 
-- ヒーロー画像と画面写真（本物のダッシュボードで撮る）。
+- 本物のダッシュボードで撮った画面写真。今の絵は画面のコードから架空のデータで描いた物。
 - 3D 表示。
-- kirodotdev/KiroCrewApps への掲載依頼（本人の確認のあと）。
+- 掲載と更新の依頼は本人が出す。手順は [`releases/0.2.0.md`](releases/0.2.0.md)。
 - エージェントの権限管理、スキルや cron の同梱、メモ欄。まとめ役へのスキルの結び付け（同梱スキルの鍵がどの機械でも同じとは確かめられず、Kiro Crew の指揮役のスキルは台帳の道具が前提）。
 - まとめ役が Kiro Crew 本体（`kirocrew`）から引き継がないもの: `kirocrew-guide`、`kirocrew-mate`、（computer use が有効なら）`kirocrew-computer` のサーバー。組み込みの道具 `code`、`introspect`、`session`、`report`、`tool_search`。先に承認された道具（本体は多くを前もって許すが、まとめ役の `allowedTools` は空なので、承認が「聞く」の機械では spawn も cron も毎回聞かれる）。シェルの命令を監査ログに残す本体の hook。結び付けていないスキル。台帳つきの進め方（`kirocrew-work`、`kirocrew-dashboard` は手で割り当てるサーバーで、導入の経路では足せない）。steering はハーネスで違う: Kiro CLI では kiro-cli 自身が `~/.kiro/steering` とプロジェクトの steering を読むので届く。Claude Code、Codex、OpenCode、Pi では Kiro Crew が既定のエージェントにだけ渡すので届かない。
 - まとめ役が引き継ぐもの: 全エージェントに届く記憶と学び、core と cron のサーバー、ウェブを読む道具、名前を指して仕事を渡せるエージェント。
