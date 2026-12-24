@@ -121,13 +121,40 @@ class BriefTests(unittest.TestCase):
             "When the rebase or a merge has conflicts, resolve them so that both changes stay. "
             "Say in pr-body.md that there were conflicts, in which files, and how you resolved them.\n", text,
         )
-        self.assertIn("When a check fails, push all the same and say in pr-body.md which one fails", text)
+        self.assertIn("When a test fails, push all the same and say in pr-body.md which one fails", text)
 
-    def test_the_reviewer_is_handed_the_note_on_a_red_check_and_told_what_it_means(self):
-        self.assertIn(FOLDER / "units/u1/pr-body.md", reads_of("review"))
+    def test_all_of_the_checks_run_once_in_verify_and_the_ci_runs_them_again(self):
+        # Before, implement, verify, prepare_pr and CI each ran all of the project's checks, and fix once more: 5 to 7 minutes each time.
+        for stage in ("implement", "fix"):
+            with self.subTest(stage):
+                text = text_of(stage)
+                self.assertIn("Run the tests that cover what you changed, and the project's quick checks when it has them", text)
+                self.assertIn("Do not run the command that runs all of the project's checks: the next stage runs it once, and the pull request's CI runs it again.", text)
+                self.assertNotRegex(text, r"[Rr]un the project's checks")
+                self.assertIn("which tests and checks you ran with their result", text)
+        self.assertIn("Run also the test or check that a finding names", text_of("fix"))
+        self.assertNotIn("Run also the test or check that a finding names", text_of("implement"))
+        for stage in STAGES:
+            with self.subTest(stage):
+                self.assertEqual("run it yourself" in text_of(stage), stage == "verify")  # the one run of all of them
+        text = text_of("prepare_pr")
+        self.assertIn("2. Do not run the project's checks: verification.md has their result, and the pull request's CI runs them again on what you push.", text)
+        self.assertNotRegex(text, r"[Rr]un the project's checks as")
+        self.assertIn("Build and commit what the project keeps built in the repository, if anything", text)
+        self.assertIn("Only when you resolved a conflict, run the tests that cover the files you resolved.", text)
+
+    def test_the_reviewer_reads_whether_the_checks_pass_from_ci_and_the_verification(self):
+        for name in ("units/u1/pr-body.md", "units/u1/verification.md"):
+            self.assertIn(FOLDER / name, reads_of("review"))
+        self.assertIn(KEPT / "units/u1/ci.txt", reads_of("review"))
         text = text_of("review")
         self.assertIn(f"- {FOLDER}/units/u1/pr-body.md", text)
-        self.assertIn("When it says that a check fails, the verdict is NOT-READY, also when ci.txt is green and verification.md says that all passed", text)
+        self.assertIn("Whether the checks pass, read from ci.txt and verification.md.", text)
+        self.assertIn("the role that took it in and pushed ran no checks, and CI is what checked what it pushed", text)
+        self.assertIn("When ci.txt is green and verification.md says that all passed, the checks are no finding.", text)
+        self.assertIn("When ci.txt is red, when verification.md has a failure, or when pr-body.md says that a test failed after a conflict was resolved, the verdict is NOT-READY", text)
+        self.assertNotIn("ran the checks again", text)
+        self.assertNotIn("the CI may not run that check", text)
 
     def test_the_function_takes_no_text_of_a_person_or_a_role(self):
         # Ids, paths, names of branches and commits: there is no argument a title or a finding could come in by.
