@@ -62,6 +62,7 @@ class Host:
         self.queues = False  # Kiro Crew takes a start and has no free place for it
         self.down = False
         self.unanswered: tuple[int, str, str] | None = None  # what every start answers instead of starting
+        self.stopped: list[str] = []  # the runs that were asked to stop, in order
         self.scripts: dict[str, list] = {}  # "<unit or ->/<stage>" -> what its next runs do instead of their work
 
     def __call__(self, argv) -> tuple[int, str, str]:
@@ -119,6 +120,19 @@ class Host:
     def fail(self, run_id: str, why: str) -> None:
         self.runs[run_id].update(state="failed", why=why)
         self._record(run_id, "tombstone.json", {"cause": "refused", "detail": why, "outcome": "failed"})
+
+    def stop(self, run_id: str) -> bool:
+        """`DELETE /api/spawn/<id>`: a run at work is stopped, one that waits for a place or a person is cancelled and forgotten."""
+        self.stopped.append(run_id)
+        run = self.runs[run_id]
+        if run["state"] in ("waiting", "queued"):
+            self.forget(run_id)
+            return True
+        if run["state"] != "running":
+            return False
+        run["state"] = "stopped"
+        self._record(run_id, "tombstone.json", {"cause": "cancelled", "detail": "", "outcome": "stopped"})
+        return True
 
     def complete(self, run_id: str, answer: str) -> None:
         self.runs[run_id]["state"] = "completed"
@@ -856,8 +870,8 @@ class TriggerTests(unittest.TestCase):
 class StartApprovalTests(unittest.TestCase):
     """Runs that wait for a person before they start."""
 
-    def waiting(self) -> World:
-        world = World(self)
+    def waiting(self, **settings) -> World:
+        world = World(self, **settings)
         world.host.asks_to_start = True
         world.ask()
         world.tick()
@@ -892,7 +906,7 @@ class StartApprovalTests(unittest.TestCase):
         }
         for name, end in ends.items():
             with self.subTest(name):
-                world = self.waiting()
+                world = self.waiting(start_retries=0)  # without retries of the start, the first one that is not given stops the request
                 end(world.host, world.host.last())
                 world.tick()
                 self.assertEqual(world.request.state, "needs_attention")
@@ -1016,9 +1030,9 @@ class StartApprovalTests(unittest.TestCase):
         self.assertIn("runs_waiting_for_start_approval", world.status.warnings)
         self.assertNotIn("Waiting for a person", status_comment(world))
 
-    def one_of_two_refused(self) -> World:
+    def one_of_two_refused(self, **settings) -> World:
         """Two roles waited for their start, the first that were asked about. One was refused, which stopped the request; the other waits on."""
-        world = World(self, max_parallel_runs=2)
+        world = World(self, max_parallel_runs=2, start_retries=0, **settings)
         world.ask()
         world.until_state("awaiting_approval")
         world.approve()
@@ -1085,7 +1099,7 @@ class StartApprovalTests(unittest.TestCase):
 
     def test_a_start_that_was_refused_was_not_one_without_a_person(self):
         """Also when every role before it began without one."""
-        world = World(self)
+        world = World(self, start_retries=0)
         world.ask()
         world.until_state("planning")
         self.assertIs(world.status.unattended_possible, True)
@@ -2103,7 +2117,7 @@ class FoundRunTests(unittest.TestCase):
     def test_a_stopped_request_does_not_ask_for_a_marked_run_that_waits_no_more_and_keeps_the_mark(self):
         for restarted in (False, True):
             with self.subTest(restarted=restarted):
-                world = World(self, max_parallel_runs=2)
+                world = World(self, max_parallel_runs=2, start_retries=0)
                 world.ask()
                 world.until_state("awaiting_approval")
                 world.approve()

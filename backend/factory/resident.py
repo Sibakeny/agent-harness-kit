@@ -129,10 +129,10 @@ BEFORE_RESUMING = {
     "plan_not_ready_twice": "Read the findings on the plan, then make the issue's text clearer.",
     "verify_failed_repeatedly": "Read the verification report.",
     "run_failed_repeatedly": "Check on the factory's status page that Kiro Crew runs and that the kit is installed.",
-    "awaiting_tool_approval": "A role was not given permission to start. This is not the approval of the plan. Keep the Kiro Crew dashboard open and resume. "
-    "The new question appears on the request's page (the app's Factory view), where you can allow it. To refuse, or if there is no button there, answer under Approvals.",
+    "awaiting_tool_approval": "A role was not given permission to start. This is not the approval of the plan. The factory asked again as often as `start_retries` in its settings allows. "
+    "Keep the Kiro Crew dashboard open and resume. The new question appears on the request's page (the app's Factory view), where you can allow it. To refuse, or if there is no button there, answer under Approvals.",
     "unattended_not_possible": "This machine asks a person before a role uses a tool, so the factory cannot run alone on it.",
-    "cost_ceiling": "Raise the cost ceiling in the factory's settings, or cancel.",
+    "cost_ceiling": "Raise the cost ceiling in the factory's settings: the request goes on by itself in the next round, without a resume. Or cancel.",
     "merge_failed_repeatedly": "Look at the pull request.",
     "branch_behind_repeatedly": "The default branch moved on each time before this pull request could go in. Wait until the other merges are done.",
     "pr_closed_by_person": "Somebody closed the pull request, so the factory left it. When you resume, it goes on with the same work and opens a new one.",
@@ -200,6 +200,7 @@ class Resident:
         self._known: dict[tuple[str, str], float] = {}  # when a run was last seen on a board, for as long as we live
         self._alone: bool | None = None  # whether the run that started last, or was seen waiting for its start, did without a person
         self._let_start: set[tuple[str, str]] = set()  # the runs a person let start that were seen waiting for a free place after it
+        self._said_waits: set[tuple[str, str]] = set()  # the runs whose wait for a person passed the settings' limit and cannot be taken back
         self._asked_for: set[tuple[str, str]] = set()  # the runs whose start was asked for in this tick
         self._began = self._said_alive = self.now
         # The runs an earlier process left, for as long as this one has not seen them live or started them itself. One that turns out to
@@ -258,6 +259,7 @@ class Resident:
             self._each(self._listen)
             self._each(self._see_closed)
         self._each(self._collect)
+        self._each(self._go_on_for_cost)
         self._each(self._advance)
         for request in sorted(self._open(), key=lambda one: (one.state != "building", one.created_at)):
             self._guard(request.id, lambda: self._start(self._request(request.id)))
@@ -783,10 +785,15 @@ class Resident:
         for run in request.runs:
             if run.id in watched:
                 look = self._look(request, run)
-                if look.state == runner.WAITING:
-                    self._warnings.add("runs_waiting_for_start_approval")
-                elif look.state in runner.ALIVE:
-                    self._warnings.add("timed_out_run_still_alive")
+                if look.state in runner.ALIVE:
+                    # Given up, and still there: Kiro Crew is asked to end it, as long as it lives. Where nothing can ask, a person is told.
+                    stoppable = self._stop(request, run)
+                    if look.state == runner.WAITING:
+                        self._warnings.add("runs_waiting_for_start_approval")
+                    else:
+                        self._warnings.add("timed_out_run_still_alive")
+                        if run.ref is not None and not stoppable:
+                            self._warnings.add("timed_out_run_cannot_be_stopped")
                 elif not self._may_come(run):
                     self._leave(self._request(request.id), run)
 
@@ -837,6 +844,8 @@ class Resident:
         if look.state == runner.ENDED and look.ending == runner.COMPLETED:
             self._keep_answer(request, run)  # at once: the record is gone in an hour, and a stopped request may wait longer
         if look.state == runner.WAITING and run.status == "starting":
+            if self.now - run.started_at >= self.settings.start_approval_wait_seconds and self._take_back(request, run, look, counts):
+                return
             self._waits(request, run)
             return
         if look.state == runner.QUEUED and run.status == "starting":
@@ -913,6 +922,31 @@ class Resident:
             self._save(self._with(request, run, status=ended, ended_at=self.now, note="its answer was not used: the request had moved on"))
             return
         self._ended(request, run, look)
+
+    def _take_back(self, request: Request, run: StageRun, look: runner.Look, counts: bool) -> bool:
+        """A start has waited for a person longer than the settings allow. Where Kiro Crew can be asked to take it back, it is, and the
+        run ends as one nobody allowed (`run_blocked_on_approval`): the stage is started again, `start_retries` times, before a person
+        has to look. Where it cannot (the roles are started with the command), the wait goes on as before, and the log says so once."""
+        wait = self.settings.start_approval_wait_seconds
+        if not self._stop(request, run):
+            if (request.id, run.id) not in self._said_waits:
+                self._said_waits.add((request.id, run.id))
+                self._say(f"{request.id}: {run.id} has waited more than {wait} seconds for a person to allow its start; the factory has no way to take "
+                          "the start back the way the roles are started (cli), so it waits on. Allow or refuse it under Approvals")
+            return False
+        self._not_approved(request, run, look, counts, f"nobody allowed the start within {wait} seconds, so it was taken back", watch=True)
+        return True
+
+    def _stop(self, request: Request, run: StageRun) -> bool:
+        """Ask Kiro Crew to end a run the factory gave up on, where the launcher can (`Launcher.stop`). Nothing is asked for a run whose
+        id is not known. Asked for in every tick the run is seen alive, which asks Kiro Crew once: the launcher keeps what it asked."""
+        if run.ref is None:
+            return False
+        try:
+            return self.launcher.stop(run.ref.id, self._label(request, run))
+        except (NotStarted, OSError) as error:
+            self._say(f"{request.id}: {run.id} could not be asked to stop: {self.redact.line(str(error))}")
+            return False
 
     def _waits(self, request: Request, run: StageRun) -> None:
         """A run was seen waiting for a person to let it start."""
@@ -1026,24 +1060,44 @@ class Resident:
             why, data["counted"] = f"{why}; {NOT_COUNTED} ({times} so far, {machine.MAX_UNCOUNTED} are allowed)", False
         return self._apply(request, kind, who, unit_id, detail=f"{run.stage}, attempt {run.attempt}: {why}", **data)
 
-    def _not_approved(self, request: Request, run: StageRun, look: runner.Look, counts: bool) -> None:
-        why = "the approval to start the run was not given"
+    def _not_approved(self, request: Request, run: StageRun, look: runner.Look, counts: bool, why: str = "the approval to start the run was not given", watch: bool = False) -> None:
+        """The run never began, and nobody allowed it: refused, run out, gone, or taken back by the factory (`watch`: until Kiro Crew has
+        let go of it, nothing starts in its place). `run_blocked_on_approval` starts the stage again, `start_retries` times per stage."""
         ended = self._with(request, run, status="blocked_on_approval", ended_at=self.now, note=self.redact.line(look.note) or why)
         if counts:
             ended = self._apply(ended, "run_blocked_on_approval", "factory", run.unit_id, detail=f"{run.stage}, attempt {run.attempt}: {why}", run=run.id)
-        self._save(ended)
+        self._save(ended, cursor={"watch": self._watching(request, run)} if watch else None)
 
     def _time_out(self, request: Request, run: StageRun, why: str, counts: bool, counted: bool = True) -> None:
-        """Written down, not stopped. While it lives it is watched, and nothing else starts in its request. One that does not
-        count moves nothing: the request went on without it, or was stopped. `counted` is that of `_without_result`."""
+        """Written down, and Kiro Crew is asked to end it where the launcher can; the roles started with the command cannot be
+        stopped, and the status says so. While it lives it is watched, and nothing else starts in its request; its stage is
+        started again once it is gone. One that does not count moves nothing: the request went on without it, or was stopped.
+        `counted` is that of `_without_result`."""
         if runner.asks_before_tools(self._mode):
             why += f"; the approval mode is {self._mode}, so it may have waited for a person to allow a tool"
+        if run.ref is not None:
+            why += "; Kiro Crew is asked to end it" if self._stop(request, run) else "; the factory cannot end it the way the roles are started"
         ended = self._with(request, run, status="timed_out", ended_at=self.now, note=why)
         if counts:
             ended = self._without_result(ended, run.unit_id, run, why, "run_timed_out", "clock", counted)
         self._save(ended, cursor={"watch": self._watching(request, run)})
 
     # --- the steps between the stages -------------------------------------------------------------------------------
+
+    def _go_on_for_cost(self, request: Request) -> None:
+        """A request that stands still for its cost goes on by itself once a person raised the ceiling above what is spent: nobody
+        presses resume. The roles that were at work when it stopped went on meanwhile, and what they cost is in the amount. A ceiling
+        that is not above the one the request stopped at changes nothing, whatever the amount does."""
+        if request.state != "needs_attention" or request.attention is None or request.attention.reason != "cost_ceiling":
+            return
+        ceiling = self.settings.cost_ceiling_usd
+        stopped_at = next((one.data.get("ceiling") for one in reversed(request.events) if one.kind == "cost_ceiling_reached"), None)
+        if isinstance(stopped_at, (int, float)) and not isinstance(stopped_at, bool) and ceiling <= stopped_at:
+            return
+        cost = self.cost_of(request, self.now)
+        if cost.cost + cost.estimated >= ceiling:
+            return
+        self._save(self._apply(request, "resumed", "factory", detail=f"the cost ceiling was raised to {ceiling:.2f} US dollars, above the {cost.cost + cost.estimated:.2f} spent"))
 
     def _advance(self, request: Request) -> None:
         """Move a request on as far as it goes without a role: every step is one save, and one tick may take several."""
@@ -1268,7 +1322,7 @@ class Resident:
                 return
             cost, ceiling = self.cost_of(request, self.now), self.settings.cost_ceiling_usd
             if cost.cost + cost.estimated >= ceiling:
-                self._save(self._apply(request, "cost_ceiling_reached", "factory", detail=f"{cost.cost + cost.estimated:.2f} of {ceiling:.2f} US dollars are spent"))
+                self._save(self._apply(request, "cost_ceiling_reached", "factory", detail=f"{cost.cost + cost.estimated:.2f} of {ceiling:.2f} US dollars are spent", ceiling=ceiling))
                 return
             role = STAGES[stage]["role"]
             model, _can_write, shell = self._role(role)

@@ -57,7 +57,7 @@ describe('FactoryStatus', () => {
     expect(text('factory-status-inbox')).toBe('0 件')
     const warnings = [...screen.getByTestId('factory-status-warnings-past').querySelectorAll('li')].map((one) => one.textContent)
     // What asks for something now comes first, then a name the page does not know, then what is only to be known.
-    expect(warnings[0]).toBe('時間切れにした実行がまだ動いています。ダッシュボードで止めてください。')
+    expect(warnings[0]).toBe('時間切れにした実行がまだ動いています。工場は Kiro Crew に止めるよう頼んでいます。止まらない時は、ダッシュボードで止めてください。')
     expect(warnings[1]).toBe('solar_flare')
     expect(warnings[2]).toContain('gh のログイン')
     expect(warnings[3]).toContain('必須チェック')

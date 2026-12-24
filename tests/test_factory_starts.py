@@ -26,7 +26,7 @@ from unittest import mock
 import backend_path
 from factory_sample import event, issue_request, to_approval
 from kiro_home import fixture_home
-from test_factory_resident import REPO, T0, WHOLE_WAY, Crash, World
+from test_factory_resident import REPO, T0, WHOLE_WAY, Crash, World, status_comment
 
 import kit
 import server
@@ -34,7 +34,7 @@ from factory import machine, resident, runner, starter, starts
 from factory.disk_store import DiskStore
 from factory.model import STAGES, START_WAYS, Malformed, RunRef, Settings, StageRun, empty_state
 from factory.runner import Busy, NotStarted, Unsure
-from factory.starter import Refused, Starter, start_role
+from factory.starter import Refused, Starter, start_role, stop_run
 from factory.starts import GOOD_FOR, IN_USE, SILENT, WAIT, AppLauncher, name_of, place
 from factory.store import RECORD
 
@@ -52,6 +52,8 @@ class AppWorld(World):
         self.backend = True
         self.begun: list[tuple[str, str, str]] = []
         self.answers: list = []  # what the next starts do instead of starting: an error to raise
+        self.ended: list[str] = []  # the runs the backend was asked to end, in order
+        self.stop_answers: list = []  # what the next stops do instead of stopping: an error to raise, or a code to answer
         super().__init__(case, **settings)
 
     def start(self) -> None:
@@ -65,13 +67,23 @@ class AppWorld(World):
         return AppLauncher(self.root, self.host, self.host.records, lambda pid: True, lambda: self.now, self.wait)
 
     def new_backend(self) -> None:
-        self.starter = Starter(self.folder, self.begin, lambda: self.now)
+        self.starter = Starter(self.folder, self.begin, lambda: self.now, self.end)
 
     def begin(self, role: str, model: str, task: str, in_time) -> str:
         self.begun.append((role, model, starts.label_of(task)))
         if self.answers:
             raise self.answers.pop(0)
         return self.host.arrive(["kirocrew", "spawn", "run", "--async", "--agent", role, "--model", model, task])
+
+    def end(self, run_id: str) -> str:
+        """`stop_run`, as far as the fake Kiro Crew goes: a run at work is stopped, a start that waits is cancelled."""
+        self.ended.append(run_id)
+        if self.stop_answers:
+            answer = self.stop_answers.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+        return "stopped" if self.host.stop(run_id) else "gone"
 
     def look(self) -> None:
         if self.backend:
@@ -1087,6 +1099,7 @@ class Gateway(http.server.ThreadingHTTPServer):
         self.asked: list[tuple[str, dict, dict]] = []
         self.token: tuple[int, object] = (200, {"token": TOKEN, "expires_in": 300})
         self.start: tuple[int, object] | None = (200, {"id": RUN_ID, "status": "spawned"})
+        self.stop: tuple[int, object] | None = (200, {"ok": True, "cancelled": True})
         thread = threading.Thread(target=self.serve_forever, args=(0.01,), daemon=True)
         thread.start()
         case.addCleanup(thread.join)
@@ -1102,8 +1115,13 @@ class Gateway(http.server.ThreadingHTTPServer):
 class GatewayHandler(http.server.BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        self._answer(body, self.server.token if self.path.endswith("/token") else self.server.start)
+
+    def do_DELETE(self) -> None:
+        self._answer({"method": "DELETE"}, self.server.stop)
+
+    def _answer(self, body: dict, answer: tuple[int, object] | None) -> None:
         self.server.asked.append((self.path, dict(self.headers), body))
-        answer = self.server.token if self.path.endswith("/token") else self.server.start
         if answer is None:  # the line breaks after the request came through
             self.close_connection = True
             return
@@ -1307,3 +1325,277 @@ class ServerTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StopTests(unittest.TestCase):
+    """A run the factory gave up on is ended through the backend: one that timed out, and a start nobody allowed in time."""
+
+    def test_a_run_that_timed_out_is_stopped_and_its_stage_starts_again_without_its_late_answer(self):
+        world = AppWorld(self, stage_timeout_seconds=600)
+        world.ask()
+        world.host.scripts["-/intake"] = ["hang"] * 30
+        world.until(lambda: world.runs("intake") and world.runs("intake")[0].status == "timed_out")
+        hung = world.runs("intake")[0]
+        name = name_of(f"Factory run: {world.request.id}/-/intake/1")
+        self.assertIn("Kiro Crew is asked to end it", hung.note)
+        self.assertIn("timed_out_run_still_alive", world.status.warnings)
+        self.assertNotIn("timed_out_run_cannot_be_stopped", world.status.warnings)
+        self.assertEqual(json.loads(place(world.starts, name, "stop").read_text(encoding="utf-8"))["id"], hung.ref.id)
+        self.assertEqual((world.ended, world.host.runs[hung.ref.id]["state"]), ([], "running"))  # the backend has not looked yet
+        world.host.scripts["-/intake"] = []
+        world.tick()  # the backend takes the stop before this tick: the run is ended, and the stage is asked for again
+        self.assertEqual((world.ended, world.host.stopped, world.host.runs[hung.ref.id]["state"]), ([hung.ref.id], [hung.ref.id], "stopped"))
+        self.assertEqual(json.loads(place(world.starts, name, "stopped").read_text(encoding="utf-8"))["code"], "stopped")
+        self.assertEqual([run.status for run in world.runs("intake")], ["timed_out", "starting"])
+        self.assertNotIn("timed_out_run_still_alive", world.status.warnings)
+        world.host.complete(hung.ref.id, "a late answer of the stopped run")  # it is nobody's: the stage has another run
+        world.until_state("awaiting_approval")
+        self.assertEqual([(run.attempt, run.status) for run in world.runs("intake")], [(1, "timed_out"), (2, "finished")])
+        self.assertEqual(world.ended, [hung.ref.id])  # asked once
+
+    def test_a_stop_the_backend_cannot_make_for_a_reason_that_passes_is_asked_for_again_and_one_refused_for_good_is_told(self):
+        for answer, again, warned in ((Refused("busy", "capacity"), True, False), (RuntimeError("x"), True, False), (Refused("no_permission", "not yours"), False, True)):
+            with self.subTest(answer=answer):
+                world = AppWorld(self, stage_timeout_seconds=600)
+                world.ask()
+                world.host.scripts["-/intake"] = ["hang"] * 60
+                world.stop_answers = [answer]
+                world.until(lambda: world.runs("intake") and world.runs("intake")[0].status == "timed_out")
+                hung = world.runs("intake")[0]
+                name = name_of(f"Factory run: {world.request.id}/-/intake/1")
+                world.tick()
+                said = json.loads(place(world.starts, name, "stopped").read_text(encoding="utf-8"))
+                self.assertEqual((said["code"], world.ended), ("busy" if isinstance(answer, Refused) and answer.code == "busy" else "unsure" if isinstance(answer, RuntimeError) else "no_permission", [hung.ref.id]))
+                self.assertNotIn("x", said["note"]) if isinstance(answer, RuntimeError) else None
+                self.assertEqual("timed_out_run_cannot_be_stopped" in world.status.warnings, warned)
+                for _ in range(3):  # STOP_AGAIN is 120 seconds: two ticks and a look
+                    world.tick()
+                self.assertEqual(len(world.ended), 2 if again else 1)
+                self.assertEqual(world.host.runs[hung.ref.id]["state"], "stopped" if again else "running")
+
+    def test_a_start_nobody_allows_in_time_is_taken_back_and_asked_for_again_until_the_limit(self):
+        world = AppWorld(self, start_approval_wait_seconds=300)
+        world.host.asks_to_start = True
+        world.ask()
+        for attempt in range(1, 5):
+            world.until(lambda: len(world.runs("intake")) == attempt and world.runs("intake")[-1].ref is not None, 8)
+            run = world.runs("intake")[-1]
+            self.assertEqual((run.status, run.note), ("starting", resident.WAITS))
+            self.assertIn("Waiting for a person: `intake`", status_comment(world))
+            world.until(lambda: world.runs("intake")[attempt - 1].status == "blocked_on_approval", 8)
+            given_up = world.runs("intake")[attempt - 1]
+            self.assertTrue(300 <= given_up.ended_at - given_up.started_at < 420, given_up)
+            self.assertIn("nobody allowed the start within 300 seconds, so it was taken back", given_up.note)
+            self.assertEqual((len(world.ended), len(world.runs("intake"))), (attempt - 1, attempt))  # nothing starts in its place before Kiro Crew let go of it
+            world.tick()  # the backend takes the stop before this tick
+            self.assertEqual(world.ended[-1], run.ref.id)
+            self.assertFalse(world.host.runs[run.ref.id]["listed"])  # the ask is gone from Kiro Crew
+        self.assertEqual((world.request.state, world.request.attention.reason), ("needs_attention", "awaiting_tool_approval"))
+        self.assertEqual((world.kinds().count("run_blocked_on_approval"), world.request.stage_failures), (4, 0))
+        comment = status_comment(world)
+        for said in ("`awaiting_tool_approval`", "asked again as often as `start_retries`", "This is not the approval of the plan."):
+            self.assertIn(said, comment)
+        self.assertNotIn("Waiting for a person", comment)
+        self.assertNotIn("runs_waiting_for_start_approval", world.status.warnings)
+        world.host.asks_to_start = False
+        world.press("resume", world.request.id)
+        world.until_state("awaiting_approval")
+        self.assertEqual([run.attempt for run in world.runs("intake")], [1, 2, 3, 4, 5])
+
+    def test_a_start_that_is_allowed_before_the_limit_is_not_taken_back(self):
+        world = AppWorld(self, start_approval_wait_seconds=300)
+        world.host.asks_to_start = True
+        world.ask()
+        for _ in range(4):
+            world.tick()
+        world.host.start_waiting()
+        world.host.asks_to_start = False
+        world.until_state("awaiting_approval")
+        self.assertEqual((world.ended, [run.attempt for run in world.runs("intake")]), ([], [1]))
+
+
+class StopDeskTests(unittest.TestCase):
+    """The backend ends a run only when the record has it, under that id, as one the resident process gave up on."""
+
+    def desk(self, status: str = "timed_out", ref: str | None = RUN_ID, answers: list | None = None) -> Desk:
+        desk = Desk(self)
+        desk.ended, desk.answers = [], answers or []
+
+        def end(run_id: str) -> str:
+            desk.ended.append(run_id)
+            if desk.answers:
+                answer = desk.answers.pop(0)
+                if isinstance(answer, Exception):
+                    raise answer
+                return answer
+            return "stopped"
+
+        desk.starter = Starter(desk.data, desk.begin, lambda: desk.now, end)
+        desk.write(status=status, ref=RunRef("subagent", ref) if ref else None)
+        return desk
+
+    def stop(self, desk: Desk, run_id: str = RUN_ID, text: str | None = None) -> dict:
+        place(desk.folder, desk.name, "stop").write_text(json.dumps({"id": run_id, "at": desk.now}) if text is None else text, encoding="utf-8")
+        desk.starter.look()
+        self.assertFalse(place(desk.folder, desk.name, "stop").exists() or place(desk.folder, desk.name, "stopping").exists())
+        return json.loads(place(desk.folder, desk.name, "stopped").read_text(encoding="utf-8"))
+
+    def test_a_run_that_was_given_up_is_ended_under_its_id(self):
+        for status in starts.GIVEN_UP:
+            with self.subTest(status):
+                desk = self.desk(status)
+                self.assertEqual(self.stop(desk), {"id": RUN_ID, "code": "stopped", "note": "", "at": desk.now})
+                self.assertEqual(desk.ended, [RUN_ID])
+
+    def test_nothing_else_is_ended(self):
+        for name, desk, run_id in (
+            ("a run at work", self.desk("running"), RUN_ID),
+            ("a run that waits for its start", self.desk("starting"), RUN_ID),
+            ("another id", self.desk(), "fedcba9876543210"),
+            ("a run without an id", self.desk(ref=None), RUN_ID),
+        ):
+            with self.subTest(name):
+                self.assertEqual((self.stop(desk, run_id)["code"], desk.ended), ("not_on_record", []))
+
+    def test_a_stop_that_is_no_stop_is_refused(self):
+        for text in ("{", json.dumps({"id": "no id"}), json.dumps({"id": 7}), json.dumps([RUN_ID]), ""):
+            with self.subTest(text=text):
+                desk = self.desk()
+                self.assertEqual((self.stop(desk, text=text)["code"], desk.ended), ("bad_ask", []))
+        desk = self.desk()
+        (desk.data / "factory" / RECORD / "state.json").write_text("{", encoding="utf-8")
+        self.assertEqual((self.stop(desk)["code"], desk.ended), ("no_record", []))
+
+    def test_what_kiro_crew_answers_is_written_back_and_a_secret_is_not(self):
+        for answer, code, note in ((Refused("busy", f"capacity {SECRET}"), "busy", f"capacity {SECRET}"), (Refused("no_permission", "x" * 1000), "no_permission", "x" * starter.MAX_NOTE), (ValueError(SECRET), "unsure", "ValueError"), ("gone", "gone", "")):
+            with self.subTest(code):
+                desk = self.desk(answers=[answer])
+                said = self.stop(desk)
+                self.assertEqual((said["code"], said["note"], desk.ended), (code, note, [RUN_ID]))  # a note is what Kiro Crew said, masked by `stop_run` itself
+
+    def test_the_files_of_stops_go_with_time(self):
+        desk = self.desk()
+        for what in ("stopping", "stopped"):
+            place(desk.folder, desk.name, what).write_text("{}", encoding="utf-8")
+            os.utime(place(desk.folder, desk.name, what), (desk.now - starter.KEEP - 60, desk.now - starter.KEEP - 60))
+        desk.starter.look()
+        self.assertEqual([one for one in os.listdir(desk.folder) if one.startswith("req-")], [])
+
+
+class StopAskTests(unittest.TestCase):
+    """The resident process's half: one stop file, asked again only after `STOP_AGAIN`, and a no for good is False."""
+
+    LABEL = f"Factory run: {REQUEST}/-/intake/1"
+    NAME = f"{REQUEST}.-.intake.1"
+
+    def launcher(self) -> tuple[AppLauncher, Path, list[float]]:
+        holder = tempfile.TemporaryDirectory()
+        self.addCleanup(holder.cleanup)
+        root, now = Path(holder.name).resolve(), [T0]
+        return AppLauncher(root, mock.Mock(), root / "subagents", lambda pid: True, lambda: now[0], lambda seconds: None), root / "starts", now
+
+    def answered(self, folder: Path, code: str, at: float) -> None:
+        place(folder, self.NAME, "stopped").write_text(json.dumps({"id": RUN_ID, "code": code, "note": "", "at": at}), encoding="utf-8")
+
+    def test_a_stop_is_written_once(self):
+        launcher, folder, now = self.launcher()
+        self.assertTrue(launcher.stop(RUN_ID, self.LABEL))
+        written = place(folder, self.NAME, "stop").read_text(encoding="utf-8")
+        self.assertEqual(json.loads(written), {"id": RUN_ID, "at": T0})
+        now[0] += 3600
+        self.assertTrue(launcher.stop(RUN_ID, self.LABEL))
+        self.assertEqual(place(folder, self.NAME, "stop").read_text(encoding="utf-8"), written)
+        self.assertEqual(sorted(one for one in os.listdir(folder) if one.startswith("req-")), [f"{self.NAME}.stop.json"])
+
+    def test_what_the_backend_answered_decides(self):
+        for code, wanted in (("stopped", True), ("gone", True), ("busy", True), ("no_answer", True), ("unsure", True), ("no_permission", False), ("not_on_record", False), ("refused", False), ("bad_ask", False)):
+            with self.subTest(code):
+                launcher, folder, now = self.launcher()
+                self.answered(folder, code, T0)
+                self.assertEqual(launcher.stop(RUN_ID, self.LABEL), wanted)
+                self.assertFalse(place(folder, self.NAME, "stop").exists())  # nothing is asked for again yet
+                now[0] += starts.STOP_AGAIN
+                self.assertEqual(launcher.stop(RUN_ID, self.LABEL), code in starts.STOP_PASSES or code in starts.STOPPED)
+                self.assertEqual(place(folder, self.NAME, "stop").exists(), code in starts.STOP_PASSES)  # a reason that passes is asked again; a stop is a stop
+                self.assertEqual(place(folder, self.NAME, "stopped").exists(), code not in starts.STOP_PASSES)
+
+    def test_a_stop_the_backend_took_and_did_not_answer_is_asked_for_again_after_a_while(self):
+        launcher, folder, now = self.launcher()
+        self.assertTrue(launcher.stop(RUN_ID, self.LABEL))
+        os.rename(place(folder, self.NAME, "stop"), place(folder, self.NAME, "stopping"))
+        now[0] += starts.STOP_AGAIN - 1
+        self.assertTrue(launcher.stop(RUN_ID, self.LABEL))
+        self.assertFalse(place(folder, self.NAME, "stop").exists())
+        now[0] += 1
+        self.assertTrue(launcher.stop(RUN_ID, self.LABEL))
+        self.assertTrue(place(folder, self.NAME, "stop").exists())
+        self.assertFalse(place(folder, self.NAME, "stopping").exists())
+
+    def test_what_is_no_stop_is_not_written(self):
+        launcher, folder, _now = self.launcher()
+        self.assertFalse(launcher.stop(RUN_ID, "not a label"))
+        self.assertFalse(launcher.stop("no id", self.LABEL))
+        self.assertEqual([one for one in os.listdir(folder) if one.startswith("req-")], [])
+        place(folder, self.NAME, "stopped").write_text("not json", encoding="utf-8")
+        self.assertTrue(launcher.stop(RUN_ID, self.LABEL))  # what is no answer is none
+        self.assertTrue(place(folder, self.NAME, "stop").exists())
+        launcher._starts.chmod(0o500)
+        self.addCleanup(launcher._starts.chmod, 0o700)
+        with self.assertRaises(NotStarted):
+            launcher.stop("fedcba9876543210", f"Factory run: {REQUEST}/-/intake/2")
+
+
+class StopRunTests(unittest.TestCase):
+    """`stop_run` against Kiro Crew: a DELETE of the run with the app's token, and a word for every answer."""
+
+    def refused(self, gateway: Gateway) -> Refused:
+        with self.assertRaises(Refused) as caught:
+            stop_run(RUN_ID, gateway.environ())
+        return caught.exception
+
+    def test_a_stop_is_a_delete_of_the_run_with_the_apps_token(self):
+        gateway = Gateway(self)
+        self.assertEqual(stop_run(RUN_ID, gateway.environ()), "stopped")
+        (token_path, headers, _body), (path, stop_headers, body) = gateway.asked
+        self.assertEqual((token_path, headers["X-App-Secret"]), ("/api/apps/agent-harness-kit/token", SECRET))
+        self.assertEqual((path, body), (f"/api/spawn/{RUN_ID}?token=TOKEN%2BOF%2FTHE%3DAPP-0123456789", {"method": "DELETE"}))
+        self.assertNotIn(SECRET, str(stop_headers))
+
+    def test_every_answer_has_its_word(self):
+        answers = [
+            (200, {"ok": True, "cancelled": True, "queued": True}, "stopped"), (200, {"ok": True, "cancelled": False}, "gone"), (200, {"ok": True, "cancelled": False, "dismissed": True}, "gone"),
+            (404, {"error": "not found"}, "gone"), (404, {"error": "not found", "code": "not_found"}, "gone"),
+            (404, {"error": "not found", "code": "task_scope_denied"}, "no_permission"), (403, {"error": "x", "code": "app_token_forbidden"}, "no_permission"), (401, {}, "no_permission"),
+            (409, {"error": "completion delivery is still pending", "code": "completion_delivery_pending"}, "busy"), (429, {}, "busy"), (503, {"error": "subagents not available"}, "busy"), (502, b"<html>", "busy"),
+            (400, {"error": "invalid"}, "refused"),
+            (200, {"ok": False}, "unsure"), (200, b"not json", "unsure"), (307, {}, "unsure"),
+        ]
+        gateway = Gateway(self)
+        for status, said, code in answers:
+            with self.subTest(status=status, said=said):
+                gateway.asked, gateway.stop = [], (status, said)
+                if code in starts.STOPPED:
+                    self.assertEqual(stop_run(RUN_ID, gateway.environ()), code)
+                else:
+                    self.assertEqual(self.refused(gateway).code, code)
+                self.assertEqual(len(gateway.asked), 2)  # no redirect is followed, nothing is tried twice
+        gateway.stop = None
+        self.assertEqual(self.refused(gateway).code, "unsure")
+        gateway.asked, gateway.token = [], (403, {})
+        self.assertEqual((self.refused(gateway).code, len(gateway.asked)), ("no_token", 1))
+        gateway.token = None
+        self.assertEqual(self.refused(gateway).code, "no_answer")
+
+    def test_the_secret_and_the_token_are_in_no_word_of_it(self):
+        gateway = Gateway(self)
+        echo = f"bad request: /api/spawn/{RUN_ID}?token={TOKEN} by {SECRET}, as TOKEN%2BOF%2FTHE%3DAPP-0123456789"
+        for answer in ((400, {"error": echo}), (403, {"error": echo}), (503, {"error": echo}), None):
+            gateway.stop = answer
+            error = self.refused(gateway)
+            for mark in (SECRET, TOKEN, "TOKEN%2BOF%2FTHE%3DAPP-0123456789"):
+                self.assertNotIn(mark, f"{error!r} {error.note} {error.__cause__!r}")
+            self.assertTrue(error.__suppress_context__ or error.__context__ is None)
+        for environ in ({}, {**gateway.environ(), "KIROCREW_GATEWAY_ORIGIN": "http://example.org:1"}):
+            with self.assertRaises(Refused) as caught:
+                stop_run(RUN_ID, environ)
+            self.assertEqual(caught.exception.code, "no_address")

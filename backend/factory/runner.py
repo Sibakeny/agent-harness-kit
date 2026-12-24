@@ -124,6 +124,13 @@ class Launcher:
         """Raises like `start` when nothing was started after all. None while there is no word."""
         return None
 
+    def stop(self, run_id: str, label: str) -> bool:
+        """Ask Kiro Crew to end a run that timed out, or to take back a start nobody allowed. True once the stop is asked for and
+        may still come, whether the run ends with it or not; False when this launcher has no way to stop a run, or Kiro Crew said no
+        for good. `kirocrew spawn` has no stop, so the first way to start the roles has none either: the status says so, and a
+        person stops the run on the dashboard."""
+        return False
+
 
 def asks_before_tools(approval_mode: str) -> bool:
     """Whether a role with a shell stops at a question nobody is there to answer. A mode that could not be read is not

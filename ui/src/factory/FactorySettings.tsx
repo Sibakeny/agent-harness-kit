@@ -34,6 +34,8 @@ const RANGES = {
   cost_ceiling_usd: [0, 100000],
   stage_timeout_seconds: [60, 86400],
   stage_retries: [0, 10],
+  start_approval_wait_seconds: [60, 86400],
+  start_retries: [0, 10],
   github_writes_per_hour: [1, 1000],
   max_ci_red: [1, 20],
   max_not_ready: [1, 20],

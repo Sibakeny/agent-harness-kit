@@ -228,7 +228,7 @@ describe('FactorySettings', () => {
     expect(form.matches('.ahk-screen-body > form.ahk-card')).toBe(true)
     expect(groups()).toEqual([['リポジトリとマージ', true], ['ラベル', true], ['上限', true], ['役ごとのモデル', true]])
     // How many fields each has, the repository that cannot change among them.
-    expect([...form.querySelectorAll('.ahk-f-group')].map((one) => one.querySelectorAll('.ahk-field').length)).toEqual([3, 4, 10, 10])
+    expect([...form.querySelectorAll('.ahk-f-group')].map((one) => one.querySelectorAll('.ahk-field').length)).toEqual([3, 4, 12, 10])
     expect(form.lastElementChild).toBe(dock)
     expect(dock.contains(screen.getByTestId('factory-settings-save'))).toBe(true)
     expect(screen.getByTestId('factory-settings-save').getAttribute('type')).toBe('submit')
