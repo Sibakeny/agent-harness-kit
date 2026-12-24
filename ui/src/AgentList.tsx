@@ -90,7 +90,7 @@ export const AgentList = forwardRef<HTMLDivElement, AgentListProps>(function Age
                       </Badge>
                     </td>
                     <td>{words.origin[row.origin] ?? row.origin}</td>
-                    <td className="ahk-mono">{row.model}</td>
+                    <td className="ahk-mono ahk-model">{row.model}</td>
                     <td className="ahk-nowrap">{when(row.last_active, words)}</td>
                     <td className="ahk-nowrap">{row.run_count}</td>
                     <td>

@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { AgentList } from '../src/AgentList'
+import { STYLES } from '../src/styles'
 import { rows } from './sample'
 
 describe('AgentList', () => {
@@ -30,6 +31,14 @@ describe('AgentList', () => {
     fireEvent.click(screen.getByTestId('agent-open-my-helper'))
     expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ name: 'my-helper' }))
     expect(screen.getByText(/broken\.json/).textContent).toContain('not valid JSON')
+  })
+
+  it('gives the model a column that a short name fits in on one line', () => {
+    render(<AgentList rows={rows} problems={[]} project="" selected={null} onSelect={() => undefined} />)
+    render(<style>{STYLES}</style>)
+    for (const row of screen.getByTestId('agent-table').querySelectorAll('tbody tr')) {
+      expect(parseFloat(getComputedStyle(row.children[3]).minWidth)).toBeGreaterThan(0) // a long name still breaks, or it would push the table out of its frame
+    }
   })
 
   it('says when there is nothing to list', () => {
