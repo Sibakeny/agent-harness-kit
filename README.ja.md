@@ -165,7 +165,7 @@ Kiro Crew 0.16.1 以上が要ります。
 - macOS か Linux。Kiro Crew が動いていて、このアプリが入っていて有効な事。
 - キットの全部。アプリの「キット」の画面から入れます。
 - Kiro Crew のエージェントハーネスが Claude Code である事 (「設定」→「エージェントハーネス」、Settings → Agent Harness)。Kiro 自身のハーネスなら、最初の依頼の前に、工場の「設定」の「役ごとのモデル (Model per role)」に、`claude-opus-5.5` のような正式な名前を、どの役にも書きます。
-- [`python3`](https://www.python.org/downloads/) 3.12 以上、[`git`](https://git-scm.com/downloads) 2.32 以上、[`gh`](https://cli.github.com) 2.48 以上、`kirocrew`。どれも端末の `PATH` にある事。`kirocrew` が無ければ、`~/.kiro/crew/kirocrew-bin` を `PATH` に足します。
+- `python3` 3.12 以上、`git` 2.32 以上、`gh` 2.48 以上、`kirocrew`。どれも端末の `PATH` にある事。前の 3 つは、[python.org](https://www.python.org/downloads/)、[git-scm.com](https://git-scm.com/downloads)、[cli.github.com](https://cli.github.com) で手に入ります。`kirocrew` が無ければ、`~/.kiro/crew/kirocrew-bin` を `PATH` に足します。
 - リポジトリに書ける人でログインした `gh` (`gh auth login`) と、パスワード無しで HTTPS で push できる `git` (`gh auth setup-git`)。
 - PR で動くチェック。GitHub Actions のワークフローなどです。1 つも無いと、何もマージされません。
 - チェックが緑になれば PR を受け付ける既定ブランチ。マージキューも、人のレビューを必須にする決まりも無い事。

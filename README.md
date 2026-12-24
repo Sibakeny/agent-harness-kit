@@ -269,11 +269,11 @@ what you can do ([every step](docs/running-the-factory.md#what-happens)).
 - Claude Code as Kiro Crew's agent harness (Settings → Agent Harness). On one of
   Kiro's own, write a full name for each role under "Model per role" in the
   factory's settings, such as `claude-opus-5.5`, before the first request.
-- [`python3`](https://www.python.org/downloads/) 3.12 or newer,
-  [`git`](https://git-scm.com/downloads) 2.32 or newer,
-  [`gh`](https://cli.github.com) 2.48 or newer, and `kirocrew`, all on the `PATH`
-  of your terminal. If `kirocrew` is not there, add `~/.kiro/crew/kirocrew-bin`
-  to the `PATH`.
+- `python3` 3.12 or newer, `git` 2.32 or newer, `gh` 2.48 or newer, and
+  `kirocrew`, all on the `PATH` of your terminal. The first three are at
+  [python.org](https://www.python.org/downloads/),
+  [git-scm.com](https://git-scm.com/downloads) and [cli.github.com](https://cli.github.com).
+  If `kirocrew` is not there, add `~/.kiro/crew/kirocrew-bin` to the `PATH`.
 - `gh` signed in (`gh auth login`) as someone who can write to the repository,
   and `git` able to push over HTTPS without a password (`gh auth setup-git`).
 - Checks that run on pull requests, such as a GitHub Actions workflow. Without
