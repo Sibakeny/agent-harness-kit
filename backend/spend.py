@@ -37,6 +37,7 @@ up to is kept in memory, and a file is read again only when it changed.
 from __future__ import annotations
 
 import json
+import stat
 import threading
 from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass, field, fields
@@ -332,8 +333,10 @@ def _shards(directory: Path, first: date, last: date, unclosed: set[date] | None
             if not first <= day <= last:
                 continue
             try:
-                stat = entry.stat()
-                stamp = (stat.st_mtime_ns, stat.st_size)
+                found_there = entry.stat()
+                if not stat.S_ISREG(found_there.st_mode):  # opening a pipe would wait for its writer, and the factory with it
+                    raise ValueError("not a file")
+                stamp = (found_there.st_mtime_ns, found_there.st_size)
                 kept = _cache.get(str(entry))
                 if kept is None or kept[0] != stamp:
                     kept = (stamp, *_read(entry))

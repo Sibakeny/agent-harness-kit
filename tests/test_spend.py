@@ -259,6 +259,25 @@ class BrokenTest(unittest.TestCase):
             (folder / f"{TODAY}.txt").write_text("x")
             self.assertEqual(build()["total"]["cost"], 1.0)
 
+    def test_a_pipe_or_a_folder_in_a_files_place_is_said_and_never_opened(self):
+        # A pipe is opened only once somebody writes to it. The factory reads these files before it starts a role, and would stand still.
+        with fixture_home() as home:
+            shard(home, [row(cost=1.0)])
+            folder = home / "crew" / "usage" / "tokens"
+            pipe, inner = folder / f"{TODAY - timedelta(days=1)}.jsonl", folder / f"{TODAY - timedelta(days=2)}.jsonl"
+            os.mkfifo(pipe)
+            inner.mkdir()
+            opened = Path.open
+
+            def only_files(path, *args, **kwargs):
+                self.assertTrue(path.is_file(), path.name)  # fails here instead of waiting for ever
+                return opened(path, *args, **kwargs)
+
+            with mock.patch.object(Path, "open", only_files):
+                answer = build()
+        self.assertEqual(answer["total"]["cost"], 1.0)
+        self.assertEqual(answer["problems"], [{"name": inner.name, "reason": "not a file"}, {"name": pipe.name, "reason": "not a file"}])
+
     def test_only_a_file_named_exactly_by_the_iso_date_is_read(self):
         """`2026-12-7.jsonl` is not a file Kiro Crew writes; read as a day, it would take the place of `2026-12-07.jsonl`."""
         with fixture_home() as home:
