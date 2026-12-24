@@ -1,5 +1,7 @@
 # agent-harness-kit
 
+**English** | [日本語](README.ja.md)
+
 Agent Harness Kit is a Kiro Crew app that gives you a ready-made team of eleven
 agents and shows what every agent on your machine is doing. You can watch what
 runs, see what it cost, and read or change what each agent may do. It also has
