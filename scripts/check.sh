@@ -4,7 +4,12 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-echo "== UI: types, tests, build"
+# The UI checks and the Python tests run at the same time. Each writes to a file of its own, and the two are printed
+# one after the other, so their lines never mix.
+ui_log="$(mktemp)"
+tests_log="$(mktemp)"
+trap 'rm -f "$ui_log" "$tests_log"' EXIT
+
 (
   cd ui
   if [ ! -d node_modules ] || [ "${CI:-}" = "true" ]; then
@@ -13,10 +18,26 @@ echo "== UI: types, tests, build"
   npm run typecheck
   npm test
   npm run build
-)
+) >"$ui_log" 2>&1 &
+ui_pid=$!
 
+python3 scripts/run_tests.py >"$tests_log" 2>&1 &
+tests_pid=$!
+
+ui_status=0
+wait "$ui_pid" || ui_status=$?
+echo "== UI: types, tests, build"
+cat "$ui_log"
+
+tests_status=0
+wait "$tests_pid" || tests_status=$?
 echo "== tests"
-python3 -m unittest discover -s tests -p 'test_*.py' -v
+cat "$tests_log"
+
+if [ "$ui_status" -ne 0 ] || [ "$tests_status" -ne 0 ]; then
+  echo "failed: UI checks exit $ui_status, Python tests exit $tests_status" >&2
+  exit 1
+fi
 
 if [ "${CI:-}" = "true" ]; then
   echo "== committed UI bundle is fresh"
