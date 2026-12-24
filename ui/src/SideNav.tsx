@@ -3,6 +3,7 @@
 // the left on a wide page, above the content on a narrow one (NARROW_STYLES).
 
 import { PAGES, type FactoryPlace, type Page } from './factory/place'
+import { Icon } from './icons'
 import type { FactoryWords } from './factory/words'
 import type { Words } from './words'
 
@@ -34,7 +35,8 @@ export function SideNav({ words, factoryWords, view, page, waiting, onView, onPa
           return (
             <li key={name} className={open ? 'ahk-navopen' : undefined}>
               <button type="button" id={`ahk-nav-${name}`} className="ahk-navitem" aria-current={view === name && !open ? 'page' : undefined} data-open={open || undefined} onClick={() => onView(name)} data-testid={`tab-${name}`}>
-                {words.tabs[name]}
+                <Icon name={name} className="ahk-icon ahk-navicon" />
+                <span className="ahk-navlabel">{words.tabs[name]}</span>
                 {name === 'factory' && waiting > 0 ? (
                   <>
                     {' '}

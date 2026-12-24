@@ -2,6 +2,7 @@
 
 import { Badge } from '@kirocrew/app-sdk/ui'
 import { forwardRef, useMemo, useState } from 'react'
+import { Avatar } from './Avatar'
 import { Empty } from './Screen'
 import type { AgentRow, Problem } from './types'
 import { useWords, when, type Words } from './words'
@@ -30,9 +31,27 @@ export const AgentList = forwardRef<HTMLDivElement, AgentListProps>(function Age
   // Two origins may each have an agent of one name.
   const isSelected = (row: AgentRow) => selected?.name === row.name && selected.origin === row.origin
   const shown = rows.filter((row) => (!origin || row.origin === origin) && (!tag || row.tags.includes(tag)))
+  // How many agents are in each state, of all of them and not only of those the filters leave: the states in the order `stateOf` tries them.
+  const counts = useMemo(() => {
+    const all = new Map<string, { label: string; variant: string; count: number }>()
+    for (const row of rows) {
+      const { label, variant } = stateOf(row, words)
+      all.set(variant, { label, variant, count: (all.get(variant)?.count ?? 0) + 1 })
+    }
+    return ['ok', 'muted', 'warn', 'err'].flatMap((variant) => all.get(variant) ?? [])
+  }, [rows, words])
 
   return (
     <div className="ahk-card" ref={ref}>
+      {rows.length ? (
+        <ul className="ahk-pills" aria-label={words.list.status} data-testid="agent-counts">
+          {counts.map((one) => (
+            <li key={one.variant} className="ahk-pill" data-tone={one.variant}>
+              {one.label} <strong>{one.count}</strong>
+            </li>
+          ))}
+        </ul>
+      ) : null}
       <div className="ahk-bar">
         <label className="ahk-note">
           {words.list.filterOrigin}{' '}
@@ -62,7 +81,7 @@ export const AgentList = forwardRef<HTMLDivElement, AgentListProps>(function Age
       {rows.length === 0 ? <Empty>{project ? words.list.emptyInProject : words.list.empty}</Empty> : null}
       {rows.length > 0 ? (
         <div className="ahk-scroll" role="region" aria-label={words.list.heading} tabIndex={0}>
-          <table className="ahk-table" data-testid="agent-table">
+          <table className="ahk-table ahk-pick" data-testid="agent-table">
             <thead>
               <tr>
                 <th scope="col">{words.list.name}</th>
@@ -70,7 +89,9 @@ export const AgentList = forwardRef<HTMLDivElement, AgentListProps>(function Age
                 <th scope="col">{words.list.origin}</th>
                 <th scope="col">{words.list.model}</th>
                 <th scope="col">{words.list.lastActive}</th>
-                <th scope="col">{words.list.runs}</th>
+                <th scope="col" className="ahk-num">
+                  {words.list.runs}
+                </th>
                 <th scope="col">{words.list.tags}</th>
               </tr>
             </thead>
@@ -79,7 +100,8 @@ export const AgentList = forwardRef<HTMLDivElement, AgentListProps>(function Age
                 const state = stateOf(row, words)
                 return (
                   <tr key={`${row.origin}:${row.name}`} aria-selected={isSelected(row)} data-testid={`agent-row-${row.name}`}>
-                    <td>
+                    <td className="ahk-nowrap">
+                      <Avatar name={row.name} size="small" />
                       <button type="button" className="ahk-rowbtn" onClick={() => onSelect(row)} aria-current={isSelected(row) ? 'true' : undefined} data-testid={`agent-open-${row.name}`}>
                         {row.name}
                       </button>
@@ -89,11 +111,11 @@ export const AgentList = forwardRef<HTMLDivElement, AgentListProps>(function Age
                         {state.label}
                       </Badge>
                     </td>
-                    <td>{words.origin[row.origin] ?? row.origin}</td>
-                    <td className="ahk-mono">{row.model}</td>
+                    <td className="ahk-origin">{words.origin[row.origin] ?? row.origin}</td>
+                    <td className="ahk-nowrap">{row.model ? <span className="ahk-chip ahk-mono">{row.model}</span> : null}</td>
                     <td className="ahk-nowrap">{when(row.last_active, words)}</td>
-                    <td className="ahk-nowrap">{row.run_count}</td>
-                    <td>
+                    <td className="ahk-num">{row.run_count}</td>
+                    <td className="ahk-tagcell">
                       {row.tags.map((one) => (
                         <span key={one} className="ahk-chip">
                           {one}

@@ -7,6 +7,7 @@
 import { Badge, Btn, MarkdownRenderer } from '@kirocrew/app-sdk/ui'
 import { useEffect, useRef, useState } from 'react'
 import { failure, type Client } from './api'
+import { Avatar } from './Avatar'
 import { Dock, Empty, Failure, Loading, Screen } from './Screen'
 import type { InstallResult, KitRow, KitState, PlanFile } from './types'
 import { useWords } from './words'
@@ -230,38 +231,66 @@ export function KitPanel({ client, onInstalled }: KitPanelProps) {
                 {words.kit.changedWhy}
               </p>
             ) : null}
-            {rows.map((row) => (
-              <div key={row.name} className="ahk-kitrow" data-picked={picked.includes(row.name) ? 'true' : 'false'} data-testid={`kit-row-${row.name}`}>
-                <input type="checkbox" checked={picked.includes(row.name)} onChange={(event) => toggle(row.name, event.target.checked)} aria-label={`${words.kit.select} ${row.name}`} data-testid={`kit-pick-${row.name}`} />
-                <span className="ahk-kitname">{row.name}</span>
-                <Badge variant={STATE_TONE[row.state]} data-testid={`kit-state-${row.name}`}>
-                  {words.kit[row.state]}
-                </Badge>
-                <span className="ahk-kitabout">{row.description}</span>
-                {!toInstall(row.state) ? (
-                  <label className="ahk-note" style={{ gridColumn: 2 }}>
-                    <input
-                      type="checkbox"
-                      checked={overwrite.includes(row.name)}
-                      onChange={(event) => setOverwrite((before) => (event.target.checked ? [...before, row.name] : before.filter((n) => n !== row.name)))}
-                      data-testid={`kit-overwrite-${row.name}`}
-                    />{' '}
-                    {words.kit.overwrite}
-                  </label>
-                ) : null}
-                {row.state === 'unfinished' ? (
-                  <span className="ahk-note" style={{ gridColumn: 2 }} data-testid={`kit-hint-${row.name}`}>
-                    {words.kit.unfinishedHint}
-                  </span>
-                ) : null}
-                {row.tools.some((tool) => tool.startsWith('@')) ? (
-                  // Its tools name one of Kiro Crew's own servers: the dashboard writes that server's launch into the file itself.
-                  <span className="ahk-note" style={{ gridColumn: 2 }} data-testid={`kit-crew-row-note-${row.name}`}>
-                    {words.kit.crewRowNote}
-                  </span>
-                ) : null}
-              </div>
-            ))}
+            {/* How much of the kit is on this machine: one piece of the bar for each agent, in the order of the cards. */}
+            <div className="ahk-kitsum" data-testid="kit-sum">
+              <span>
+                {words.kit.installed} <strong>{rows.filter((r) => !toInstall(r.state)).length}</strong> / {rows.length}
+              </span>
+              <span className="ahk-kitbar" aria-hidden="true">
+                {rows.map((row) => (
+                  <span key={row.name} data-state={row.state} />
+                ))}
+              </span>
+            </div>
+            <div className="ahk-kitgrid">
+              {rows.map((row) => (
+                <div key={row.name} className="ahk-kitrow" data-picked={picked.includes(row.name) ? 'true' : 'false'} data-state={row.state} data-testid={`kit-row-${row.name}`}>
+                  <div className="ahk-kithead">
+                    {/* The mark and the name choose the agent too: a press on them is a press on the box. */}
+                    <label className="ahk-kitpick">
+                      <input type="checkbox" checked={picked.includes(row.name)} onChange={(event) => toggle(row.name, event.target.checked)} aria-label={`${words.kit.select} ${row.name}`} data-testid={`kit-pick-${row.name}`} />
+                      <Avatar name={row.name} />
+                      <span className="ahk-kitname">{row.name}</span>
+                    </label>
+                    <Badge variant={STATE_TONE[row.state]} data-testid={`kit-state-${row.name}`}>
+                      {words.kit[row.state]}
+                    </Badge>
+                  </div>
+                  <span className="ahk-kitabout">{row.description}</span>
+                  {row.tools.length ? (
+                    <span className="ahk-kittools" data-testid={`kit-tools-${row.name}`}>
+                      {row.tools.map((tool) => (
+                        <span key={tool} className="ahk-chip ahk-mono">
+                          {tool}
+                        </span>
+                      ))}
+                    </span>
+                  ) : null}
+                  {!toInstall(row.state) ? (
+                    <label className="ahk-note">
+                      <input
+                        type="checkbox"
+                        checked={overwrite.includes(row.name)}
+                        onChange={(event) => setOverwrite((before) => (event.target.checked ? [...before, row.name] : before.filter((n) => n !== row.name)))}
+                        data-testid={`kit-overwrite-${row.name}`}
+                      />{' '}
+                      {words.kit.overwrite}
+                    </label>
+                  ) : null}
+                  {row.state === 'unfinished' ? (
+                    <span className="ahk-note" data-testid={`kit-hint-${row.name}`}>
+                      {words.kit.unfinishedHint}
+                    </span>
+                  ) : null}
+                  {row.tools.some((tool) => tool.startsWith('@')) ? (
+                    // Its tools name one of Kiro Crew's own servers: the dashboard writes that server's launch into the file itself.
+                    <span className="ahk-note" data-testid={`kit-crew-row-note-${row.name}`}>
+                      {words.kit.crewRowNote}
+                    </span>
+                  ) : null}
+                </div>
+              ))}
+            </div>
             <div className="ahk-plan">
               <h3 ref={filesHeading} tabIndex={-1}>
                 {words.kit.preview}

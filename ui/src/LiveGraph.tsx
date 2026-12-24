@@ -15,6 +15,7 @@
 import { Badge, Btn } from '@kirocrew/app-sdk/ui'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { failure, type Client } from './api'
+import { Avatar } from './Avatar'
 import { Empty, Failure, Loading, Screen } from './Screen'
 import { CARD, LABEL_UNITS, SUBLABEL_UNITS, TEXT_PX, curve, fit, place } from './layout'
 import type { GraphNode, NodeState, Picture, Show } from './types'
@@ -190,25 +191,32 @@ export function LiveGraph({ client, project, shown, pollMs = POLL_MS, known, onO
         {picture ? (
           <div className="ahk-stats">
             <ul className="ahk-counts" aria-label={words.live.countsLabel} data-testid="live-counts">
-              {STATES.map((state) => (
-                <li key={state} className="ahk-count" data-state={state} data-testid={`live-count-${state}`}>
-                  <svg className="ahk-markicon" viewBox="0 0 14 14" width={14} height={14} aria-hidden="true">
-                    <Mark state={state} cx={7} cy={7} />
-                  </svg>
-                  {words.state[state]} <strong>{picture.counts?.[state] ?? 0}</strong>
-                </li>
-              ))}
+              {STATES.map((state) => {
+                const count = picture.counts?.[state] ?? 0
+                return (
+                  // Only what runs is lit, and only while something does.
+                  <li key={state} className="ahk-count" data-state={state} data-live={state === 'running' && count > 0 ? 'true' : undefined} data-testid={`live-count-${state}`}>
+                    <span className="ahk-count-label">
+                      <svg className="ahk-markicon" viewBox="0 0 14 14" width={14} height={14} aria-hidden="true">
+                        <Mark state={state} cx={7} cy={7} />
+                      </svg>
+                      {words.state[state]}
+                    </span>{' '}
+                    <strong>{count}</strong>
+                  </li>
+                )
+              })}
             </ul>
-            <span className="ahk-note" data-testid="live-updated">
-              {words.live.updatedAt(clock(picture.now, words))}
-            </span>
+            <div className="ahk-liveline">
+              <p className="ahk-note" data-testid="live-scope">
+                {show === 'recent' ? words.live.recentHint(minutes) : words.live.allHint(picture.limit ?? nodes.length)}
+                {hidden > 0 ? <span data-testid="live-hidden"> {words.live.hidden(hidden)}</span> : null}
+              </p>
+              <span className="ahk-note" data-testid="live-updated">
+                {words.live.updatedAt(clock(picture.now, words))}
+              </span>
+            </div>
           </div>
-        ) : null}
-        {picture ? (
-          <p className="ahk-note" data-testid="live-scope">
-            {show === 'recent' ? words.live.recentHint(minutes) : words.live.allHint(picture.limit ?? nodes.length)}
-            {hidden > 0 ? <span data-testid="live-hidden"> {words.live.hidden(hidden)}</span> : null}
-          </p>
         ) : null}
         {!picture && !error ? <Loading>{words.loading}</Loading> : null}
         <div className="ahk-layout">
@@ -323,6 +331,7 @@ export function LiveGraph({ client, project, shown, pollMs = POLL_MS, known, onO
           </div>
           <aside className="ahk-card ahk-inset" aria-live="polite" data-testid="live-detail">
             <div className="ahk-agenthead">
+              {chosen?.agent ? <Avatar name={chosen.agent} /> : null}
               <h2>{words.live.detail}</h2>
               {listed ? (
                 <Btn onClick={() => onOpen?.(listed)} data-testid="live-open-agent">
@@ -338,7 +347,7 @@ export function LiveGraph({ client, project, shown, pollMs = POLL_MS, known, onO
         <details className="ahk-live-tables" open hidden={nodes.length === 0} data-testid="live-tables">
           <summary>{words.live.tableLabel}</summary>
           <div className="ahk-scroll" role="region" aria-label={words.live.tableLabel} tabIndex={0}>
-            <table className="ahk-table" aria-label={words.live.tableLabel} data-testid="live-table">
+            <table className="ahk-table ahk-pick" aria-label={words.live.tableLabel} data-testid="live-table">
               <thead>
                 <tr>
                   <th scope="col">{words.list.name}</th>
@@ -357,7 +366,10 @@ export function LiveGraph({ client, project, shown, pollMs = POLL_MS, known, onO
                       </button>
                     </td>
                     <td className="ahk-nowrap">{words.kind[node.kind] ?? node.kind}</td>
-                    <td>{node.agent}</td>
+                    <td>
+                      {node.agent ? <Avatar name={node.agent} size="small" /> : null}
+                      {node.agent}
+                    </td>
                     <td className="ahk-nowrap">
                       <Badge variant={tone(node.state)}>{words.state[node.state]}</Badge>
                     </td>
@@ -396,7 +408,7 @@ export function LiveGraph({ client, project, shown, pollMs = POLL_MS, known, onO
 function NodeDetail({ node, nodes, words }: { node: GraphNode; nodes: GraphNode[]; words: Words }) {
   const running = nodes.filter((other) => other.agent === node.agent && other.state === 'running')
   return (
-    <dl>
+    <dl className="ahk-facts">
       <dt className="ahk-note">{words.list.name}</dt>
       <dd>{node.label}</dd>
       <dt className="ahk-note">{words.live.kind}</dt>
@@ -419,8 +431,10 @@ function NodeDetail({ node, nodes, words }: { node: GraphNode; nodes: GraphNode[
       ) : null}
       {node.task_preview ? (
         <>
-          <dt className="ahk-note">{words.live.task}</dt>
-          <dd data-testid="live-task">{node.task_preview}</dd>
+          <dt className="ahk-note ahk-wide">{words.live.task}</dt>
+          <dd className="ahk-wide" data-testid="live-task">
+            {node.task_preview}
+          </dd>
         </>
       ) : null}
       <dt className="ahk-note">{words.live.sessions}</dt>

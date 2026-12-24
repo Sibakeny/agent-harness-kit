@@ -8,6 +8,7 @@
 // element, a `data-testid` or a `role` among them.
 
 import type { HTMLAttributes, ReactNode } from 'react'
+import { Icon } from './icons'
 
 type Attributes = Omit<HTMLAttributes<HTMLDivElement>, 'className' | 'title'>
 
@@ -55,6 +56,11 @@ export function Loading({ children, ...rest }: Omit<HTMLAttributes<HTMLParagraph
 export function Empty({ small, children, ...rest }: Attributes & { small?: boolean }) {
   return (
     <div className="ahk-empty" data-size={small ? 'small' : undefined} {...rest}>
+      {small ? null : (
+        <span className="ahk-empty-icon">
+          <Icon name="tray" size={20} />
+        </span>
+      )}
       {children}
     </div>
   )
