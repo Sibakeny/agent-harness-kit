@@ -9,7 +9,7 @@
 // Names the backend may send that this table has no word for (a state a newer
 // backend added, a reason, a warning) are shown as they are: `nameOf` below.
 
-import type { AttentionReason, EventKind, MergeMethod, RequestState, RunStatus, Stage, TextOf, TextStatus, TokenSource, UnitKind, UnitState } from '../factoryTypes'
+import type { AttentionReason, EventKind, MergeMethod, RequestState, RunStatus, Stage, StartWay, TextOf, TextStatus, TokenSource, UnitKind, UnitState } from '../factoryTypes'
 import { languageOf, type Language, type Words } from '../words'
 
 export interface Attention {
@@ -371,6 +371,8 @@ export interface FactoryWords {
     /** The versions it needs: the `python3` that comes with macOS is older. */
     startPython: string
     startNote: string
+    /** With the command that starts the factory one way: how to have the other one. */
+    otherWay: { cli: string; app: string; readme: string }
     stop: string
     /** Kiro Crew did not start the factory, so nothing done to the app stops it. */
     stopNote: string
@@ -387,6 +389,9 @@ export interface FactoryWords {
     gatewayNo: string
     unknown: string
     approvalMode: string
+    startWay: string
+    /** Each says whether a person is asked. */
+    startWays: { cli: string; app: string }
     unattended: string
     unattendedYes: string
     /** Why not, by who is asked for what (`unattendedCause` in parts.tsx). */
@@ -423,20 +428,21 @@ export const README = 'https://github.com/Sibakeny/agent-harness-kit#run-the-fac
 export const README_BEFORE = 'https://github.com/Sibakeny/agent-harness-kit#before-you-start-it'
 export const README_STOP = 'https://github.com/Sibakeny/agent-harness-kit#stop-it'
 export const README_UNASKED = 'https://github.com/Sibakeny/agent-harness-kit#let-the-roles-start-without-asking'
+export const README_BY_APP = 'https://github.com/Sibakeny/agent-harness-kit#start-roles-without-being-asked'
 /** Stands in the start command until the factory's repository is known. */
-export const ANY_REPO = 'owner/name'
+const ANY_REPO = 'owner/name'
 
 /** Whether a repository has the form the backend takes (`_REPO` in backend/factory/model.py). */
 export const isRepo = (name: string) => /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}\/[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(name)
 
 /**
  * The command that starts the resident process of the installed app (docs/factory.md, the tick section), with the
- * factory's repository in it. Not a sentence: the same in both languages. It is made to be pasted into a shell, so a
- * repository that has not the form the backend takes is left out of it.
+ * factory's repository in it, and the way its roles were started last. Not a sentence: the same in both languages. It is
+ * made to be pasted into a shell, so a repository that has not the form the backend takes is left out of it.
  */
-export function startCommand(repo?: string): string {
+export function startCommand(repo?: string, way?: StartWay | null): string {
   const named = repo && isRepo(repo) ? repo : ANY_REPO
-  return `cd ${APP}/backend && python3 -m factory.resident --data ${APP}/data --repo ${named}`
+  return `cd ${APP}/backend && python3 -m factory.resident --data ${APP}/data --repo ${named}${way === 'app' ? ' --start-with app' : ''}`
 }
 
 /** The headings the factory's intake reads, as the body of a new request starts. The same in both languages. */
@@ -630,7 +636,9 @@ const JA: FactoryWords = {
     github_unreachable: 'GitHub に届かないか、断られました。次の見回りでやり直します。続く時は、ネットと、この機械の gh のログインを確かめてください。',
     request_step_failed: 'ある依頼の手順が、思わぬ形で失敗しました。次の見回りでやり直します。続く時は、常駐プロセスのログ（起動した端末か、launchd や systemd のログ）を見てください。',
     default_branch_mismatch: '工場の設定の既定ブランチが、GitHub の既定ブランチと違います。合うまで、工場は役を始めず、PR も作らず、マージもしません。「設定」の「既定ブランチ」を直してください。',
-    kiro_crew_busy: 'Kiro Crew が混んでいるので、役の開始を待っています。空くと、自分で始めます。待つだけでかまいません。',
+    kiro_crew_busy: 'Kiro Crew が混んでいるので、役の開始を待っています。空くと、自分で始めます。待つだけでかまいません。ただし、Kiro Crew が開始を受けたのに役が始まらない事が、同じ工程で 6 回あると、依頼は「要注意」で止まります。',
+    start_way_now_cli: '前は --start-with app を付けて始めた工場が、今は付けずに動いています。初めの設定では、役が始まるたびに開始の許可を聞かれます。戻すには、工場を止めて、起動コマンドの最後に --start-with app を付けて始めてください。わざと変えたのなら、このままでかまいません。',
+    start_way_now_app: '前は --start-with app を付けずに始めた工場が、今は付けて動いています。役が始まる時も、道具を使う時も、あなたは聞かれません。戻すには、工場を止めて、起動コマンドの最後の --start-with app を外して始めてください。わざと変えたのなら、このままでかまいません。',
   },
   outcomes: {
     taken: '工場が受け取りました。',
@@ -956,6 +964,11 @@ const JA: FactoryWords = {
     readFirst: '初めて起動する時は、先に「始める前に」を読んでください。',
     startPython: 'Python 3.12 以上が要ります。版は python3 --version で分かります。Kiro Crew 0.16.1 以上も要ります。',
     startNote: 'Kiro Crew のエージェントの子としては起動しないでください。常駐させるには launchd か systemd の user unit を使います。',
+    otherWay: {
+      cli: '役が始まる時に聞かれないようにするには、起動コマンドの最後に --start-with app を付けます。役が使う道具も聞かれなくなるので、先に読んでください:',
+      app: '役が始まるたびに聞かれるようにするには、起動コマンドの最後の --start-with app を外します。くわしくは:',
+      readme: 'README の「Start roles without being asked」',
+    },
     stop: '止め方',
     stopNote: 'アプリを無効にしても、消しても、工場は止まりません。先に、工場を始めた所で止めてください。端末なら Ctrl-C です。launchd か systemd なら、README の「Stop it」にある命令です。始めてある役は、そのあとも動きます。',
     stopReadme: 'README の「Stop it」',
@@ -969,6 +982,8 @@ const JA: FactoryWords = {
     gatewayNo: '届きません',
     unknown: '不明',
     approvalMode: '道具の承認の設定',
+    startWay: '役の始め方',
+    startWays: { cli: 'kirocrew のコマンドで始めます（初めの設定では、役が始まるたびに許可を聞かれます）', app: 'アプリを通して始めます（役が始まる時も、道具を使う時も、聞かれません）' },
     unattended: '無人運転',
     unattendedYes: 'できます',
     unattendedNoStart: 'できません（役の開始の許可が要ります。計画の承認とは別です）',
@@ -1181,7 +1196,9 @@ const EN: FactoryWords = {
     github_unreachable: "GitHub could not be reached, or refused. The factory tries again on its next round. If this stays, check the network and this machine's gh login.",
     request_step_failed: 'A step of a request failed in an unexpected way. The factory tries again on its next round. If this stays, read the log of the factory process (the terminal it was started in, or the launchd or systemd log).',
     default_branch_mismatch: 'The default branch in the factory settings is not the one on GitHub. Until they are the same, no role starts, no pull request is opened and nothing is merged. Correct "Default branch" in Settings.',
-    kiro_crew_busy: 'Kiro Crew is busy, so a role waits to start. It starts by itself when there is room. Nothing to do but wait.',
+    kiro_crew_busy: 'Kiro Crew is busy, so a role waits to start. It starts by itself when there is room. Nothing to do but wait. But if Kiro Crew takes a start and the role never begins, 6 times for one stage, the request stops as "Needs attention".',
+    start_way_now_cli: 'The factory now runs without --start-with app, and last time it was started with it. Unless you changed it, Kiro Crew asks for your permission each time a role starts. To go back, stop the factory and start it with --start-with app at the end of the command. If you meant this change, leave it as it is.',
+    start_way_now_app: 'The factory now runs with --start-with app, and last time it was started without it. You are not asked before a role starts, nor before it uses a tool. To go back, stop the factory and start it without --start-with app at the end of the command. If you meant this change, leave it as it is.',
   },
   outcomes: {
     taken: 'The factory accepted it.',
@@ -1507,6 +1524,11 @@ const EN: FactoryWords = {
     readFirst: 'Before the first start, read "Before you start it".',
     startPython: 'Needs Python 3.12 or later. python3 --version tells which one you have. It also needs Kiro Crew 0.16.1 or later.',
     startNote: "Do not start it as a child of a Kiro Crew agent. To keep it running, use launchd or a systemd user unit.",
+    otherWay: {
+      cli: 'To have the roles start without asking you, add --start-with app to the end of the command. You are then not asked about the tools they use either, so read this first:',
+      app: 'To be asked each time a role starts, leave out --start-with app at the end of the command. More in:',
+      readme: '"Start roles without being asked" in the README',
+    },
     stop: 'How to stop it',
     stopNote: 'Disabling or uninstalling the app does not stop the factory. Stop the factory first, where you started it: Ctrl-C in a terminal, or for launchd and systemd the commands under "Stop it" in the README. Roles that were started already run on.',
     stopReadme: '"Stop it" in the README',
@@ -1520,6 +1542,8 @@ const EN: FactoryWords = {
     gatewayNo: 'No',
     unknown: 'Unknown',
     approvalMode: 'Tool approval setting',
+    startWay: 'How roles start',
+    startWays: { cli: 'With the kirocrew command (unless you changed it, you are asked each time a role starts)', app: 'Through the app (you are not asked before a role starts or uses a tool)' },
     unattended: 'Unattended operation',
     unattendedYes: 'Possible',
     unattendedNoStart: 'Not possible (each role needs your permission to start; this is not the plan approval)',

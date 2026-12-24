@@ -93,6 +93,7 @@ class Answer:
 
 
 class AppLauncher(SpawnLauncher):
+    start_with = "app"
     approves_tools = True
 
     def __init__(

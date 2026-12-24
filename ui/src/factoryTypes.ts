@@ -40,11 +40,15 @@ export type ActionKind = (typeof ACTION_KINDS)[number]
 export const TOKEN_SOURCES = ['env', 'gh', 'none'] as const
 export type TokenSource = (typeof TOKEN_SOURCES)[number]
 
+/** Who starts the roles, as `--start-with` takes it: the kirocrew command, or the app's backend. */
+export const START_WAYS = ['cli', 'app'] as const
+export type StartWay = (typeof START_WAYS)[number]
+
 export const MERGE_METHODS = ['merge', 'squash'] as const
 export type MergeMethod = (typeof MERGE_METHODS)[number]
 
 /** The short names `FactoryStatus.warnings` carries; the status page has words for each. */
-export const WARNINGS = ['token_is_owner_login', 'default_branch_unprotected', 'github_writes_waiting', 'gateway_unreachable', 'timed_out_run_still_alive', 'runs_waiting_for_start_approval', 'inbox_unreadable', 'github_unreachable', 'request_step_failed', 'default_branch_mismatch', 'kiro_crew_busy'] as const
+export const WARNINGS = ['token_is_owner_login', 'default_branch_unprotected', 'github_writes_waiting', 'gateway_unreachable', 'timed_out_run_still_alive', 'runs_waiting_for_start_approval', 'inbox_unreadable', 'github_unreachable', 'request_step_failed', 'default_branch_mismatch', 'kiro_crew_busy', 'start_way_now_cli', 'start_way_now_app'] as const
 export type Warning = (typeof WARNINGS)[number]
 
 /** The short names `Outcome.code` carries: `taken` when the action was done, the others when it was refused. */
@@ -234,6 +238,8 @@ export interface FactoryStatus {
   last_tick: Epoch | null
   gateway_reachable: boolean | null
   approval_mode: string
+  /** How the resident process that wrote this starts the roles. Null in a record from before it said so. */
+  start_with: StartWay | null
   unattended_possible: boolean | null
   token_source: TokenSource
   github_writes_last_hour: number

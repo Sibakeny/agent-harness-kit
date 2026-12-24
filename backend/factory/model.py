@@ -161,6 +161,7 @@ APPROVAL_WAYS = ("label", "page")
 ACTION_KINDS = ("create", "approve", "resume", "cancel", "settings")
 MERGE_METHODS = ("merge", "squash")
 TOKEN_SOURCES = ("env", "gh", "none")
+START_WAYS = ("cli", "app")  # who starts the roles, as `--start-with` takes it: the kirocrew command, or the app's backend
 # The short names `FactoryStatus.warnings` carries; the page has words for each (the design document lists them).
 WARNINGS = (
     "token_is_owner_login",  # no AHK_FACTORY_GITHUB_TOKEN: running as the owner's gh login
@@ -174,6 +175,8 @@ WARNINGS = (
     "request_step_failed",  # a step of one request failed in a way nobody foresaw; the next tick tries again
     "default_branch_mismatch",  # the settings and GitHub name different default branches: no role starts, no pull request is opened or merged
     "kiro_crew_busy",  # Kiro Crew takes no start just now (no free place, starting, closing); the next tick tries again, and it counts as no failure
+    "start_way_now_cli",  # this resident process was started without `--start-with app`, and the one before it with that
+    "start_way_now_app",  # the other way round
 )
 # The short names `Outcome.code` carries, `taken` when the action was done and the others when it was refused. The page
 # has words for each (the design document lists them).
@@ -714,6 +717,7 @@ class FactoryStatus:
     last_tick: float | None
     gateway_reachable: bool | None  # `kirocrew spawn list` answered; None before the first try
     approval_mode: str  # `agent.approval_mode` as read: the tool approvals after a run started; the factory never changes it
+    start_with: str | None  # one of `START_WAYS`: how the resident process that wrote this starts the roles. None in a record from before it said so
     unattended_possible: bool | None  # None while unknown; False once a run waited for its start approval or the tool mode asks
     token_source: str  # where the GitHub token came from
     github_writes_last_hour: int
@@ -729,6 +733,8 @@ class FactoryStatus:
         if self.last_tick is not None:
             _time(self.last_tick, "status.last_tick")
         _text(self.approval_mode, "status.approval_mode", 64)
+        if self.start_with is not None:
+            _one_of(self.start_with, START_WAYS, "status.start_with")
         if self.github_default_branch is not None:
             _text(self.github_default_branch, "status.github_default_branch", 255)
         _one_of(self.token_source, TOKEN_SOURCES, "status.token_source")
@@ -978,6 +984,7 @@ def empty_state(settings: Settings | None = None) -> FactoryState:
             last_tick=None,
             gateway_reachable=None,
             approval_mode="",
+            start_with=None,
             unattended_possible=None,
             token_source="none",
             github_writes_last_hour=0,

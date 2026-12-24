@@ -171,7 +171,7 @@ describe('the factory tab', () => {
   /** A factory as the backend answers for a data folder nothing ever ran in: no requests, no repository, no process. */
   const never = {
     [`${FACTORY}/requests`]: () => ({ now: '2026-12-23T00:00:00Z', requests: [] }) satisfies RequestList,
-    [`${FACTORY}/status`]: () => ({ ...example<FactoryStatus>('status.json'), alive: false, pid: null, version: '', last_tick: null, gateway_reachable: null, unattended_possible: null, approval_mode: '', token_source: 'none', warnings: [], inbox_pending: 0 }) as FactoryStatus,
+    [`${FACTORY}/status`]: () => ({ ...example<FactoryStatus>('status.json'), alive: false, pid: null, version: '', last_tick: null, gateway_reachable: null, unattended_possible: null, approval_mode: '', start_with: null, token_source: 'none', warnings: [], inbox_pending: 0 }) as FactoryStatus,
     [`${FACTORY}/settings`]: () => ({ ...example<Settings>('settings.json'), repo: '' }),
     [`${FACTORY}/actions`]: () => NO_ACTIONS,
   }

@@ -11,6 +11,7 @@ import {
   ROLES,
   RUN_STATUSES,
   STAGES,
+  START_WAYS,
   TEXTS,
   TEXT_STATUSES,
   TOKEN_SOURCES,
@@ -118,6 +119,7 @@ describe('the factory examples', () => {
     expect(settings.merge_method).toBe('merge')
     const status = read<FactoryStatus>('status.json')
     oneOf(TOKEN_SOURCES, status.token_source, 'status')
+    oneOf(START_WAYS, status.start_with!, 'status')
     expect(status.alive).toBe(true)
     const actions = read<ActionList>('actions.json')
     for (const action of actions.pending) oneOf(ACTION_KINDS, action.kind, action.id)

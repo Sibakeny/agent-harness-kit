@@ -7,6 +7,8 @@ In `record/` in the factory's folder (`<app data>/factory/`, `docs/factory.md` s
     settled/<action id>.json its `Outcome`; the newest `KEEP_OUTCOMES` stay
     .lock                   held for the moment of a write; an empty file
 
+In the file, the status's `start_with` stands in the cursor (`_start_way_to_cursor` says why).
+
 (`requests/` beside them is the resident process's own, see `resident.py`.)
 
 Who put an action there is not checked. `record/` is closed to agents by `agentReadOnlyDirs` in `app.json`, and that is
@@ -45,7 +47,7 @@ from typing import Any
 
 import store as app_files
 
-from .model import SCHEMA_VERSION, Action, FactoryState, Malformed, Outcome, empty_state, from_json, to_json
+from .model import SCHEMA_VERSION, START_WAYS, Action, FactoryState, Malformed, Outcome, empty_state, from_json, to_json
 from .store import KEEP_OUTCOMES, RECORD, DuplicateAction, StaleState, Store, UnknownAction
 
 try:
@@ -91,6 +93,7 @@ class DiskStore(Store):
                 raise Malformed(f"it was written as version {str(data.get('version'))[:20]}, and this app reads version {SCHEMA_VERSION}")
             if isinstance(data, dict) and isinstance(data.get("status"), dict):
                 data["status"].setdefault("github_default_branch", None)  # a file from before the status had it is still a good one
+                _start_way_from_cursor(data)
             state = from_json(FactoryState, data)
         except FileNotFoundError:
             return empty_state()
@@ -209,16 +212,36 @@ class DiskStore(Store):
             self._said_open = True
 
 
+def _start_way_to_cursor(data: dict) -> None:
+    """In the file, `status.start_with` stands in the cursor. Versions from before it refuse a status with a name they do not
+    know, and with it the whole record; a name more in the cursor they keep and pass over."""
+    way = data["status"].pop("start_with")
+    if way is not None:
+        data["cursor"]["start_with"] = way
+
+
+def _start_way_from_cursor(data: dict) -> None:
+    """The other way round. A way this version does not know is none: it is no reason to refuse the record."""
+    way = data["cursor"].pop("start_with", None) if isinstance(data.get("cursor"), dict) else None
+    data["status"]["start_with"] = way if way in START_WAYS else None
+
+
 def _written(value: Any) -> bytes:
     """The value as the bytes of its file, read back once: what a store could not read again is `Malformed` here, before
     it replaces anything."""
     try:
-        text = json.dumps(to_json(value), indent=2, ensure_ascii=False, allow_nan=False) + "\n"
+        data = to_json(value)
+        if isinstance(value, FactoryState):
+            _start_way_to_cursor(data)
+        text = json.dumps(data, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
     except (ValueError, RecursionError) as error:
         raise Malformed(f"{type(value).__name__} has no JSON: {error}") from None
     # Half of a surrogate pair has no UTF-8 bytes: it is written as its JSON escape, as `store.write_json` does.
     content = text.encode("utf-8", "backslashreplace")
-    from_json(type(value), _parse(content))
+    again = _parse(content)
+    if isinstance(value, FactoryState):
+        _start_way_from_cursor(again)
+    from_json(type(value), again)
     return content
 
 
