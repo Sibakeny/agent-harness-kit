@@ -1,6 +1,6 @@
 // The factory pages' own look, on top of the page's `STYLES`: the stepper that
 // says where a request or a unit is, the list's columns, the attention box, the
-// groups of a form with the bar at its lower edge.
+// history that folds, the groups of a form with the bar at its lower edge.
 // Every colour is a theme variable or one of the `--ahk-*` made from them in
 // `surface.ts`, and every background is set with its text colour, as the page's
 // own styles do. Motion is one pulse on the step a role
@@ -17,6 +17,7 @@ export const FACTORY_STYLES = `
 .ahk-f-head > .ahk-grow { flex-basis: 240px; }
 .ahk-f-stack { display: grid; gap: 16px; }
 .ahk-f-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); gap: 16px; align-items: start; }
+.ahk-f-two > * { min-width: 0; }
 .ahk-f-title { font-weight: 600; color: var(--text-strong, var(--text)); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .ahk-f-sub { font-size: 12px; color: var(--ahk-quiet); }
 .ahk-f-link { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere; }
@@ -42,6 +43,9 @@ li[data-moving="true"] > .ahk-f-step { animation: ahk-f-pulse 1.8s ease-out infi
 li[data-idle="true"] > .ahk-f-step { border-color: var(--border-strong, var(--border)); background: var(--ahk-card); box-shadow: none; }
 li[data-failed="true"] > .ahk-f-step { border-color: var(--danger); background: var(--danger); }
 li[data-off="true"] > .ahk-f-step { border-color: var(--muted); background: var(--muted); }
+.ahk-f-nowline { display: flex; flex-wrap: wrap; gap: 2px 16px; margin: 6px 0; }
+.ahk-f-nowline:empty { display: none; }
+.ahk-card .ahk-f-nowline > p { margin: 0; }
 .ahk-f-stepname { margin-left: 6px; font-size: 12px; color: var(--ahk-quiet); white-space: nowrap; }
 li[data-current="true"] > .ahk-f-stepname { color: var(--text-strong, var(--text)); font-weight: 600; }
 .ahk-f-unit { display: flex; align-items: center; gap: 8px; margin: 2px 0; font-size: 12px; white-space: nowrap; }
@@ -63,6 +67,7 @@ li[data-current="true"] > .ahk-f-stepname { color: var(--text-strong, var(--text
 .ahk-f-row[data-approval="true"] td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
 .ahk-f-attention { border: 1px solid var(--danger); border-radius: 12px; padding: 14px 16px; background: color-mix(in srgb, var(--danger) 8%, var(--ahk-card)); color: var(--text); }
 .ahk-f-attention h3 { margin: 0 0 6px; font-size: 14px; color: var(--ahk-bad); font-weight: 600; }
+.ahk-f-attention > .ahk-foot + p { margin-top: 12px; }
 .ahk-f-approve { margin-top: 12px; border: 1px solid var(--accent); border-radius: 12px; padding: 14px 16px; background: var(--accent-subtle); color: var(--text); }
 .ahk-f-approve h3 { margin: 0 0 6px; font-size: 14px; color: var(--text-strong, var(--text)); font-weight: 600; }
 .ahk-f-approve:focus { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -77,6 +82,10 @@ li[data-current="true"] > .ahk-f-stepname { color: var(--text-strong, var(--text
 .ahk-f-whole { margin-top: 12px; }
 .ahk-f-whole > summary { cursor: pointer; font-size: 13px; color: var(--text); }
 .ahk-f-whole > summary + * { margin-top: 8px; }
+.ahk-f-history > summary { box-sizing: border-box; min-height: 32px; padding: 5px 0; cursor: pointer; font-size: 15px; color: var(--text-strong, var(--text)); }
+.ahk-f-history > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }
+.ahk-f-history h2 { margin: 12px 0 8px; font-size: 14px; }
+.ahk-f-history .ahk-f-two { margin-top: 8px; }
 .ahk-f-before { margin: 0 0 12px; border: 1px solid var(--ahk-line); border-radius: 12px; padding: 12px 16px; background: var(--ahk-inset); color: var(--text); font-size: 13px; }
 .ahk-f-before > summary { cursor: pointer; font-size: 14px; font-weight: 600; color: var(--text-strong, var(--text)); }
 .ahk-f-points { margin: 4px 0; padding-left: 20px; list-style: disc; font-size: 13px; }
