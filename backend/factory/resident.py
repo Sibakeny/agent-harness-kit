@@ -104,6 +104,8 @@ WAITS = "waits for a person to approve its start"  # a run's note while it does:
 FOUND = "found by the first line of its task"  # in a run's note while it starts: its id was read off the board, not given as the answer to its start
 WAITED = "a person was asked to approve its start"  # its note once it does not any more, until a stopped request goes on and its end is read
 UNANSWERED = "the start was not answered"  # a run's note from then on; without it a start was never asked for, as far as is known
+LOST = "it was lost while the factory did not run"
+NOT_COUNTED = "not counted as a failure"  # said of a run that ended through no fault of its role, on the record and on the issue
 START_GRACE = 90  # seconds after a start whose fate is not known before the board's silence counts as "it never started"; more than a start may take
 CHECKS_PATIENCE = 4  # stage timeouts that checks which did start may take
 PROTECTION_EVERY = 86400
@@ -187,6 +189,9 @@ class Resident:
         self._let_start: set[tuple[str, str]] = set()  # the runs a person let start that were seen waiting for a free place after it
         self._asked_for: set[tuple[str, str]] = set()  # the runs whose start was asked for in this tick
         self._began = self._said_alive = self.now
+        # The runs an earlier process left, for as long as this one has not seen them live. One that turns out to have ended without a
+        # result did so while no factory looked. It is what this process saw for itself, so no role can bring it about by what it writes.
+        self._inherited = {(request.id, run.id) for request in self.state.requests for run in request.runs if run.status in LIVE}
         self._behind = False  # whether the machine's clock is behind the times on record
         self._protection: tuple[float, bool | None] | None = None
         self._goes_into: str | None = None  # the default branch as GitHub named it last
@@ -722,6 +727,9 @@ class Resident:
             look = self._board.of(run_id)
         if look.state != runner.UNKNOWN:
             self._known[(request.id, run.id)] = self.now
+        # Only Kiro Crew's own word: right after its restart the folder of a run it lost may still name a process that lives.
+        if look.state in (runner.WAITING, runner.QUEUED, runner.RUNNING) and run_id in self._board.listed:
+            self._inherited.discard((request.id, run.id))
         return look
 
     def _unknown_for(self, request: Request, run: StageRun) -> float:
@@ -781,12 +789,11 @@ class Resident:
         self._save(late, cursor={"watch": self._watching(request, *given_up)})
 
     def _leave(self, request: Request, run: StageRun) -> None:
-        """Watch a run no more. One that was given up, whose start was not answered and which nobody ever saw, counts as any
-        such start does: else late ones could give each other up for an hour."""
+        """Watch a run no more. One that was given up, whose start was not answered and which nobody ever saw, is written down as
+        any such start is: else late ones could give each other up for an hour."""
         left = {"watch": [one for one in self.state.cursor["watch"] if one != [request.id, run.id]]}
         if run.ref is None and run.note.startswith(UNANSWERED) and self._counts(request, run):
-            why = f"{run.stage}, attempt {run.attempt}: {UNANSWERED}, and no such run is there"
-            request = self._apply(request, "run_failed", "factory", run.unit_id, detail=why, run=run.id)
+            request = self._without_result(request, run.unit_id, run, f"{UNANSWERED}, and no such run is there", counted=False)
         self._save(request, cursor=left)
 
     def _may_come(self, run: StageRun) -> bool:
@@ -825,14 +832,18 @@ class Resident:
             # Kiro Crew ends a start that no memory came free for by itself, after 1800 seconds unless it is set otherwise. That is
             # no failure, so its word is waited for a moment longer than a stage may take.
             if self.now - run.started_at >= timeout + START_GRACE:
-                self._time_out(request, run, "it waited too long for a free place in Kiro Crew", counts)
+                self._time_out(request, run, "it waited too long for a free place in Kiro Crew", counts, counted=False)
             return
-        if look.ending == runner.NOT_TAKEN or (look.ending == runner.MODEL_UNAVAILABLE and request.state == "needs_attention"):
+        not_taken = look.ending == runner.NOT_TAKEN and run.status == "starting"  # one that was seen at work did begin, whatever is said of it
+        if not_taken or (look.ending == runner.MODEL_UNAVAILABLE and request.state == "needs_attention"):
             # It never began, and nobody has to look at it: its stage is due again, or will be once a person resumes.
-            # shortcut: each one takes a number, and a stage has 99. A wait for memory takes half an hour, so that is two days.
-            if look.ending == runner.NOT_TAKEN:
+            note = self.redact.line(look.note) or "it never began"
+            if not_taken:
                 self._warnings.add("kiro_crew_busy")
-            self._save(self._with(request, run, status="failed", ended_at=self.now, note=self.redact.line(look.note) or "it never began"))
+            if not_taken and counts:
+                self._fail(request, run, "Kiro Crew took the start and could not begin the run", note, counted=False)
+            else:
+                self._save(self._with(request, run, status="failed", ended_at=self.now, note=note))
             return
         if request.state == "needs_attention" and look.state not in runner.ALIVE:
             if run.note.startswith(WAITS):  # it began and ended since, or was refused: there is nothing left to allow, and the issue would still ask for it
@@ -842,8 +853,8 @@ class Resident:
             if self.now - run.started_at < START_GRACE:
                 return
             if counts and run.note.startswith(UNANSWERED):
-                # Asked for, and nothing came of it. It counts, so that starts that are never answered come to an end.
-                self._fail(request, run, f"{UNANSWERED}, and no such run is there", run.note)
+                # Asked for, and nothing came of it. `machine.MAX_UNCOUNTED` brings starts that are never answered to an end.
+                self._fail(request, run, f"{UNANSWERED}, and no such run is there", run.note, counted=False)
             elif counts and self._one_base:
                 self._spawn(request, run)  # the process died before it asked for the start: nothing was tried yet
             elif counts:
@@ -855,7 +866,7 @@ class Resident:
             if run.note.startswith(WAITS):
                 self._warnings.add("runs_waiting_for_start_approval")  # it did when it was last seen, and a person has all the time there is
             elif self._unknown_for(request, run) >= timeout:
-                self._time_out(request, run, "Kiro Crew does not say whether the run started", counts)
+                self._time_out(request, run, "Kiro Crew does not say whether the run started", counts, counted=False)
             return
         if run.status == "starting":
             waited = run.note.startswith((WAITS, WAITED)) or (request.id, run.id) in self._let_start
@@ -870,8 +881,12 @@ class Resident:
             request = self._with(request, run)
             self._save(request)
         if look.state in runner.ALIVE:
-            if self.now - run.started_at >= timeout:
+            if self.now - run.started_at < timeout:
+                return
+            if (request.id, run.id) not in self._inherited:
                 self._time_out(request, run, "it did not end in time", counts)
+            elif self.now - self._began >= timeout:  # until then Kiro Crew may be starting too, and its word is waited for
+                self._time_out(request, run, "Kiro Crew does not say what became of it while the factory did not run", counts, counted=False)
             return
         if not counts:
             ended = {runner.COMPLETED: "finished"}.get(look.ending, "lost" if look.state == runner.GONE else "failed")
@@ -899,6 +914,9 @@ class Resident:
             if look.ending == runner.MODEL_UNAVAILABLE:
                 self._fail(request, run, f"Kiro Crew does not take the model `{run.model}` that {run.role} was to run with", note, kind="model_unavailable")
                 return
+            if look.ending in (runner.FAILED, runner.NOT_TAKEN) and (request.id, run.id) in self._inherited:
+                self._fail(request, run, LOST, note, status="lost", counted=False)
+                return
             why = {
                 runner.MODEL_LIMIT: "the model's usage limit was reached; it can go on once the limit is reset or another model is set",
                 runner.STOPPED: "a person stopped the run",
@@ -909,7 +927,8 @@ class Resident:
             self._check(request, run)
         except NotInForm as problem:
             if look.state == runner.GONE:
-                self._fail(request, run, "the run is gone and left no usable output", note, status="lost")
+                lost = (request.id, run.id) in self._inherited
+                self._fail(request, run, LOST if lost else "the run is gone and left no usable output", note, status="lost", counted=not lost)
                 return
             answer = self.launcher.answer(run.ref.id) or ""
             if runner.says_model_limit(answer):
@@ -918,7 +937,7 @@ class Resident:
             self._fail(request, run, str(problem), note)
             return
         except WorktreeError as error:
-            if self.now - run.started_at < 2 * self.settings.stage_timeout_seconds:
+            if self.now - max(run.started_at, self._began) < 2 * self.settings.stage_timeout_seconds:
                 raise  # git could not answer: ask again next tick
             self._fail(request, run, str(error), self.redact.line(error.note))
             return
@@ -973,10 +992,19 @@ class Resident:
         if run.stage == "review" and runner.reviewed_head(folder, run.unit_id) != request.unit(run.unit_id).pr.head:
             raise NotInForm("the review does not name the pull request's head, once, in a line of its own")
 
-    def _fail(self, request: Request, run: StageRun, why: str, note: str = "", status: str = "failed", kind: str = "run_failed") -> None:
+    def _fail(self, request: Request, run: StageRun, why: str, note: str = "", status: str = "failed", kind: str = "run_failed", counted: bool = True) -> None:
         """The run ended without a result: the run and what it does to the request, in one save."""
-        ended = self._with(request, run, status=status, ended_at=self.now, note=note or why)
-        self._save(self._apply(ended, kind, "factory", run.unit_id, detail=f"{run.stage}, attempt {run.attempt}: {why}", run=run.id))
+        ended = self._with(request, run, status=status, ended_at=self.now, note=(note or why) + ("" if counted else f"; {NOT_COUNTED}"))
+        self._save(self._without_result(ended, run.unit_id, run, why, kind, counted=counted))
+
+    def _without_result(self, request: Request, unit_id: str | None, run: StageRun, why: str, kind: str = "run_failed", who: str = "factory", counted: bool = True) -> Request:
+        """What a run that ended without a result does to its request. Not `counted` is one that ended through no fault of its role:
+        the factory did not run when it was lost, or Kiro Crew did not start it. Never go by a word or a file of a role for that."""
+        data: dict = {"run": run.id}
+        if not counted:
+            times = 1 + len(machine.uncounted_ends(request, unit_id, run.id))
+            why, data["counted"] = f"{why}; {NOT_COUNTED} ({times} so far, {machine.MAX_UNCOUNTED} are allowed)", False
+        return self._apply(request, kind, who, unit_id, detail=f"{run.stage}, attempt {run.attempt}: {why}", **data)
 
     def _not_approved(self, request: Request, run: StageRun, look: runner.Look, counts: bool) -> None:
         why = "the approval to start the run was not given"
@@ -985,14 +1013,14 @@ class Resident:
             ended = self._apply(ended, "run_blocked_on_approval", "factory", run.unit_id, detail=f"{run.stage}, attempt {run.attempt}: {why}", run=run.id)
         self._save(ended)
 
-    def _time_out(self, request: Request, run: StageRun, why: str, counts: bool) -> None:
+    def _time_out(self, request: Request, run: StageRun, why: str, counts: bool, counted: bool = True) -> None:
         """Written down, not stopped. While it lives it is watched, and nothing else starts in its request. One that does not
-        count moves nothing: the request went on without it, or was stopped."""
+        count moves nothing: the request went on without it, or was stopped. `counted` is that of `_without_result`."""
         if runner.asks_before_tools(self._mode):
             why += f"; the approval mode is {self._mode}, so it may have waited for a person to allow a tool"
         ended = self._with(request, run, status="timed_out", ended_at=self.now, note=why)
         if counts:
-            ended = self._apply(ended, "run_timed_out", "clock", run.unit_id, detail=f"{run.stage}, attempt {run.attempt}: {why}", run=run.id)
+            ended = self._without_result(ended, run.unit_id, run, why, "run_timed_out", "clock", counted)
         self._save(ended, cursor={"watch": self._watching(request, run)})
 
     # --- the steps between the stages -------------------------------------------------------------------------------
@@ -1231,6 +1259,9 @@ class Resident:
                 return
             attempt = 1 + max((run.attempt for run in request.runs if (run.stage, run.unit_id) == (stage, unit_id)), default=0)
             run = StageRun(f"{unit_id or '-'}:{stage}:{attempt}", stage, role, model, unit_id, attempt, "starting", None, self.now, None, (), "")
+            lost = machine.uncounted_ends(request, unit_id, run.id)
+            if lost and self.now - lost[-1] < (len(lost) - 1) * START_GRACE:
+                continue  # the first is made up for at once; what is in the way of the others may need a person, so each wait is longer
             request = dataclasses.replace(request, runs=(*request.runs, run))
             self._save(request)
             self._spawn(request, run)
@@ -1290,7 +1321,7 @@ class Resident:
             return
         except NotStarted as error:
             if self._counts(request, run):
-                self._fail(request, run, str(error), self.redact.line(error.note))
+                self._fail(request, run, str(error), self.redact.line(error.note), counted=False)
             else:
                 self._save(self._with(request, run, status="lost", ended_at=self.now, note=self.redact.line(error.note) or str(error)))
             return
@@ -1339,7 +1370,7 @@ class Resident:
     def _blocked(self, request: Request, unit_id: str | None) -> bool:
         """Whether a run that no longer counts still lives in this request, or may be about to. Nothing starts beside it: it
         could write where the new one writes. When it stays, every stage timeout that passes counts as one more run without
-        an answer."""
+        an answer; while none of them is known to be at work, as one that is no failure."""
         watched = [run_id for one, run_id in self.state.cursor.get("watch", []) if one == request.id]
         others = [run for run in request.runs if run.id in watched or (run.status in LIVE and not self._counts(request, run))]
         looks = [self._look(request, run).state for run in others]
@@ -1347,8 +1378,13 @@ class Resident:
             return any(self._may_come(run) for run in others)
         if runner.WAITING in looks:
             return True  # a person has it in hand, for as long as they like; the status says so
-        if self.now - request.updated_at >= self.settings.stage_timeout_seconds:
-            self._save(self._apply(request, "run_timed_out", "clock", unit_id, detail="an earlier run is still alive, so nothing was started in its place"))
+        if self.now - max(request.updated_at, self._began) >= self.settings.stage_timeout_seconds:
+            if runner.RUNNING in looks:
+                self._save(self._apply(request, "run_timed_out", "clock", unit_id, detail="an earlier run is still alive, so nothing was started in its place"))
+            else:  # the run may be one of an earlier unit; what waits is this one
+                held = runner.QUEUED if runner.QUEUED in looks else runner.UNKNOWN
+                why = "it still waits for a free place in Kiro Crew" if held == runner.QUEUED else "Kiro Crew does not say whether it still lives"
+                self._save(self._without_result(request, unit_id, others[looks.index(held)], f"{why}, so nothing was started in its place", "run_timed_out", "clock", counted=False))
         return True
 
     # --- the issue --------------------------------------------------------------------------------------------------
@@ -1442,6 +1478,10 @@ class Resident:
             if _plan_was_dropped(request):
                 lines.append(f"The issue's text changed after an earlier plan was ready, so that plan was dropped for a new one. The label `{labels.approve}` "
                              "counts only when it is set after the new plan is ready: an earlier one does not count, so it has to be set again.")
+        lost = [event for event in request.events if machine.uncounted(event)]
+        if lost:
+            where = f", in unit {lost[-1].unit_id}" if lost[-1].unit_id else ""
+            lines.append(f"Runs that ended through no fault of their role: {len(lost)}. The last one{where}: {self._public(lost[-1].data['detail'])}.")
         if "approval_too_early" in notes:
             lines.append(f"The label `{labels.approve}` was set before this plan was ready, so it does not count. Take it off and set it again.")
         if "approval_without_permission" in notes:

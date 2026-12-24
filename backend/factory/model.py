@@ -109,7 +109,8 @@ EVENT_KINDS = (
     "cancelled",
     "cost_ceiling_reached",
     "resumed",
-    # a stage run that did not end with a result; request or unit level by `unit_id`
+    # a stage run that did not end with a result; request or unit level by `unit_id`. `data.counted` is false in the first two when it
+    # ended through no fault of its role (`machine.uncounted`)
     "run_failed",
     "run_timed_out",
     "run_blocked_on_approval",
@@ -290,7 +291,7 @@ class Settings:
     labels: Labels = field(default_factory=Labels)
     cost_ceiling_usd: float = 20.0  # per request, over every unit and stage run
     stage_timeout_seconds: int = 1800  # per stage run
-    stage_retries: int = 2  # runs that ended without a result, per stage, before needs_attention
+    stage_retries: int = 2  # runs that ended without a result through a fault of their own, per stage, before needs_attention
     github_writes_per_hour: int = 60
     max_ci_red: int = 3  # red CI runs per unit before needs_attention
     max_not_ready: int = 2  # NOT-READY verdicts, per unit review and per plan check, before needs_attention
@@ -518,7 +519,7 @@ class Unit:
     not_ready_count: int
     verify_failed_count: int
     merge_failed_count: int
-    stage_failures: int  # runs of the current state that ended without a result; reset when the state changes
+    stage_failures: int  # runs of the current state that ended without a result, but for the `machine.uncounted` ones; reset when the state changes
     resume_to: str | None  # the state to go back to from `failed`
     state_since: float  # when the unit entered its state; a stage run counts for this state only from then on
     started_at: float | None

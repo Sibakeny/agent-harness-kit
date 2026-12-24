@@ -74,6 +74,7 @@ class Board:
     complete: bool
     runs: Mapping[str, Look] = field(default_factory=dict)
     labels: Mapping[str, str] = field(default_factory=dict)  # a task's label -> run id
+    listed: frozenset[str] = frozenset()  # the runs Kiro Crew itself named; the others are known by their folders alone
 
     def of(self, run_id: str) -> Look:
         return self.runs.get(run_id) or Look(GONE if self.complete else UNKNOWN)
@@ -234,6 +235,7 @@ class SpawnLauncher(Launcher):
     def board(self) -> Board:
         code, out, _err = self._run(["kirocrew", "spawn", "list"])
         runs, labels, complete = _read_list(out) if code == 0 else ({}, {}, False)
+        named_by_it = frozenset(runs)
         for run_id, found, task in self._recorded():
             listed = runs.get(run_id)
             # The list is the live word; the folder says why a run ended, and stands alone once the list forgot the run.
@@ -242,7 +244,7 @@ class SpawnLauncher(Launcher):
             named = _LABEL.match(task)
             if named and named.group(1) not in labels:
                 labels[named.group(1)] = run_id
-        return Board(code == 0, complete, runs, labels)
+        return Board(code == 0, complete, runs, labels, named_by_it)
 
     def answer(self, run_id: str) -> str | None:
         return _text(self._folder() / run_id / "result.txt") if _RUN_ID.match(run_id) else None

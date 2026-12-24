@@ -433,8 +433,8 @@ class TakeBackTests(unittest.TestCase):
         self.answer(world, name, {"code": "refused", "note": f"no agent in {world.root}/x"})
         world.tick(work=False)
         run = world.request.runs[0]
-        self.assertEqual((run.status, run.note), ("failed", "no agent in <factory>/x"))
-        self.assertEqual(world.request.stage_failures, 1)
+        self.assertEqual((run.status, run.note), ("failed", f"no agent in <factory>/x; {resident.NOT_COUNTED}"))
+        self.assertEqual((world.request.stage_failures, world.uncounted()), (0, ["-:intake:1"]))
         self.assertIn(starts.REFUSED["refused"], world.request.events[-1].data["detail"])
 
     def test_a_refusal_for_a_request_that_was_stopped_moves_nothing(self):
@@ -666,7 +666,7 @@ class InUseTests(unittest.TestCase):
         (world.starts / "in-use.json").unlink()
         (world.starts / "in-use.json").mkdir()
         world.tick()
-        self.assertEqual(world.request.stage_failures, 1)
+        self.assertEqual((world.request.stage_failures, world.uncounted()), (0, ["-:intake:1"]))
         self.assertIn("could not be made or written in", world.request.events[-1].data["detail"])
 
     def test_after_going_back_to_the_command_the_backend_stops_by_itself(self):
@@ -1023,9 +1023,10 @@ class KiroCrewTests(unittest.TestCase):
                 gateway.start = answer
                 world = AppWorld(self).intake()
                 world.starter._begin = lambda *ask: start_role(*ask, gateway.environ())
-                world.until(lambda: world.store.load().requests and world.request.stage_failures)
+                world.until(lambda: world.store.load().requests and world.uncounted())
                 run = world.request.runs[0]
-                self.assertEqual((run.status, run.note), ("failed", answer[1]["error"]))
+                self.assertEqual((run.status, run.note), ("failed", f"{answer[1]['error']}; {resident.NOT_COUNTED}"))
+                self.assertEqual(world.request.stage_failures, 0)
                 self.assertIn(starts.REFUSED[wanted], world.request.events[-1].data["detail"])
                 self.assertEqual(world.host.starts(), [])
 

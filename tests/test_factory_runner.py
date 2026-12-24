@@ -322,6 +322,14 @@ class BoardTests(LauncherCase):
                 self.assertEqual((board.of(B).state, board.of(B).ending), wanted)
                 self.assertEqual(board.find(LABEL), B)
 
+    def test_what_kiro_crew_named_itself_is_told_from_what_a_folder_says(self):
+        self.record(B, state={"task": LABEL, "pid": 5})
+        for listed, named in (("No subagents running\n", set()), (WAITS, {A}), (f"  ⏳ {B}  {LABEL}\n", {B})):
+            with self.subTest(listed):
+                board = self.launcher(True, spawn_list=(0, listed, "")).board()
+                self.assertEqual((board.listed, board.of(B).state), (named, RUNNING))
+        self.assertEqual(self.launcher(True, spawn_list=(1, "", "Error: gateway not running")).board().listed, set())
+
     def test_a_damaged_record_is_no_record(self):
         (self.records / B).mkdir()
         (self.records / B / "state.json").write_text("{", encoding="utf-8")

@@ -22,7 +22,7 @@ from unittest import mock
 import backend_path  # noqa: F401
 
 import kit
-from factory import api, resident, runner
+from factory import api, machine, resident, runner
 from factory.disk_store import DiskStore
 from factory.model import STAGES, Action, Cost, Settings, empty_state
 from factory.ports import MIRROR_WRITES, STATE_MOVING_WRITES, BranchProtection, FakeGitHub, GitHubError, WriteBudget, WriteDeferred, zero_cost
@@ -335,6 +335,10 @@ class World:
 
     def kinds(self) -> list[str]:
         return [event.kind for event in self.request.events]
+
+    def uncounted(self) -> list[str]:
+        """The runs that are on record as ended through no fault of their role, which is no failure."""
+        return [event.data["run"] for event in self.request.events if machine.uncounted(event)]
 
     # --- people
 
@@ -1325,7 +1329,8 @@ class AttentionTests(unittest.TestCase):
             world.tick()
         self.assertEqual((world.request.state, world.request.stage_failures), ("intake", 0))
         self.stopped(world, "run_failed_repeatedly", None)
-        self.assertIn("still alive", world.request.attention.detail)
+        self.assertIn("does not say whether it still lives", world.request.attention.detail)
+        self.assertEqual((world.uncounted(), world.request.stage_failures), (["-:intake:1"] * (machine.MAX_UNCOUNTED + 1), 0))
         self.assertIn("does not say whether the run started", world.request.runs[0].note)
         self.assertEqual(sum(command[1:3] == ["spawn", "run"] for command in world.host.commands), 1)
         world.host.down = False
@@ -1875,8 +1880,8 @@ class UnansweredStartTests(unittest.TestCase):
                 for _ in range(60):
                     world.tick()
                 self.assertEqual((world.request.state, world.request.attention.reason), ("needs_attention", "run_failed_repeatedly"))
-                self.assertEqual([argv[8].split("\n")[0].rsplit("/", 1)[1] for argv in world.host.starts()], ["1", "2", "3"])
-                self.assertEqual([run.status for run in world.request.runs], ["failed"] * 3)
+                self.assertEqual([argv[8].split("\n")[0].rsplit("/", 1)[1] for argv in world.host.starts()], ["1", "2", "3", "4", "5", "6"])
+                self.assertEqual([run.status for run in world.request.runs], ["failed"] * 6)
                 wanted = "their versions do not fit" if answer[0] == 2 else "the start was not answered, and no such run is there"
                 self.assertIn(wanted, world.request.attention.detail)
                 if answer[2].startswith("Error: "):
@@ -1885,14 +1890,14 @@ class UnansweredStartTests(unittest.TestCase):
                 world.press("resume", world.request.id)
                 world.until_state("awaiting_approval")
 
-    def test_it_is_a_failure_after_the_grace_and_not_before(self):
+    def test_it_is_given_up_after_the_grace_and_not_before_and_is_no_failure_of_the_role(self):
         world = self.unanswered()
         world.now = world.request.runs[0].started_at + resident.START_GRACE - 1
         world.tick(seconds=1)
         self.assertEqual((world.request.runs[0].status, len(world.host.starts())), ("starting", 1))
         world.tick()
         self.assertEqual([run.status for run in world.request.runs], ["failed", "starting"])
-        self.assertEqual((world.request.stage_failures, len(world.host.starts())), (1, 2))
+        self.assertEqual((world.request.stage_failures, world.uncounted(), len(world.host.starts())), (0, ["-:intake:1"], 2))
 
     def test_what_is_known_of_it_outlives_the_process(self):
         world = self.unanswered()
@@ -2222,7 +2227,8 @@ class LateRunTests(unittest.TestCase):
                         self.verified(world, order[1], last)
                         world.tick(work=False)
                         self.assertEqual(world.request.units[0].state, "verifying")
-                        self.assertEqual(world.request.units[0].stage_failures, 1)  # the first was a failure when it was given up; the second never is
+                        # The first is on record since it was given up; the second never is. Neither is a failure.
+                        self.assertEqual((world.uncounted(), world.request.units[0].stage_failures), (["u1:verify:1"], 0))
                         self.assertNotIn("verify_failed", world.kinds())
                         world.host.scripts["u1/verify"] = []
                         world.until_state("done")
@@ -2360,7 +2366,7 @@ class LateRunTests(unittest.TestCase):
         self.assertEqual((len(world.runs("implement")), self.statuses(world)[-1]), (2, (2, "finished", True)))
 
     def test_one_that_comes_while_the_request_is_stopped_spoils_what_waits_for_the_resume(self):
-        world = self.verifying(max_parallel_runs=2, stage_retries=3)
+        world = self.verifying(max_parallel_runs=2, stage_retries=1)
         world.host.scripts["u1/security"] = ["it broke"] * 2
         self.second(world)
         world.until_state("needs_attention")
@@ -2393,7 +2399,7 @@ class LateRunTests(unittest.TestCase):
         started = world.runs("verify")[1].started_at
         world.now = started + resident.START_GRACE - 1
         world.tick(work=False, seconds=0)
-        self.assertEqual((self.starts(world, "u1/verify/3"), world.request.units[0].stage_failures), ([], 1))
+        self.assertEqual((self.starts(world, "u1/verify/3"), world.uncounted()), ([], ["u1:verify:1"]))
         late = self.arrive(world, "u1/verify/2")
         for _ in range(4):
             world.tick(work=False)
@@ -2408,7 +2414,12 @@ class LateRunTests(unittest.TestCase):
         world.host.unanswered = None
         world.now = world.runs("verify")[1].started_at + resident.START_GRACE
         world.tick(work=False)
-        self.assertEqual((world.request.units[0].stage_failures, world.store.load().cursor["watch"], len(self.starts(world, "u1/verify/3"))), (2, [], 1))
+        self.assertEqual((world.uncounted(), world.store.load().cursor["watch"], len(self.starts(world, "u1/verify/3"))), (["u1:verify:1", "u1:verify:2"], [], 0))
+        self.assertEqual(world.host.labels()[-1], "u1/security/1")  # the stage beside it goes on
+        world.host.work()
+        world.now += resident.START_GRACE  # after the second the next start waits a while
+        world.tick(work=False)
+        self.assertEqual(len(self.starts(world, "u1/verify/3")), 1)
         self.assertEqual(world.runs("verify")[1].note, "the start was not answered; its answer was not used: a run that was given up came through and worked beside it")
         world.until_state("done")
 
@@ -2427,18 +2438,19 @@ class LateRunTests(unittest.TestCase):
     def test_two_that_never_come_are_two(self):
         """Two stages side by side, both asked for without an answer and both given up. Each counts for itself, as it does
         when nothing came late; and when the first of them is one too many, the other is let go."""
-        for retries, state, failures in ((5, "building", 4), (2, "needs_attention", 0)):  # a unit that stops starts its count anew
-            with self.subTest(retries=retries):
-                world = self.verifying(max_parallel_runs=2, stage_retries=retries)
+        given_up = ["u1:verify:1", "u1:security:1", "u1:verify:2", "u1:security:2"]
+        for allowed, state, written in ((5, "building", given_up), (1, "needs_attention", given_up[:3])):
+            with self.subTest(allowed=allowed), mock.patch.object(machine, "MAX_UNCOUNTED", allowed):
+                world = self.verifying(max_parallel_runs=2)
                 world.now = world.request.runs[-1].started_at + resident.START_GRACE
                 world.tick(work=False, seconds=10)
                 world.host.complete(self.arrive(world, "u1/verify/1"), "late")
                 world.tick(work=False)
                 self.assertEqual((self.statuses(world), self.statuses(world, "security")), ([(1, "failed", True), (2, "failed", False)], [(1, "failed", False), (2, "failed", False)]))
-                self.assertEqual((world.request.units[0].stage_failures, len(world.store.load().cursor["watch"])), (2, 2))
+                self.assertEqual((world.uncounted(), len(world.store.load().cursor["watch"])), (given_up[:2], 2))
                 world.now = world.request.runs[-1].started_at + resident.START_GRACE
                 world.tick(work=False)
-                self.assertEqual((world.request.state, world.request.units[0].stage_failures, world.store.load().cursor["watch"]), (state, failures, []))
+                self.assertEqual((world.request.state, world.uncounted(), world.store.load().cursor["watch"]), (state, written, []))
                 self.assertNotIn("request_step_failed", world.status.warnings)
 
     def test_one_of_an_old_text_is_no_failure_of_the_new_one(self):
@@ -2458,16 +2470,16 @@ class LateRunTests(unittest.TestCase):
         world.tick(work=False)
         self.assertEqual((world.request.stage_failures, len(self.starts(world, "-/intake/3"))), (0, 1))
 
-    def test_one_that_timed_out_and_was_never_seen_is_counted_once(self):
+    def test_one_that_timed_out_and_was_never_seen_is_written_down_once(self):
         world = self.verifying(stage_timeout_seconds=600)
         with mock.patch.object(Host, "_row", staticmethod(lambda _run_id, _run: "  something new")):
             for _ in range(12):
                 world.tick(work=False)
-        self.assertEqual((self.statuses(world), world.request.units[0].stage_failures), ([(1, "timed_out", False)], 1))
+        self.assertEqual((self.statuses(world), world.uncounted()), ([(1, "timed_out", False)], ["u1:verify:1"]))
         world.host.unanswered = None
         world.host.scripts["u1/verify"] = ["hang"]
         world.tick(work=False)
-        self.assertEqual((world.request.units[0].stage_failures, world.store.load().cursor["watch"], len(self.starts(world, "u1/verify/2"))), (1, [], 1))
+        self.assertEqual((world.uncounted(), world.store.load().cursor["watch"], len(self.starts(world, "u1/verify/2"))), (["u1:verify:1"], [], 1))
 
     def unanswered_and_down(self, step: str, starts: int) -> World:
         """So many starts of a step were not answered, one after the other. Then the process is down for ten minutes."""
@@ -2484,10 +2496,10 @@ class LateRunTests(unittest.TestCase):
         return world
 
     def failures(self, world: World, step: str) -> tuple[int, list[str]]:
-        """How many are counted, and the attempts that are said not to be there."""
+        """How many of the step are on record as not begun, and the attempts that are said not to be there."""
+        stage = step.split("/")[1]
         said = [event.data["detail"] for event in world.request.events if event.kind == "run_failed" and "no such run is there" in event.data["detail"]]
-        place = world.request.units[0] if step == "u1/verify" else world.request
-        return place.stage_failures, [one.split(":")[0].rsplit(" ", 1)[1] for one in said]
+        return sum(f":{stage}:" in run for run in world.uncounted()), [one.split(":")[0].rsplit(" ", 1)[1] for one in said if one.startswith(f"{stage},")]
 
     def test_one_that_came_while_nobody_looked_is_not_said_to_be_missing(self):
         """Neither of two starts was answered, and both runs came while the process was down. The second is given up as the
@@ -2558,7 +2570,7 @@ class LateRunTests(unittest.TestCase):
                 world.ask()
                 world.host.unanswered = UnansweredStartTests.ANSWERS["busy"]
                 asked, came = [], {}
-                for _ in range(200):  # an end also when no start is made at all; 5 seconds a tick need about 60
+                for _ in range(600):  # an end also when no start is made at all; 5 seconds a tick need about 350
                     if asked and world.request.state == "needs_attention":
                         break
                     asked += [world.now] * (len(world.host.starts()) - len(asked))
@@ -2568,7 +2580,7 @@ class LateRunTests(unittest.TestCase):
                         elif place in came and world.now - at >= 130 and world.host.runs[came[place]]["state"] == "running":
                             world.host.complete(came[place], "late")
                     world.tick(work=False, seconds=poll)
-                self.assertEqual((len(world.host.starts()), world.request.attention and world.request.attention.reason), (3, "run_failed_repeatedly"))
+                self.assertEqual((len(world.host.starts()), world.request.attention and world.request.attention.reason), (6, "run_failed_repeatedly"))
 
     def test_what_kiro_crew_said_of_a_start_has_no_secret_in_it(self):
         world = World(self)

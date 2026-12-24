@@ -54,6 +54,9 @@ RESUME = "<"  # back to the state recorded in `resume_to`
 # checked and reviewed. Each time costs a run that takes the branch in and a review. shortcut: a number of the code; it becomes a
 # setting when a team's default branch moves faster than that.
 MAX_BRANCH_BEHIND = 5
+# How many runs of one stage may end through no fault of their role (`uncounted`) before a person looks. More than the failures a
+# team allows by default, for nobody did anything wrong; but each may have cost what a run costs, and what is in the way may stay there.
+MAX_UNCOUNTED = 5
 WHO_PERSON, WHO_FACTORY, WHO_GITHUB, WHO_CLOCK = "person", "factory", "github", "clock"
 
 
@@ -158,13 +161,32 @@ UNIT_CONSEQUENCES: dict[str, str] = {
 Guard = Callable[[Request, Unit | None, Event, Settings], bool]
 
 
+def uncounted(event: Event) -> bool:
+    """Whether a run ended without a result and through no fault of its role: it was lost while no factory ran, or Kiro Crew did not
+    start it. The resident process says so of what it saw for itself, and of nothing a role wrote or answered."""
+    return event.data.get("counted") is False
+
+
+def uncounted_ends(request: Request, unit_id: str | None, run_id: str) -> list[float]:
+    """When runs of this run's stage ended so, since the request (or its unit) entered its state and a person last pressed `resume`. Read
+    from the record. Each stage has its own count: a stop of the factory takes every run that worked, and that is one time for each."""
+    since = request.state_since if unit_id is None else request.unit(unit_id).state_since
+    stage = run_id.rpartition(":")[0]
+    return [one.at for one in _since_resumed(request) if uncounted(one) and one.at >= since and one.data.get("run", "").rpartition(":")[0] == stage]
+
+
+def _since_resumed(request: Request) -> tuple[Event, ...]:
+    return request.events[max((at for at, one in enumerate(request.events) if one.kind == "resumed"), default=0):]
+
+
 def _counter(request: Request, unit: Unit | None, event: Event) -> int:
     """The count the event's limit is measured against, before this event is added."""
     if event.kind == "plan_check_not_ready":
         return request.plan_not_ready_count
     if event.kind == "branch_behind":  # read from the record: how often it was so since a person last pressed `resume`
-        since = max((at for at, one in enumerate(request.events) if one.kind == "resumed"), default=0)
-        return sum((one.kind, one.unit_id) == (event.kind, event.unit_id) for one in request.events[since:])
+        return sum((one.kind, one.unit_id) == (event.kind, event.unit_id) for one in _since_resumed(request))
+    if uncounted(event):
+        return len(uncounted_ends(request, event.unit_id, event.data["run"]))
     if unit is None:
         return request.stage_failures
     return {
@@ -176,6 +198,8 @@ def _counter(request: Request, unit: Unit | None, event: Event) -> int:
 
 
 def _limit(event: Event, settings: Settings) -> int:
+    if uncounted(event):
+        return MAX_UNCOUNTED
     return {
         "plan_check_not_ready": settings.max_not_ready,
         "review_not_ready": settings.max_not_ready,
@@ -356,7 +380,7 @@ def _apply_request(request: Request, row: Transition, event: Event) -> Request:
             changes["units"] = tuple(_resumed(unit) if unit.spec.id == request.attention.unit_id else unit for unit in request.units)
     elif to == SAME:
         to = request.state
-        if event.kind in ("run_failed", "run_timed_out"):
+        if event.kind in ("run_failed", "run_timed_out") and not uncounted(event):
             changes["stage_failures"] = request.stage_failures + 1
     if event.kind == "input_changed":
         if request.approval is not None:
@@ -434,7 +458,7 @@ def _apply_unit(request: Request, unit: Unit, row: Transition, event: Event) -> 
     to = row.to
     if to == SAME:
         to = unit.state
-        changes["stage_failures"] = unit.stage_failures + 1
+        changes["stage_failures"] = unit.stage_failures + (0 if uncounted(event) else 1)
     else:
         changes["stage_failures"] = 0
     counters = {"ci_red": "ci_red_count", "review_not_ready": "not_ready_count", "verify_failed": "verify_failed_count", "merge_failed": "merge_failed_count"}
