@@ -14,15 +14,13 @@ The page is in English and in Japanese and follows the dashboard's language. A
 link at the top of it opens the form for
 [requests and bug reports](docs/app.md#requests-and-bug-reports) on GitHub.
 
-The pictures show made-up data. All but the factory's were taken with an earlier
-layout: the tabs across the top are now a menu at the side with the factory in
-it, and the kit's agents no longer use the model `auto`.
+The pictures show made-up data.
 
 ### Live graph
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/live-dark.png">
-  <img alt="The live graph: a chat on the left, the subagents it started on the right, and the one you picked in words" src="assets/screenshots/live-light.png">
+  <img alt="The live graph: chats on the left, the subagents they started on the right, and the details of the one you picked" src="assets/screenshots/live-light.png">
 </picture>
 
 Every chat, scheduled run and subagent is a card, with a line from each one to
