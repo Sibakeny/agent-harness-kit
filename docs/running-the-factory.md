@@ -120,7 +120,7 @@ is lost: "Resume" brings the question again, on the request's page.
 an agent uses a tool, the factory stops a request at the first role that has a
 shell. A role before it may already wait for an answer there, because it writes
 files. With `--start-with app` it stops before the first role, whatever that
-role has.
+role has. The factory reads that setting and never changes it.
 
 ## What it needs, in detail
 
@@ -138,13 +138,14 @@ your terminal; `command -v kirocrew` says whether the last one is there. When
 says so in one line and does not start. The same goes for a data folder with a
 `:` in its path.
 
-**The login of `git`.** `gh auth setup-git` lets `git` push without asking for a
-password. This is for the roles, whose `git` goes by your settings. The
-factory's own `git` gets its login from `gh` alone, and not from `~/.netrc`. It
-follows no setting from your home folder or the machine, except which files to
-ignore and how lines end. Those are `core.excludesFile` and `core.autocrlf`. The
-factory looks for them in `~/.gitconfig` and `~/.config/git/config`, and not in
-a file that one of these includes.
+**The login of `git`.** `git` has to push to `https://github.com/owner/name.git`
+without asking for a password; `gh auth setup-git` sets that up. This is for the
+roles, whose `git` goes by your settings. The factory's own `git` gets its login
+from `gh` alone, and not from `~/.netrc`. It follows no setting from your home
+folder or the machine, except which files to ignore and how lines end. Those are
+`core.excludesFile` and `core.autocrlf`. The factory looks for them in
+`~/.gitconfig` and `~/.config/git/config`, and not in a file that one of these
+includes.
 
 **Checks.** Without any check on a pull request nothing is merged: the factory
 waits for one, 30 minutes by default, and then counts the pull request as

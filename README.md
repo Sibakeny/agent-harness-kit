@@ -273,7 +273,7 @@ what you can do ([every step](docs/running-the-factory.md#what-happens)).
   `kirocrew`, all on the `PATH` of your terminal. If `kirocrew` is not there, add
   `~/.kiro/crew/kirocrew-bin` to the `PATH`.
 - `gh` signed in (`gh auth login`) as someone who can write to the repository,
-  and `git` able to push without a password (`gh auth setup-git`).
+  and `git` able to push over HTTPS without a password (`gh auth setup-git`).
 - Checks that run on pull requests, such as a GitHub Actions workflow. Without
   any, nothing is merged.
 - A default branch that takes a pull request once its checks are green: no merge

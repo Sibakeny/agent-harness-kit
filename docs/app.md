@@ -327,8 +327,10 @@ starts no other program, and has no install script and no hook. This chapter is
 about the backend and the page. The factory is a second program, which only you
 start: [Running the factory](running-the-factory.md) says what it does. Of the
 two programs, Kiro Crew's trust prompt and its app sandbox cover the backend
-only. The factory runs outside both, like any program you start in a terminal.
-Unless you start it with `--start-with app`, the backend has no agent started.
+only. The factory runs outside both, like any program you start in a terminal,
+and it does start others: `gh`, `git` and `kirocrew`, and through that the
+agents. Unless you start it with `--start-with app`, the backend has no agent
+started.
 
 **What it reads**
 
