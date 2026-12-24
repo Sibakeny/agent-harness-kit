@@ -6,11 +6,14 @@ The world of these tests is the one of `test_factory_resident`.
 from __future__ import annotations
 
 import dataclasses
+import json
 import unittest
+from unittest import mock
 
 import backend_path  # noqa: F401
 from test_factory_resident import Crash, World
 from test_factory_resident_stops import Case
+from test_factory_starts import AppWorld
 
 from factory import machine, resident
 from factory.disk_store import DiskStore
@@ -111,6 +114,43 @@ class LostOverAStopTests(LostCase):
                 end(world.host, world.host.last())
                 world.tick(work=False)
                 self.assertEqual((world.uncounted(), self.failures(world)), ([], 1))
+
+    def test_one_this_process_started_itself_counts_also_under_an_id_that_was_there_before(self):
+        """The process before had only written the run down, or its ask was taken back. The role fails before it is seen at work."""
+        for name, end in self.ENDS.items():
+            if name == "it says that it never began":  # so it is no failure, whoever asked for it
+                continue
+            with self.subTest(name):
+                world = World(self)
+                world.host.scripts["-/intake"] = [lambda run_id, end=end, world=world: end(world.host, run_id)]
+                world.ask()
+                with mock.patch.object(world.host, "arrive", side_effect=Crash("before the start")), self.assertRaises(Crash):
+                    world.tick()
+                self.assertEqual([(run.id, run.status, run.ref) for run in world.request.runs], [("-:intake:1", "starting", None)])
+                world.start()
+                world.until(lambda: world.host.runs)
+                self.assertEqual((world.host.labels(), world.request.runs[0].id), (["-/intake/1"], "-:intake:1"))
+                world.tick(work=False)
+                self.assertEqual((world.uncounted(), self.failures(world)), ([], 1))
+
+    def test_one_that_is_asked_for_anew_after_the_ask_before_was_taken_back_counts(self):
+        """With `--start-with app` that ask still lies there after the restart. Nothing began, so its id is used again."""
+        world = AppWorld(self)
+        world.host.scripts["-/intake"] = ["it broke"]
+        world.backend = False
+        world.ask()
+        (world.starts / "alive.json").write_text(json.dumps({"at": world.now}), encoding="utf-8")
+        with mock.patch.object(world.process.launcher, "_sleep", side_effect=Crash("while it waits")), self.assertRaises(Crash):
+            world.tick()
+        self.assertEqual(([run.id for run in world.request.runs], len(world.files())), (["-:intake:1"], 1))
+        world.start()
+        world.tick()
+        self.assertEqual((world.request.runs, world.files(), world.begun), ((), [], []))  # taken back, and off the record
+        world.backend = True
+        world.until(lambda: world.host.runs)
+        self.assertEqual(world.request.runs[0].id, "-:intake:1")
+        world.tick(work=False)
+        self.assertEqual((world.uncounted(), self.failures(world)), ([], 1))
 
     def test_an_answer_that_was_there_before_the_start_is_taken(self):
         for unit_id in STEPS:
@@ -358,12 +398,18 @@ class NoWordTests(LostCase):
 class NotStartedTests(LostCase):
     """Kiro Crew does not take a start. Each next one is asked for a little later, and a person hears of it in the end."""
 
+    def until_it_stops(self, world: World) -> None:
+        for _ in range(200):  # twice as long as the waits take together
+            if world.store.load().requests and world.request.state == "needs_attention":
+                return
+            world.tick(seconds=10)
+        self.fail(f"nobody was asked after {len(world.request.runs)} starts")
+
     def test_the_waits_grow_and_the_sixth_asks_a_person(self):
         world = World(self)
         world.ask()
         world.host.unanswered = REFUSED
-        while not world.store.load().requests or world.request.state != "needs_attention":
-            world.tick(seconds=10)
+        self.until_it_stops(world)
         at = [run.started_at for run in world.request.runs]
         self.assertEqual([round(after - before, -1) for before, after in zip(at, at[1:])], [10, 90, 180, 270, 360])
         self.assertEqual((world.request.attention.reason, self.failures(world), len(world.uncounted())), ("run_failed_repeatedly", 0, machine.MAX_UNCOUNTED + 1))
@@ -373,8 +419,8 @@ class NotStartedTests(LostCase):
             world.press("resume", world.request.id)
             world.tick(seconds=10)
             self.assertEqual((world.request.state, len(world.request.runs)), ("intake", number + 1))  # at once
-            while number == 6 and world.request.state != "needs_attention":
-                world.tick(seconds=10)
+            if number == 6:
+                self.until_it_stops(world)
         world.host.unanswered = None
         self.goes_on(world)
 

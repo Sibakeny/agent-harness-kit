@@ -284,7 +284,9 @@ What it says is in `journalctl --user -u agent-harness-kit-factory`.
 
 ### After an update of the app
 
-Start the factory anew, or the old program runs on.
+When no role is running, [stop the factory](../README.md#stop-it) before you
+update: a role that is cut off while the factory runs counts as a failure.
+Start the factory anew after it, or the old program runs on.
 
 - If it does not start and speaks of `factory/state.json`, first [move its
   record](../README.md#move-the-factorys-record-once).

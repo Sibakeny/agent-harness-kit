@@ -189,8 +189,9 @@ class Resident:
         self._let_start: set[tuple[str, str]] = set()  # the runs a person let start that were seen waiting for a free place after it
         self._asked_for: set[tuple[str, str]] = set()  # the runs whose start was asked for in this tick
         self._began = self._said_alive = self.now
-        # The runs an earlier process left, for as long as this one has not seen them live. One that turns out to have ended without a
-        # result did so while no factory looked. It is what this process saw for itself, so no role can bring it about by what it writes.
+        # The runs an earlier process left, for as long as this one has not seen them live or started them itself. One that turns out to
+        # have ended without a result did so while no factory looked. It is what this process saw for itself, so no role can bring it
+        # about by what it writes.
         self._inherited = {(request.id, run.id) for request in self.state.requests for run in request.runs if run.status in LIVE}
         self._behind = False  # whether the machine's clock is behind the times on record
         self._protection: tuple[float, bool | None] | None = None
@@ -1302,6 +1303,7 @@ class Resident:
         request = self._with(request, run)
         self._save(request)
         self._asked_for.add((request.id, run.id))
+        self._inherited.discard((request.id, run.id))  # also under an id an earlier process used, this start is its own
         self._begin(request, run, lambda: self.launcher.start(run.role, run.model, task))
 
     def _begin(self, request: Request, run: StageRun, start: Callable[[], str | None]) -> None:
