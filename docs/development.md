@@ -168,3 +168,46 @@ can take their place.
    the two pictures change only `data-theme` on `<html>`.
 6. Look for mail addresses, folders of a machine and keys in the words on the
    page, and keep each file under 1 MB.
+
+## The two READMEs
+
+`README.md` is in English. The app's pages, its error messages and the tests
+name its headings. `README.ja.md` says the same in Japanese, for people who read
+only that one. Change the English one first, and the Japanese one in the same
+pull request. Neither is longer than 450 lines.
+
+**What is the same in both.** No test compares them, so check it by hand:
+
+1. The headings: how many there are, their levels and their order.
+2. The lines in the code blocks. A comment may be translated.
+3. The pictures: each `src` and `srcset`, in the same order.
+4. In each section, how many numbered steps, bullets and table rows there are.
+5. In each section, the versions, amounts, times and counts, such as 0.16.1,
+   2.32, 20 US dollars, two hours and ten starts.
+
+The first command compares 1 and 4, the second 3, the third 2. Each prints
+nothing when the two agree:
+
+```bash
+diff <(grep -oE '^ *(#+|-|[0-9]+[.]|[|]) ' README.md) <(grep -oE '^ *(#+|-|[0-9]+[.]|[|]) ' README.ja.md)
+diff <(grep -oE '(src|srcset)="[^"]+"' README.md) <(grep -oE '(src|srcset)="[^"]+"' README.ja.md)
+diff <(awk '/^ *```/ { c = !c; next } c' README.md) <(awk '/^ *```/ { c = !c; next } c' README.ja.md)
+```
+
+For 5, read the two side by side, section by section. The Japanese need not be
+word for word, but no fact or step may be missing, and no warning may be weaker
+than in English.
+
+**How the Japanese one is written.**
+
+- A paragraph or a list item is one line, with at most 300 characters to read.
+  GitHub shows a line break as a space, which leaves a gap inside a Japanese
+  sentence.
+- `Run the factory`, every heading under it, and
+  `Move the factory's record, once` have the English name in parentheses,
+  because the app sends people there by that name. A link to such a heading is
+  `#工場を動かす-run-the-factory`.
+- The words are those of the Japanese tables in `ui/src/words.ts` and
+  `ui/src/factory/words.ts`. A button has its English name beside it the first
+  time.
+- A link to a document in English is followed by `(英語)`.
