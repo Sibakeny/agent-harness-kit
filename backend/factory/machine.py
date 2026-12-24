@@ -182,13 +182,11 @@ def uncounted_ends(request: Request, unit_id: str | None, run_id: str) -> list[f
 
 def blocked_starts(request: Request, unit_id: str | None, run_id: str) -> list[float]:
     """When starts of this run's stage were not allowed or were refused (`run_blocked_on_approval`), since the request (or its unit)
-    entered its state and a person last pressed `resume`. Each stage has its own count, like `uncounted_ends`."""
+    entered its state and a person last pressed `resume`. Each stage of each unit has its own count, like `uncounted_ends`: the run's
+    id names the unit."""
     since = request.state_since if unit_id is None else request.unit(unit_id).state_since
     stage = run_id.rpartition(":")[0]
-    return [
-        one.at for one in _since_resumed(request)
-        if one.kind == "run_blocked_on_approval" and one.unit_id == unit_id and one.at >= since and one.data.get("run", "").rpartition(":")[0] == stage
-    ]
+    return [one.at for one in _since_resumed(request) if one.kind == "run_blocked_on_approval" and one.at >= since and one.data.get("run", "").rpartition(":")[0] == stage]
 
 
 def _since_resumed(request: Request) -> tuple[Event, ...]:
