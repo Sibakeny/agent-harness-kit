@@ -348,6 +348,114 @@ describe('FactoryCreate', () => {
     expect(screen.getByTestId('factory-create-start-note')).toBeTruthy()
   })
 
+  /** The heading of each group of the form, and how a screen reader names that group. */
+  const groups = () => [...screen.getByTestId('factory-create-form').querySelectorAll('[role="group"][aria-labelledby]')].map((one) => [one.querySelector('h3')!.textContent, document.getElementById(one.getAttribute('aria-labelledby')!) === one.querySelector('h3')])
+  /** The box in the bar that says what is wrong. */
+  const messages = () => screen.getByTestId('factory-create-dock').querySelector<HTMLElement>('.ahk-dock-messages')!
+  /** What a field is marked with, and the sentence that mark leads to. */
+  const marksOf = (name: string) => [field(name).getAttribute('aria-invalid'), (field(name).getAttribute('aria-describedby') ?? '').split(' ').filter(Boolean).map((id) => document.getElementById(id)?.textContent).join(' ')]
+  const send = () => act(async () => void fireEvent.click(screen.getByTestId('factory-create-send')))
+
+  it('is one card in two groups, with the button in the bar at its end, and names the repository once', async () => {
+    for (const settings of [noRepo, async () => example<Settings>('settings.json')]) {
+      await show({ settings, status: async () => running(false) })
+      const form = screen.getByTestId('factory-create-form')
+      const dock = screen.getByTestId('factory-create-dock')
+      expect(form.matches('.ahk-screen-body > form.ahk-card')).toBe(true)
+      expect(groups()).toEqual([['依頼の内容', true], ['対象のリポジトリ', true]])
+      expect(form.lastElementChild).toBe(dock)
+      expect(dock.contains(screen.getByTestId('factory-create-send'))).toBe(true)
+      expect(screen.getByTestId('factory-create-send').getAttribute('type')).toBe('submit')
+      expect(form.textContent!.split('対象のリポジトリ')).toHaveLength(2)
+      // Its button leads to another page: inside the form it could send it.
+      expect(form.contains(screen.getByTestId('factory-not-running'))).toBe(false)
+      if (field('repo').tagName === 'INPUT') expect(screen.getByLabelText('対象のリポジトリ', { selector: 'input' })).toBe(field('repo'))
+      cleanup()
+    }
+  })
+
+  it('says in the bar what is wrong, moves the focus to that field and marks it, until it is typed in', async () => {
+    await show({ settings: noRepo })
+    // Nothing wrong yet: the box is there, empty, and no stop for Tab.
+    expect([messages().childNodes.length, messages().hasAttribute('tabindex'), messages().hasAttribute('role')]).toEqual([0, false, false])
+    const steps: [string, string, string, string][] = [
+      ['title', '題名を書いてください。', 'title', 'A'],
+      ['body', '見出しの下に、作りたい物を書いてください。', 'body', ' '],
+      ['body', '本文を書いてください。', 'body', 'A dark theme'],
+      ['repo', '対象のリポジトリを書いてください。', 'repo', 'me'],
+      ['repo', 'リポジトリは owner/name の形で書いてください。URL や、名前だけでは送れません。', 'repo', 'me/app'],
+    ]
+    for (const [name, said, typed, value] of steps) {
+      screen.getByTestId('factory-create-send').focus()
+      await send()
+      expect(messages().contains(screen.getByTestId('factory-create-missing')), said).toBe(true)
+      expect([messages().tabIndex, messages().getAttribute('role'), messages().getAttribute('aria-label')]).toEqual([0, 'group', 'フォームの知らせ'])
+      expect(document.activeElement, said).toBe(field(name))
+      expect(marksOf(name)).toEqual(['true', said])
+      expect(screen.getByTestId('factory-create-form').querySelectorAll('[aria-invalid]')).toHaveLength(1)
+      type(typed, value)
+      expect(marksOf(name)).toEqual([null, ''])
+      expect(text('factory-create-missing')).toBe(said) // still there to read while it is being put right
+    }
+    await send()
+    expect(screen.getByTestId('factory-waiting')).toBeTruthy()
+  })
+
+  it('goes to the body when it is too big, and marks it for as long as it is', async () => {
+    await show()
+    type('title', 'A')
+    type('body', '費'.repeat(22000))
+    expect(messages().contains(screen.getByTestId('factory-create-too-big'))).toBe(true)
+    screen.getByTestId('factory-create-send').focus()
+    await send()
+    expect(document.activeElement).toBe(field('body'))
+    expect(marksOf('body')).toEqual(['true', text('factory-create-too-big')])
+    type('body', '費')
+    expect(marksOf('body')).toEqual([null, ''])
+    expect(messages().childNodes).toHaveLength(0)
+  })
+
+  it('says in the bar that the backend refused, and leaves the focus and the fields as they are', async () => {
+    await show({ create: async () => Promise.reject(refusal(500, 'server_error', 'x')) })
+    type('title', 'A')
+    type('body', 'A dark theme')
+    const button = screen.getByTestId('factory-create-send')
+    button.focus()
+    await send()
+    expect(messages().contains(screen.getByTestId('factory-create-error'))).toBe(true)
+    expect(document.activeElement).toBe(button)
+    expect(screen.getByTestId('factory-create-form').querySelector('[aria-invalid]')).toBeNull()
+  })
+
+  it('moves the focus to the card that waits once it is sent, but not from where someone has moved on to', async () => {
+    for (const away of [false, true]) {
+      let accept!: () => void
+      const { client } = fakeFactory()
+      await show({ create: (body) => new Promise((done) => (accept = () => void client.create(body).then(done))) })
+      const elsewhere = document.body.appendChild(document.createElement('button'))
+      type('title', 'A')
+      type('body', 'A dark theme')
+      screen.getByTestId('factory-create-send').focus()
+      await send()
+      if (away) elsewhere.focus()
+      await act(async () => accept())
+      const card = screen.getByTestId('factory-waiting').closest('.ahk-card')
+      expect(card!.getAttribute('tabindex')).toBe('-1')
+      expect(document.activeElement).toBe(away ? elsewhere : card)
+      elsewhere.remove()
+      cleanup()
+    }
+  })
+
+  it('sends once, also when Enter is pressed in a field while it is being sent', async () => {
+    const { calls } = await show({ create: () => new Promise(() => undefined) })
+    type('title', 'A')
+    type('body', 'A dark theme')
+    for (let press = 0; press < 3; press += 1) await act(async () => void fireEvent.submit(screen.getByTestId('factory-create-form')))
+    expect(text('factory-create-send')).toBe('送っています')
+    expect(calls.filter((call) => call.name === 'create')).toHaveLength(1)
+  })
+
   it('waits as before when whether the factory runs cannot be read', async () => {
     await show({ actions: async () => example<ActionList>('actions.json'), status: async () => Promise.reject(refusal(500, 'server_error', 'x')) })
     type('title', 'A')

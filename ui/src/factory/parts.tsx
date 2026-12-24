@@ -4,9 +4,10 @@
 // times into words.
 
 import { Btn } from '@kirocrew/app-sdk/ui'
-import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { Children, Fragment, useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { failure } from '../api'
 import { REQUEST_STATES, UNIT_STATES, type Action, type Cost, type Current, type FactoryStatus, type Outcome, type Request, type RequestState, type Settings, type Stage, type StageRun, type Unit, type UnitState } from '../factoryTypes'
+import { Dock } from '../Screen'
 import { dollars, credits, when, type Words } from '../words'
 import type { FactoryClient } from './api'
 import { marked } from './marked'
@@ -414,6 +415,53 @@ export function NotRunning({ status, words, onStatus }: { status: FactoryStatus 
       </Btn>
     </div>
   )
+}
+
+/**
+ * The bar at the end of a form, inside its card: what is wrong with the form or why it could not be sent, and the button under
+ * that. The box of messages is always drawn, and with nothing in it no stop for Tab.
+ */
+export function FormDock({ messages, words, children, testId }: { messages: ReactNode[]; words: FactoryWords; children: ReactNode; testId: string }) {
+  const said = Children.toArray(messages)
+  return (
+    <Dock
+      data-testid={testId}
+      notice={
+        <div className="ahk-dock-messages" {...(said.length ? { tabIndex: 0, role: 'group', 'aria-label': words.formMessages } : {})}>
+          {said}
+        </div>
+      }
+    >
+      {children}
+    </Dock>
+  )
+}
+
+/** What marks a field as wrong, with the ids of the sentences in the bar that say how; nothing without one. */
+export function wrongBy(...ids: (string | false)[]): { 'aria-invalid'?: true; 'aria-describedby'?: string } {
+  const said = ids.filter(Boolean).join(' ')
+  return said ? { 'aria-invalid': true, 'aria-describedby': said } : {}
+}
+
+/**
+ * Where the keyboard goes on after a press on the button of a form. `refused`: to the first field marked as wrong, which may be
+ * far from the bar that says so. `sent`: to the card that waits for the factory, since the button went away with the form;
+ * someone who has moved on in the meantime stays where they are. Both wait until the page is drawn anew: the marks, and the
+ * room the bar takes, are only then as they will be.
+ */
+export function useFormFocus(): { form: RefObject<HTMLFormElement>; card: RefObject<HTMLDivElement>; refused: () => void; sent: () => void } {
+  const form = useRef<HTMLFormElement>(null)
+  const card = useRef<HTMLDivElement>(null)
+  const [refusals, setRefusals] = useState(0)
+  const [sends, setSends] = useState(0)
+  useEffect(() => {
+    if (refusals) form.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus()
+  }, [refusals])
+  useEffect(() => {
+    const at = document.activeElement
+    if (sends && (!at || at === document.body)) card.current?.focus()
+  }, [sends])
+  return { form, card, refused: () => setRefusals((before) => before + 1), sent: () => setSends((before) => before + 1) }
 }
 
 /** The places of the note below: its id, for the button it is about, and its name in the tests. */

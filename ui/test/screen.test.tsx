@@ -315,4 +315,35 @@ describe('the shared parts', () => {
     expect(STYLES).toMatch(/@media \(max-height: 479px\) \{ \.ahk-dock \{ position: static; \}/)
     expect(FACTORY_STYLES).toMatch(/\.ahk-f-about > summary:focus-visible \{ outline: 2px solid var\(--accent\)/)
   })
+
+  it('look as the design has them on the factory’s pages: a line between two groups, a bar as wide as its card, a square mark', () => {
+    render(
+      <div className="ahk-page" style={{ '--ahk-line': 'rgb(3, 3, 3)', '--accent': 'rgb(4, 4, 4)' } as CSSProperties}>
+        <style>{STYLES}</style>
+        <div className="ahk-f-tab">
+          <style>{FACTORY_STYLES}</style>
+          <form className="ahk-card" data-testid="card">
+            <div className="ahk-f-group" data-testid="first">
+              <h3 data-testid="heading">A</h3>
+            </div>
+            <div className="ahk-f-group" data-testid="second" />
+            <Dock data-testid="dock">C</Dock>
+          </form>
+          <span className="ahk-f-state" data-testid="state" />
+          <span className="ahk-f-turn" data-testid="turn" />
+        </div>
+      </div>,
+    )
+    const style = (id: string) => getComputedStyle(screen.getByTestId(id))
+    expect([style('first').borderTopStyle, style('second').borderTopStyle, style('second').borderTopColor]).toEqual(['none', 'solid', 'rgb(3, 3, 3)'])
+    expect([style('heading').fontSize, style('heading').fontWeight]).toEqual(['14px', '600'])
+    // The bar covers the card's own padding, and stays where a bar of a page stays.
+    const card = style('card')
+    expect([style('dock').marginRight, style('dock').marginBottom, style('dock').marginLeft]).toEqual([card.paddingRight, card.paddingBottom, card.paddingLeft].map((one) => `-${one}`))
+    expect(style('dock').paddingLeft).toBe(card.paddingLeft)
+    expect([style('dock').position, style('dock').bottom]).toEqual(['sticky', '-40px'])
+    // Told from the round badge of a state by its shape, not by its colour alone.
+    expect([style('turn').borderTopLeftRadius, style('turn').borderTopStyle, style('state').borderTopLeftRadius]).toEqual(['3px', 'solid', '999px'])
+    expect(FACTORY_STYLES).toMatch(/\.ahk-card:focus-visible \{ outline: 2px solid var\(--accent\)/)
+  })
 })

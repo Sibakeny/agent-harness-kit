@@ -26,6 +26,8 @@ export interface Attention {
 export interface FactoryWords {
   /** What opens `intro`. */
   about: string
+  /** The box in the bar of a form that says what is wrong with it, for a screen reader. */
+  formMessages: string
   intro: string
   pages: { list: string; create: string; detail: string; settings: string; status: string }
   pagesLabel: string
@@ -137,13 +139,18 @@ export interface FactoryWords {
     issue: (number: number) => string
     title: string
     state: string
+    /** Beside the state of a request that goes on only once the person does something. */
+    yourTurn: string
+    /** How many of those there are, whatever the list is narrowed to. */
+    turns: (count: number) => string
     now: string
+    /** Over the column that says what is going on, and why a request stopped. */
+    nowNext: string
     units: string
     noUnits: string
     /** A plan whose units start after the approval. */
     planned: (count: number) => string
     cost: string
-    attention: string
     openTitle: (title: string) => string
     pr: (number: number) => string
     newWindow: string
@@ -154,6 +161,8 @@ export interface FactoryWords {
   create: {
     heading: string
     intro: string
+    /** Over the title and the body. */
+    groupRequest: string
     title: string
     titleHint: string
     body: string
@@ -310,6 +319,8 @@ export interface FactoryWords {
   settings: {
     heading: string
     intro: string
+    /** Over the repository, its default branch and the merge method. */
+    groupRepo: string
     repo: string
     repoNote: string
     /** Under an empty repository, here and in a new request: a factory that never ran has none. */
@@ -353,6 +364,8 @@ export interface FactoryWords {
     /** What to know before the first start: what it is, what it needs, what to look out for. */
     before: { heading: string; what: string; needsLabel: string; needs: string[]; careLabel: string; care: string[]; readme: string }
     startCommand: string
+    /** Right before the command, for a factory that was never started: what to read first. */
+    readFirst: string
     /** The versions it needs: the `python3` that comes with macOS is older. */
     startPython: string
     startNote: string
@@ -362,6 +375,8 @@ export interface FactoryWords {
     stopReadme: string
     /** Beside a command that still has `owner/name` in it. */
     startRepo: string
+    /** Over the list of what the last round saw. */
+    facts: string
     pid: string
     version: string
     lastTick: string
@@ -427,6 +442,7 @@ const TEMPLATE = '## What and why\n\n\n## Acceptance criteria\n- \n\n## Pointers
 
 const JA: FactoryWords = {
   about: '工場のしくみ',
+  formMessages: 'フォームの知らせ',
   intro: 'issue か、この画面から出した依頼を、10 の役が計画から作成、確認まで進めます。計画は、PR 1 本ぶんの仕事（unit）に分かれます。工場が聞く承認は、計画の 1 回だけです。これとは別に、Kiro Crew の初めの設定では、役が 1 回始まるたびに開始の許可を聞かれます。PR のマージに人の承認はありません。PR は、テストとレビューが通ると既定ブランチに入ります。',
   pages: { list: '依頼の一覧', create: '依頼を作る', detail: '依頼の詳細', settings: '設定', status: '工場の状態' },
   pagesLabel: '工場のページ',
@@ -718,12 +734,14 @@ const JA: FactoryWords = {
     issue: (number) => `#${number}`,
     title: '題名',
     state: '状態',
+    yourTurn: 'あなたの番',
+    turns: (count) => `あなたの番の依頼が ${count} 件あります`,
     now: 'いま',
+    nowNext: 'いま・次に要ること',
     units: 'unit（PR）',
     noUnits: '計画前',
     planned: (count) => `unit ${count} 件の計画`,
     cost: '費用',
-    attention: '要注意',
     openTitle: (title) => `「${title}」の詳細を開く`,
     pr: (number) => `PR #${number}`,
     newWindow: '（新しいウィンドウで開きます）',
@@ -734,6 +752,7 @@ const JA: FactoryWords = {
   create: {
     heading: '依頼を作る',
     intro: 'issue を作らずに、この画面から工場に依頼を出します。送ると工場が計画を作ります（ここから費用がかかります）。計画ができたら、依頼の詳細のページで読んで承認してください。',
+    groupRequest: '依頼の内容',
     title: '題名',
     titleHint: 'PR と報告に使う 1 行',
     body: '本文',
@@ -876,6 +895,7 @@ const JA: FactoryWords = {
   settings: {
     heading: '設定',
     intro: '保存は工場への操作として届きます。工場が受け取ると反映されます。',
+    groupRepo: 'リポジトリとマージ',
     repo: '対象のリポジトリ',
     repoNote: 'ここでは変えられません。',
     repoUnset: '工場を起動する時に決めます。',
@@ -913,12 +933,12 @@ const JA: FactoryWords = {
     alive: '動いています',
     dead: '動いていません',
     deadNote: '常駐プロセスが動いていないので、依頼は進みません。下のコマンドで起動してください。',
-    neverNote: 'まだ一度も動かしていません。下の「始める前に」を読んでから、その下のコマンドで起動してください。',
+    neverNote: 'まだ一度も動かしていません。起動する前に「始める前に」を読んでください。',
     before: {
       heading: '始める前に',
       what: '工場は、issue か画面からの依頼を、キットの役に計画させ、作らせ、PR にして既定ブランチに入れる、別のプログラムです。始めるのも、止めるのも、あなたです。',
       needsLabel: '要る物',
-      needs: ['動いている Kiro Crew 0.16.1 以上、Python 3.12 以上、git 2.32 以上', 'Kiro Crew のエージェントのハーネスは Claude Code。ほかのハーネスなら、工場の「設定」の「役ごとのモデル」で、どの役にも、使えるモデルの正式な名前を書きます', 'キット全部（「キット」のタブで入れます）', 'gh 2.48 以上（リポジトリに書ける人でログイン）と、聞かれずに push できる git', 'PR で動くチェック（GitHub Actions など）。無いと、何も既定ブランチに入りません'],
+      needs: ['動いている Kiro Crew 0.16.1 以上、Python 3.12 以上、git 2.32 以上', 'Kiro Crew のエージェントのハーネスは Claude Code。ほかのハーネスなら、工場の「設定」の「役ごとのモデル」で、どの役にも、使えるモデルの正式な名前を書きます', 'キット全部（「キット」の画面で入れます）', 'gh 2.48 以上（リポジトリに書ける人でログイン）と、聞かれずに push できる git', 'PR で動くチェック（GitHub Actions など）。無いと、何も既定ブランチに入りません'],
       careLabel: '気を付ける事',
       care: [
         '本物のリポジトリでは、まだ試していません。まちがって入っても困らないリポジトリで始めてください。',
@@ -930,12 +950,14 @@ const JA: FactoryWords = {
       readme: 'くわしくは README の「Run the factory」',
     },
     startCommand: '起動コマンド',
+    readFirst: '初めて起動する時は、先に「始める前に」を読んでください。',
     startPython: 'Python 3.12 以上が要ります。版は python3 --version で分かります。Kiro Crew 0.16.1 以上も要ります。',
     startNote: 'Kiro Crew のエージェントの子としては起動しないでください。常駐させるには launchd か systemd の user unit を使います。',
     stop: '止め方',
     stopNote: 'アプリを無効にしても、消しても、工場は止まりません。先に、工場を始めた所で止めてください。端末なら Ctrl-C です。launchd か systemd なら、README の「Stop it」にある命令です。始めてある役は、そのあとも動きます。',
     stopReadme: 'README の「Stop it」',
     startRepo: 'owner/name は、工場に任せるリポジトリの名前に書き換えてください。',
+    facts: '状態の一覧',
     pid: 'プロセス id',
     version: '版',
     lastTick: '最後の見回り',
@@ -970,6 +992,7 @@ const JA: FactoryWords = {
 
 const EN: FactoryWords = {
   about: 'How the factory works',
+  formMessages: 'Form messages',
   intro: 'Ten roles plan, build and check each request from an issue or from this page. The plan is split into units, each the work of one pull request. The factory asks for one approval, the plan. Separately, unless you changed it, Kiro Crew asks for your permission each time a role starts. Merging a pull request needs no approval. It is merged when CI is green and the review says READY.',
   pages: { list: 'Requests', create: 'New request', detail: 'Request', settings: 'Settings', status: 'Factory status' },
   pagesLabel: 'Factory pages',
@@ -1261,12 +1284,14 @@ const EN: FactoryWords = {
     issue: (number) => `#${number}`,
     title: 'Title',
     state: 'State',
+    yourTurn: 'Your turn',
+    turns: (count) => (count === 1 ? '1 request is waiting for you' : `${count} requests are waiting for you`),
     now: 'Now',
+    nowNext: 'Now and next',
     units: 'Units (PRs)',
     noUnits: 'Not planned yet',
     planned: (count) => `${count} ${count === 1 ? 'unit' : 'units'} planned`,
     cost: 'Cost',
-    attention: 'Attention',
     openTitle: (title) => `Open the details of "${title}"`,
     pr: (number) => `PR #${number}`,
     newWindow: '(opens in a new window)',
@@ -1277,6 +1302,7 @@ const EN: FactoryWords = {
   create: {
     heading: 'New request',
     intro: "Send a request to the factory from this page, with no issue. The factory then writes a plan (costs start here). When it is ready, read it on the request's page and approve it there.",
+    groupRequest: 'The request',
     title: 'Title',
     titleHint: 'One line, used in the pull requests and the report',
     body: 'Body',
@@ -1419,6 +1445,7 @@ const EN: FactoryWords = {
   settings: {
     heading: 'Settings',
     intro: 'Saving sends an action to the factory. It takes effect when the factory accepts it.',
+    groupRepo: 'Repository and merging',
     repo: 'Target repository',
     repoNote: 'Cannot be changed here.',
     repoUnset: 'Set when the factory is started.',
@@ -1456,12 +1483,12 @@ const EN: FactoryWords = {
     alive: 'Running',
     dead: 'Not running',
     deadNote: 'The factory process is not running, so no request moves. Start it with the command below.',
-    neverNote: 'The factory was never started. Read "Before you start it" below, then start it with the command under it.',
+    neverNote: 'The factory was never started. First read the section "Before you start it".',
     before: {
       heading: 'Before you start it',
       what: "The factory is a separate program. It has the kit's roles plan and build a request from an issue or from this page, opens pull requests and merges them. You start it, and you stop it.",
       needsLabel: 'What it needs',
-      needs: ['Kiro Crew 0.16.1 or later, running, Python 3.12 or later and git 2.32 or later', 'Claude Code as the agent harness in Kiro Crew. On another one, give every role the full name of a model it can use, under "Model per role" in the factory\'s Settings', 'The whole kit (install it from the Kit tab)', 'gh 2.48 or later, signed in as someone who can write to the repository, and a git that can push without asking', 'Checks that run on pull requests, such as GitHub Actions. Without any, nothing is merged'],
+      needs: ['Kiro Crew 0.16.1 or later, running, Python 3.12 or later and git 2.32 or later', 'Claude Code as the agent harness in Kiro Crew. On another one, give every role the full name of a model it can use, under "Model per role" in the factory\'s Settings', 'The whole kit (install it from the Kit screen)', 'gh 2.48 or later, signed in as someone who can write to the repository, and a git that can push without asking', 'Checks that run on pull requests, such as GitHub Actions. Without any, nothing is merged'],
       careLabel: 'What to look out for',
       care: [
         'It has not been tried on a real repository yet. Begin with one where a wrong merge does no harm.',
@@ -1473,12 +1500,14 @@ const EN: FactoryWords = {
       readme: 'More in "Run the factory" in the README',
     },
     startCommand: 'Start command',
+    readFirst: 'Before the first start, read "Before you start it".',
     startPython: 'Needs Python 3.12 or later. python3 --version tells which one you have. It also needs Kiro Crew 0.16.1 or later.',
     startNote: "Do not start it as a child of a Kiro Crew agent. To keep it running, use launchd or a systemd user unit.",
     stop: 'How to stop it',
     stopNote: 'Disabling or uninstalling the app does not stop the factory. Stop the factory first, where you started it: Ctrl-C in a terminal, or for launchd and systemd the commands under "Stop it" in the README. Roles that were started already run on.',
     stopReadme: '"Stop it" in the README',
     startRepo: 'Replace owner/name with the repository the factory is to work on.',
+    facts: 'Details',
     pid: 'Process id',
     version: 'Version',
     lastTick: 'Last round',

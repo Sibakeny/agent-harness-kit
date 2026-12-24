@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { FactoryList, order } from '../src/factory/FactoryList'
 import { STAGE_ROLE, WAITS } from '../src/factory/parts'
 import { FACTORY_TABLES } from '../src/factory/words'
-import type { Event, RequestList, RequestState, Settings, StageRun, UnitState } from '../src/factoryTypes'
+import { REQUEST_STATES, type Event, type FactoryStatus, type RequestList, type RequestState, type Settings, type StageRun, type UnitState } from '../src/factoryTypes'
 import { TABLES } from '../src/words'
 import { example, fakeFactory, later, refusal, running } from './factorySample'
 
@@ -113,7 +113,87 @@ describe('FactoryList', () => {
     const stopped = cell('req-00000000cafe', 'attention')[0]
     expect(stopped.textContent).toContain('自動テストが何度も失敗しました。')
     expect(stopped.textContent).toContain('check: 3 tests failed on the same assertion')
-    expect(cell('req-000000000d0e', 'attention')[0].textContent).toBe('—')
+    expect(screen.queryByTestId('factory-attention-req-000000000d0e')).toBeNull() // not stopped: nothing is said, and no dash either
+  })
+
+  it('has the title, the state and what is next first, with the source under the title and the reason under what is going on', async () => {
+    await show()
+    const heads = () => [...screen.getByTestId('factory-table').querySelectorAll('th')].map((one) => one.textContent)
+    expect(heads()).toEqual(['題名', '状態', 'いま・次に要ること', 'unit（PR）', '費用'])
+    const cells = [...screen.getByTestId('factory-row-req-00000000cafe').querySelectorAll('td')]
+    const place = (part: string) => cells.findIndex((td) => td.contains(cell('req-00000000cafe', part)[0]))
+    expect(['open', 'source', 'state', 'turn', 'steps', 'now', 'attention', 'units', 'cost'].map(place)).toEqual([0, 0, 1, 1, 1, 2, 2, 3, 4])
+    expect(cells[0].textContent).toMatch(/出どころ: #37/)
+    expect(screen.getByTestId('factory-row-req-ba9876543210').querySelector('td')!.textContent).toMatch(/出どころ: 画面$/)
+    // Two elements: what is going on is not mixed with why it stopped.
+    const [now, why] = ['now', 'attention'].map((part) => cell('req-00000000cafe', part)[0])
+    expect([now.contains(why), why.contains(now)]).toEqual([false, false])
+    expect(now.compareDocumentPosition(why) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    cleanup()
+    await show({}, { words: FACTORY_TABLES.en, base: TABLES.en })
+    expect(heads()).toEqual(['Title', 'State', 'Now and next', 'Units (PRs)', 'Cost'])
+  })
+
+  /** One request in each state, and one more whose role asks for the permission to start; `status` is of a factory that says so. */
+  const everyState = () => {
+    const answer = list()
+    const like = rowOf(answer, 'received')
+    const run: StageRun = { id: '-:intake:1', stage: 'intake', role: 'ahk-product', model: 'sonnet', unit_id: null, attempt: 1, status: 'starting', ref: null, started_at: 1798007600, ended_at: null, outputs: [], note: WAITS }
+    const row = (id: string, state: RequestState, runs: StageRun[] = []) => {
+      const one = structuredClone(state === 'needs_attention' ? rowOf(answer, 'needs_attention') : like)
+      Object.assign(one.request, { id, state, runs })
+      return one
+    }
+    // Over, with a run left that asks: nobody has to allow it any more.
+    const rows = REQUEST_STATES.map((state) => row(state, state, state === 'done' || state === 'cancelled' ? [run] : []))
+    return { requests: [...rows, row('asking', 'intake', [run])], status: { ...running(true), warnings: ['runs_waiting_for_start_approval'] as FactoryStatus['warnings'] } }
+  }
+  const turns = () => [...screen.getByTestId('factory-table').querySelectorAll('[data-testid^="factory-turn-"]')].map((one) => [one.getAttribute('data-testid')!.replace('factory-turn-', ''), one.textContent])
+
+  it('marks the person’s turn, in words, on a request that is stopped, waits for approval or for the permission to start, and on no other', async () => {
+    const { requests, status } = everyState()
+    await show({ requests: async () => ({ now: list().now, requests }), status: async () => status })
+    expect(rows()).toHaveLength(REQUEST_STATES.length + 1)
+    expect(turns().sort()).toEqual([['asking', 'あなたの番'], ['awaiting_approval', 'あなたの番'], ['needs_attention', 'あなたの番']])
+    // The marked ones are the ones at the top, and the state is read before the mark.
+    expect(rows().slice(0, 3).sort()).toEqual(['factory-row-asking', 'factory-row-awaiting_approval', 'factory-row-needs_attention'])
+    expect(cell('needs_attention', 'state')[0].textContent).toBe('要注意')
+    expect(cell('needs_attention', 'state')[0].compareDocumentPosition(cell('needs_attention', 'turn')[0]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    cleanup()
+    // What a factory that stopped saw last may be over: only the two states count then.
+    await show({ requests: async () => ({ now: list().now, requests }), status: async () => ({ ...status, alive: false }) }, { words: FACTORY_TABLES.en, base: TABLES.en })
+    expect(turns().sort()).toEqual([['awaiting_approval', 'Your turn'], ['needs_attention', 'Your turn']])
+  })
+
+  it('says over the table how many wait for the person, whatever it is narrowed to, and nothing when none does', async () => {
+    const { requests, status } = everyState()
+    const said = () => screen.queryByTestId('factory-turns')?.textContent
+    const only = (...ids: string[]) => ({ requests: async () => ({ now: list().now, requests: requests.filter(({ request }) => ids.includes(request.id)) }), status: async () => status })
+    await show(only(...requests.map(({ request }) => request.id)))
+    expect(said()).toBe('あなたの番の依頼が 3 件あります')
+    const line = screen.getByTestId('factory-turns')
+    expect(line.compareDocumentPosition(screen.getByTestId('factory-table')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    // It is read again every five seconds, and must not be read out each time.
+    expect([line.getAttribute('role'), line.getAttribute('aria-live')]).toEqual([null, null])
+    fireEvent.change(screen.getByTestId('factory-filter-state'), { target: { value: 'done' } })
+    expect([rows().length, turns().length, said()]).toEqual([1, 0, 'あなたの番の依頼が 3 件あります'])
+    cleanup()
+    // Narrowed to a state no request is in: the table is gone, and the number stays.
+    await show(only('needs_attention', 'done'))
+    fireEvent.change(screen.getByTestId('factory-filter-state'), { target: { value: 'cancelled' } })
+    expect([screen.queryByTestId('factory-table'), said()]).toEqual([null, 'あなたの番の依頼が 1 件あります'])
+    cleanup()
+    await show(only('building', 'done', 'cancelled'))
+    expect([rows().length, said()]).toEqual([3, undefined])
+    cleanup()
+    await show(only())
+    expect(said()).toBeUndefined()
+    cleanup()
+    for (const [ids, words] of [[['asking'], '1 request is waiting for you'], [['asking', 'needs_attention'], '2 requests are waiting for you']] as const) {
+      await show(only(...ids), { words: FACTORY_TABLES.en, base: TABLES.en })
+      expect(said()).toBe(words)
+      cleanup()
+    }
   })
 
   it('narrows by state, and says so when no request is in that state', async () => {
