@@ -18,7 +18,7 @@ export const EVENT_KINDS = [
   'created', 'intake_started', 'intake_done', 'plan_done', 'plan_check_ready', 'plan_check_not_ready', 'approved', 'input_changed', 'cancelled', 'cost_ceiling_reached', 'resumed',
   'run_failed', 'run_timed_out', 'run_blocked_on_approval', 'unattended_not_possible', 'model_unavailable',
   'unit_started', 'design_done', 'implement_done', 'fix_done', 'verify_passed', 'verify_failed', 'pr_ready', 'ci_green', 'ci_red', 'review_ready', 'review_not_ready', 'merged', 'merge_failed',
-  'branch_behind', 'pr_closed_by_person',
+  'branch_behind', 'caught_up', 'review_holds', 'pr_closed_by_person',
 ] as const
 export type EventKind = (typeof EVENT_KINDS)[number]
 

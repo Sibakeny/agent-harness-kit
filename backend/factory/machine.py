@@ -43,6 +43,7 @@ from .model import (
     Settings,
     Unit,
     UnitSpec,
+    _SHA,
     approval_at_or_after,
     check_plan_order,
     from_json,
@@ -51,9 +52,11 @@ from .model import (
 SAME = "="  # the state does not change
 RESUME = "<"  # back to the state recorded in `resume_to`
 # How often the default branch may move on under one unit before a person looks: other pull requests that go in while this one is
-# checked and reviewed. Each time costs a run that takes the branch in and a review. shortcut: a number of the code; it becomes a
-# setting when a team's default branch moves faster than that.
+# checked and reviewed. Each time costs the checks again, and when the factory could not take it in by itself, a run that does and
+# a review. shortcut: a number of the code; it becomes a setting when a team's default branch moves faster than that.
 MAX_BRANCH_BEHIND = 5
+# The two ways the default branch's moving on is taken in; one limit counts both.
+_BEHIND = ("branch_behind", "caught_up")
 # How many runs of one stage may end through no fault of their role (`uncounted`) before a person looks. More than the failures a
 # team allows by default, for nobody did anything wrong; but each may have cost what a run costs, and what is in the way may stay there.
 MAX_UNCOUNTED = 5
@@ -139,9 +142,13 @@ UNIT_TRANSITIONS: tuple[Transition, ...] = (
     Transition("merging", "merged", "merged", WHO_GITHUB),
     Transition("merging", "merge_failed", "preparing_pr", WHO_FACTORY, "under_merge_failed_limit"),
     Transition("merging", "merge_failed", "failed", WHO_FACTORY, "at_merge_failed_limit", "merge_failed_repeatedly", "preparing_pr"),
-    # Nobody saw the head together with what the default branch got since: it is taken in, and the checks and the review come again.
+    # Nobody saw the head together with what the default branch got since. When the factory could merge it in and push, the checks
+    # come again, and the review only when the change is not the one that was reviewed; else a role takes it in, and both come again.
+    Transition("merging", "caught_up", "awaiting_ci", WHO_FACTORY, "under_behind_limit"),
+    Transition("merging", "caught_up", "failed", WHO_FACTORY, "at_behind_limit", "branch_behind_repeatedly", "preparing_pr"),
     Transition("merging", "branch_behind", "preparing_pr", WHO_GITHUB, "under_behind_limit"),
     Transition("merging", "branch_behind", "failed", WHO_GITHUB, "at_behind_limit", "branch_behind_repeatedly", "preparing_pr"),
+    Transition("reviewing", "review_holds", "merging", WHO_FACTORY, "head_is_current"),
     # A closed pull request is a person's no. Only a person's `resume` goes on with the unit, and then with a new pull request.
     *(Transition(state, "pr_closed_by_person", "failed", WHO_GITHUB, "always", "pr_closed_by_person") for state in ("fixing", "verifying", "preparing_pr")),
     *(Transition(state, "pr_closed_by_person", "failed", WHO_GITHUB, "always", "pr_closed_by_person", "preparing_pr") for state in ("awaiting_ci", "reviewing", "merging")),
@@ -183,8 +190,8 @@ def _counter(request: Request, unit: Unit | None, event: Event) -> int:
     """The count the event's limit is measured against, before this event is added."""
     if event.kind == "plan_check_not_ready":
         return request.plan_not_ready_count
-    if event.kind == "branch_behind":  # read from the record: how often it was so since a person last pressed `resume`
-        return sum((one.kind, one.unit_id) == (event.kind, event.unit_id) for one in _since_resumed(request))
+    if event.kind in _BEHIND:  # read from the record: how often it was so since a person last pressed `resume`, whoever took it in
+        return sum(one.kind in _BEHIND and one.unit_id == event.unit_id for one in _since_resumed(request))
     if uncounted(event):
         return len(uncounted_ends(request, event.unit_id, event.data["run"]))
     if unit is None:
@@ -207,6 +214,7 @@ def _limit(event: Event, settings: Settings) -> int:
         "verify_failed": settings.max_verify_failed,
         "merge_failed": settings.max_merge_failed,
         "branch_behind": MAX_BRANCH_BEHIND,
+        "caught_up": MAX_BRANCH_BEHIND,
     }.get(event.kind, settings.stage_retries)
 
 
@@ -471,6 +479,14 @@ def _apply_unit(request: Request, unit: Unit, row: Transition, event: Event) -> 
             changes["pr"] = PullRequest(event.data["number"], event.data["url"], event.data["head"], bool(event.data.get("draft", True)), None)
         except (KeyError, Malformed) as error:
             raise IllegalTransition(f"pr_ready carries no pull request: {error}") from None
+    if event.kind == "caught_up":
+        # The pull request's head is the merge commit now, on GitHub too; the checks and the review are pinned to it from here on.
+        if unit.pr is None or event.data.get("reviewed") != unit.pr.head:
+            raise IllegalTransition("caught_up for another head than the one that was green and READY")
+        head = event.data.get("head")
+        if not isinstance(head, str) or not _SHA.match(head) or head == unit.pr.head:
+            raise IllegalTransition("caught_up carries no new head")
+        changes["pr"] = dataclasses.replace(unit.pr, head=head)
     if event.kind == "merged":
         if unit.pr is None or event.data.get("head") != unit.pr.head:
             raise IllegalTransition("merged for another head than the one that was green and READY")

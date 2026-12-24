@@ -22,7 +22,8 @@ in it. Its files are compared with that commit by the settings of the copy.
 What was pushed is asked of GitHub.
 
 `git` runs with an argument list, never through a shell; every id and branch
-name is checked before it becomes a path or an argument. Nothing here pushes.
+name is checked before it becomes a path or an argument. One thing here pushes,
+`catch_up`: the unit's own branch, forward, with the default branch merged in.
 
 This is about git. A machine without Kiro Crew's sandbox has no closed folder,
 and what else a role can change in the owner's home is not looked at here.
@@ -83,6 +84,10 @@ class NoSuchBranch(WorktreeError):
 
 class NotMerged(WorktreeError):
     """The default branch and the unit's do not go together by themselves."""
+
+
+class NotPushed(WorktreeError):
+    """GitHub did not take the unit's branch: it moved there, or nothing reaches it."""
 
 
 def in_place(path: Path) -> bool:
@@ -217,12 +222,40 @@ class Worktrees:
         if self._loose(path, head, "the worktree could not be read") or self._more(path, branch, head):
             return False
         try:
-            aside = self._hand_out(path, branch, head, merge=True)
+            aside, _merged = self._hand_out(path, branch, head, merge=True)
         except NotMerged:
             self._clear()
             return False
         self._take_away(aside)
         return True
+
+    def catch_up(self, request_id: str, unit_id: str, branch: str, head: str) -> str | None:
+        """The newest default branch merged into the unit's branch and pushed, so that its pull request's head holds it: the one time
+        the factory pushes, and only the unit's own branch, forward. `head` is the commit that was green and READY: the branch has to
+        point at it on GitHub and in the worktree, or nothing is done. The answer is the new head, or None when a role has to take
+        it in: the folder has work its branch does not hold, the merge has conflicts, or GitHub does not take the push. Then the
+        folder stays as it is, as with `take_in`."""
+        path = self.path(request_id, unit_id)
+        self._check_branch(request_id, unit_id, branch)
+        if not _SHA.match(head):
+            raise WorktreeError("the head is not a commit")
+        if not os.path.lexists(path) and _SHA.match(before := _text(self._mark(path))):
+            self._hand_out(path, branch, before)  # as in `take_in`
+        self.existing(request_id, unit_id, branch)
+        self._newest()
+        if self._bring(path, branch) != head or self.pushed_head(branch) != head:
+            return None
+        if self._try("merge-base", "--is-ancestor", _BASE, head) is not None:
+            return None  # GitHub said the head is behind, and the default branch it gave is in it: nothing to merge, so nothing to push
+        if self._loose(path, head, "the worktree could not be read") or self._more(path, branch, head):
+            return None
+        try:
+            aside, merged = self._hand_out(path, branch, head, merge=True, push=True)
+        except (NotMerged, NotPushed):
+            self._clear()
+            return None
+        self._take_away(aside)
+        return merged
 
     def work_problem(self, request_id: str, unit_id: str, branch: str) -> str | None:
         """What keeps the unit's worktree from being a finished piece of work, in our own words, or None. It needs no GitHub once the
@@ -387,10 +420,11 @@ class Worktrees:
 
     # --- the folders of the roles
 
-    def _hand_out(self, path: Path, branch: str = "", head: str = "", merge: bool = False) -> str | None:
+    def _hand_out(self, path: Path, branch: str = "", head: str = "", merge: bool = False, push: bool = False) -> tuple[str | None, str]:
         """A repository of its own in `path`, on `branch` or on none. It is made in the closed folder and moved out whole. The branch
         starts at the default one, or at `head`, a commit in the factory's copy, with the default one merged in when `merge` says
-        so. The answer is the name in `factory/gone` of what stood in `path`."""
+        so, and that pushed when `push` says so. The answer is the name in `factory/gone` of what stood in `path`, and the merge
+        commit, or "" when there is none."""
         failed = "the folder for the role could not be made"
         if not in_place(path):
             raise WorktreeError("a link stands in the place of the folder for the role")
@@ -405,8 +439,11 @@ class Worktrees:
         self._git("symbolic-ref", "refs/remotes/origin/HEAD", start, **inside)
         # `--no-track`: a plain `git push` in it has nowhere to go, least of all the default branch.
         self._git("checkout", "--quiet", *(("--no-track", "-b", branch) if branch else ("--detach",)), head or start, **inside)
+        merged = ""
         if merge:
-            self._merge(start, branch, head, new)
+            merged = self._merge(start, branch, head, new)
+            if push:
+                self._push(branch, merged, new)
         try:
             with _opened(self.root, *path.parent.relative_to(self.root).parts) as parent:
                 if head:
@@ -415,7 +452,7 @@ class Worktrees:
                 os.rename(new, path.name, dst_dir_fd=parent)
                 if head:
                     self._mark(path).write_text("", encoding="utf-8")
-                return aside
+                return aside, merged
         except OSError as error:
             raise WorktreeError(failed, str(error)) from None
 
@@ -432,15 +469,27 @@ class Worktrees:
             raise WorktreeError("the folder with the factory's record could not be written", str(error)) from None
         self._take_away(aside)
 
-    def _merge(self, start: str, branch: str, head: str, new: Path) -> None:
-        """The default branch into the unit's, in a folder that is not handed out yet. The commit is by who wrote the unit's last one: git
-        knows no name of the owner's here. shortcut: it is not signed; a role has to make it once a repository takes signed commits alone."""
+    def _merge(self, start: str, branch: str, head: str, new: Path) -> str:
+        """The default branch into the unit's, in a folder that is not handed out yet; the answer is the merge commit. It is by who
+        wrote the unit's last one: git knows no name of the owner's here. shortcut: it is not signed; a role has to make it once a
+        repository takes signed commits alone."""
         name, _, mail = self._git("log", "-1", "--format=%an%n%ae", head, failed="the unit's commits could not be read").partition("\n")
         by = {f"GIT_{who}_{what}": said for who in ("AUTHOR", "COMMITTER") for what, said in (("NAME", name), ("EMAIL", mail))}
         said = f"Merge {self._default} into {branch}"
-        code, _out, err = self._run(*_NO_TIDYING, "merge", "--quiet", "-m", said, start, where=new, git_dir=new / ".git", env=by)
+        inside = {"where": new, "git_dir": new / ".git"}
+        code, _out, err = self._run(*_NO_TIDYING, "merge", "--quiet", "-m", said, start, env=by, **inside)
         if code != 0:
             raise NotMerged("the default branch could not be merged into the unit's", err)
+        return self._git("rev-parse", "--verify", "HEAD^{commit}", failed="the unit's commits could not be read", **inside)
+
+    def _push(self, branch: str, commit: str, new: Path) -> None:
+        """The unit's branch on GitHub moved forward to `commit`, from a folder that is not handed out yet: the one push of the
+        factory's. Nothing is forced: git refuses it when the branch moved there since its head was read, and GitHub's rules hold
+        for it as for a role's."""
+        self._git(
+            *_NO_TIDYING, "push", "--quiet", "--", self._remote, f"{commit}:refs/heads/{branch}",
+            failed="GitHub did not take the unit's branch", error=NotPushed, where=new, git_dir=new / ".git", transport=self._transport,
+        )
 
     def _put_aside(self, name: str, parent: int) -> str | None:
         """Move what has this name in an opened folder into `factory/gone`, under a name nobody could foresee, which is the answer."""
@@ -536,10 +585,10 @@ class Worktrees:
             raise WorktreeError("the folder with the factory's record could not be written", str(error)) from None
         return folder
 
-    def _git(self, *args: str, failed: str, strip: bool = True, **how) -> str:
+    def _git(self, *args: str, failed: str, strip: bool = True, error: type[WorktreeError] = WorktreeError, **how) -> str:
         code, out, err = self._run(*args, **how)
         if code != 0:
-            raise WorktreeError(f"{failed}: `gh` gave no login that works, so run `gh auth login`" if _NO_LOGIN.search(err) else failed, err)
+            raise error(f"{failed}: `gh` gave no login that works, so run `gh auth login`" if _NO_LOGIN.search(err) else failed, err)
         return out.strip() if strip else out
 
     def _try(self, *args: str, **how) -> str | None:

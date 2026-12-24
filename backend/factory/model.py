@@ -130,7 +130,9 @@ EVENT_KINDS = (
     "review_not_ready",
     "merged",
     "merge_failed",
-    "branch_behind",  # the default branch moved on: the head that was green and READY does not hold its newest commit
+    "branch_behind",  # the default branch moved on: the head that was green and READY does not hold its newest commit, and a role takes it in
+    "caught_up",  # the same, but the factory merged it in and pushed: `data.head` is the new head, `data.reviewed` the one that was green and READY
+    "review_holds",  # the new head changes the default branch exactly as the reviewed one did, so that review stands for it
     "pr_closed_by_person",
 )
 

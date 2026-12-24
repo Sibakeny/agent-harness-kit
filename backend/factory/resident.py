@@ -1068,6 +1068,10 @@ class Resident:
                 return self._checks(request, unit)
             if unit.state == "merging":
                 return self._merge(request, unit)
+            if unit.state == "reviewing" and ("review", unit.spec.id) in machine.stages_due(request):
+                held = self._review_holds(request, unit)
+                if held is not None:
+                    return held
         stages = machine.stages_of(request)
         if machine.stages_due(request) or any(run.status in LIVE and (run.stage, run.unit_id) in stages for run in request.runs):
             return None
@@ -1194,6 +1198,9 @@ class Resident:
             return self._apply(request, "merge_failed", "factory", unit.spec.id, detail=why)
 
         def behind() -> Request:
+            new = self._catch_up(request, unit)
+            if new is not None:
+                return self._apply(request, "caught_up", "factory", unit.spec.id, head=new, reviewed=head, detail="the default branch had commits that the pull request did not hold; the factory merged them in")
             return self._apply(request, "branch_behind", "github", unit.spec.id, head=head, detail="the default branch has commits that the pull request does not hold")
 
         hub, number, head = self._reach(), unit.pr.number, unit.pr.head
@@ -1247,6 +1254,41 @@ class Resident:
             self._say(f"{request.id}: {error}")
             return refused("GitHub does not merge the pull request")
         return self._apply(request, "merged", "github", unit.spec.id, head=head, sha=sha)
+
+    def _catch_up(self, request: Request, unit: Unit) -> str | None:
+        """The newest default branch merged into the unit's branch by the factory and pushed, so that the checks run on the new head
+        without a role; the answer is that head. None when a role has to take it in, and the branch and its worktree are as they were."""
+        what = f"the newest `{self.settings.default_branch}` is not in {unit.spec.id}'s pull request"
+        try:
+            new = self._git().catch_up(request.id, unit.spec.id, unit.branch, unit.pr.head)
+        except WorktreeError as error:
+            self._say(f"{request.id}: {what}, and the factory could not merge it in: {error}: {self.redact.line(error.note)}. A role takes it in")
+            return None
+        if new is None:
+            self._say(f"{request.id}: {what}, and the factory does not merge it in: the merge has conflicts, GitHub does not take the push, "
+                      "or the worktree has work its branch does not hold (changes, a stash, another branch, a submodule). A role takes it in")
+        return new
+
+    def _review_holds(self, request: Request, unit: Unit) -> Request | None:
+        """The review of the head that was in `merging` stands for the pull request's new head when the factory merged the default
+        branch in (`caught_up`), the checks are green on it, and it changes the default branch exactly as the reviewed head did: no
+        reviewer reads the same change twice. Read from the record, like the limits; None when a reviewer has to read it."""
+        at = max((at for at, one in enumerate(request.events) if one.unit_id == unit.spec.id and one.kind == "caught_up"), default=None)
+        if at is None:
+            return None
+        caught, since = request.events[at], [one.kind for one in request.events[at + 1:] if one.unit_id == unit.spec.id]
+        if since != ["ci_green"]:  # then the pull request's head is the catch-up's, by the guard of `ci_green`; after anything else a reviewer reads
+            return None
+        trees, reviewed = self._git(), caught.data["reviewed"]
+        try:
+            same = _same_change(trees.diff(request.id, unit.spec.id, reviewed), trees.diff(request.id, unit.spec.id, unit.pr.head))
+        except WorktreeError as error:
+            self._say(f"{request.id}: the change of {unit.spec.id} could not be compared with the one that was reviewed: {error}: {self.redact.line(error.note)}. A reviewer reads it")
+            return None
+        if not same:
+            self._say(f"{request.id}: {unit.spec.id} changes `{self.settings.default_branch}` otherwise than its reviewed head did. A reviewer reads it")
+            return None
+        return self._apply(request, "review_holds", "factory", unit.spec.id, head=unit.pr.head, reviewed=reviewed, detail="the change is the one that was reviewed")
 
     # --- starting a stage -------------------------------------------------------------------------------------------
 
@@ -1760,6 +1802,18 @@ def _many(count: int, one: str, more: str) -> str:
 
 
 _CLOSING = re.compile(r"(?i)\b(?:fix(?:e[sd])?|close[sd]?|resolve[sd]?)(:?\s+)(?=(?:[\w.-]+/[\w.-]+)?#\d|https?://\S+/issues/\d|GH-\d)")
+
+
+_HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@")
+
+
+def _same_change(one: str, other: str) -> bool:
+    """Whether two patches against the default branch change it alike: the same files, the same lines taken out and put in, and the
+    same lines around them. Where in a file a hunk stands, and which blobs it is between, differ once the default branch moved on
+    above the change; anything else that differs is for a reviewer to read."""
+    def bare(patch: str) -> list[str]:
+        return [_HUNK.sub("@@", line) for line in patch.splitlines() if not line.startswith("index ")]
+    return bare(one) == bare(other)
 
 
 def _no_closing_words(text: str) -> str:
