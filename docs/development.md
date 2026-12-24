@@ -156,7 +156,9 @@ page
 4. replaces two parts of `@kirocrew/app-sdk` there: `useAppApi` answers from
    `fakeBackend`, with the data below given by path, and `useAppInfo` says the
    app's name and version. `ProjectPicker` stays the real one, closed,
-5. has the rule
+5. imports the app and draws it into the box with the `createRoot` of the
+   dashboard's React,
+6. has the rule
    `*, *::before, *::after { animation: none !important; transition: none !important }`.
    Do not ask for reduced motion instead: the live graph then says under the
    picture that motion is off.
@@ -180,8 +182,9 @@ picture. Chrome needed `--no-sandbox`; open nothing but this page with it.
 | `install` | `tab-kit`, `kit-select-missing`, `kit-see-files` | as for `kit` | 972, 864 |
 
 The card is an SVG shape without `click()`: send it a `click` event that bubbles.
-For every picture wait also until `tab-factory-waiting` says 2, which comes later
-than the page.
+Wait for each thing to be there before you press it. For every picture wait also
+until `tab-factory-waiting` says 2, which comes later than the page, and until the
+fonts are in (`document.fonts.ready`).
 
 *Right before each picture:*
 
