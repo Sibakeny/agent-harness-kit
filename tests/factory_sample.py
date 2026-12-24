@@ -179,6 +179,7 @@ def sample_state() -> FactoryState:
         gateway_reachable=True,
         approval_mode="auto",
         start_with="cli",
+        launched_by="hand",
         unattended_possible=True,
         token_source="env",
         github_writes_last_hour=7,

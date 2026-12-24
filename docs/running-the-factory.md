@@ -208,10 +208,61 @@ pull request, unless you have opened the old one again.
 
 ## Keep it running
 
-Nobody has loaded the launchd job or the systemd service below yet.
+Nobody has run the launchd command or loaded the systemd service for real yet.
+The tests run the command against a stand-in for `launchctl`.
+
+### macOS (launchd)
+
+One command sets up a launchd job that starts the factory now, at every login,
+and again when it died. Run it in a terminal, from the shell you start the
+factory from, with your repository in place of `owner/name`:
+
+```bash
+cd ~/.kiro/crew/apps/agent-harness-kit/backend
+python3 -m factory.autostart install --data ~/.kiro/crew/apps/agent-harness-kit/data --repo owner/name
+```
+
+Add `--start-with app` at the end to
+[start the roles through the app](#starting-roles-through-the-app). The job
+keeps the `PATH` of that shell, because launchd's own has neither `kirocrew`
+nor `git`, `gh` or `node`, and it keeps the `python3` that ran the command. It
+also keeps `AHK_KIRO_HOME` when the shell has it. It does not keep
+`AHK_FACTORY_GITHUB_TOKEN`: a secret does not go into a plist, so a factory
+started this way runs on your `gh` login
+(["A token of its own"](#a-token-of-its-own-in-detail) says what that means).
+
+- The job is `~/Library/LaunchAgents/io.github.sibakeny.agent-harness-kit.factory.plist`.
+- What the factory says is in `<app>/data/factory/record/resident.log`. Nothing
+  trims it; delete it while the factory is stopped when it has grown.
+- "Factory status" says "Automatically (launchd)" under "How the factory was
+  started".
+- `python3 -m factory.autostart status` says whether the job is installed,
+  loaded and running, and the last exit code when it is not running.
+- `python3 -m factory.autostart uninstall` unloads the job, which ends the
+  factory after its round, and deletes the plist. To stop it only until the next
+  login or the next `install`:
+  `launchctl bootout gui/$(id -u)/io.github.sibakeny.agent-harness-kit.factory`.
+- Run `install` again after you changed something (the repository, the way the
+  roles start, your `PATH`): it replaces the job, and waits for the old process
+  to finish its round first.
+
+Starting it again: launchd starts the factory again when it ended with anything
+but 0, at most once a minute, and leaves it alone after a 0.
+
+| How the factory ended | Exit | What launchd does |
+|---|---|---|
+| Ctrl-C, SIGTERM, `launchctl bootout` | 0 | Nothing. It stays stopped until the next login or `install` |
+| Another factory holds the data folder, such as one you started in a terminal | 1 | Tries again every minute, and takes over when the other one ends |
+| It cannot start: a tool is missing, the record cannot be read | 2 | Tries again every minute. The log gets one line each time |
+| It crashed, or was killed | other | Starts it again, within a minute |
+
+When launchd ends the process (`bootout`, logout, shutdown), the factory gets
+ten minutes to finish the round it is in before it is killed.
+
+### Linux (systemd)
 
 Put the start into a file. The file keeps the `PATH` of your terminal, because
-launchd and systemd do not know it:
+systemd does not know it:
 
 ```bash
 mkdir -p ~/.config/agent-harness-kit
@@ -220,47 +271,19 @@ export PATH="$PATH"
 # export AHK_FACTORY_GITHUB_TOKEN="..."  # see "A token of its own"
 # export AHK_KIRO_HOME="/other/.kiro"    # only when the app reads that folder too
 cd "$HOME/.kiro/crew/apps/agent-harness-kit/backend" || exit 1
-exec python3 -m factory.resident --data "$HOME/.kiro/crew/apps/agent-harness-kit/data" --repo owner/name
+exec python3 -m factory.resident --data "$HOME/.kiro/crew/apps/agent-harness-kit/data" --repo owner/name --launched-by systemd
 EOF
 ```
 
 Try it with `sh ~/.config/agent-harness-kit/factory.sh`, and stop it again with
-Ctrl-C.
+Ctrl-C. `--launched-by systemd` only tells the status page who started it.
 
 The two lines that begin with `#` do nothing until you take that sign away. If
 you gave the app other folders with `AHK_KIRO_HOME` or `AHK_DATA_DIR`, the
 factory needs the same ones: set the first in this file, and put the second
 after `--data`. Otherwise the page and the factory look at different files.
 
-### macOS (launchd)
-
-This starts it now and at every login, and again a minute after it failed:
-
-```bash
-mkdir -p ~/Library/LaunchAgents ~/Library/Logs
-cat > ~/Library/LaunchAgents/agent-harness-kit.factory.plist <<EOF
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key><string>agent-harness-kit.factory</string>
-  <key>ProgramArguments</key>
-  <array><string>/bin/sh</string><string>$HOME/.config/agent-harness-kit/factory.sh</string></array>
-  <key>RunAtLoad</key><true/>
-  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
-  <key>ThrottleInterval</key><integer>60</integer>
-  <key>StandardErrorPath</key><string>$HOME/Library/Logs/agent-harness-kit-factory.log</string>
-</dict>
-</plist>
-EOF
-launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/agent-harness-kit.factory.plist
-```
-
-What it says is in `~/Library/Logs/agent-harness-kit-factory.log`.
-
-### Linux (systemd)
-
-The same as a user service. It runs while you are logged in:
+Then the service. It runs while you are logged in:
 
 ```bash
 mkdir -p ~/.config/systemd/user
@@ -295,7 +318,7 @@ good.
    | Where it runs | Stop it for the update |
    |---|---|
    | A terminal | Ctrl-C |
-   | launchd | `launchctl bootout gui/$(id -u)/agent-harness-kit.factory` |
+   | launchd | `launchctl bootout gui/$(id -u)/io.github.sibakeny.agent-harness-kit.factory` |
    | systemd | `systemctl --user stop agent-harness-kit-factory` |
 
 2. Update the app: `kirocrew app update agent-harness-kit`.
@@ -306,7 +329,7 @@ good.
    | Where it runs | Start it again |
    |---|---|
    | A terminal | The same command as before |
-   | launchd | `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/agent-harness-kit.factory.plist` |
+   | launchd | `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/io.github.sibakeny.agent-harness-kit.factory.plist` |
    | systemd | `systemctl --user start agent-harness-kit-factory` |
 
 If the launchd line in step 4 fails, the old one may still be finishing its

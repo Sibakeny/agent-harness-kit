@@ -7,6 +7,7 @@ import {
   ATTENTION_ACTIONS,
   ATTENTION_REASONS,
   EVENT_KINDS,
+  LAUNCHERS,
   REQUEST_STATES,
   ROLES,
   RUN_STATUSES,
@@ -120,6 +121,7 @@ describe('the factory examples', () => {
     const status = read<FactoryStatus>('status.json')
     oneOf(TOKEN_SOURCES, status.token_source, 'status')
     oneOf(START_WAYS, status.start_with!, 'status')
+    oneOf(LAUNCHERS, status.launched_by!, 'status')
     expect(status.alive).toBe(true)
     const actions = read<ActionList>('actions.json')
     for (const action of actions.pending) oneOf(ACTION_KINDS, action.kind, action.id)

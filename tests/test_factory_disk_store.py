@@ -144,14 +144,18 @@ class StateFileTest(Folder):
         known = {"alive", "pid", "version", "last_tick", "gateway_reachable", "approval_mode", "unattended_possible", "token_source", "github_writes_last_hour",
                  "default_branch_protected", "github_default_branch", "warnings", "inbox_pending"}
         state = sample.sample_state()
-        for at, way in enumerate(("app", "cli", None), 1):
+        for at, (way, who) in enumerate((("app", "launchd"), ("cli", "hand"), (None, "systemd"), ("cli", None), (None, None)), 1):
             store = self.again()
-            store.save(dataclasses.replace(state, revision=at, status=dataclasses.replace(state.status, start_with=way)))
+            store.save(dataclasses.replace(state, revision=at, status=dataclasses.replace(state.status, start_with=way, launched_by=who)))
             data = json.loads((self.folder / "state.json").read_bytes())
             self.assertEqual(set(data["status"]), known)
-            self.assertEqual(data["cursor"], state.cursor | ({"start_with": way} if way else {}))
+            self.assertEqual(data["cursor"], state.cursor | ({"start_with": way} if way else {}) | ({"launched_by": who} if who else {}))
             read = self.again().load()
-            self.assertEqual((read.status.start_with, read.cursor), (way, state.cursor))
+            self.assertEqual((read.status.start_with, read.status.launched_by, read.cursor), (way, who, state.cursor))
+        # A value a later version may write is none here, and no reason to refuse the record.
+        self.put("state.json", json.dumps({**data, "cursor": {**state.cursor, "start_with": "other", "launched_by": "cron"}}))
+        read = self.again().load()
+        self.assertEqual((read.status.start_with, read.status.launched_by, read.cursor), (None, None, state.cursor))
         self.put("state.json", json.dumps({**data, "cursor": None}))
         with self.assertRaises(disk_store.UnreadableState):
             self.again().load()

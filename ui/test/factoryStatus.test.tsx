@@ -251,6 +251,28 @@ describe('FactoryStatus', () => {
     }
   })
 
+  it('says who started the factory: a person, or launchd or systemd that start it again, and "unknown" for a record from before', async () => {
+    const said = {
+      ja: { hand: '人が起動しました（端末から）', launchd: '自動起動（launchd。ログイン時に始まり、落ちたら立て直します）', systemd: '自動起動（systemd。ログイン時に始まり、落ちたら立て直します）', none: '不明' },
+      en: { hand: 'By a person, in a terminal', launchd: 'Automatically (launchd: it starts at login and is started again when it dies)', systemd: 'Automatically (systemd: it starts at login and is started again when it dies)', none: 'Unknown' },
+    }
+    for (const lang of ['ja', 'en'] as const) {
+      for (const alive of [true, false]) {
+        for (const who of ['hand', 'launchd', 'systemd', null, undefined] as const) {
+          await show({ status: async () => ({ ...running(alive), launched_by: who }) as Status }, lang)
+          expect(text('factory-status-launched-by'), `${lang} ${alive} ${who}`).toBe(said[lang][who ?? 'none'])
+          // Right after how the roles start, in the same list.
+          const terms = [...screen.getByTestId('factory-status-facts').querySelectorAll('dt')].map((one) => one.textContent)
+          expect(terms.indexOf(lang === 'ja' ? '工場の起動の仕方' : 'How the factory was started')).toBe(terms.indexOf(lang === 'ja' ? '役の始め方' : 'How roles start') + 1)
+          cleanup()
+        }
+      }
+    }
+    await show()
+    expect(text('factory-status-command-python')).toBe('Python 3.12 以上が要ります。版は python3 --version で分かります。Kiro Crew 0.16.1 以上も要ります。')
+    expect(text('factory-status-start-note')).toContain('python3 -m factory.autostart install')
+  })
+
   it('says that the factory was started another way than last time, what that changes and how to go back, and not in the danger colour', async () => {
     const said = {
       ja: { cli: ['今は付けずに動いています', '開始の許可を聞かれます', '--start-with app を付けて始めて'], app: ['今は付けて動いています', '聞かれません', '--start-with app を外して始めて'] },

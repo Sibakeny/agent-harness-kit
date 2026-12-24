@@ -322,9 +322,21 @@ not stop a role that is running: stop that one in the dashboard. More on
 
 ### Keep it running
 
-To have it start at every login,
-[set it up with launchd or systemd](docs/running-the-factory.md#keep-it-running).
-After an update of the app, start it anew: until then the old version runs.
+On macOS, one command makes launchd start the factory at every login, and
+again when it died. In the terminal you start the factory from, with your
+repository in place of `owner/name`:
+
+1. `cd ~/.kiro/crew/apps/agent-harness-kit/backend`
+2. `python3 -m factory.autostart install --data ~/.kiro/crew/apps/agent-harness-kit/data --repo owner/name`,
+   with `--start-with app` at the end if that is how you start the roles.
+3. `python3 -m factory.autostart status` says whether it runs. The log is
+   `data/factory/record/resident.log`.
+
+It starts a factory again that died, not one you stopped. The job keeps the
+`PATH` of that terminal and not your token: the factory then runs on your `gh`
+login. [The details, and Linux with systemd](docs/running-the-factory.md#keep-it-running).
+After an update of the app, stop the factory and start it again: until then the
+old version runs.
 
 ### Let the roles start without asking
 
@@ -410,8 +422,9 @@ To go back, stop the factory and start it without `--start-with app`.
 Crew did not start it. It goes on, merges included. Stop it first:
 
 - In a terminal: Ctrl-C. It finishes the round it is in and ends.
-- launchd: `launchctl bootout gui/$(id -u)/agent-harness-kit.factory`. Delete
-  the plist as well, or it starts again at the next login.
+- launchd: `python3 -m factory.autostart uninstall`, in the `backend` folder of
+  the app. It unloads the job and deletes its plist. To stop it only until the
+  next login: `launchctl bootout gui/$(id -u)/io.github.sibakeny.agent-harness-kit.factory`.
 - systemd: `systemctl --user disable --now agent-harness-kit-factory`.
 
 Roles that were started already run on, because Kiro Crew runs them. What the

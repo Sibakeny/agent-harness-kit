@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest'
 import { FOUND, WAITS, asksToStart, meaning, nowOf, unattendedCause } from '../src/factory/parts'
 import { FACTORY_TABLES, factoryWordsFor, nameOf, README, README_BEFORE, README_BY_APP, README_STOP, README_UNASKED, startCommand } from '../src/factory/words'
-import { ATTENTION_REASONS, EVENT_KINDS, MERGE_METHODS, OUTCOME_CODES, REQUEST_STATES, RUN_STATUSES, STAGES, START_WAYS, TOKEN_SOURCES, UNIT_KINDS, UNIT_STATES, WARNINGS } from '../src/factoryTypes'
+import { ATTENTION_REASONS, EVENT_KINDS, LAUNCHERS, MERGE_METHODS, OUTCOME_CODES, REQUEST_STATES, RUN_STATUSES, STAGES, START_WAYS, TOKEN_SOURCES, UNIT_KINDS, UNIT_STATES, WARNINGS } from '../src/factoryTypes'
 import type { FactoryStatus, RequestDetail } from '../src/factoryTypes'
 import { TABLES } from '../src/words'
 import { example } from './factorySample'
@@ -55,6 +55,7 @@ describe('the two factory word tables', () => {
       expect(Object.keys(table.unitKind).sort()).toEqual([...UNIT_KINDS].sort())
       expect(Object.keys(table.tokenSource).sort()).toEqual([...TOKEN_SOURCES].sort())
       expect(Object.keys(table.status.startWays).sort()).toEqual([...START_WAYS].sort())
+      expect(Object.keys(table.status.launchers).sort()).toEqual([...LAUNCHERS].sort())
       expect(Object.keys(table.mergeMethod).sort()).toEqual([...MERGE_METHODS].sort())
       for (const name of WARNINGS) expect(table.warnings[name], name).toBeTruthy()
       for (const code of OUTCOME_CODES) expect(table.outcomes[code], code).toBeTruthy()

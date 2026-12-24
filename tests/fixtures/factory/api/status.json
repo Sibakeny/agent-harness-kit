@@ -6,6 +6,7 @@
   "gateway_reachable": true,
   "approval_mode": "auto",
   "start_with": "cli",
+  "launched_by": "hand",
   "unattended_possible": true,
   "token_source": "env",
   "github_writes_last_hour": 7,

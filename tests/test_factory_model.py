@@ -218,6 +218,13 @@ class ExamplesTest(unittest.TestCase):
     def test_status_actions_and_the_bodies_of_the_buttons(self):
         status = model.from_json(model.FactoryStatus, self.read("status.json"))
         self.assertTrue(status.alive)
+        # How the roles start and who started the process are names from short lists; a record from before either has none.
+        for name, known in (("start_with", model.START_WAYS), ("launched_by", model.LAUNCHERS)):
+            model.from_json(model.FactoryStatus, {**self.read("status.json"), name: None})
+            for value in known:
+                model.from_json(model.FactoryStatus, {**self.read("status.json"), name: value})
+            with self.subTest(name), self.assertRaises(model.Malformed):
+                model.from_json(model.FactoryStatus, {**self.read("status.json"), name: "cron"})
         actions = model.from_json(model.ActionList, self.read("actions.json"))
         self.assertTrue(actions.pending and actions.settled)
         create = self.read("create.body.json")
@@ -270,6 +277,7 @@ class TypeScriptTest(unittest.TestCase):
         self.assertEqual(consts["ACTION_KINDS"], list(model.ACTION_KINDS))
         self.assertEqual(consts["TOKEN_SOURCES"], list(model.TOKEN_SOURCES))
         self.assertEqual(consts["START_WAYS"], list(model.START_WAYS))
+        self.assertEqual(consts["LAUNCHERS"], list(model.LAUNCHERS))
         self.assertEqual(consts["MERGE_METHODS"], list(model.MERGE_METHODS))
         self.assertEqual(consts["WARNINGS"], list(model.WARNINGS))
         self.assertEqual(consts["OUTCOME_CODES"], list(model.OUTCOME_CODES))

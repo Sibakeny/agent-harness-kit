@@ -392,6 +392,9 @@ export interface FactoryWords {
     startWay: string
     /** Each says whether a person is asked. */
     startWays: { cli: string; app: string }
+    launchedBy: string
+    /** Who started the resident process: a person, or a login service that starts it again. */
+    launchers: { hand: string; launchd: string; systemd: string }
     unattended: string
     unattendedYes: string
     /** Why not, by who is asked for what (`unattendedCause` in parts.tsx). */
@@ -963,7 +966,7 @@ const JA: FactoryWords = {
     startCommand: '起動コマンド',
     readFirst: '初めて起動する時は、先に「始める前に」を読んでください。',
     startPython: 'Python 3.12 以上が要ります。版は python3 --version で分かります。Kiro Crew 0.16.1 以上も要ります。',
-    startNote: 'Kiro Crew のエージェントの子としては起動しないでください。常駐させるには launchd か systemd の user unit を使います。',
+    startNote: 'Kiro Crew のエージェントの子としては起動しないでください。ログイン時に自動で起動させるには、macOS では python3 -m factory.autostart install（README の「Keep it running」）、Linux では systemd の user unit を使います。',
     otherWay: {
       cli: '役が始まる時に聞かれないようにするには、起動コマンドの最後に --start-with app を付けます。役が使う道具も聞かれなくなるので、先に読んでください:',
       app: '役が始まるたびに聞かれるようにするには、起動コマンドの最後の --start-with app を外します。くわしくは:',
@@ -984,6 +987,8 @@ const JA: FactoryWords = {
     approvalMode: '道具の承認の設定',
     startWay: '役の始め方',
     startWays: { cli: 'kirocrew のコマンドで始めます（初めの設定では、役が始まるたびに許可を聞かれます）', app: 'アプリを通して始めます（役が始まる時も、道具を使う時も、聞かれません）' },
+    launchedBy: '工場の起動の仕方',
+    launchers: { hand: '人が起動しました（端末から）', launchd: '自動起動（launchd。ログイン時に始まり、落ちたら立て直します）', systemd: '自動起動（systemd。ログイン時に始まり、落ちたら立て直します）' },
     unattended: '無人運転',
     unattendedYes: 'できます',
     unattendedNoStart: 'できません（役の開始の許可が要ります。計画の承認とは別です）',
@@ -1523,7 +1528,7 @@ const EN: FactoryWords = {
     startCommand: 'Start command',
     readFirst: 'Before the first start, read "Before you start it".',
     startPython: 'Needs Python 3.12 or later. python3 --version tells which one you have. It also needs Kiro Crew 0.16.1 or later.',
-    startNote: "Do not start it as a child of a Kiro Crew agent. To keep it running, use launchd or a systemd user unit.",
+    startNote: 'Do not start it as a child of a Kiro Crew agent. To have it start at login, use python3 -m factory.autostart install on macOS ("Keep it running" in the README) or a systemd user unit on Linux.',
     otherWay: {
       cli: 'To have the roles start without asking you, add --start-with app to the end of the command. You are then not asked about the tools they use either, so read this first:',
       app: 'To be asked each time a role starts, leave out --start-with app at the end of the command. More in:',
@@ -1544,6 +1549,8 @@ const EN: FactoryWords = {
     approvalMode: 'Tool approval setting',
     startWay: 'How roles start',
     startWays: { cli: 'With the kirocrew command (unless you changed it, you are asked each time a role starts)', app: 'Through the app (you are not asked before a role starts or uses a tool)' },
+    launchedBy: 'How the factory was started',
+    launchers: { hand: 'By a person, in a terminal', launchd: 'Automatically (launchd: it starts at login and is started again when it dies)', systemd: 'Automatically (systemd: it starts at login and is started again when it dies)' },
     unattended: 'Unattended operation',
     unattendedYes: 'Possible',
     unattendedNoStart: 'Not possible (each role needs your permission to start; this is not the plan approval)',
