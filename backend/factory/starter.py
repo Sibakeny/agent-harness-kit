@@ -32,7 +32,7 @@ import store as app_store
 
 from . import runner
 from .disk_store import DiskStore, UnreadableState
-from .model import MODEL_NAME, TERMINAL_REQUEST_STATES, FactoryState, Request, StageRun
+from .model import EFFORTS, MODEL_NAME, TERMINAL_REQUEST_STATES, FactoryState, Request, StageRun
 from .redact import MASK
 from .starts import FOLDER, GOOD_FOR, IN_USE, ROLES_STARTED, UNSURE, age, clear, is_time, label_of, name_of, place
 from .worktree import in_place
@@ -61,13 +61,15 @@ class Refused(Exception):
 # --- what Kiro Crew is asked ------------------------------------------------------------------------------------------
 
 
-def start_role(role: str, model: str, task: str, in_time: Callable[[], bool], environ: Mapping[str, str] | None = None) -> str:
+def start_role(role: str, model: str, task: str, in_time: Callable[[], bool], effort: str = "", environ: Mapping[str, str] | None = None) -> str:
     """Start one of the app's own agents and give the id of its run, or raise `Refused`. `in_time` says whether the start still
     counts. It is asked at the last moment, because the token may take long to come.
 
     How Kiro Crew 0.16.1 is asked, read in its code: the app's secret buys a token of a few minutes, and the token starts one of
     the agents the app brings. No person is asked then, neither for the start nor for a tool the role uses. The names of the
-    app's copies of the roles are used here and nowhere else: every record has the names of the kit.
+    app's copies of the roles are used here and nowhere else: every record has the names of the kit. `effort` goes with the
+    start as `reasoning_effort`, one of `model.EFFORTS` or empty for Kiro Crew's default; the command the other way has no flag
+    for it, so this is the one place it reaches a role.
     """
     environ = os.environ if environ is None else environ
     app, secret = environ.get("KIROCREW_APP_NAME") or "agent-harness-kit", environ.get("KIROCREW_PROXY_SECRET", "")
@@ -82,7 +84,7 @@ def start_role(role: str, model: str, task: str, in_time: Callable[[], bool], en
 
     if not in_time():
         raise Refused("late")
-    ask = {"agent": copy_of(role), "model": model, "task": task, "approval_mode": "auto", "silent": True}
+    ask = {"agent": copy_of(role), "model": model, "reasoning_effort": effort, "task": task, "approval_mode": "auto", "silent": True}
     try:
         status, said = _post(where, f"/api/spawn?token={quote(token, safe='')}", ask, {}, 30)
     except (OSError, http.client.HTTPException) as error:
@@ -145,7 +147,7 @@ def _post(where: tuple[str, int], path: str, body: dict, headers: dict[str, str]
 
 
 class Starter:
-    def __init__(self, data: Path, begin: Callable[[str, str, str, Callable[[], bool]], str] = start_role, clock: Callable[[], float] = time.time):
+    def __init__(self, data: Path, begin: Callable[[str, str, str, Callable[[], bool], str], str] = start_role, clock: Callable[[], float] = time.time):
         root = data.resolve() / "factory"
         self._folder = root / FOLDER
         self._store = DiskStore(root)
@@ -201,9 +203,10 @@ class Starter:
         except runner.NotInForm:
             raise Refused("bad_ask") from None
         role, model, task, good_until = (ask.get(key) for key in ("role", "model", "task", "good_until"))
-        if not all(isinstance(one, str) for one in (role, model, task)) or not is_time(good_until) or len(task) > MAX_TASK:
+        effort = ask.get("reasoning_effort", "")  # an ask of a resident process from before it was passed on names none: Kiro Crew's default
+        if not all(isinstance(one, str) for one in (role, model, task, effort)) or not is_time(good_until) or len(task) > MAX_TASK:
             raise Refused("bad_ask")
-        if role not in ROLES_STARTED or not MODEL_NAME.match(model) or name_of(label_of(task)) != name:
+        if role not in ROLES_STARTED or not MODEL_NAME.match(model) or effort not in ("", *EFFORTS) or name_of(label_of(task)) != name:
             raise Refused("bad_ask")
 
         def in_time() -> bool:  # not past, and no further ahead than an ask can be: then the clock went back
@@ -216,13 +219,13 @@ class Starter:
         except UnreadableState:
             raise Refused("no_record") from None
         request, run = _unstarted(state).get(name, (None, None))
-        if run is None or request.state in STANDS_STILL or (run.role, run.model) != (role, model):
-            raise Refused("not_on_record")
+        if run is None or request.state in STANDS_STILL or (run.role, run.model, run.effort) != (role, model, effort):
+            raise Refused("not_on_record")  # also an ask that would give a role more effort than the record says
         if _at_work(state) >= state.settings.max_parallel_runs:
             raise Refused("places")
         if sum(one.started_at > self._clock() - 3600 for each in state.requests for one in each.runs if one is not run) >= STARTS_AN_HOUR:
             raise Refused("hour")
-        return self._begin(role, model, task, in_time)
+        return self._begin(role, model, task, in_time, effort)
 
     def _tidy(self) -> None:
         """Take away the files of starts that are settled. Those of a run that still waits for its id stay, however old."""

@@ -438,7 +438,7 @@ class WholeWayTests(unittest.TestCase):
         self.assertEqual(world.logged, [])
 
     def test_every_stage_runs_its_own_role_on_the_model_the_kit_pins(self):
-        world = World(self, role_models={"ahk-developer": "haiku"})
+        world = World(self, role_models={"ahk-developer": "haiku"}, role_efforts={"ahk-developer": "max"})
         world.ask()
         world.until_state("awaiting_approval")
         world.approve()
@@ -448,7 +448,9 @@ class WholeWayTests(unittest.TestCase):
             self.assertEqual((started["role"], started["model"]), (STAGES[run.stage]["role"], run.model))
             pinned = json.loads((kit.kit_dir() / f"{run.role}.json").read_text(encoding="utf-8"))["model"]
             self.assertEqual(run.model, "haiku" if run.role == "ahk-developer" else pinned)
+            self.assertEqual(run.effort, "")  # the command passes no effort on, whatever the settings say: the record says what reached Kiro Crew
             self.assertEqual(run.status, "finished")
+        self.assertEqual(world.status.warnings, ("role_efforts_not_passed",))  # and the page is told, for as long as this way is used
         for role in {run.role for run in world.request.runs}:
             tools = json.loads((kit.kit_dir() / f"{role}.json").read_text(encoding="utf-8"))["tools"]
             self.assertEqual("fs_write" not in tools, role in NO_PEN)
@@ -770,7 +772,7 @@ class ApprovedOnceTests(unittest.TestCase):
             self.assertIs(world.status.unattended_possible, True)
             self.assertNotIn("Waiting for a person", status_comment(world))
             self.assertLess(world.now, T0 + 80 * 60)
-        self.assertEqual((warned, world.actions), (set(), 0))
+        self.assertEqual((warned, world.actions), ({"role_efforts_not_passed"}, 0))  # the command passes no effort on: said, not a question
         self.assertEqual([event.kind for event in world.request.events if event.who.startswith("person:")], ["created", "approved"])
         self.assertEqual((world.status.approval_mode, world.host.labels()), ("auto", WHOLE_WAY))
 
@@ -878,7 +880,7 @@ class StartApprovalTests(unittest.TestCase):
         (run,) = world.request.runs
         self.assertEqual(run.status, "running")
         self.assertEqual(run.started_at, world.now - 60)
-        self.assertEqual(world.status.warnings, ())
+        self.assertEqual(world.status.warnings, ("role_efforts_not_passed",))  # what the command says of itself, and nothing else
         world.host.work()
         world.tick()
         self.assertEqual(world.request.state, "planning")
@@ -1060,7 +1062,7 @@ class StartApprovalTests(unittest.TestCase):
                             world.start()
                         world.tick()
                         self.assertNotIn("Waiting for a person", status_comment(world))
-                        self.assertEqual((world.status.warnings, world.status.unattended_possible), ((), False))  # a person was asked, all the same
+                        self.assertEqual((world.status.warnings, world.status.unattended_possible), (("role_efforts_not_passed",), False))  # a person was asked, all the same
                     (security,) = world.runs("security")
                     self.assertEqual((security.status, security.note), ("starting", resident.WAITED))
                     # And the request goes on as it would have: work that was done is taken, a start that was not given is no failure.
@@ -1090,11 +1092,11 @@ class StartApprovalTests(unittest.TestCase):
         world.until_state("planning")
         self.assertIs(world.status.unattended_possible, True)
         world.host.asks_to_start = True
-        world.until(lambda: world.status.warnings, 5)
+        world.until(lambda: "runs_waiting_for_start_approval" in world.status.warnings, 5)
         world.host.fail(world.host.last(), "spawn rejected")
         for _ in range(2):
             world.tick()
-            self.assertEqual((world.request.state, world.status.warnings, world.status.unattended_possible), ("needs_attention", (), False))
+            self.assertEqual((world.request.state, world.status.warnings, world.status.unattended_possible), ("needs_attention", ("role_efforts_not_passed",), False))
         world.host.asks_to_start = False
         world.press("resume", world.request.id)
         world.until_state("awaiting_approval")
@@ -1113,7 +1115,7 @@ class StartApprovalTests(unittest.TestCase):
                     world.start()
                 world.tick(work=False)
                 self.assertEqual((world.request.runs[0].status, world.request.runs[0].note), ("running", ""))
-                self.assertEqual((world.status.unattended_possible, world.status.warnings), (False, ()))
+                self.assertEqual((world.status.unattended_possible, world.status.warnings), (False, ("role_efforts_not_passed",)))
 
     def test_the_second_look_at_the_board_is_made_in_the_tick_of_a_start_and_can_fail(self):
         def looks() -> int:
@@ -1180,7 +1182,7 @@ class StartApprovalTests(unittest.TestCase):
         world.start()
         for _ in range(2):
             world.tick()
-            self.assertEqual((world.status.approval_mode, world.status.unattended_possible, world.status.warnings), ("auto", False, ()))
+            self.assertEqual((world.status.approval_mode, world.status.unattended_possible, world.status.warnings), ("auto", False, ("role_efforts_not_passed",)))
 
     def test_whether_the_factory_can_run_alone_is_said_when_it_is_known(self):
         world = World(self)
@@ -1934,7 +1936,7 @@ class UnansweredStartTests(unittest.TestCase):
                 world.host.unanswered = None
                 world.host.complete(late, "late")
                 world.until_state("awaiting_approval")
-                self.assertEqual(world.status.warnings, ())
+                self.assertEqual(world.status.warnings, ("role_efforts_not_passed",))
                 self.assertEqual(world.host.labels(), ["-/intake/1", "-/intake/3", *WHOLE_WAY[1:5]])
 
     def test_one_that_was_given_up_and_never_came_holds_no_place(self):
@@ -1946,7 +1948,7 @@ class UnansweredStartTests(unittest.TestCase):
         with mock.patch.object(Host, "_row", staticmethod(lambda _run_id, _run: "  something new")):  # a line of a form nobody knows
             for _ in range(3):
                 world.tick(work=False)
-                self.assertEqual(world.status.warnings, ())
+                self.assertEqual(world.status.warnings, ("role_efforts_not_passed",))
         world.until_state("awaiting_approval")
         self.assertEqual(world.host.labels(), ["-/intake/2", *WHOLE_WAY[1:5]])
 
@@ -3815,7 +3817,7 @@ class WriteBudgetTests(unittest.TestCase):
         world.hub.protection = BranchProtection("main", (), False, 0.0)
         world.ask()
         world.until_state("awaiting_approval")
-        self.assertEqual((world.status.default_branch_protected, world.status.warnings), (False, ("default_branch_unprotected",)))
+        self.assertEqual((world.status.default_branch_protected, world.status.warnings), (False, ("default_branch_unprotected", "role_efforts_not_passed")))
         (path,) = world.hub.comments[42].values()
         self.assertIn("has no required check", Path(path).read_text(encoding="utf-8"))
 

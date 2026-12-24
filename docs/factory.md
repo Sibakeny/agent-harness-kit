@@ -344,6 +344,22 @@ Manual の流儀（キーは固定、値は設定で変えられる）を借り�
 
 **始める役のファイル。** 既定では、持ち主が画面から導入したキットの役（`~/.kiro/agents/` の `ahk-<役>`）が始まる。`--start-with app` では、アプリが持ち込む写し（`agents/ahk-factory-<役>.json`、`ahk-crew` を除く 10 個）が始まる。アプリの印では、アプリが持ち込んだ役しか始められないから。写しは名前と説明のほかはキットと同じで、`tests/test_factory_starts.py` が比べる。持ち主がキットの役を直しても、写しには届かない。モデルはどちらの道でも、上に書いた決め方（キットの固定値か `settings.role_models`）で渡す。
 
+**役ごとのモデルと effort の既定。** モデルは `kit/agents/<役>.json` の固定値。effort（reasoning effort。Kiro Crew の `/api/spawn` が受ける `reasoning_effort` で、`low` / `medium` / `high` / `xhigh` / `max`）は、役の定義ファイルには書けない（`kirocrew agent validate` が欄を知らない）ので、キットが `model.ROLE_EFFORTS` に持つ: `ahk-architect`、`ahk-developer`、`ahk-architecture-reviewer`、`ahk-devsecops` と `ahk-crew` は `high`、ほかは `medium`。どちらも設定（`role_models`、`role_efforts`。§10）で役ごとに上書きできる。Kiro Crew 自身の既定は `agent.reasoning_effort`（0.16.1 で `xhigh`）。effort が役に届くのは `--start-with app` で始めた時だけ: `kirocrew spawn run` には effort の旗が無いので、`cli` ではどの役も Kiro Crew の既定で動き、状態ページに `role_efforts_not_passed` を出す（§12）。実行の記録（`StageRun.effort`）には渡した値を残す。渡していない時と、渡す前の版が書いた記録では空（`disk_store` が読む時に埋める）。
+
+| 役 | モデル | 既定の effort |
+|---|---|---|
+| `ahk-product` | `sonnet` | `medium` |
+| `ahk-design` | `sonnet` | `medium` |
+| `ahk-delivery` | `sonnet` | `medium` |
+| `ahk-architect` | `opus` | `high` |
+| `ahk-devsecops` | `opus` | `high` |
+| `ahk-developer` | `opus` | `high` |
+| `ahk-quality` | `sonnet` | `medium` |
+| `ahk-pipeline-deploy` | `opus` | `medium` |
+| `ahk-product-lead` | `sonnet` | `medium` |
+| `ahk-architecture-reviewer` | `opus` | `high` |
+| `ahk-crew` | `opus` | `high` |
+
 ## 7. 常駐プロセスの 1 回（tick）と、再起動後の復旧
 
 起動コマンド:
@@ -354,7 +370,7 @@ cd <app>/backend && python3 -m factory.resident --data <app>/data --repo owner/n
 
 - `<app>` は導入先 `~/.kiro/crew/apps/agent-harness-kit`。`--data` と `--repo` はどちらも要る。Python は 3.12 以上、`git` は 2.32 以上、`gh` は 2.48 以上。macOS と Linux で動く。鍵に `fcntl` を使うので、それの無い機械（Windows）では、`cli` でも `app` でも、そう 1 行言って終わる。
 - `--repo` が工場の動くリポジトリで、起動の時に設定の `repo` へ書く。前のリポジトリの依頼がまだ終わっていなければ、起動しない。リポジトリが変わる時は、ラベルを読んだ所までの印（`cursor` の `trigger_since` と `trigger_seen`）を消す。だから、新しいリポジトリに前から付いていたラベルの issue も取り込む。元のリポジトリに戻しても、もう依頼になったラベルからは、2 件目を作らない。
-- `--start-with app` を足すと、役の始まりをアプリのバックエンドに頼む（決定 7）。付けなければ `cli` で、`kirocrew spawn run`。画面からは変えられず、変えるには起動し直す。どちらで始めたかは記録に残る（`status.start_with`）。前と違う始め方で始まったら、始まる時にログに 1 行書き、その常駐プロセスが動いている間、警告を出す（§12 の `start_way_now_cli` と `start_way_now_app`）。工場が自分で始め方を変える事は無い。下の手順は、始める所のほかは同じ。
+- `--start-with app` を足すと、役の始まりをアプリのバックエンドに頼む（決定 7）。付けなければ `cli` で、`kirocrew spawn run`。画面からは変えられず、変えるには起動し直す。どちらで始めたかは記録に残る（`status.start_with`）。前と違う始め方で始まったら、始まる時にログに 1 行書き、その常駐プロセスが動いている間、警告を出す（§12 の `start_way_now_cli` と `start_way_now_app`）。工場が自分で始め方を変える事は無い。役ごとの effort（§6）が届くのも `app` だけで、`cli` の間は警告 `role_efforts_not_passed` を出す。下の手順は、始める所のほかは同じ。
 - `PATH` に `kirocrew`（`~/.kiro/crew/kirocrew-bin`）、`git`、`gh` が要る。launchd と systemd はシェルの `PATH` を引き継がないので、雛形（[running-the-factory.md](running-the-factory.md#keep-it-running) の「Keep it running」、英語）に書く。
 - Kiro Crew のエージェントの子として起動してはいけない（起動した役がそのセッションの物になり、一緒に終わる）。環境に `KIROCREW_SESSION_KEY` があれば、そう言って終わる。
 - 終わり方: Ctrl-C と SIGTERM は今の回を終えてから 0 で終わる。同じデータフォルダにもう 1 つ動いていれば 1、始められない時は理由を 1 行書いて 2（エージェントの子として起動した、`fcntl` が無い、`PATH` に `kirocrew`・`gh`・`git` のどれかが無い、`git` が 2.32 より古い、データフォルダの道に `:` が在る、前のリポジトリの依頼が残っている、データフォルダの `factory` がリンク、など）。道具が無い時は、無い物の名前を全部言い、データフォルダには何も作らない。
@@ -466,6 +482,7 @@ cd <app>/backend && python3 -m factory.resident --data <app>/data --repo owner/n
 | `merge_method` | `merge` | このリポジトリの main の作法に合わせた。`squash` も選べる |
 | `labels` | §3 | |
 | `role_models` | `{}` | 役ごとのモデルの上書き。Kiro Crew 0.16.1 の `--model` が受ける形の名前: `claude-opus-5.5[1m]`、`provider/org/model:tag`、Bedrock のモデルの ARN など、256 字まで。ARN の中の AWS のアカウント番号は、GitHub に書く文では伏せる |
+| `role_efforts` | `{}` | 役ごとの effort（reasoning effort）の上書き。値は `low` / `medium` / `high` / `xhigh` / `max` のどれか。無い役はキットの既定（§6 の表）。空の値は受け付けず、既定に戻すには役を外す。効くのは `--start-with app` で始めた工場だけ（§6） |
 
 ほかに固定の上限: 既定ブランチに遅れてやり直すのは unit ごとに 5 回で止まる（`machine.MAX_BRANCH_BEHIND`）、unit は 1 依頼 12 個まで、要求ファイルの本文は 64 KB まで（バックエンドの既存の上限）、`settled/` は 200 件、出来事の `data` は小さな JSON だけ。
 
@@ -516,9 +533,9 @@ cd <app>/backend && python3 -m factory.resident --data <app>/data --repo owner/n
 |---|---|---|
 | 一覧 | 1 依頼 1 行、5 列: 題名（下に出どころ。issue 番号か「画面」）、状態（下に「あなたの番」の印と、小さな段）、いま・次に要ること（今の工程と役 `current.stages`。止まっていれば理由と詳しい文）、unit（各 unit の状態を小さな段で。PR 番号へのリンク）、費用（約の印）。「あなたの番」は、要注意と、計画の承認か開始の許可を待つ依頼に付く。その件数を表の上に出す。状態で絞る。並びは、要注意、承認か許可を待つ依頼、新しい順 | `GET /api/factory/requests` → `RequestList` |
 | 作成 | 題名、本文（Manual の intake template の項目を見出しとして入れておく: What & why / Acceptance criteria / Pointers / Out of scope）、対象リポジトリ（設定の既定）。送ると「工場が受け取るまで待っている」を出し、`settled` で結果を出す。開始の許可が要ると分かっている間（`unattended_possible` が `false` で、`approval_mode` が `auto` か空）は、送るボタンの前と、送った後の箱の下に注意を出す。中身は、役が始まるたびに Approvals に問いが出る事、計画の承認とは別である事、回数、README の「Let the roles start without asking」へのリンク、設定を変えても次の役が始まるまで注意が残る事。ボタンは止めない。設定名は出さない | `POST /api/factory/requests`（`CreateBody`）→ `ActionAccepted`、`GET /api/factory/actions` |
-| 詳細 | 並びは、題名と状態、判断（要注意の枠か、計画の全文とその下の承認の欄）、unit、計画（承認を待つ間は判断の所にある）、費用と承認、履歴（実行、出来事、操作の結果。初めは開いていて、閉じられる）。出すもの: 題名と出どころ、状態、凍結した入力へのリンク、計画（unit の表、`plan.md`）、承認（誰が・いつ・経路）、unit ごとの PR と状態、実行の表（工程、役、モデル、状態、時間、出力ファイル。出力は依頼のフォルダからの相対で、フォルダの絶対パスは `folder_path`。`record/` で始まる物だけは、`factory/` からの相対。実行ごとの費用は無い。§9）、依頼の費用の合計、出来事の時系列、要注意の枠（理由、人ができること、「再開」「取り消し」）、`awaiting_approval` なら「計画を承認」ボタン（見せている計画の `plan_hash` を一緒に送る。§4）。その承認の欄に、作成と同じ条件で同じ注意（回数は、承認の後の PR 1 本ぶん。ボタンは止めない）。始める承認を待つ実行ごとに「開始の許可」の枠（役、工程、unit、Kiro Crew の問い、「許可する」ボタン。ボタンが出る条件は §11）、`edited_after_approval` の注意 | `GET /api/factory/requests/detail?id=`、`POST /api/factory/requests/approve`（`ApproveBody`）、`resume` / `cancel`（`RequestBody`）。開始の許可だけは、ダッシュボードの `GET /api/approvals` と `POST /api/approvals/<問いの ID>/approve` |
+| 詳細 | 並びは、題名と状態、判断（要注意の枠か、計画の全文とその下の承認の欄）、unit、計画（承認を待つ間は判断の所にある）、費用と承認、履歴（実行、出来事、操作の結果。初めは開いていて、閉じられる）。出すもの: 題名と出どころ、状態、凍結した入力へのリンク、計画（unit の表、`plan.md`）、承認（誰が・いつ・経路）、unit ごとの PR と状態、実行の表（工程、役、モデル、effort（渡していなければ空）、状態、時間、出力ファイル。出力は依頼のフォルダからの相対で、フォルダの絶対パスは `folder_path`。`record/` で始まる物だけは、`factory/` からの相対。実行ごとの費用は無い。§9）、依頼の費用の合計、出来事の時系列、要注意の枠（理由、人ができること、「再開」「取り消し」）、`awaiting_approval` なら「計画を承認」ボタン（見せている計画の `plan_hash` を一緒に送る。§4）。その承認の欄に、作成と同じ条件で同じ注意（回数は、承認の後の PR 1 本ぶん。ボタンは止めない）。始める承認を待つ実行ごとに「開始の許可」の枠（役、工程、unit、Kiro Crew の問い、「許可する」ボタン。ボタンが出る条件は §11）、`edited_after_approval` の注意 | `GET /api/factory/requests/detail?id=`、`POST /api/factory/requests/approve`（`ApproveBody`）、`resume` / `cancel`（`RequestBody`）。開始の許可だけは、ダッシュボードの `GET /api/approvals` と `POST /api/approvals/<問いの ID>/approve` |
 | 詳細の中の全文 | 承認する計画の全文（`parts` に 5 つのファイル）か、依頼の題名と本文。`status` が `recorded` の時だけ文が付き、ディスクの文が記録したハッシュの文だと確かめてある。計画の `hash` を承認の `plan_hash` に送る。`changed`（記録と違う）、`unreadable`（大きすぎる、読めない）、`none`（まだ無い）の時は文を返さず、承認ボタンを出さない | `GET /api/factory/requests/text?id=&of=`（`of` は `plan` か `input`）→ `RequestText` |
-| 設定 | §10 の項目とラベル名を、「リポジトリとマージ」「ラベル」「上限」「役ごとのモデル」に分けて出す。保存は Action で届くので「工場が受け取るまで待っている」を出す | `GET/POST /api/factory/settings`（`Settings` / `SettingsBody`） |
+| 設定 | §10 の項目とラベル名を、「リポジトリとマージ」「ラベル」「上限」「役ごとのモデル」「役ごとの effort」に分けて出す。effort は「キットの既定」と 5 つの値から選び、既定の時はその値を薄く横に出す。保存は Action で届くので「工場が受け取るまで待っている」を出す | `GET/POST /api/factory/settings`（`Settings` / `SettingsBody`） |
 | 工場の状態 | 動いていない時は、その事と起動コマンドが先頭で、「始める前に」、止め方、状態、警告と続く。動いている時は、状態と警告が先。出すもの: 常駐プロセスの生存（決め方は §8）と最後の tick、起動コマンド（最後の始め方が `app` なら `--start-with app` が付く。止まっている時も同じ。もう 1 つの始め方は、その下に 1 行）、gateway に届くか、道具の承認の設定、役の始め方と無人運転の可否（分からない間は「不明」）。できない時は原因を分ける: `approval_mode` が `auto` か空なら開始の許可（計画の承認とは別だと書き、README の「Let the roles start without asking」へのリンクを付ける）、ほかは道具の承認の設定。両方が要る時は、道具の方を出す（工場は、開始の許可は待つが、道具の方では依頼を止めるため。`ui/src/factory/parts.tsx` の `unattendedCause`。3 つのページが同じ物を使う）。始める承認を待つ実行があればその警告、トークンの出どころ、1 時間の書き込み数と上限（上限で待っている書き込みがあれば `github_writes_waiting` の印）、既定ブランチの保護、GitHub の既定ブランチの名前（`github_default_branch`。まだ読めていなければ `null`）、警告、待っている要求の数 | `GET /api/factory/status` → `FactoryStatus` |
 
 - アプリのルートはすべて `/api/factory/...`（一覧は `docs/spec.md` の「工場」）、既存と同じく署名付きで本人のセッションだけ（`OWNER_SESSION`）。失敗は `{error, message}`（`FactoryError`）。
@@ -542,6 +559,7 @@ cd <app>/backend && python3 -m factory.resident --data <app>/data --repo owner/n
 | `kiro_crew_busy` | Kiro Crew が、今は起動を受けないか、受けた起動が始まるのを待っている（空きやメモリが無い、準備中、受付が閉じている、起動を書き留められない）。失敗には数えず、次の回でやり直す（§7 手順 5）。起動を受けないだけの間は、いつまでも待つ。受けたのに始まらずに終わる事が、同じ工程で 6 回あると、依頼は要注意で止まる（`machine.MAX_UNCOUNTED`） | 待つ。続く時は gateway を確かめる |
 | `start_way_now_cli` | 常駐プロセスが `--start-with app` 無しで動いていて、記録では、その前の常駐プロセスは付きだった（§7） | わざとならそのまま。戻すなら、工場を止めて、付けて始める |
 | `start_way_now_app` | その逆。役の開始も道具も、人は聞かれない | わざとならそのまま。戻すなら、工場を止めて、付けずに始める |
+| `role_efforts_not_passed` | 常駐プロセスが `--start-with app` 無しで動いている。`kirocrew spawn run` に effort の旗が無いので、設定の `role_efforts` もキットの既定も役に渡らず、どの役も Kiro Crew の既定（`agent.reasoning_effort`）で動く（§6）。その常駐プロセスが動いている間、出し続ける | effort を効かせるなら、工場を止めて、`--start-with app` 付きで始める。`cli` のままでよければそのまま |
 
 ## 13. Kiro Factory Manual から取ったもの、変えたもの
 
