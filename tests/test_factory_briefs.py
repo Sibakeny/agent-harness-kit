@@ -133,8 +133,17 @@ class BriefTests(unittest.TestCase):
         # Ids, paths, names of branches and commits: there is no argument a title or a finding could come in by.
         self.assertEqual(
             list(inspect.signature(briefs.task).parameters),
-            ["stage", "label", "folder", "kept", "unit_id", "can_write", "clone", "worktree", "branch", "default_branch", "head"],
+            ["stage", "label", "folder", "kept", "unit_id", "can_write", "clone", "worktree", "branch", "default_branch", "head", "taken_in"],
         )
+
+    def test_who_builds_is_told_to_take_the_default_branch_in_when_the_factory_could_not(self):
+        for stage in STAGES:
+            with self.subTest(stage):
+                unit_id = "u1" if STAGES[stage]["unit"] else None
+                text = briefs.task(stage, "label", FOLDER, KEPT, unit_id, True, CLONE, TREE, BRANCH, "main", "1" * 40, False)
+                self.assertEqual("merge origin/main; do not rebase. When the merge has conflicts, resolve them so that both changes stay" in text, stage in ("implement", "fix"))
+                self.assertNotIn("Before anything else", text_of(stage))
+        self.assertIn("rebase on origin/main, or merge it when the branch has a merge already", text_of("prepare_pr"))  # else what was resolved in that merge comes again
 
 
 if __name__ == "__main__":

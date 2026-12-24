@@ -152,6 +152,26 @@ class LostOverAStopTests(LostCase):
         world.tick(work=False)
         self.assertEqual((world.uncounted(), self.failures(world)), ([], 1))
 
+    def test_one_the_backend_started_while_no_factory_ran_and_that_was_lost_is_no_failure(self):
+        """With `--start-with app` the ask outlives the process that made it. The next one hears of the start and of the loss together."""
+        for name, end in self.ENDS.items():
+            with self.subTest(name):
+                world = AppWorld(self)
+                world.host.scripts["-/intake"] = ["hang"]
+                world.backend = False
+                world.ask()
+                (world.starts / "alive.json").write_text(json.dumps({"at": world.now}), encoding="utf-8")
+                with mock.patch.object(world.process.launcher, "_sleep", side_effect=Crash("while it waits")), self.assertRaises(Crash):
+                    world.tick()
+                world.backend = True
+                world.look()
+                self.assertEqual([(run.id, run.status, run.ref) for run in world.request.runs], [("-:intake:1", "starting", None)])
+                end(world.host, world.host.last())
+                world.start()
+                world.tick(work=False)
+                self.assertEqual((world.uncounted(), self.failures(world)), (["-:intake:1"], 0))
+                self.goes_on(world)
+
     def test_an_answer_that_was_there_before_the_start_is_taken(self):
         for unit_id in STEPS:
             with self.subTest(unit_id=unit_id):

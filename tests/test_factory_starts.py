@@ -230,6 +230,77 @@ class StartWayTests(unittest.TestCase):
         world.process.beat()  # the warning on record is the last process's, and so is the change
         self.assertEqual(world.said, ("cli", ()))
 
+    def seen(self, before: str, asked: bool) -> SwitchedWorld:
+        """A process that saw how one role started: with a question to a person, or without one."""
+        world = SwitchedWorld(self, before)
+        world.host.scripts["-/intake"] = ["hang"] * 20
+        world.host.asks_to_start = asked
+        world.ask()
+        world.tick()
+        world.tick()
+        world.host.start_waiting()
+        world.host.asks_to_start = False
+        world.tick()
+        self.assertEqual((world.request.runs[0].status, world.status.unattended_possible), ("running", not asked))
+        world.process.goodbye()
+        return world
+
+    def test_whether_it_can_run_alone_is_not_known_after_a_start_the_other_way_until_a_role_starts(self):
+        for before, now, asked, slow in (
+            ("cli", "app", True, False), ("cli", "app", True, True), ("cli", "app", False, False), ("app", "cli", False, False), ("app", "cli", False, True),
+            (None, "app", True, False), (None, "cli", False, True),
+        ):
+            with self.subTest(before=before, now=now, asked=asked, slow=slow):
+                world = self.seen(before or "cli", asked)
+                if before is None:  # a record of an earlier version
+                    state = world.store.load()
+                    world.store.save(dataclasses.replace(state, revision=state.revision + 1, status=dataclasses.replace(state.status, start_with=None)))
+                world.again(now)
+                if slow:  # it says that it lives before its first tick has ended
+                    world.now += resident.BEAT_EVERY
+                    world.process.beat()
+                    self.assertEqual((world.status.start_with, world.status.unattended_possible), (now, None))
+                for _ in range(2):
+                    world.tick(work=False)
+                    self.assertIsNone(world.status.unattended_possible)
+                world.again(now)  # as it was last, and nothing is known yet
+                world.tick()
+                self.assertIsNone(world.status.unattended_possible)
+                world.host.scripts["-/intake"] = []
+                world.until_state("planning")
+                world.tick()  # the role after that one is seen at work
+                world.now += resident.BEAT_EVERY
+                world.process.beat()
+                self.assertIs(world.status.unattended_possible, True)
+
+    def test_whether_it_can_run_alone_stays_known_when_it_is_started_as_before(self):
+        for way in START_WAYS:
+            for asked in (False, True) if way == "cli" else (False,):
+                with self.subTest(way, asked=asked):
+                    world = self.seen(way, asked)
+                    world.again(way)
+                    world.now += resident.BEAT_EVERY
+                    world.process.beat()
+                    self.assertIs(world.status.unattended_possible, not asked)
+                    world.tick()
+                    self.assertIs(world.status.unattended_possible, not asked)
+
+    def test_a_machine_that_asks_before_a_tool_cannot_run_alone_whichever_way_it_is_started(self):
+        for before, now in (("cli", "app"), ("app", "cli"), ("cli", "cli")):
+            with self.subTest(before=before, now=now):
+                world = SwitchedWorld(self, before)
+                world.host.mode = "normal"
+                world.tick()
+                world.again(now)
+                world.now += resident.BEAT_EVERY
+                world.process.beat()
+                self.assertIs(world.status.unattended_possible, False)
+                world.tick()
+                self.assertIs(world.status.unattended_possible, False)
+                world.host.mode = "auto"
+                world.tick()
+                self.assertIsNone(world.status.unattended_possible)
+
     def test_a_record_that_does_not_say_or_says_what_nobody_knows_gives_no_warning(self):
         for way in START_WAYS:
             for left in (None, "robot", 7, ["app"], {"way": "app"}):
