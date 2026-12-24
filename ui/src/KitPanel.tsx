@@ -1,9 +1,13 @@
 // The kit: eleven agents, their state on this machine, what installing would write, and the install itself.
+//
+// How many are chosen, the install button and what came of it stand in the bar at the lower edge, in sight wherever the
+// list is scrolled to. The files are then out of sight when the button is pressed, so the bar also says how many of them
+// would be skipped and leads to them.
 
 import { Badge, Btn, MarkdownRenderer } from '@kirocrew/app-sdk/ui'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { failure, type Client } from './api'
-import { Empty, Failure, Loading, Screen } from './Screen'
+import { Dock, Empty, Failure, Loading, Screen } from './Screen'
 import type { InstallResult, KitRow, KitState, PlanFile } from './types'
 import { useWords } from './words'
 
@@ -27,6 +31,10 @@ export function KitPanel({ client, onInstalled }: KitPanelProps) {
   const [error, setError] = useState<unknown>(null)
   const [busy, setBusy] = useState(false)
   const [result, setResult] = useState<InstallResult | null>(null)
+  // How often an install has ended, whatever came of it. Only a rise of it moves the focus.
+  const [ended, setEnded] = useState(0)
+  const messages = useRef<HTMLDivElement>(null)
+  const filesHeading = useRef<HTMLHeadingElement>(null)
 
   const read = async () => {
     setError(null)
@@ -62,9 +70,32 @@ export function KitPanel({ client, onInstalled }: KitPanelProps) {
     }
   }, [client, picked])
 
-  const toggle = (name: string, on: boolean) => {
+  // The button goes off when the install ends, and the focus with it: the keyboard goes on from what came of it.
+  // Someone who has moved on in the meantime stays where they are. jsdom has no `scrollIntoView`.
+  useEffect(() => {
+    const box = messages.current
+    if (!ended || !box) return
+    box.scrollTop = 0
+    const bar = box.closest('.ahk-dock')!
+    const at = document.activeElement
+    if (at && at !== document.body && !bar.contains(at)) return
+    // The bar is in sight already. On a low page it does not stay there: the page goes to the first line of the box.
+    if (getComputedStyle(bar).position !== 'sticky') box.scrollIntoView?.({ block: 'start' })
+    box.focus({ preventScroll: true })
+  }, [ended])
+
+  // What the bar says of the last install, or of files that could not be read, is not about the new choice.
+  const choose = (next: (before: string[]) => string[]) => {
     setResult(null)
-    setPicked((before) => (on ? Array.from(new Set([...before, name])) : before.filter((n) => n !== name)))
+    setError(null)
+    setPicked(next)
+  }
+
+  const toggle = (name: string, on: boolean) => choose((before) => (on ? Array.from(new Set([...before, name])) : before.filter((n) => n !== name)))
+
+  const seeFiles = () => {
+    filesHeading.current?.scrollIntoView?.({ block: 'start' })
+    filesHeading.current?.focus({ preventScroll: true })
   }
 
   const install = async () => {
@@ -85,6 +116,7 @@ export function KitPanel({ client, onInstalled }: KitPanelProps) {
       setError(thrown ?? new Error('unknown'))
     } finally {
       setBusy(false)
+      setEnded((before) => before + 1)
     }
   }
 
@@ -93,6 +125,9 @@ export function KitPanel({ client, onInstalled }: KitPanelProps) {
   // may still show the files of the choice before it.
   const shown = new Set(planned.map((file) => file.name))
   const ready = picked.length > 0 && plan !== null && shown.size === picked.length && picked.every((name) => shown.has(name))
+  const reading = picked.length > 0 && !ready && !error
+  const skips = (file: PlanFile) => file.exists && !overwrite.includes(file.name)
+  const skipping = ready ? planned.filter(skips).length : 0
 
   const failed = result?.failed ?? []
   // Two files of one name: said for each, with the other file's name. The rest: each different sentence once.
@@ -101,6 +136,70 @@ export function KitPanel({ client, onInstalled }: KitPanelProps) {
   // What to do next depends on how the row stands now, after the list was read again. One that
   // installing again would leave the same gets no such advice: its own sentence says what to do.
   const failedAs = (state: KitState) => failed.some((f) => !f.stays && rows?.find((row) => row.name === f.name)?.state === state)
+
+  const errorNotice = error ? <Failure data-testid="kit-error">{error === NOTHING_CHOSEN ? words.kit.nothingChosen : failure(error, words).message}</Failure> : null
+  const resultNotice = result && (result.written.length || result.skipped.length) ? result : null
+  // Where to find them is said once: with what was written, else after the files.
+  const nextInResult = !!resultNotice?.written.length
+
+  const dock = rows ? (
+    <Dock
+      data-testid="kit-dock"
+      notice={
+        // Always drawn, and with nothing in it no stop for Tab. The style tells the two apart with `:empty`.
+        <div ref={messages} className="ahk-dock-messages" data-testid="kit-messages" {...(errorNotice || failed.length || resultNotice ? { tabIndex: 0, role: 'group', 'aria-label': words.kit.messages } : {})}>
+          {errorNotice}
+          {failed.length ? (
+            <Failure data-testid="kit-failed">
+              <p>
+                {words.kit.failed}: {failed.map((f) => f.name).join(', ')}
+              </p>
+              {twins.map((f) => (
+                <p key={f.name}>
+                  <span className="ahk-mono">{f.name}</span>: {words.kit.twin(f.other ?? '')}
+                </p>
+              ))}
+              {reasons.map((message) => (
+                <p key={message}>{message}</p>
+              ))}
+              {failedAs('unfinished') ? <p>{words.kit.hintUnfinished}</p> : null}
+              {failedAs('changed') ? <p>{words.kit.hintChanged}</p> : null}
+            </Failure>
+          ) : null}
+          {resultNotice ? (
+            <div className="ahk-notice" data-tone="ok" role="status" data-testid="kit-result">
+              <p>{words.kit.done}</p>
+              <p>
+                {words.kit.written}: {resultNotice.written.length ? resultNotice.written.map((w) => w.name).join(', ') : words.detail.none}
+              </p>
+              <p>
+                {words.kit.skipped}: {resultNotice.skipped.length ? resultNotice.skipped.map((s) => s.name).join(', ') : words.detail.none}
+              </p>
+              {nextInResult ? <p>{words.kit.afterInstall}</p> : null}
+            </div>
+          ) : null}
+        </div>
+      }
+    >
+      <Btn primary busy={busy} disabled={!ready} onClick={() => void install()} data-testid="kit-install">
+        {busy ? words.kit.installing : words.kit.install}
+      </Btn>
+      <span className="ahk-dock-count" data-testid="kit-count">
+        {words.kit.picked(picked.length)}
+      </span>
+      {reading ? <span className="ahk-note">{words.loading}</span> : null}
+      {skipping ? (
+        <span className="ahk-note" data-testid="kit-will-skip">
+          {words.kit.skipping(skipping)}
+        </span>
+      ) : null}
+      {picked.length ? (
+        <button type="button" className="ahk-rowbtn" onClick={seeFiles} data-testid="kit-see-files">
+          {words.kit.seeFiles}
+        </button>
+      ) : null}
+    </Dock>
+  ) : null
 
   return (
     <Screen
@@ -114,14 +213,15 @@ export function KitPanel({ client, onInstalled }: KitPanelProps) {
       }
       actions={
         rows ? (
-          <Btn onClick={() => setPicked(rows.filter((r) => toInstall(r.state)).map((r) => r.name))} data-testid="kit-select-missing">
+          <Btn onClick={() => choose(() => rows.filter((r) => toInstall(r.state)).map((r) => r.name))} data-testid="kit-select-missing">
             {rows.some((r) => r.state === 'unfinished') ? words.kit.selectToInstall : words.kit.selectMissing}
           </Btn>
         ) : null
       }
+      dock={dock}
     >
       <div className="ahk-card">
-        {error ? <Failure data-testid="kit-error">{error === NOTHING_CHOSEN ? words.kit.nothingChosen : failure(error, words).message}</Failure> : null}
+        {!rows ? errorNotice : null}
         {!rows && !error ? <Loading>{words.loading}</Loading> : null}
         {rows ? (
           <>
@@ -163,17 +263,17 @@ export function KitPanel({ client, onInstalled }: KitPanelProps) {
               </div>
             ))}
             <div className="ahk-plan">
-              <h3>{words.kit.preview}</h3>
+              <h3 ref={filesHeading} tabIndex={-1}>
+                {words.kit.preview}
+              </h3>
               {!picked.length ? <Empty small>{words.kit.previewEmpty}</Empty> : null}
-              {picked.length && !ready && !error ? <Loading>{words.loading}</Loading> : null}
+              {reading ? <Loading>{words.loading}</Loading> : null}
               {planned.map((file) => (
                 <details key={file.name} className="ahk-planfile" data-testid={`kit-plan-${file.name}`}>
                   <summary>
                     <span className="ahk-mono">{file.path}</span> —{' '}
                     {file.exists
-                      ? overwrite.includes(file.name)
-                        ? `${words.kit.exists}: ${words.kit.overwrite}`
-                        : `${words.kit.exists}: ${words.kit.willSkip}`
+                      ? `${words.kit.exists}: ${skips(file) ? words.kit.willSkip : words.kit.overwrite}`
                       : file.unfinished
                         ? words.kit.willFill
                         : words.kit.willWrite}
@@ -182,40 +282,7 @@ export function KitPanel({ client, onInstalled }: KitPanelProps) {
                 </details>
               ))}
             </div>
-            <div className="ahk-foot">
-              <Btn primary busy={busy} disabled={!ready} onClick={() => void install()} data-testid="kit-install">
-                {busy ? words.kit.installing : words.kit.install}
-              </Btn>
-              <span className="ahk-note">{words.kit.afterInstall}</span>
-            </div>
-            {failed.length ? (
-              <Failure data-testid="kit-failed">
-                <p>
-                  {words.kit.failed}: {failed.map((f) => f.name).join(', ')}
-                </p>
-                {twins.map((f) => (
-                  <p key={f.name}>
-                    <span className="ahk-mono">{f.name}</span>: {words.kit.twin(f.other ?? '')}
-                  </p>
-                ))}
-                {reasons.map((message) => (
-                  <p key={message}>{message}</p>
-                ))}
-                {failedAs('unfinished') ? <p>{words.kit.hintUnfinished}</p> : null}
-                {failedAs('changed') ? <p>{words.kit.hintChanged}</p> : null}
-              </Failure>
-            ) : null}
-            {result && (result.written.length || result.skipped.length) ? (
-              <div className="ahk-notice" data-tone="ok" role="status" data-testid="kit-result">
-                <p>{words.kit.done}</p>
-                <p>
-                  {words.kit.written}: {result.written.length ? result.written.map((w) => w.name).join(', ') : words.detail.none}
-                </p>
-                <p>
-                  {words.kit.skipped}: {result.skipped.length ? result.skipped.map((s) => s.name).join(', ') : words.detail.none}
-                </p>
-              </div>
-            ) : null}
+            {nextInResult ? null : <p className="ahk-note">{words.kit.afterInstall}</p>}
           </>
         ) : null}
       </div>

@@ -1,9 +1,13 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { client } from '../src/api'
 import { KitPanel } from '../src/KitPanel'
-import { fakeBackend, kitFields } from './sample'
+import { STYLES } from '../src/styles'
+import { TABLES } from '../src/words'
+import { fakeBackend, kitFields, kitRows, planFor } from './sample'
+import { setLocale } from './sdk-stub'
 
+const KIT = '/apps/agent-harness-kit/api/kit'
 const PREPARE = '/apps/agent-harness-kit/api/kit/prepare'
 
 async function installArchitect(api: ReturnType<typeof fakeBackend>['api']) {
@@ -327,5 +331,292 @@ describe('KitPanel', () => {
     await waitFor(() => expect(screen.getByTestId('kit-error').textContent).toContain('別のフォルダに置いています（KIRO_HOME）'))
     expect(screen.getByTestId('kit-error').textContent).toContain('何も書いていません')
     expect(posts.map((post) => post.path)).toEqual([PREPARE])
+  })
+})
+
+describe('the bar of the kit', () => {
+  const at = (id: string) => screen.getByTestId(id)
+  const there = (id: string) => screen.queryByTestId(id) !== null
+  const press = (id: string) => fireEvent.click(at(id))
+  const button = () => at('kit-install') as HTMLButtonElement
+  const inBar = (id: string) => at('kit-dock').contains(at(id))
+  const after = (first: Element, second: Element) => !!(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING)
+  const NEXT = TABLES.ja.kit.afterInstall
+  const failing = (body: string, status = 500) => () => Promise.reject(Object.assign(new Error('x'), { status, body }))
+  /** A dashboard that makes no agent: every new one ends as failed. */
+  const TAKEN = { '/api/agents/templates': failing('{"error":"A template named ...","code":"name_taken"}', 409) }
+
+  async function open(over: Parameters<typeof fakeBackend>[0] = {}) {
+    const fake = fakeBackend(over)
+    render(<KitPanel client={client(fake.api)} onInstalled={() => undefined} />)
+    await waitFor(() => at('kit-row-ahk-architect'))
+    return fake
+  }
+  async function choose(...names: string[]) {
+    for (const name of names) press(`kit-pick-${name}`)
+    await waitFor(() => expect(button().disabled).toBe(false))
+  }
+
+  /** What was brought into sight, and to which edge. */
+  let moved: [string, unknown][] = []
+  beforeEach(() => {
+    moved = []
+    Element.prototype.scrollIntoView = function (this: Element, how) {
+      moved.push([this.textContent ?? '', how])
+    }
+  })
+  afterEach(() => {
+    delete (Element.prototype as Partial<Element>).scrollIntoView
+  })
+
+  it('holds the button and the number of the chosen, which follows every choice', async () => {
+    await open()
+    expect(at('kit-dock').className).toBe('ahk-dock')
+    expect(at('kit-panel').lastElementChild).toBe(at('kit-dock'))
+    expect([inBar('kit-install'), inBar('kit-count')]).toEqual([true, true])
+    const count = () => at('kit-count').textContent
+    expect([count(), button().disabled, there('kit-see-files'), there('kit-will-skip')]).toEqual(['選択中: 0 件', true, false, false])
+    press('kit-pick-ahk-architect')
+    expect(count()).toBe('選択中: 1 件')
+    press('kit-pick-ahk-quality')
+    expect(count()).toBe('選択中: 2 件')
+    press('kit-pick-ahk-architect')
+    expect(count()).toBe('選択中: 1 件')
+    press('kit-select-missing')
+    expect(count()).toBe('選択中: 1 件')
+    act(() => setLocale('en'))
+    expect(count()).toBe('1 selected')
+  })
+
+  it('says that the files are being read, and is off until they are shown', async () => {
+    const answers: (() => void)[] = []
+    await open({ [`${KIT}/plan`]: () => new Promise((answer) => answers.push(() => answer({ files: planFor(['ahk-architect']) }))) })
+    expect(at('kit-dock').textContent).not.toContain('読み込んでいます…')
+    press('kit-pick-ahk-architect')
+    expect(at('kit-dock').textContent).toContain('読み込んでいます…')
+    expect([button().disabled, there('kit-plan-ahk-architect')]).toEqual([true, false])
+    await act(async () => answers[0]())
+    expect([button().disabled, there('kit-plan-ahk-architect')]).toEqual([false, true])
+    expect(at('kit-dock').textContent).not.toContain('読み込んでいます…')
+  })
+
+  it('says how many of the chosen would be skipped, as the files do, and skips them', async () => {
+    const { posts } = await open()
+    await choose('ahk-architect', 'ahk-developer', 'ahk-quality')
+    const skipped = () => ['ahk-architect', 'ahk-developer', 'ahk-quality'].filter((name) => at(`kit-plan-${name}`).textContent!.includes('飛ばします'))
+    expect([at('kit-will-skip').textContent, inBar('kit-will-skip'), skipped()]).toEqual(['うち 2 件は飛ばします', true, ['ahk-developer', 'ahk-quality']])
+    press('kit-overwrite-ahk-quality')
+    expect([at('kit-will-skip').textContent, skipped()]).toEqual(['うち 1 件は飛ばします', ['ahk-developer']])
+    press('kit-overwrite-ahk-developer')
+    expect([there('kit-will-skip'), skipped()]).toEqual([false, []])
+    press('kit-overwrite-ahk-developer')
+    fireEvent.click(button())
+    await waitFor(() => expect(at('kit-result').textContent).toContain('飛ばしたもの: ahk-developer'))
+    // Nothing was asked to write the one that was not ticked.
+    expect(posts[0]).toEqual({ path: PREPARE, body: { names: ['ahk-architect', 'ahk-developer', 'ahk-quality'], overwrite: ['ahk-quality'] } })
+    expect(posts.filter((post) => JSON.stringify(post).includes('ahk-developer'))).toHaveLength(1)
+  })
+
+  it('does not say how many would be skipped while other files are shown than the chosen', async () => {
+    let hold = false
+    await open({ [`${KIT}/plan`]: (path) => (hold ? new Promise(() => undefined) : { files: planFor(new URLSearchParams(path.split('?')[1]).get('names')!.split(',')) }) })
+    await choose('ahk-developer')
+    expect(there('kit-will-skip')).toBe(true)
+    hold = true
+    press('kit-pick-ahk-quality')
+    expect([there('kit-will-skip'), button().disabled, at('kit-count').textContent]).toEqual([false, true, '選択中: 2 件'])
+  })
+
+  it('leads to the files that would be written, from the keyboard too', async () => {
+    await open()
+    press('kit-pick-ahk-architect')
+    const way = at('kit-see-files')
+    expect([way.tagName, way.getAttribute('type'), way.textContent, inBar('kit-see-files')]).toEqual(['BUTTON', 'button', '書くファイルを見る', true])
+    way.focus()
+    fireEvent.click(way)
+    expect([document.activeElement!.tagName, document.activeElement!.textContent, document.activeElement!.getAttribute('tabindex')]).toEqual(['H3', '書くファイル', '-1'])
+    expect(moved).toEqual([['書くファイル', { block: 'start' }]])
+  })
+
+  it('has a box for messages that Tab passes by while it is empty, and that has a name once it is not', async () => {
+    await open()
+    const box = at('kit-messages')
+    const says = () => [box.childNodes.length > 0, box.getAttribute('tabindex'), box.getAttribute('role'), box.getAttribute('aria-label')]
+    expect(says()).toEqual([false, null, null, null])
+    await choose('ahk-architect')
+    fireEvent.click(button())
+    await waitFor(() => at('kit-result'))
+    expect(says()).toEqual([true, '0', 'group', '導入の知らせ'])
+    expect(after(box, button())).toBe(true)
+  })
+
+  it('says there what was written and where to find it, which is said once at any time', async () => {
+    await open()
+    expect(screen.getAllByText(NEXT)).toHaveLength(1)
+    expect(at('kit-dock').contains(screen.getByText(NEXT))).toBe(false)
+    await choose('ahk-architect')
+    fireEvent.click(button())
+    await waitFor(() => at('kit-result'))
+    expect([inBar('kit-result'), at('kit-result').getAttribute('role')]).toEqual([true, 'status'])
+    expect(screen.getAllByText(NEXT)).toHaveLength(1)
+    expect(at('kit-result').contains(screen.getByText(NEXT))).toBe(true)
+  })
+
+  it('leaves where to find them after the files when nothing was written', async () => {
+    await open()
+    await choose('ahk-developer')
+    fireEvent.click(button())
+    await waitFor(() => expect(at('kit-result').textContent).toContain('書いたもの: なし'))
+    expect(screen.getAllByText(NEXT)).toHaveLength(1)
+    expect(at('kit-dock').contains(screen.getByText(NEXT))).toBe(false)
+  })
+
+  it('says there what could not be written, before what was', async () => {
+    await open(TAKEN)
+    await choose('ahk-architect', 'ahk-quality')
+    press('kit-overwrite-ahk-quality')
+    fireEvent.click(button())
+    await waitFor(() => at('kit-failed'))
+    expect([inBar('kit-failed'), at('kit-failed').getAttribute('role'), inBar('kit-result')]).toEqual([true, 'alert', true])
+    expect(at('kit-messages').firstElementChild).toBe(at('kit-failed'))
+    expect(after(at('kit-failed'), at('kit-result'))).toBe(true)
+  })
+
+  it('says there that the list could not be read again, with what was written', async () => {
+    let refuse = false
+    await open({ [KIT]: () => (refuse ? failing('{"error":"server_error"}')() : { agents: kitRows }) })
+    await choose('ahk-architect')
+    refuse = true
+    fireEvent.click(button())
+    await waitFor(() => at('kit-error'))
+    expect([inBar('kit-error'), inBar('kit-result'), at('kit-messages').firstElementChild]).toEqual([true, true, at('kit-error')])
+    expect(screen.getAllByTestId('kit-error')).toHaveLength(1)
+  })
+
+  it('is not there while the list is read or could not be read, and the failure is first in the card', async () => {
+    const { api } = fakeBackend({ [KIT]: failing('{"error":"server_error"}') })
+    render(<KitPanel client={client(api)} onInstalled={() => undefined} />)
+    expect([screen.getByText('読み込んでいます…').tagName, there('kit-dock')]).toEqual(['P', false])
+    const failed = await screen.findByTestId('kit-error')
+    expect(at('kit-panel').querySelector('.ahk-card')!.firstElementChild).toBe(failed)
+    expect(there('kit-dock')).toBe(false)
+  })
+
+  it('says there that the files could not be read, moves nobody, and reads them again at the next choice', async () => {
+    let refuse = true
+    await open({ [`${KIT}/plan`]: () => (refuse ? failing('{"error":"server_error"}')() : { files: planFor(['ahk-architect']) }) })
+    at('kit-pick-ahk-architect').focus()
+    press('kit-pick-ahk-architect')
+    await waitFor(() => at('kit-error'))
+    expect([inBar('kit-error'), button().disabled, at('kit-count').textContent]).toEqual([true, true, '選択中: 1 件'])
+    expect(at('kit-dock').textContent).not.toContain('読み込んでいます…')
+    expect(document.activeElement).toBe(at('kit-pick-ahk-architect'))
+    refuse = false
+    press('kit-select-missing') // the same one is chosen, and read again
+    expect(there('kit-error')).toBe(false)
+    await waitFor(() => expect(button().disabled).toBe(false))
+  })
+
+  it('takes back what it said of the last install at the next choice, and not when Overwrite is ticked', async () => {
+    let refuse = false
+    await open({ ...TAKEN, [KIT]: () => (refuse ? failing('{"error":"server_error"}')() : { agents: kitRows }) })
+    const said = () => ['kit-error', 'kit-failed', 'kit-result'].filter(there)
+    const install = async () => {
+      if (!(at('kit-pick-ahk-architect') as HTMLInputElement).checked) press('kit-pick-ahk-architect')
+      await choose('ahk-quality')
+      refuse = true
+      fireEvent.click(button())
+      await waitFor(() => expect(said()).toEqual(['kit-error', 'kit-failed', 'kit-result']))
+      refuse = false
+    }
+    await install()
+    press('kit-overwrite-ahk-quality')
+    expect(said()).toHaveLength(3)
+    press('kit-pick-ahk-architect')
+    expect(said()).toEqual([])
+    await install()
+    press('kit-select-missing')
+    expect(said()).toEqual([])
+  })
+
+  it('takes the focus to what came of the install, from its first line on, and also when nothing was let through', async () => {
+    let refuse = false
+    await open({ [PREPARE]: () => (refuse ? failing('{"error":"person_only"}', 403)() : { files: [], skipped: [{ name: 'ahk-developer', path: '/x/ahk-developer.json', reason: 'exists' }] }) })
+    await choose('ahk-developer')
+    at('kit-messages').scrollTop = 50
+    button().focus()
+    fireEvent.click(button())
+    await waitFor(() => at('kit-result'))
+    await waitFor(() => expect(document.activeElement).toBe(at('kit-messages')))
+    expect(at('kit-messages').scrollTop).toBe(0)
+    // Again, now from nowhere, as a browser has it once the button that was pressed is off.
+    refuse = true
+    await choose('ahk-developer')
+    ;(document.activeElement as HTMLElement).blur()
+    expect(document.activeElement).toBe(document.body)
+    fireEvent.click(button())
+    await waitFor(() => at('kit-error'))
+    await waitFor(() => expect(document.activeElement).toBe(at('kit-messages')))
+    expect((at('kit-pick-ahk-developer') as HTMLInputElement).checked).toBe(true)
+  })
+
+  it('leaves the focus with someone who went on elsewhere while it was writing', async () => {
+    const answers: (() => void)[] = []
+    await open({ [PREPARE]: () => new Promise((answer) => answers.push(() => answer({ files: [], skipped: [{ name: 'ahk-developer', path: '/x/ahk-developer.json', reason: 'exists' }] }))) })
+    await choose('ahk-developer')
+    button().focus()
+    fireEvent.click(button())
+    await waitFor(() => expect([button().textContent, button().getAttribute('aria-busy')]).toEqual(['書いています…', 'true']))
+    at('kit-overwrite-ahk-quality').focus()
+    await act(async () => answers[0]())
+    await waitFor(() => at('kit-result'))
+    await waitFor(() => expect(button().textContent).toBe('導入'))
+    expect(document.activeElement).toBe(at('kit-overwrite-ahk-quality'))
+  })
+
+  it('moves no page for that focus where the bar stays in sight, and to the first line of it where it does not', async () => {
+    const focus = vi.spyOn(HTMLElement.prototype, 'focus')
+    for (const low of [false, true]) {
+      const { api } = fakeBackend()
+      const { unmount } = render(
+        <>
+          <style>{low ? `${STYLES} .ahk-dock { position: static; }` : STYLES}</style>
+          <KitPanel client={client(api)} onInstalled={() => undefined} />
+        </>,
+      )
+      await waitFor(() => at('kit-row-ahk-architect'))
+      await choose('ahk-architect')
+      focus.mockClear()
+      moved = []
+      fireEvent.click(button())
+      await waitFor(() => expect(document.activeElement).toBe(at('kit-messages')))
+      // Never by the focus itself, which would put the middle of a long message in sight.
+      expect(focus.mock.calls, String(low)).toEqual([[{ preventScroll: true }]])
+      expect(moved, String(low)).toEqual(low ? [[at('kit-messages').textContent, { block: 'start' }]] : [])
+      unmount()
+    }
+  })
+
+  it('has its messages on a surface of their own, scrolls them, and keeps the page free above them', () => {
+    // One rule each: how much of it a browser makes is seen in a browser only.
+    expect(STYLES).toMatch(/\.ahk-dock-messages \{ max-height: 40vh; overflow-y: auto;/)
+    expect(STYLES).toMatch(/\.ahk-dock \.ahk-notice \{ margin: 0; background: var\(--ahk-inset\);/)
+    expect(STYLES).toMatch(/@media \(min-height: 480px\) \{ \.ahk-page:has\(\.ahk-dock-messages:not\(:empty\):not\(\[hidden\] \*\)\) \{ scroll-padding-bottom: calc\(40vh \+ 96px\); \} \}/)
+    expect(STYLES).toMatch(/@media \(max-height: 479px\) \{ \.ahk-dock-messages \{ max-height: none; overflow-y: visible; \} \}/)
+    // Of the same weight as the rule that keeps the page free, so it has to come after it.
+    expect(STYLES.indexOf('.ahk-page:has(.ahk-dock:not([hidden] *) :focus) { scroll-padding-bottom: 0; }')).toBeGreaterThan(STYLES.indexOf('calc(40vh + 96px)'))
+  })
+
+  it('and no sentence of the kit points above or below: the button has left the end of the list', async () => {
+    const PLACE = /下に|上に|下の|上の|右に|左に|右の|左の|\b(above|below|left|right)\b/i
+    for (const [language, table] of Object.entries(TABLES)) {
+      const sentences = Object.entries(table.kit).map(([key, value]) => [key, typeof value === 'function' ? String((value as (given: never) => string)(2 as never)) : value])
+      expect(sentences.length).toBeGreaterThan(30)
+      expect(sentences.filter(([, text]) => PLACE.test(text)), language).toEqual([])
+    }
+    await open()
+    const shown = within(at('kit-panel'))
+    expect(shown.getByText('導入先は ~/.kiro/agents/ です。書くファイルと中身を先に見せます。押すまでは何も書きません。')).toBeTruthy()
+    expect(shown.getByText('エージェントを選ぶと、書く内容が出ます。')).toBeTruthy()
   })
 })
