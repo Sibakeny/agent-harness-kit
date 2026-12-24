@@ -146,7 +146,7 @@ class AgentsTest(unittest.TestCase):
         self.assertEqual((found, problems), ([], []))
 
     def test_every_agent_of_kiro_crews_own_is_built_in_and_read_only(self):
-        """The names are Kiro Crew 0.15.0's OWNED_KIRO_AGENT_FILES: whole file names, not a prefix."""
+        """The names are Kiro Crew 0.16.1's OWNED_KIRO_AGENT_FILES: whole file names, not a prefix."""
         owned = "kirocrew lite guest conductor pipeline-conductor ledger-conductor security-conductor worker mate-conductor mate-worker dashboard-author knowledge research team-lead heartbeat dashboard-manager"
         expected = ["kirocrew.json", *(f"kirocrew-{name}.json" for name in owned.split()[1:])]
         self.assertEqual(sorted(agents.BUILTIN_FILES), sorted(expected))  # written out here too: a typing error in one of the two lists is seen
