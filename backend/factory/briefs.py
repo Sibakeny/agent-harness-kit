@@ -41,6 +41,15 @@ _TAKE_IN = (
     "what is of no use. Then `git fetch origin` and merge origin/{default_branch}; do not rebase. When the merge has conflicts, resolve "
     "them so that both changes stay, and say in implementation.md in which files and how."
 )
+# All of the project's checks run once per unit, in `verify`, and once more in the CI of the pull request. Who builds runs only
+# what tells them about their own change, and who pushes runs nothing: the same checks ran four to six times per unit before.
+_OWN_CHECKS = (
+    "Run the tests that cover what you changed, and the project's quick checks when it has them, such as a type check or a linter. "
+    "Do not run the command that runs all of the project's checks: the next stage runs it once, and the pull request's CI runs "
+    "it again.\n"
+    "When what you changed goes into something the project keeps built in the repository, such as a bundle under a `dist` folder, "
+    "build it and commit it too: it is part of the change.\n"
+)
 # The checks of a pull request run as the pull request itself says, so a green one means only what the change left of them.
 _WEAKER_CHECKS = (
     "Look also for a change that makes the project's checks weaker: its CI configuration, a test, a linter or a type check that is "
@@ -97,10 +106,11 @@ BRIEFS: dict[str, Brief] = {
         ("{kept}/{u}/unit.json", "{u}/design.md", "{plan}/requirements.md", "{plan}/design.md"),
         "Build the unit in unit.json, and nothing beyond it. design.md in the unit's folder is there only when the unit has a screen.\n"
         f"{_WORKTREE} Do not push at all; a later stage does.\n"
-        "Follow the project's own conventions, add the tests the change needs, run the project's checks, and commit everything: at the "
-        "end `git status` is clean and the branch has at least one commit of its own.\n"
+        "Follow the project's own conventions and add the tests the change needs.\n"
+        f"{_OWN_CHECKS}"
+        "Commit everything: at the end `git status` is clean and the branch has at least one commit of its own.\n"
         f"{_COMMITS}"
-        "implementation.md says what changed, what you ran with its result, and what is left.",
+        "implementation.md says what changed, which tests and checks you ran with their result, and what is left.",
         "worktree",
     ),
     "fix": Brief(
@@ -109,9 +119,13 @@ BRIEFS: dict[str, Brief] = {
         "finding, a review, or a red check. Fix the cause of each one, or say in implementation.md why it is not one.\n"
         f"{_WORKTREE} Do not push at all; a later stage does.\n"
         "Start with `git fetch origin`. When origin/{branch} has commits that are not here, a person added them: merge them in first.\n"
-        "Run the project's checks and commit everything: at the end `git status` is clean.\n"
+        f"{_OWN_CHECKS}"
+        "Run also the test or check that a finding names, when it is one you can run here, so that it passes now. One exception: when "
+        "the finding is ci.txt and the red check it names is the job that runs all of the project's checks, run that command once to "
+        "see what failed in it.\n"
+        "Commit everything: at the end `git status` is clean.\n"
         f"{_COMMITS}"
-        "implementation.md says what changed in the whole unit, what you ran with its result, and what is left.",
+        "implementation.md says what changed in the whole unit, which tests and checks you ran with their result, and what is left.",
         "worktree",
     ),
     "verify": Brief(
@@ -136,28 +150,37 @@ BRIEFS: dict[str, Brief] = {
         ("{kept}/{u}/unit.json", "{u}/implementation.md", "{u}/verification.md"),
         "Get the unit's branch ready for a pull request. The factory opens the pull request and merges it; you do neither.\n"
         f"{_WORKTREE}\n"
-        "1. `git fetch origin`. When origin/{branch} exists, merge it in if it has commits that are not here, then merge "
+        "1. When `git status` shows files that an earlier stage built and did not commit, commit them first; do not drop them. "
+        "Then `git fetch origin`. When origin/{branch} exists, merge it in if it has commits that are not here, then merge "
         "origin/{default_branch}. When it does not exist yet, rebase on origin/{default_branch}, or merge it when the branch has a merge already. "
         "Never force a push.\n"
         "When the rebase or a merge has conflicts, resolve them so that both changes stay. Say in pr-body.md that there were "
         "conflicts, in which files, and how you resolved them.\n"
-        "2. Run the project's checks as its CI does. Build and commit what the project keeps built in the repository, if anything. "
-        "When a check fails, push all the same and say in pr-body.md which one fails and what it printed: the reviewer reads it, and the "
-        "unit goes back to the developer.\n"
+        "2. Do not run the project's checks: verification.md has their result, and the pull request's CI runs them again on what you "
+        "push. Build and commit what the project keeps built in the repository, if anything: its CI configuration or its check script "
+        "says what is built and compared, such as a bundle under a `dist` folder. Run that build command alone, not the checks around it. "
+        "When the build fails, push all the same and say in pr-body.md that it failed and what it printed: CI catches it.\n"
+        "Only when you resolved a conflict, run the tests that cover the files you resolved. When a test fails, push all the same and "
+        "say in pr-body.md which one fails and what it printed: the reviewer reads it, and the unit goes back to the developer.\n"
         "3. `git push origin {branch}`, with the branch named like this. `git status` is clean afterwards.\n"
         f"pr-title.txt is one line of at most {PR_TITLE_LIMIT} characters. pr-body.md is short and for a person: what changes, what stays "
-        "the same, what was checked. Do not write Fixes or Closes in either, and mention nobody.\n"
+        "the same, what was checked as verification.md says. Do not write Fixes or Closes in either, and mention nobody.\n"
         f"{_COMMITS}"
         'pr.json is {{"branch": "{branch}", "head": the full commit name `git rev-parse HEAD` prints}}.',
         "worktree",
     ),
     "review": Brief(
         ("{kept}/{u}/unit.json", "{kept}/{u}/diff.patch", "{u}/verification.md", "{u}/pr-body.md", "{kept}/{u}/ci.txt", "{plan}/design.md", "{plan}/plan.md"),
-        "Review the pull request of the unit in unit.json: the change is diff.patch, the results are verification.md and ci.txt. Your "
-        "verdict merges it: no person looks at it after you.\n"
-        "pr-body.md was written after verification.md, by the role that took the default branch in and ran the checks again. When it says "
-        "that a check fails, the verdict is NOT-READY, also when ci.txt is green and verification.md says that all passed: the CI may not "
-        "run that check. Name the check in the findings.\n"
+        "Review the pull request of the unit in unit.json: the change is diff.patch. Your verdict merges it: no person looks at it "
+        "after you.\n"
+        "Whether the checks pass, read from ci.txt and verification.md. ci.txt is the result of the pull request's checks on the "
+        "commit you were handed. verification.md is the one run of all of the project's checks on the unit's branch, before the default "
+        "branch was taken in; the role that took it in and pushed ran no checks, and CI is what checked what it pushed. When ci.txt is "
+        "green and verification.md says that all passed, the checks are no finding. When ci.txt is red, when verification.md has a "
+        "failure, or when pr-body.md says that a test failed after a conflict was resolved or that the build failed, the verdict is "
+        "NOT-READY, and the findings "
+        "name the check. The change itself you judge whatever the checks say: what diff.patch does, whether it does what unit.json says, "
+        "and what it breaks.\n"
         f"{_WEAKER_CHECKS}"
         "The second line of the report is `Head: {head}`, the commit you were handed; the last line is still the verdict alone. No other line begins with Head.",
     ),
