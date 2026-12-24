@@ -121,6 +121,9 @@ catalog's own tests and tools on the commit, and lists what a person still has
 to read. For an app the catalog does not list yet, it adds the entry a first
 listing asks for, and prints it. It posts nothing.
 
+The record of each version, in Japanese, is in [`docs/releases/`](releases/): what
+was checked, the text of the pull request, and the steps that publish it.
+
 ## Pictures
 
 All of them are under `assets/`. `app.json` lists what the App Store shows.
