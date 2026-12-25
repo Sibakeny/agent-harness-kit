@@ -183,12 +183,13 @@ ACTION_KINDS = ("create", "approve", "resume", "cancel", "settings")
 MERGE_METHODS = ("merge", "squash")
 TOKEN_SOURCES = ("env", "gh", "none")
 START_WAYS = ("cli", "app")  # who starts the roles, as `--start-with` takes it: the kirocrew command, or the app's backend
+LAUNCHERS = ("hand", "launchd", "systemd")  # who started the resident process, as `--launched-by` takes it: a person, or a login service
 # The short names `FactoryStatus.warnings` carries; the page has words for each (the design document lists them).
 WARNINGS = (
     "token_is_owner_login",  # no AHK_FACTORY_GITHUB_TOKEN: running as the owner's gh login
     "default_branch_unprotected",  # no required status check or force pushes allowed on the default branch
     "github_writes_waiting",  # a write that moves the state waits for the hourly write budget
-    "gateway_unreachable",  # `kirocrew spawn list` did not answer
+    "gateway_unreachable",  # `kirocrew spawn list` did not answer; the cli way starts no role until it does
     "timed_out_run_still_alive",  # a run recorded as timed out is still listed by the gateway; the factory asks for its stop, or a person stops it
     "timed_out_run_cannot_be_stopped",  # ... and the factory has no way to stop it: the roles are started with the command (cli), which has none
     "runs_waiting_for_start_approval",  # a spawned run waits for the person's start approval on the dashboard
@@ -757,6 +758,7 @@ class FactoryStatus:
     gateway_reachable: bool | None  # `kirocrew spawn list` answered; None before the first try
     approval_mode: str  # `agent.approval_mode` as read: the tool approvals after a run started; the factory never changes it
     start_with: str | None  # one of `START_WAYS`: how the resident process that wrote this starts the roles. None in a record from before it said so
+    launched_by: str | None  # one of `LAUNCHERS`: who started the resident process that wrote this. None in a record from before it said so
     unattended_possible: bool | None  # None while unknown; False once a run waited for its start approval or the tool mode asks
     token_source: str  # where the GitHub token came from
     github_writes_last_hour: int
@@ -774,6 +776,8 @@ class FactoryStatus:
         _text(self.approval_mode, "status.approval_mode", 64)
         if self.start_with is not None:
             _one_of(self.start_with, START_WAYS, "status.start_with")
+        if self.launched_by is not None:
+            _one_of(self.launched_by, LAUNCHERS, "status.launched_by")
         if self.github_default_branch is not None:
             _text(self.github_default_branch, "status.github_default_branch", 255)
         _one_of(self.token_source, TOKEN_SOURCES, "status.token_source")
@@ -1024,6 +1028,7 @@ def empty_state(settings: Settings | None = None) -> FactoryState:
             gateway_reachable=None,
             approval_mode="",
             start_with=None,
+            launched_by=None,
             unattended_possible=None,
             token_source="none",
             github_writes_last_hour=0,

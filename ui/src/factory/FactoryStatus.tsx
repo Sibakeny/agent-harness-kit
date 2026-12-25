@@ -105,7 +105,9 @@ export function FactoryStatus({ client, words, base, shown }: FactoryStatusProps
           {words.status.otherWay.readme}
         </Outward>
       </p>
-      <p className="ahk-note">{words.status.startNote}</p>
+      <p className="ahk-note" data-testid="factory-status-start-note">
+        {words.status.startNote}
+      </p>
     </div>
   )
   // Open before the first start; a factory that ran before is started again without reading it all.
@@ -159,6 +161,8 @@ export function FactoryStatus({ client, words, base, shown }: FactoryStatusProps
         <dd className="ahk-mono">{status.approval_mode || words.now.nothing}</dd>
         <dt>{words.status.startWay}</dt>
         <dd data-testid="factory-status-start-way">{way ? words.status.startWays[way] : words.status.unknown}</dd>
+        <dt>{words.status.launchedBy}</dt>
+        <dd data-testid="factory-status-launched-by">{status.launched_by ? words.status.launchers[status.launched_by] : words.status.unknown}</dd>
         <dt>{words.status.unattended}</dt>
         <dd>
           <span data-testid="factory-status-unattended">{yesNo(status.unattended_possible, words.status.unattendedYes, cause === 'start' ? words.status.unattendedNoStart : words.status.unattendedNoTool)}</span>

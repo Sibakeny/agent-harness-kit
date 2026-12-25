@@ -114,6 +114,7 @@ class AppLauncher(SpawnLauncher):
     approves_tools = True
     takes_effort = True  # `/api/spawn` takes `reasoning_effort`; the ask carries it to the backend
     stops_runs = True  # the backend ends the run through Kiro Crew's API, once the record has it as one that was given up
+    asks_the_gateway = False  # the app's backend takes the start, and `start` says itself when the backend gives no sign of life
 
     def __init__(
         self, root: Path, run: Execute | None = None, records: Path | None = None, alive: Callable[[int], bool] | None = None,

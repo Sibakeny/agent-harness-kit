@@ -62,6 +62,10 @@ export type TokenSource = (typeof TOKEN_SOURCES)[number]
 export const START_WAYS = ['cli', 'app'] as const
 export type StartWay = (typeof START_WAYS)[number]
 
+/** Who started the resident process, as `--launched-by` takes it: a person, or a login service. */
+export const LAUNCHERS = ['hand', 'launchd', 'systemd'] as const
+export type Launcher = (typeof LAUNCHERS)[number]
+
 export const MERGE_METHODS = ['merge', 'squash'] as const
 export type MergeMethod = (typeof MERGE_METHODS)[number]
 
@@ -264,6 +268,8 @@ export interface FactoryStatus {
   approval_mode: string
   /** How the resident process that wrote this starts the roles. Null in a record from before it said so. */
   start_with: StartWay | null
+  /** Who started the resident process that wrote this. Null in a record from before it said so. */
+  launched_by: Launcher | null
   unattended_possible: boolean | null
   token_source: TokenSource
   github_writes_last_hour: number

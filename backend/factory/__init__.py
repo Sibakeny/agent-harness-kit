@@ -35,6 +35,7 @@ The backend alone:
 The resident process alone:
 
     resident.py  the tick, the recovery after a restart, and the start command
+    autostart.py the launchd job that starts it at login and again when it dies (macOS)
     runner.py    starting a role, looking at the runs, and the form of what a role hands back
     starts.py    the second way to start one: asking the backend for it (`starter.py` uses its names and forms)
     briefs.py    the task text of every stage

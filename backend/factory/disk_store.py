@@ -7,7 +7,7 @@ In `record/` in the factory's folder (`<app data>/factory/`, `docs/factory.md` s
     settled/<action id>.json its `Outcome`; the newest `KEEP_OUTCOMES` stay
     .lock                   held for the moment of a write; an empty file
 
-In the file, the status's `start_with` stands in the cursor (`_start_way_to_cursor` says why).
+In the file, the status's `start_with` and `launched_by` stand in the cursor (`_start_way_to_cursor` says why).
 
 (`requests/` beside them is the resident process's own, see `resident.py`.)
 
@@ -47,7 +47,7 @@ from typing import Any
 
 import store as app_files
 
-from .model import SCHEMA_VERSION, START_WAYS, Action, FactoryState, Malformed, Outcome, Settings, empty_state, from_json, to_json
+from .model import LAUNCHERS, SCHEMA_VERSION, START_WAYS, Action, FactoryState, Malformed, Outcome, Settings, empty_state, from_json, to_json
 from .store import KEEP_OUTCOMES, RECORD, DuplicateAction, StaleState, Store, UnknownAction
 
 try:
@@ -218,18 +218,25 @@ class DiskStore(Store):
             self._said_open = True
 
 
+# The status's names that stand in the cursor on disk, each with the values this version knows.
+IN_CURSOR = {"start_with": START_WAYS, "launched_by": LAUNCHERS}
+
+
 def _start_way_to_cursor(data: dict) -> None:
-    """In the file, `status.start_with` stands in the cursor. Versions from before it refuse a status with a name they do not
-    know, and with it the whole record; a name more in the cursor they keep and pass over."""
-    way = data["status"].pop("start_with")
-    if way is not None:
-        data["cursor"]["start_with"] = way
+    """In the file, `status.start_with` and `status.launched_by` stand in the cursor. Versions from before them refuse a status
+    with a name they do not know, and with it the whole record; a name more in the cursor they keep and pass over."""
+    for name in IN_CURSOR:
+        value = data["status"].pop(name)
+        if value is not None:
+            data["cursor"][name] = value
 
 
 def _start_way_from_cursor(data: dict) -> None:
-    """The other way round. A way this version does not know is none: it is no reason to refuse the record."""
-    way = data["cursor"].pop("start_with", None) if isinstance(data.get("cursor"), dict) else None
-    data["status"]["start_with"] = way if way in START_WAYS else None
+    """The other way round. A value this version does not know is none: it is no reason to refuse the record."""
+    cursor = data.get("cursor")
+    for name, known in IN_CURSOR.items():
+        value = cursor.pop(name, None) if isinstance(cursor, dict) else None
+        data["status"][name] = value if value in known else None
 
 
 def _efforts_filled_in(data: Any) -> None:

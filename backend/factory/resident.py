@@ -67,6 +67,7 @@ import store as app_store
 from . import briefs, machine, runner
 from .cost import unknown_of
 from .model import (
+    LAUNCHERS,
     STAGES,
     START_WAYS,
     REQUEST_STATES,
@@ -175,8 +176,10 @@ class Resident:
         token_source: str = "env",
         version: str = "",
         log: Callable[[str], None] = lambda line: None,
+        launched_by: str = "hand",
     ):
         self.store = store
+        self.launched_by = launched_by  # who started this process: a person, or a login service that starts it again
         self._hub = hub
         self.cost_of = cost_of
         self.launcher = launcher
@@ -192,6 +195,7 @@ class Resident:
         self._budget: KeptBudget | None = None
         self.now = clock()
         self._board = runner.Board(False, False)
+        self._waits_for_gateway = False  # whether the log was told that no role starts while the board cannot be read
         self._mode = ""
         before, now = self.state.status.start_with, launcher.start_with
         self._as_before = before == now  # else what the status says of running alone is about the other way, or about one nobody knows
@@ -257,6 +261,8 @@ class Resident:
         self._mode = self.launcher.approval_mode()
         if not self._board.reachable:
             self._warnings.add("gateway_unreachable")
+        else:
+            self._waits_for_gateway = False  # the next time it cannot be read is said again
         self._one_base = self._merged = False
         if self.github is not None:
             self._guard("the default branch", self._compare_bases)
@@ -321,7 +327,8 @@ class Resident:
             warnings = tuple(sorted({one for one in last.warnings if one not in CHANGED_WAY and one != EFFORTS_NOT_PASSED} | self._always))
             alone = last.unattended_possible if self._as_before or runner.asks_before_tools(last.approval_mode) else self._alone
             self._save(status=dataclasses.replace(
-                last, alive=True, pid=os.getpid(), last_tick=now, start_with=self.launcher.start_with, unattended_possible=alone, warnings=warnings,
+                last, alive=True, pid=os.getpid(), last_tick=now, start_with=self.launcher.start_with, launched_by=self.launched_by, unattended_possible=alone,
+                warnings=warnings,
             ))
 
     def goodbye(self) -> None:
@@ -1377,6 +1384,16 @@ class Resident:
             request = self._request(request.id)
             if (stage, unit_id) not in machine.stages_due(request) or self._blocked(request, unit_id):
                 return
+            if self.launcher.asks_the_gateway and not self._board.reachable:
+                # Right after login, launchd may start the factory before Kiro Crew is up. A start now would be answered by nothing,
+                # given up after START_GRACE as one that was never answered, and `machine.MAX_UNCOUNTED` of those would stop the
+                # request for nothing. So nothing is started, and nothing counted, while the board cannot be read: the status says
+                # `gateway_unreachable` meanwhile, and the stage is due again in the first tick that reads the board. A run that was
+                # sent before and whose fate nobody knows is accounted for above (`_blocked`), as it always was.
+                if not self._waits_for_gateway:
+                    self._say("no role is started while Kiro Crew does not answer: the factory waits for it")
+                    self._waits_for_gateway = True
+                return
             if self._alive_runs() >= self.settings.max_parallel_runs:
                 return
             cost, ceiling = self.cost_of(request, self.now), self.settings.cost_ceiling_usd
@@ -1731,7 +1748,8 @@ class Resident:
         writes = {} if self._budget is None else {"writes": self._budget.times(self.clock())}
         self._save(cursor=writes, status=FactoryStatus(
             alive=alive, pid=os.getpid() if alive else None, version=self.version, last_tick=self.clock(), gateway_reachable=self._board.reachable,
-            approval_mode=self._mode, start_with=self.launcher.start_with, unattended_possible=self._unattended(), token_source=self.token_source,
+            approval_mode=self._mode, start_with=self.launcher.start_with, launched_by=self.launched_by, unattended_possible=self._unattended(),
+            token_source=self.token_source,
             github_writes_last_hour=self.github.writes_last_hour(self.clock()) if self.github is not None else 0,
             default_branch_protected=protected, github_default_branch=self._goes_into, warnings=tuple(sorted(self._warnings)), inbox_pending=pending,
         ))
@@ -1972,7 +1990,7 @@ def run(resident: Resident, lease: Lease, stop: Stop, log: Callable[[str], None]
     resident.goodbye()
 
 
-def build(root: Path, repo: str, log: Callable[[str], None], start_with: str = "cli") -> Resident:
+def build(root: Path, repo: str, log: Callable[[str], None], start_with: str = "cli", launched_by: str = "hand") -> Resident:
     """The resident process over the real parts. They are imported here, so this module and its tests need none of them."""
     from .cost import cost_of
     from .disk_store import DiskStore
@@ -2016,7 +2034,7 @@ def build(root: Path, repo: str, log: Callable[[str], None], start_with: str = "
     version = json.loads((Path(__file__).resolve().parents[2] / "app.json").read_text(encoding="utf-8"))["version"]
     process = Resident(
         store, hub, cost_of, AppLauncher(root) if start_with == "app" else runner.SpawnLauncher(), lambda settings, beat: Worktrees(root, settings.repo, settings.default_branch, beat=beat, warn=log),
-        root, token_source=source, version=version, log=log,
+        root, token_source=source, version=version, log=log, launched_by=launched_by,
     )
     return process
 
@@ -2026,6 +2044,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--data", required=True, type=Path, help="the app's data folder, such as <app>/data")
     parser.add_argument("--repo", required=True, help="the GitHub repository the factory works on: owner/name")
     parser.add_argument("--start-with", choices=START_WAYS, default="cli", help="who starts the roles: the kirocrew command (cli, the default), or the app's backend")
+    parser.add_argument(
+        "--launched-by", choices=LAUNCHERS, default="hand",
+        help="who started this process, for the status page: a person (hand, the default), or a login service (launchd, systemd) that `factory.autostart` set up",
+    )
     args = parser.parse_args(argv)
 
     def log(line: str) -> None:
@@ -2063,7 +2085,7 @@ def main(argv: list[str] | None = None) -> int:
     before = {name: signal.signal(name, stop) for name in (signal.SIGINT, signal.SIGTERM)}
     try:
         try:
-            resident = build(root, args.repo, log, args.start_with)
+            resident = build(root, args.repo, log, args.start_with, args.launched_by)
         except Exception as error:  # noqa: BLE001 - every reason not to start is said in one line
             log(f"cannot start: {redactor(root, args.repo).line(str(error))}")
             return 2
