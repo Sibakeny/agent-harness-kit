@@ -58,8 +58,11 @@ except ImportError:  # Windows: writers in one program still wait for each other
 # The longest action a page can send: 64 KB of text, each character up to six bytes once written as JSON.
 MAX_ACTION_BYTES = 512 * 1024
 _ACTION_FILE = re.compile(r"(act-[0-9a-f]{12})\.json\Z")
-# The settings that came after the first records were written, with what a factory without them did: `Settings` has their defaults.
-_LATER_SETTINGS = tuple((name, getattr(Settings(), name)) for name in ("start_approval_wait_seconds", "start_retries"))
+# The settings that came after the first records were written, read with their defaults from `Settings` when a file has no value for
+# them. For the first two that is what a factory without them did. `max_parallel_units` and the default of `github_writes_per_hour`
+# came together: a file from before them gets 2 units side by side and 120 writes an hour, the shipped defaults, so that an installed
+# factory speeds up with the update; a file that names a value, 60 writes an hour say, keeps it.
+_LATER_SETTINGS = tuple((name, getattr(Settings(), name)) for name in ("start_approval_wait_seconds", "start_retries", "max_parallel_units", "github_writes_per_hour"))
 _THREADS = threading.Lock()
 
 

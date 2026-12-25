@@ -274,16 +274,16 @@ export function filled<T extends { request: Request; cost: Cost; current: Curren
     ...plain,
     request: { ...request, plan_units: request.plan_units ?? [], units: request.units ?? [], runs: request.runs ?? [], events: request.events ?? [] },
     cost: cost ?? { cost: 0, estimated: 0, credits: 0, turns: 0, unpriced: 0, runs_counted: 0, runs_pending: 0 },
-    current: { ...current, stages: current?.stages ?? [], unit_id: current?.unit_id ?? null },
+    current: { ...current, stages: current?.stages ?? [], unit_id: current?.unit_id ?? null, unit_ids: current?.unit_ids ?? [] },
   }
 }
 
 /**
- * What a request is doing now: the running run's unit, stage, role and time so far, else the stage due and the role that
- * will run it, else the unit's own state, else the state's word. `now` is the answer's own time, `status` says whether a
- * start waits for the person.
+ * What a request is doing now: the running runs' units, stages, roles and time so far, else the stages due and the roles that
+ * will run them, else every unit in flight with its own state, else the state's word. `now` is the answer's own time, `status`
+ * says whether a start waits for the person.
  */
-export function nowOf(request: Request, { stages, unit_id }: Current, words: FactoryWords, now: string, status: FactoryStatus | null): string {
+export function nowOf(request: Request, { stages, unit_ids }: Current, words: FactoryWords, now: string, status: FactoryStatus | null): string {
   const live = request.runs.filter(isLive)
   if (live.length) {
     return live
@@ -296,12 +296,13 @@ export function nowOf(request: Request, { stages, unit_id }: Current, words: Fac
       .join(' / ')
   }
   if (request.state === 'needs_attention') return words.now.stopped
-  // A stage the factory says is due is more exact than the state's own sentence.
-  if (stages.length) return stages.map((stage) => words.now.due(nameOf(words.stage, stage), Object.hasOwn(STAGE_ROLE, stage) ? STAGE_ROLE[stage as Stage] : '')).join(' / ')
+  // A stage the factory says is due is more exact than the state's own sentence. Two units due the same stage name it once.
+  if (stages.length) return [...new Set(stages)].map((stage) => words.now.due(nameOf(words.stage, stage), Object.hasOwn(STAGE_ROLE, stage) ? STAGE_ROLE[stage as Stage] : '')).join(' / ')
   if (request.state === 'awaiting_approval') return words.now.awaitingApproval
   if (request.state === 'received') return words.now.received
-  const unit = request.units.find((one) => one.spec.id === unit_id) ?? request.units.find((one) => one.state !== 'queued' && one.state !== 'merged' && one.state !== 'failed')
-  if (unit) return words.now.unit(unit.spec.id, nameOf(words.unitState, unit.state))
+  // Every unit in flight, each with its state; from an answer that names none, the units that are neither queued nor at an end.
+  const flying = unit_ids.length ? request.units.filter((one) => unit_ids.includes(one.spec.id)) : request.units.filter((one) => one.state !== 'queued' && one.state !== 'merged' && one.state !== 'failed')
+  if (flying.length) return flying.map((unit) => words.now.unit(unit.spec.id, nameOf(words.unitState, unit.state))).join(' / ')
   return words.now.nothing
 }
 

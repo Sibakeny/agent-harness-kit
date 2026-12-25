@@ -321,13 +321,18 @@ class Settings:
     stage_retries: int = 2  # runs that ended without a result through a fault of their own, per stage, before needs_attention
     start_approval_wait_seconds: int = 600  # how long a run may wait for a person to allow its start before the factory takes the start back
     start_retries: int = 3  # starts that were not allowed or were refused, per stage, before needs_attention
-    github_writes_per_hour: int = 60
+    # GitHub's own limit is 5000 REST calls an hour; this budget stops a runaway factory, not GitHub. 120 leaves room for the
+    # pull requests, labels and comments of several units in flight at once (`max_parallel_units`).
+    github_writes_per_hour: int = 120
     max_ci_red: int = 3  # red CI runs per unit before needs_attention
     max_not_ready: int = 2  # NOT-READY verdicts, per unit review and per plan check, before needs_attention
     max_verify_failed: int = 3  # failed verifications per unit before needs_attention
     max_merge_failed: int = 2
     poll_seconds: int = 60
     max_parallel_runs: int = 1  # stage runs at once; the machine's memory sets this
+    # Units of one request in flight at once (`machine.units_in_flight`): started and not yet merged, those held for a person
+    # included. 1 is one unit at a time, as before; more brings more catch-ups and reviews when the units touch the same files.
+    max_parallel_units: int = 2
     role_models: dict[str, str] = field(default_factory=dict)  # a role's model when not the kit's pin
     role_efforts: dict[str, str] = field(default_factory=dict)  # a role's reasoning effort when not the kit's default (`ROLE_EFFORTS`)
 
@@ -354,6 +359,7 @@ class Settings:
             ("max_merge_failed", 1, 20),
             ("poll_seconds", 5, 3600),
             ("max_parallel_runs", 1, 8),
+            ("max_parallel_units", 1, MAX_UNITS),
         ):
             value = getattr(self, name)
             if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
@@ -818,10 +824,11 @@ class Cost:
 
 @dataclass(frozen=True)
 class Current:
-    """What the factory is doing on a request right now: the stages of its state, the unit in flight, the mirror label."""
+    """What the factory is doing on a request right now: the stages of its state, the units in flight, the mirror label."""
 
     stages: tuple[str, ...]  # `machine.stages_of(request)`, stage names only
-    unit_id: str | None  # `machine.unit_in_flight(request)`
+    unit_id: str | None  # the first of `unit_ids`, for pages from before there could be several
+    unit_ids: tuple[str, ...]  # `machine.units_in_flight(request)`, in id order
     label: str  # `Labels.of_state(request.state)`
 
     def __post_init__(self):
@@ -829,6 +836,10 @@ class Current:
             _one_of(stage, tuple(STAGES), "current.stages[]")
         if self.unit_id is not None:
             _matches(self.unit_id, _UNIT_ID, "current.unit_id")
+        for unit_id in self.unit_ids:
+            _matches(unit_id, _UNIT_ID, "current.unit_ids[]")
+        if self.unit_id != (self.unit_ids[0] if self.unit_ids else None):
+            raise Malformed("current.unit_id is the first of current.unit_ids")
         _matches(self.label, _LABEL, "current.label")
 
 

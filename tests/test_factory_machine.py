@@ -45,12 +45,12 @@ class HappyPathTest(unittest.TestCase):
         self.assertEqual(request.frozen.hash, sample.HASH_A)
         self.assertEqual([unit.state for unit in request.units], ["queued", "queued"])
         self.assertEqual(request.units[1].branch, "factory/req-0123456789ab-u2-request-list")
-        self.assertEqual(machine.next_unit(request).spec.id, "u1")
+        self.assertEqual([unit.spec.id for unit in machine.next_units(request, SETTINGS)], ["u1"])  # u2 depends on u1: not yet
         request = sample.unit_to_merged(request, "u1", 101)
         self.assertEqual(request.state, "building")
         self.assertEqual(request.unit("u1").state, "merged")
         self.assertEqual(request.unit("u1").pr.merged_sha, MERGE_SHA)
-        self.assertEqual(machine.next_unit(request).spec.id, "u2")
+        self.assertEqual([unit.spec.id for unit in machine.next_units(request, SETTINGS)], ["u2"])
         request = sample.unit_to_merged(request, "u2", 102)
         self.assertEqual((request.state, request.state_since), ("done", request.updated_at))  # done since the last merge
         self.assertEqual([e.kind for e in request.events][:5], ["created", "intake_started", "intake_done", "plan_done", "plan_check_ready"])
@@ -126,7 +126,7 @@ class HappyPathTest(unittest.TestCase):
     def test_one_unit_moves_at_a_time_and_a_plan_whose_order_contradicts_its_dependencies_is_refused(self):
         request = sample.to_building(sample.issue_request())
         request = machine.apply(request, event("unit_started", "factory", request.updated_at + 1, "u1"), SETTINGS)
-        self.assertIsNone(machine.next_unit(request))
+        self.assertEqual(machine.next_units(request, SETTINGS), ())  # u2 waits for u1, whatever the setting allows
         with self.assertRaises(machine.IllegalTransition):
             machine.apply(request, event("unit_started", "factory", request.updated_at + 1, "u3"), SETTINGS)
         # u1 depends on u2 and comes first: the plan would wait on itself, so `plan_done` refuses it, visibly.
@@ -148,6 +148,113 @@ class HappyPathTest(unittest.TestCase):
             self.assertEqual((planning.state, planning.stage_failures), ("planning", attempt + 1))
         stopped = machine.apply(planning, event("run_failed", "factory", t + 9, detail="split: plan refused"), SETTINGS)
         self.assertEqual((stopped.state, stopped.attention.reason, stopped.attention.resume_to), ("needs_attention", "run_failed_repeatedly", "planning"))
+
+
+# Three units of which the first two stand on their own and the third needs the second: u1 and u2 may go side by side, u3 waits.
+THREE = [
+    {**sample.UNITS[0]},
+    {"id": "u2", "title": "Docs: the words", "kind": "docs", "slug": "words", "depends_on": [], "files": ["docs/factory.md"], "done_when": ["the words are there"]},
+    {**sample.UNITS[1], "id": "u3", "depends_on": ["u2"]},
+]
+# Three units that stand on their own: as many go side by side as the setting allows.
+TRIO = [{**unit, "depends_on": []} for unit in THREE]
+
+
+def building(units: list, settings: model.Settings = SETTINGS) -> model.Request:
+    """A request in `building` with a plan of its own, every unit `queued`."""
+    request = sample.issue_request()
+    t = request.updated_at
+    for step in (
+        event("intake_started", "factory", t + 1),
+        event("intake_done", "role:ahk-product", t + 300),
+        event("plan_done", "role:ahk-delivery", t + 900, units=units, plan_hash=PLAN_HASH),
+        event("plan_check_ready", "factory", t + 1200),
+    ):
+        request = machine.apply(request, step, settings)
+    return machine.apply(request, event("approved", "person:maintainer", t + 3600, **sample.approval_data(t + 3600)), settings)
+
+
+class ParallelUnitsTest(unittest.TestCase):
+    """Units of one request side by side, `max_parallel_units` at most: the queued ones whose dependencies are merged, in id order."""
+
+    def ids(self, units) -> list[str]:
+        return [unit.spec.id for unit in units]
+
+    def finish(self, request: model.Request, unit_id: str, number: int, settings: model.Settings = SETTINGS) -> model.Request:
+        """A started code unit through the rest of its happy path to `merged`."""
+        t = request.updated_at
+        for step in (
+            event("implement_done", "role:ahk-developer", t + 1, unit_id),
+            event("verify_passed", "factory", t + 2, unit_id),
+            event("pr_ready", "factory", t + 3, unit_id, number=number, url=f"https://github.com/{REPO}/pull/{number}", head=HEAD_1, draft=True),
+            event("ci_green", "github", t + 4, unit_id, head=HEAD_1),
+            event("review_ready", "role:ahk-architecture-reviewer", t + 5, unit_id, head=HEAD_1),
+            event("merged", "github", t + 6, unit_id, head=HEAD_1, sha=MERGE_SHA),
+        ):
+            request = machine.apply(request, step, settings)
+        return request
+
+    def test_two_units_that_stand_on_their_own_start_together_and_a_dependent_one_waits_for_its_dependency(self):
+        request = building(THREE)
+        self.assertEqual(SETTINGS.max_parallel_units, 2)
+        self.assertEqual(self.ids(machine.next_units(request, SETTINGS)), ["u1", "u2"])  # not u3: u2 is not merged
+        t = request.updated_at
+        request = machine.apply(request, event("unit_started", "factory", t + 1, "u1"), SETTINGS)
+        self.assertEqual(self.ids(machine.next_units(request, SETTINGS)), ["u2"])
+        request = machine.apply(request, event("unit_started", "factory", t + 1, "u2"), SETTINGS)
+        self.assertEqual((self.ids(machine.units_in_flight(request)), machine.next_units(request, SETTINGS)), (["u1", "u2"], ()))
+        self.assertEqual(machine.unit_in_flight(request).spec.id, "u1")
+        # The stages of both, unit by unit; each unit's clock is its own.
+        self.assertEqual(machine.stages_of(request), (("implement", "u1"), ("implement", "u2")))
+        self.assertEqual(machine.stages_due(request), (("implement", "u1"), ("implement", "u2")))
+        request = machine.apply(request, event("implement_done", "role:ahk-developer", t + 100, "u1"), SETTINGS)
+        busy = dataclasses.replace(request, runs=(sample.run("verify", t + 101, "finished", "u1"), sample.run("implement", t + 2, "running", "u2")))
+        self.assertEqual(machine.stages_of(busy), (("verify", "u1"), ("security", "u1"), ("implement", "u2")))
+        self.assertEqual(machine.stages_due(busy), (("security", "u1"),))  # verify is done since u1 entered verifying; u2's run is at work
+        # u1's merge makes room, but u3 still waits for u2; u2's merge lets it go.
+        for step in (
+            event("verify_passed", "factory", t + 200, "u1"),
+            event("pr_ready", "factory", t + 201, "u1", number=101, url=f"https://github.com/{REPO}/pull/101", head=HEAD_1, draft=True),
+            event("ci_green", "github", t + 202, "u1", head=HEAD_1),
+            event("review_ready", "role:ahk-architecture-reviewer", t + 203, "u1", head=HEAD_1),
+            event("merged", "github", t + 204, "u1", head=HEAD_1, sha=MERGE_SHA),
+        ):
+            request = machine.apply(request, step, SETTINGS)
+        self.assertEqual((request.unit("u1").state, self.ids(machine.units_in_flight(request)), machine.next_units(request, SETTINGS)), ("merged", ["u2"], ()))
+        request = self.finish(request, "u2", 102)
+        self.assertEqual((self.ids(machine.units_in_flight(request)), self.ids(machine.next_units(request, SETTINGS))), ([], ["u3"]))
+        request = sample.unit_to_merged(request, "u3", 103)
+        self.assertEqual((request.state, [unit.state for unit in request.units]), ("done", ["merged", "merged", "merged"]))
+
+    def test_with_one_unit_at_a_time_the_order_is_the_one_of_before(self):
+        one = dataclasses.replace(SETTINGS, max_parallel_units=1)
+        request = building(TRIO, one)
+        self.assertEqual(self.ids(machine.next_units(request, one)), ["u1"])
+        request = machine.apply(request, event("unit_started", "factory", request.updated_at + 1, "u1"), one)
+        self.assertEqual((machine.next_units(request, one), machine.stages_of(request)), ((), (("implement", "u1"),)))
+        request = self.finish(request, "u1", 101, one)
+        self.assertEqual(self.ids(machine.next_units(request, one)), ["u2"])  # and only once u1 is merged, u3 after u2
+        request = sample.unit_to_merged(request, "u2", 102, one)
+        self.assertEqual(self.ids(machine.next_units(request, one)), ["u3"])
+        self.assertEqual(self.ids(machine.next_units(request, SETTINGS)), ["u3"])  # the setting's room is never more than what is queued
+
+    def test_a_unit_that_stands_still_holds_its_place(self):
+        """In flight is every unit that is started and not at an end, whatever it waits for: a person, GitHub, or a role."""
+        request = building(TRIO)
+        t = request.updated_at
+        request = machine.apply(request, event("unit_started", "factory", t + 1, "u1"), SETTINGS)
+        request = machine.apply(request, event("unit_started", "factory", t + 1, "u2"), SETTINGS)
+        waiting = dataclasses.replace(request, runs=(dataclasses.replace(sample.run("implement", t + 2, "starting", "u1"), note="waits for a person"),))
+        self.assertEqual((self.ids(machine.units_in_flight(waiting)), machine.next_units(waiting, SETTINGS)), (["u1", "u2"], ()))
+        request = machine.apply(request, event("run_blocked_on_approval", "factory", t + 700, "u1", run="u1:implement:1"), SETTINGS)
+        self.assertEqual((request.unit("u1").state, machine.next_units(request, SETTINGS)), ("implementing", ()))
+        for kind, who, data in (("implement_done", "role:ahk-developer", {}), ("verify_passed", "factory", {}), ("pr_ready", "factory", dict(number=101, url=f"https://github.com/{REPO}/pull/101", head=HEAD_1, draft=True))):
+            request = machine.apply(request, event(kind, who, t + 800, "u1", **data), SETTINGS)
+        self.assertEqual((request.unit("u1").state, self.ids(machine.units_in_flight(request)), machine.next_units(request, SETTINGS)), ("awaiting_ci", ["u1", "u2"], ()))
+        wide = dataclasses.replace(SETTINGS, max_parallel_units=3)
+        self.assertEqual(self.ids(machine.next_units(request, wide)), ["u3"])  # the setting is read where it is applied
+        stopped = dataclasses.replace(request, state="needs_attention", attention=model.Attention("cost_ceiling", "", t + 900, None, "building", model.ATTENTION_ACTIONS))
+        self.assertEqual(machine.next_units(stopped, wide), ())
 
 
 class PlanTest(unittest.TestCase):
@@ -769,7 +876,7 @@ class CancelStoppedTest(unittest.TestCase):
                 self.assertEqual([unit.state for unit in cancelled.units], [unit.state for unit in stopped.units])
                 self.assertTrue(all(unit.resume_to is None for unit in cancelled.units))
                 self.assertEqual(cancelled.events[:-1], stopped.events)  # what stopped it is still in the history
-                self.assertEqual((machine.stages_of(cancelled), machine.stages_due(cancelled), machine.next_unit(cancelled)), ((), (), None))
+                self.assertEqual((machine.stages_of(cancelled), machine.stages_due(cancelled), machine.next_units(cancelled, SETTINGS)), ((), (), ()))
                 with self.assertRaises(machine.IllegalTransition):
                     machine.apply(cancelled, event("resumed", "person:page", cancelled.updated_at + 1), SETTINGS)
         self.assertEqual(seen, set(model.ATTENTION_REASONS))

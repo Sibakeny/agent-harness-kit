@@ -231,5 +231,5 @@ def _request(state: FactoryState, request_id: Any) -> Request:
 
 
 def _current(request: Request, of: Settings) -> Current:
-    unit = machine.unit_in_flight(request)
-    return Current(tuple(stage for stage, _unit in machine.stages_of(request)), unit.spec.id if unit else None, of.labels.of_state(request.state))
+    flying = machine.units_in_flight(request)
+    return Current(tuple(stage for stage, _unit in machine.stages_of(request)), flying[0].spec.id if flying else None, tuple(unit.spec.id for unit in flying), of.labels.of_state(request.state))

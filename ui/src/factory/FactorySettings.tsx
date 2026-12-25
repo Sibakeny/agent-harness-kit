@@ -43,6 +43,7 @@ const RANGES = {
   max_merge_failed: [1, 20],
   poll_seconds: [5, 3600],
   max_parallel_runs: [1, 8],
+  max_parallel_units: [1, 12],
 } as const satisfies Partial<Record<keyof Settings, readonly [number, number]>>
 type NumberField = keyof typeof RANGES
 const NUMBERS = Object.keys(RANGES) as NumberField[]

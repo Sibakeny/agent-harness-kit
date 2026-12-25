@@ -348,6 +348,7 @@ export interface FactoryWords {
     max_merge_failed: string
     poll_seconds: string
     max_parallel_runs: string
+    max_parallel_units: string
     roleModels: string
     roleModelsNote: string
     roleModelDefault: string
@@ -946,6 +947,7 @@ const JA: FactoryWords = {
     max_merge_failed: 'unit ごとのマージ失敗の回数',
     poll_seconds: '見回りの間隔（秒）',
     max_parallel_runs: '同時に動かす実行の数',
+    max_parallel_units: '1 つの依頼で同時に進める unit の数（1 で 1 つずつ）',
     roleModels: '役ごとのモデル',
     roleModelsNote: '空ならキットの定義のモデルです。',
     roleModelDefault: 'キットの既定',
@@ -1519,6 +1521,7 @@ const EN: FactoryWords = {
     max_merge_failed: 'Failed merges per unit',
     poll_seconds: 'Seconds between rounds',
     max_parallel_runs: 'Runs at the same time',
+    max_parallel_units: 'Units of one request in flight at once (1 for one at a time)',
     roleModels: 'Model per role',
     roleModelsNote: "Empty means the model in the kit's definition.",
     roleModelDefault: "the kit's default",

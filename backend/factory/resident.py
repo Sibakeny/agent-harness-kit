@@ -209,6 +209,8 @@ class Resident:
         self._known: dict[tuple[str, str], float] = {}  # when a run was last seen on a board, for as long as we live
         self._alone: bool | None = None  # whether the run that started last, or was seen waiting for its start, did without a person
         self._let_start: set[tuple[str, str]] = set()  # the runs a person let start that were seen waiting for a free place after it
+        self._pushed: set[tuple[str, str]] = set()  # (request id, unit id) whose head the factory pushed in this tick
+        self._collected: set[tuple[str, str | None]] = set()  # (request id, unit id) with a run that ended in this tick
         self._said_waits: set[tuple[str, str]] = set()  # the runs whose wait for a person passed the settings' limit and cannot be taken back
         self._asked_for: set[tuple[str, str]] = set()  # the runs whose start was asked for in this tick
         self._began = self._said_alive = self.now
@@ -249,6 +251,8 @@ class Resident:
         self._notes = {}
         self._heard = set()
         self._asked_for = set()
+        self._pushed = set()
+        self._collected = set()
         for request in self.state.requests:
             if _of_before(request) and not self._guard(request.id, lambda: self._take_over(request)):
                 self._say(f"{request.id}: nothing is done for it until it is taken over from the earlier version. If this stays, take away "
@@ -645,10 +649,14 @@ class Resident:
             self._save(approved)
 
     def _see_closed(self, request: Request) -> None:
-        """A person closed the pull request of the unit in work: that is a no, and the factory stops there."""
-        unit = machine.unit_in_flight(request) if request.state == "building" else None
-        if unit is not None and unit.pr is not None and self._closed(request, self.github.pr(unit.pr.number)):
-            self._save(self._stop_at_closed(request, unit, unit.pr.number))
+        """A person closed the pull request of a unit in work: that is a no, and the factory stops there. The first such unit, in id
+        order, stops the request; with the request stopped, no other unit's pull request is looked at."""
+        if request.state != "building":
+            return
+        for unit in machine.units_in_flight(request):
+            if unit.pr is not None and self._closed(request, self.github.pr(unit.pr.number)):
+                self._save(self._stop_at_closed(request, unit, unit.pr.number))
+                return
 
     @staticmethod
     def _closed(request: Request, found: PullRequestRef | None) -> bool:
@@ -933,6 +941,7 @@ class Resident:
             ended = {runner.COMPLETED: "finished"}.get(look.ending, "lost" if look.state == runner.GONE else "failed")
             self._save(self._with(request, run, status=ended, ended_at=self.now, note="its answer was not used: the request had moved on"))
             return
+        self._collected.add((request.id, run.unit_id))
         self._ended(request, run, look)
 
     def _take_back(self, request: Request, run: StageRun, look: runner.Look, counts: bool) -> bool:
@@ -1119,34 +1128,63 @@ class Resident:
         self._save(self._apply(request, "resumed", "factory", detail=f"the cost ceiling was raised to {ceiling:.2f} US dollars, above the {cost.cost + cost.estimated:.2f} spent"))
 
     def _advance(self, request: Request) -> None:
-        """Move a request on as far as it goes without a role: every step is one save, and one tick may take several."""
+        """Move a request on as far as it goes without a role: every step is one save, and one tick may take several. A unit that
+        does not move when it is looked at is not looked at again in this tick (`resting`): what it waits for is read once a tick,
+        as it was when one unit moved at a time."""
+        resting: set[str] = set()
         for _ in range(20):
-            after = self._step(request)
+            after = self._step(request, resting)
             if after is None or after is request:
                 return
             self._save(after)
             request = after
 
-    def _step(self, request: Request) -> Request | None:
+    def _step(self, request: Request, resting: set[str]) -> Request | None:
         if request.state in TERMINAL_REQUEST_STATES or request.state in ("needs_attention", "awaiting_approval"):
             return None
         if request.state == "received":
             return self._apply(request, "intake_started", "factory")
-        unit = machine.unit_in_flight(request)
-        if request.state == "building":
-            if unit is None:
-                following = machine.next_unit(request)
-                return None if following is None else self._apply(request, "unit_started", "factory", following.spec.id)
-            if unit.state == "awaiting_ci":
-                return self._checks(request, unit)
-            if unit.state == "merging":
-                return self._merge(request, unit)
-            if unit.state == "reviewing" and ("review", unit.spec.id) in machine.stages_due(request):
-                held = self._review_holds(request, unit)
-                if held is not None:
-                    return held
-        stages = machine.stages_of(request)
-        if machine.stages_due(request) or any(run.status in LIVE and (run.stage, run.unit_id) in stages for run in request.runs):
+        if request.state != "building":
+            return self._results(request, None)
+        following = machine.next_units(request, self.settings)
+        if following:  # one per step: the next step sees it in flight and starts the one after, while the setting leaves room
+            return self._apply(request, "unit_started", "factory", following[0].spec.id)
+        for unit in machine.units_in_flight(request):
+            # Each unit on its own, in id order; the first that moves is this step. One that does not move, or cannot be looked at
+            # in this tick (`Later`), rests until the next tick and does not keep the others from moving.
+            if unit.spec.id in resting:
+                continue
+            try:
+                after = self._unit_step(request, unit)
+            except Later:
+                after = None
+            if after is not None:
+                return after
+            resting.add(unit.spec.id)
+        return None
+
+    def _unit_step(self, request: Request, unit: Unit) -> Request | None:
+        if unit.state == "awaiting_ci":
+            if (request.id, unit.spec.id) in self._pushed and (request.id, unit.spec.id) in self._collected:
+                # A run of the unit ended in this tick, and the factory then pushed a new head for it: the checks of that head are read
+                # from the next tick on. The run's clock says this tick, so with the checks green now, its answer would count for
+                # the state the unit enters again this tick and be read as one about the new head.
+                return None
+            return self._checks(request, unit)
+        if unit.state == "merging":
+            return self._merge(request, unit)
+        if unit.state == "reviewing" and ("review", unit.spec.id) in machine.stages_due(request):
+            held = self._review_holds(request, unit)
+            if held is not None:
+                return held
+        return self._results(request, unit)
+
+    def _results(self, request: Request, unit: Unit | None) -> Request | None:
+        """What the finished stages of the request's state, or of one unit's state, say; None while one of them is due or at work."""
+        unit_id = None if unit is None else unit.spec.id
+        stages = [pair for pair in machine.stages_of(request) if pair[1] == unit_id]
+        due = machine.stages_due(request)
+        if any(pair in due for pair in stages) or any(run.status in LIVE and (run.stage, run.unit_id) in stages for run in request.runs):
             return None
         runs = [next(run for run in reversed(request.runs) if (run.stage, run.unit_id) == stage and run.status == "finished") for stage in stages]
         run = runs[-1]
@@ -1273,6 +1311,7 @@ class Resident:
         def behind() -> Request:
             new = self._catch_up(request, unit)
             if new is not None:
+                self._pushed.add((request.id, unit.spec.id))
                 return self._apply(request, "caught_up", "factory", unit.spec.id, head=new, reviewed=head, detail="the default branch had commits that the pull request did not hold; the factory merged them in")
             return self._apply(request, "branch_behind", "github", unit.spec.id, head=head, detail="the default branch has commits that the pull request does not hold")
 
@@ -1628,7 +1667,7 @@ class Resident:
             "plan_check": "Two reviewers are reading the plan.",
             "awaiting_approval": f"The plan is ready and waits for a person: read it below, then set the label `{labels.approve}` "
             "or approve it on the factory's page. Nothing is built before that.",
-            "building": "The plan is approved. The pull requests are made one after the other.",
+            "building": self._building_now(request),
             "done": "Every pull request is merged.",
             "needs_attention": "The factory stopped and waits for a person.",
             "cancelled": "The request was cancelled.",
@@ -1667,6 +1706,13 @@ class Resident:
         elif request.state == "awaiting_approval":
             lines += self._plan_to_read(request)
         return "\n".join(lines) + "\n"
+
+    def _building_now(self, request: Request) -> str:
+        """The one sentence of a request that is being built: with units side by side, which ones are in work now."""
+        if self.settings.max_parallel_units == 1:
+            return "The plan is approved. The pull requests are made one after the other."
+        flying = ", ".join(unit.spec.id for unit in machine.units_in_flight(request)) or "none yet"
+        return f"The plan is approved. The pull requests are made up to {self.settings.max_parallel_units} at a time; in work now: {flying}."
 
     @staticmethod
     def _waiting_to_start(run: StageRun) -> str:

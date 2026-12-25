@@ -466,6 +466,9 @@
       "current": {
         "stages": [],
         "unit_id": "u1",
+        "unit_ids": [
+          "u1"
+        ],
         "label": "factory:building"
       }
     },
@@ -617,6 +620,7 @@
       "current": {
         "stages": [],
         "unit_id": null,
+        "unit_ids": [],
         "label": "factory:awaiting-approval"
       }
     },
@@ -988,6 +992,7 @@
       "current": {
         "stages": [],
         "unit_id": null,
+        "unit_ids": [],
         "label": "factory:needs-attention"
       }
     },
@@ -1044,6 +1049,7 @@
       "current": {
         "stages": [],
         "unit_id": null,
+        "unit_ids": [],
         "label": "factory:received"
       }
     },
@@ -1427,6 +1433,7 @@
       "current": {
         "stages": [],
         "unit_id": null,
+        "unit_ids": [],
         "label": "factory:done"
       }
     }

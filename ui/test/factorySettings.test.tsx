@@ -39,6 +39,8 @@ describe('FactorySettings', () => {
     expect(field('cost_ceiling_usd').value).toBe('20')
     expect(field('stage_timeout_seconds').value).toBe('1800')
     expect(field('max_parallel_runs').value).toBe('1')
+    expect(field('max_parallel_units').value).toBe('2')
+    expect(field('github_writes_per_hour').value).toBe('120')
     expect(field('model-ahk-developer').value).toBe('')
     expect(field('model-ahk-developer').getAttribute('placeholder')).toBe('キットの既定')
     // The effort: a choice, left at the kit's default, which is said faintly beside it.
@@ -204,6 +206,10 @@ describe('FactorySettings', () => {
       ['poll_seconds', '3601', '「見回りの間隔（秒）」は 5 から 3600 の整数で書いてください。'],
       ['max_parallel_runs', '0', '「同時に動かす実行の数」は 1 から 8 の整数で書いてください。'],
       ['max_parallel_runs', '9', '「同時に動かす実行の数」は 1 から 8 の整数で書いてください。'],
+      ['max_parallel_units', '0', '「1 つの依頼で同時に進める unit の数（1 で 1 つずつ）」は 1 から 12 の整数で書いてください。'],
+      ['max_parallel_units', '-1', '「1 つの依頼で同時に進める unit の数（1 で 1 つずつ）」は 1 から 12 の整数で書いてください。'],
+      ['max_parallel_units', '2.5', '「1 つの依頼で同時に進める unit の数（1 で 1 つずつ）」は 1 から 12 の整数で書いてください。'],
+      ['max_parallel_units', '13', '「1 つの依頼で同時に進める unit の数（1 で 1 つずつ）」は 1 から 12 の整数で書いてください。'],
     ]
     for (const [name, value, told] of outside) {
       const before = field(name).value
@@ -215,10 +221,26 @@ describe('FactorySettings', () => {
     expect(calls.some((call) => call.name === 'saveSettings')).toBe(false)
     type('poll_seconds', '3600')
     type('max_parallel_runs', '8')
+    type('max_parallel_units', '1') // one unit at a time, as before
     type('stage_retries', '0') // no retry at all is allowed
     type('cost_ceiling_usd', '0.5')
     await save()
-    expect(calls.find((call) => call.name === 'saveSettings')?.args).toEqual([{ cost_ceiling_usd: 0.5, stage_retries: 0, poll_seconds: 3600, max_parallel_runs: 8 }])
+    expect(calls.find((call) => call.name === 'saveSettings')?.args).toEqual([{ cost_ceiling_usd: 0.5, stage_retries: 0, poll_seconds: 3600, max_parallel_runs: 8, max_parallel_units: 1 }])
+  })
+
+  it('refuses for the units in flight what the factory refuses: nothing below 1, no fraction, no text that is not a number', () => {
+    const settings = example<Settings>('settings.json')
+    type Draft = Parameters<typeof changes>[1]
+    const typed = (text: string): Draft => ({
+      default_branch: settings.default_branch,
+      merge_method: settings.merge_method,
+      labels: { ...settings.labels },
+      numbers: { ...(Object.fromEntries(Object.entries(settings).filter(([, value]) => typeof value === 'number').map(([key, value]) => [key, String(value)])) as Draft['numbers']), max_parallel_units: text },
+      role_models: {},
+      role_efforts: {},
+    })
+    for (const text of ['0', '-1', '2.5', '', 'two', '2e']) expect(changes(settings, typed(text)).bad, text).toBe('max_parallel_units')
+    for (const [text, sent] of [['2', {}], ['1', { max_parallel_units: 1 }], ['12', { max_parallel_units: 12 }]] as const) expect(changes(settings, typed(text)), text).toEqual({ body: sent, bad: null })
   })
 
   it('offers a model for the ten roles the factory runs, not for ahk-crew, and keeps a model already set for another', async () => {
@@ -248,7 +270,7 @@ describe('FactorySettings', () => {
     expect(form.matches('.ahk-screen-body > form.ahk-card')).toBe(true)
     expect(groups()).toEqual([['リポジトリとマージ', true], ['ラベル', true], ['上限', true], ['役ごとのモデル', true], ['役ごとの effort', true]])
     // How many fields each has, the repository that cannot change among them.
-    expect([...form.querySelectorAll('.ahk-f-group')].map((one) => one.querySelectorAll('.ahk-field').length)).toEqual([3, 4, 12, 10, 10])
+    expect([...form.querySelectorAll('.ahk-f-group')].map((one) => one.querySelectorAll('.ahk-field').length)).toEqual([3, 4, 13, 10, 10])
     expect(form.lastElementChild).toBe(dock)
     expect(dock.contains(screen.getByTestId('factory-settings-save'))).toBe(true)
     expect(screen.getByTestId('factory-settings-save').getAttribute('type')).toBe('submit')

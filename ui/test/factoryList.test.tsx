@@ -68,6 +68,32 @@ describe('FactoryList', () => {
     expect(building).toBe('u1: CI 待ち') // no run going: the unit in flight and its state
   })
 
+  it('names every unit in flight when a request builds several at once', async () => {
+    const answer = list()
+    const row = rowOf(answer, 'building')
+    row.request.units[1].state = 'implementing'
+    row.current.unit_ids = ['u1', 'u2']
+    await show({ requests: async () => answer })
+    expect(cell('req-0123456789ab', 'now')[0].textContent).toBe('u1: CI 待ち / u2: 実装中')
+    // With a run going for one of them, the running one is what is said, as before; a stage due for both is said once.
+    row.request.runs = [{ id: 'u2:implement:1', stage: 'implement', role: 'ahk-developer', model: 'opus', effort: 'high', unit_id: 'u2', attempt: 1, status: 'running', ref: { kind: 'subagent', id: 'abc' }, started_at: Date.parse(answer.now) / 1000 - 60, ended_at: null, outputs: [], note: '' }]
+    cleanup()
+    await show({ requests: async () => answer })
+    expect(cell('req-0123456789ab', 'now')[0].textContent).toBe('u2: 実装（ahk-developer、始めてから 1 分）')
+    row.request.runs = []
+    row.request.units[0].state = 'implementing'
+    row.current.stages = ['implement', 'implement']
+    cleanup()
+    await show({ requests: async () => answer })
+    expect(cell('req-0123456789ab', 'now')[0].textContent).toBe('実装（ahk-developer の起動待ち）')
+    // An answer from a factory that names no unit_ids: the units that are neither queued nor at an end.
+    row.current.stages = []
+    delete (row.current as Partial<typeof row.current>).unit_ids
+    cleanup()
+    await show({ requests: async () => answer })
+    expect(cell('req-0123456789ab', 'now')[0].textContent).toBe('u1: 実装中 / u2: 実装中')
+  })
+
   it('shows each unit as a row of steps with its pull request, opened in a new window', async () => {
     await show()
     const units = cell('req-00000000cafe', 'units')[0]

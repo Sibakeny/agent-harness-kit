@@ -77,7 +77,7 @@ class ReadingTest(Refusals):
         building = machine.apply(sample.to_building(sample.issue_request()), sample.event("unit_started", "factory", NOW, "u1"), sample.SETTINGS)
         verifying = machine.apply(building, sample.event("implement_done", "role:ahk-developer", NOW, "u1"), sample.SETTINGS)
         renamed = dataclasses.replace(sample.SETTINGS, labels=model.Labels(state_prefix="robot:"))
-        for request, expected in ((building, model.Current(("implement",), "u1", "robot:building")), (verifying, model.Current(("verify", "security"), "u1", "robot:building")), (sample.page_request(), model.Current((), None, "robot:received"))):
+        for request, expected in ((building, model.Current(("implement",), "u1", ("u1",), "robot:building")), (verifying, model.Current(("verify", "security"), "u1", ("u1",), "robot:building")), (sample.page_request(), model.Current((), None, (), "robot:received"))):
             self.assertEqual(api.detail(store_with(request, settings=renamed), FOLDER, request.id, zero_cost, NOW).current, expected)
 
     def test_the_example_detail_comes_out_of_a_store_as_it_is(self):
@@ -316,6 +316,7 @@ class PostingTest(Refusals):
             ("settings", {"repo": "someone/else"}), ("settings", {"unknown": 1}), ("settings", {"stage_retries": 99}), ("settings", {"cost_ceiling_usd": float("nan")}), ("settings", {"cost_ceiling_usd": "20"}),
             ("settings", {"labels": {"trigger": "x"}}), ("settings", {"labels": {**to_json(model.Labels()), "approve": "factory:awaiting-approval"}}), ("settings", {"labels": {**to_json(model.Labels()), "stop": "Factory"}}), ("settings", {"labels": {**to_json(model.Labels()), "state_prefix": "p" * 49}}), ("settings", {"role_models": {"nobody": "opus"}}),
             ("settings", {"role_efforts": {"ahk-developer": "huge"}}), ("settings", {"role_efforts": {"nobody": "high"}}), ("settings", {"role_efforts": {"ahk-developer": ""}}),
+            ("settings", {"max_parallel_units": 0}), ("settings", {"max_parallel_units": -1}), ("settings", {"max_parallel_units": "2"}), ("settings", {"max_parallel_units": 2.5}), ("settings", {"max_parallel_units": 13}),
             ("merge", {"id": self.request.id}), ("", {}), (None, {}),
         ):
             with self.subTest(kind=kind, body=str(body)[:60]):

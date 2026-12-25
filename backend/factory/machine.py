@@ -283,14 +283,11 @@ def is_terminal(request: Request) -> bool:
 def stages_of(request: Request) -> tuple[tuple[str, str | None], ...]:
     """The (stage, unit id) pairs the request's state runs, for the page (`Current.stages`).
 
-    A request-level state names its stages; `building` names the stages of the one unit in flight. States code
-    or a person moves (received, awaiting_approval, awaiting_ci, merging, the terminal ones) name none.
+    A request-level state names its stages; `building` names the stages of every unit in flight, unit by unit in id
+    order. States code or a person moves (received, awaiting_approval, awaiting_ci, merging, the terminal ones) name none.
     """
     if request.state == "building":
-        unit = unit_in_flight(request)
-        if unit is None:
-            return ()
-        return tuple((stage, unit.spec.id) for stage in STAGES_OF_STATE.get(unit.state, ()))
+        return tuple((stage, unit.spec.id) for unit in units_in_flight(request) for stage in STAGES_OF_STATE.get(unit.state, ()))
     return tuple((stage, None) for stage in STAGES_OF_STATE.get(request.state, ()) if not STAGES[stage]["unit"])
 
 
@@ -302,28 +299,29 @@ def stages_due(request: Request) -> tuple[tuple[str, str | None], ...]:
     In a state of `SEQUENTIAL_STATES` (planning: `split` reads what `design_plan` wrote) the stages come one at a
     time, in `STAGES_OF_STATE` order, and nothing is due while one of them runs. The other states with two stages
     (plan_check, verifying) run them side by side. A failed or timed-out run does not count, so the stage is due
-    again, which is the retry the `run_failed` rows allow.
+    again, which is the retry the `run_failed` rows allow. While `building`, each unit in flight is read on its own,
+    with its own `state_since`, and the pairs come unit by unit in id order: the earlier unit's starts come first.
     """
     if request.state == "building":
-        unit = unit_in_flight(request)
-        if unit is None:
-            return ()
-        since, sequential = unit.state_since, unit.state in SEQUENTIAL_STATES
-    else:
-        since, sequential = request.state_since, request.state in SEQUENTIAL_STATES
-    due = []
-    for stage, unit_id in stages_of(request):
+        return tuple(pair for unit in units_in_flight(request) for pair in _due(request, unit.state, unit.spec.id, unit.state_since))
+    return tuple(_due(request, request.state, None, request.state_since))
+
+
+def _due(request: Request, state: str, unit_id: str | None, since: float) -> list[tuple[str, str | None]]:
+    """The stages of one state, of the request or of one unit, that are due now."""
+    sequential, due = state in SEQUENTIAL_STATES, []
+    for stage in (stage for stage, of_unit in stages_of(request) if of_unit == unit_id):
         runs = [run for run in request.runs if run.stage == stage and run.unit_id == unit_id]
         if any(run.status in ("starting", "running") for run in runs):
             if sequential:
-                return ()
+                return []
             continue
         if any(run.status == "finished" and run.started_at >= since for run in runs):
             continue
         due.append((stage, unit_id))
         if sequential:
             break
-    return tuple(due)
+    return due
 
 
 def run_started(request: Request, run_id: str, at: float) -> Request:
@@ -340,27 +338,42 @@ def run_started(request: Request, run_id: str, at: float) -> Request:
     return dataclasses.replace(request, runs=tuple(running if one is run else one for one in request.runs))
 
 
+def units_in_flight(request: Request) -> tuple[Unit, ...]:
+    """The units that are started and not yet at an end, in id order: every unit whose state is neither `queued` nor a terminal one
+    (`merged`, `failed`). That is what `Settings.max_parallel_units` counts. A unit that waits for GitHub (`awaiting_ci`, `merging`)
+    or for a person (a run that waits for its start approval, a stage that is due while nothing may start) is in flight as much as
+    one whose role is at work: its place is taken until it is merged, so nothing slips past the cap while it stands still."""
+    return tuple(sorted((unit for unit in request.units if unit.state != "queued" and unit.state not in TERMINAL_UNIT_STATES), key=_by_id))
+
+
 def unit_in_flight(request: Request) -> Unit | None:
-    """The unit between `queued` and a terminal state, if any. One unit moves at a time."""
-    for unit in request.units:
-        if unit.state != "queued" and unit.state not in TERMINAL_UNIT_STATES:
-            return unit
-    return None
+    """The first unit in flight, in id order, or None: `Current.unit_id`, for pages from before there could be several."""
+    flying = units_in_flight(request)
+    return flying[0] if flying else None
 
 
-def next_unit(request: Request) -> Unit | None:
-    """The unit to start next: the first queued one, in id order, once every unit it depends on is merged.
+def next_units(request: Request, settings: Settings) -> tuple[Unit, ...]:
+    """The units to start now, in id order: the queued ones whose every dependency is merged, as many as `max_parallel_units`
+    leaves room for beside the units in flight.
 
-    None while a unit is in flight or when nothing is queued. Because `plan_done` refuses a plan whose units depend
-    on later ones (`check_plan_order`), and units run one at a time in id order, the first queued unit's
-    dependencies are always merged already: a plan can never leave the request waiting on itself.
+    Empty when the request is not `building`, when nothing is queued, or when as many units are in flight as the setting allows.
+    A unit never starts before every unit it depends on is merged, so with `max_parallel_units` 1 the units run one at a time in
+    id order, as they always did. Because `plan_done` refuses a plan whose units depend on later ones (`check_plan_order`), every
+    dependency of a queued unit is an earlier unit that is merged, in flight or queued behind its own: a plan can never leave the
+    request waiting on itself.
     """
-    if request.state != "building" or unit_in_flight(request) is not None:
-        return None
+    if request.state != "building":
+        return ()
+    room = settings.max_parallel_units - len(units_in_flight(request))
+    if room <= 0:
+        return ()
     merged = {unit.spec.id for unit in request.units if unit.state == "merged"}
-    for unit in sorted((unit for unit in request.units if unit.state == "queued"), key=lambda unit: int(unit.spec.id[1:])):
-        return unit if set(unit.spec.depends_on) <= merged else None
-    return None
+    ready = [unit for unit in sorted(request.units, key=_by_id) if unit.state == "queued" and set(unit.spec.depends_on) <= merged]
+    return tuple(ready[:room])
+
+
+def _by_id(unit: Unit) -> int:
+    return int(unit.spec.id[1:])
 
 
 def apply(request: Request, event: Event, settings: Settings) -> Request:

@@ -17,7 +17,8 @@ of an issue.
    `ahk-delivery` splits the work into units, one pull request each.
    `ahk-product-lead` and `ahk-architecture-reviewer` judge the plan.
 3. The factory stops and waits for you to approve the plan.
-4. It takes the units one after the other, each on a branch of its own, in a
+4. It takes the units in id order, up to `max_parallel_units` of them at a
+   time (2 unless you set it to 1), each on a branch of its own, in a
    repository of its own that has the whole history:
    - `ahk-design` specifies the screen when there is one.
    - `ahk-developer` builds, `ahk-quality` and `ahk-devsecops` check, and
@@ -460,7 +461,7 @@ Stop the factory before you uninstall the app: launchd and systemd would
 otherwise keep trying to start a program that is gone.
 
 Started again, the factory goes on where it was. That includes its count of
-writes to GitHub, at most 60 an hour by default: a restart does not begin a new
+writes to GitHub, at most 120 an hour by default: a restart does not begin a new
 one. A role that was lost meanwhile is started again, which is no failure.
 
 What it made stays until you remove it: its files under `data/factory/` in the

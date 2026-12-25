@@ -1979,6 +1979,7 @@ var tt = "~/.kiro/crew/apps/agent-harness-kit", nt = "https://github.com/Sibaken
 			max_merge_failed: "unit ごとのマージ失敗の回数",
 			poll_seconds: "見回りの間隔（秒）",
 			max_parallel_runs: "同時に動かす実行の数",
+			max_parallel_units: "1 つの依頼で同時に進める unit の数（1 で 1 つずつ）",
 			roleModels: "役ごとのモデル",
 			roleModelsNote: "空ならキットの定義のモデルです。",
 			roleModelDefault: "キットの既定",
@@ -2605,6 +2606,7 @@ var tt = "~/.kiro/crew/apps/agent-harness-kit", nt = "https://github.com/Sibaken
 			max_merge_failed: "Failed merges per unit",
 			poll_seconds: "Seconds between rounds",
 			max_parallel_runs: "Runs at the same time",
+			max_parallel_units: "Units of one request in flight at once (1 for one at a time)",
 			roleModels: "Model per role",
 			roleModelsNote: "Empty means the model in the kit's definition.",
 			roleModelDefault: "the kit's default",
@@ -2916,22 +2918,23 @@ function ii(e) {
 		current: {
 			...i,
 			stages: i?.stages ?? [],
-			unit_id: i?.unit_id ?? null
+			unit_id: i?.unit_id ?? null,
+			unit_ids: i?.unit_ids ?? []
 		}
 	};
 }
-function ai(e, { stages: t, unit_id: n }, r, i, a) {
+function ai(e, { stages: t, unit_ids: n }, r, i, a) {
 	let o = e.runs.filter(lr);
 	if (o.length) return o.map((e) => {
 		let t = Q(r.stage, e.stage), n = Date.parse(i) / 1e3 - e.started_at, o = e.status === "running" ? r.now.running(t, e.role, Number.isFinite(n) ? r.time.duration(Math.max(0, n)) : "") : ei(e, a) ? r.now.asking(t, e.role) : r.now.starting(t, e.role);
 		return e.unit_id ? r.now.unit(e.unit_id, o) : o;
 	}).join(" / ");
 	if (e.state === "needs_attention") return r.now.stopped;
-	if (t.length) return t.map((e) => r.now.due(Q(r.stage, e), Object.hasOwn(sn, e) ? sn[e] : "")).join(" / ");
+	if (t.length) return [...new Set(t)].map((e) => r.now.due(Q(r.stage, e), Object.hasOwn(sn, e) ? sn[e] : "")).join(" / ");
 	if (e.state === "awaiting_approval") return r.now.awaitingApproval;
 	if (e.state === "received") return r.now.received;
-	let s = e.units.find((e) => e.spec.id === n) ?? e.units.find((e) => e.state !== "queued" && e.state !== "merged" && e.state !== "failed");
-	return s ? r.now.unit(s.spec.id, Q(r.unitState, s.state)) : r.now.nothing;
+	let s = n.length ? e.units.filter((e) => n.includes(e.spec.id)) : e.units.filter((e) => e.state !== "queued" && e.state !== "merged" && e.state !== "failed");
+	return s.length ? s.map((e) => r.now.unit(e.spec.id, Q(r.unitState, e.state))).join(" / ") : r.now.nothing;
 }
 function oi({ text: e, words: t }) {
 	let n = function(e, t) {
@@ -4918,7 +4921,8 @@ var tl = {
 	max_verify_failed: [1, 20],
 	max_merge_failed: [1, 20],
 	poll_seconds: [5, 3600],
-	max_parallel_runs: [1, 8]
+	max_parallel_runs: [1, 8],
+	max_parallel_units: [1, 12]
 }, nl = Object.keys(tl), rl = X.filter((e) => Object.values(sn).includes(e)), il = [
 	{
 		key: "trigger",

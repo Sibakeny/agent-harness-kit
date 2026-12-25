@@ -140,6 +140,30 @@ class StateFileTest(Folder):
             with self.assertRaises(disk_store.UnreadableState):
                 self.again().load()
 
+    def test_a_state_from_before_units_went_side_by_side_is_read_with_the_new_defaults_and_keeps_what_it_names(self):
+        """No `max_parallel_units`, no `github_writes_per_hour`: 2 and 120, the shipped defaults. A value that is there stays."""
+        self.store.save(dataclasses.replace(sample.sample_state(), revision=1))
+        data = json.loads((self.folder / "state.json").read_bytes())
+        self.assertEqual((data["settings"].pop("max_parallel_units"), data["settings"].pop("github_writes_per_hour")), (2, 120))
+        self.put("state.json", json.dumps(data))
+        state = self.again().load()
+        self.assertEqual((state.settings.max_parallel_units, state.settings.github_writes_per_hour), (2, 120))
+        self.assertEqual(state.requests, sample.sample_state().requests)
+        store = self.again()
+        store.save(dataclasses.replace(store.load(), revision=2))
+        written = json.loads((self.folder / "state.json").read_bytes())["settings"]
+        self.assertEqual((written["max_parallel_units"], written["github_writes_per_hour"]), (2, 120))
+        for kept in ({"github_writes_per_hour": 60}, {"max_parallel_units": 1}, {"max_parallel_units": 1, "github_writes_per_hour": 60}):
+            with self.subTest(kept=kept):
+                self.put("state.json", json.dumps({**data, "settings": {**data["settings"], **kept}}))
+                settings = self.again().load().settings
+                self.assertEqual((settings.max_parallel_units, settings.github_writes_per_hour), (kept.get("max_parallel_units", 2), kept.get("github_writes_per_hour", 120)))
+        for broken in ({"max_parallel_units": "2"}, {"max_parallel_units": 0}, {"max_parallel_units": 2.5}, {"github_writes_per_hour": 0}):
+            with self.subTest(broken=broken):
+                self.put("state.json", json.dumps({**data, "settings": {**data["settings"], **broken}}))
+                with self.assertRaises(disk_store.UnreadableState):
+                    self.again().load()
+
     def test_a_state_from_before_the_status_named_githubs_default_branch_is_read(self):
         self.store.save(dataclasses.replace(sample.sample_state(), revision=1))
         data = json.loads((self.folder / "state.json").read_bytes())
