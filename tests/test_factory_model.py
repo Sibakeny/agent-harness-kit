@@ -97,7 +97,11 @@ class JsonTest(unittest.TestCase):
     def test_settings_are_bounded(self):
         defaults = model.to_json(model.Settings())
         self.assertEqual((defaults["start_approval_wait_seconds"], defaults["start_retries"]), (600, 3))
-        for key, bad in (("cost_ceiling_usd", 0), ("stage_retries", 11), ("start_approval_wait_seconds", 59), ("start_retries", 11), ("start_retries", 2.0), ("poll_seconds", 1), ("merge_method", "rebase"), ("repo", "just-a-name"), ("max_parallel_runs", 0)):
+        self.assertEqual((defaults["max_parallel_units"], defaults["github_writes_per_hour"]), (2, 120))
+        for key, bad in (
+            ("cost_ceiling_usd", 0), ("stage_retries", 11), ("start_approval_wait_seconds", 59), ("start_retries", 11), ("start_retries", 2.0), ("poll_seconds", 1), ("merge_method", "rebase"), ("repo", "just-a-name"), ("max_parallel_runs", 0),
+            ("max_parallel_units", 0), ("max_parallel_units", -1), ("max_parallel_units", "2"), ("max_parallel_units", 2.5), ("max_parallel_units", True), ("max_parallel_units", model.MAX_UNITS + 1), ("github_writes_per_hour", 0),
+        ):
             with self.subTest(key=key), self.assertRaises(model.Malformed):
                 model.from_json(model.Settings, {**defaults, key: bad})
         with self.assertRaises(model.Malformed):
@@ -108,6 +112,8 @@ class JsonTest(unittest.TestCase):
         with self.assertRaises(model.Malformed):
             model.from_json(model.Settings, {**defaults, "labels": {**defaults["labels"], "approve": "factory"}})
         self.assertEqual(model.Labels().of_state("awaiting_approval"), "factory:awaiting-approval")
+        for units in (1, 2, model.MAX_UNITS):
+            self.assertEqual(model.from_json(model.Settings, {**defaults, "max_parallel_units": units}).max_parallel_units, units)
 
     def test_every_role_has_a_default_effort_and_the_settings_name_another(self):
         self.assertEqual(set(model.ROLE_EFFORTS), set(model.ROLES))
@@ -202,6 +208,7 @@ class ExamplesTest(unittest.TestCase):
         self.assertEqual(current.stages, tuple(stage for stage, _unit in machine.stages_of(request)))
         unit = machine.unit_in_flight(request)
         self.assertEqual(current.unit_id, unit.spec.id if unit else None)
+        self.assertEqual(current.unit_ids, tuple(one.spec.id for one in machine.units_in_flight(request)))
         self.assertEqual(current.label, model.Labels().of_state(request.state))
 
     def test_the_detail_is_one_request_with_its_cost_stages_and_outcomes(self):

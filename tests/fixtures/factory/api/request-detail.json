@@ -465,6 +465,9 @@
   "current": {
     "stages": [],
     "unit_id": "u1",
+    "unit_ids": [
+      "u1"
+    ],
     "label": "factory:building"
   },
   "outcomes": [

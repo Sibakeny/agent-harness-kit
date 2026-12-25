@@ -110,6 +110,8 @@ export interface Settings {
   max_merge_failed: number
   poll_seconds: number
   max_parallel_runs: number
+  /** Units of one request in flight at once: started and not yet merged, those held for a person included. 1 is one at a time. */
+  max_parallel_units: number
   role_models: Record<string, string>
   /** A role's reasoning effort when not the kit's default; a role left out runs at `ROLE_EFFORTS[role]`. */
   role_efforts: Record<string, string>
@@ -293,10 +295,13 @@ export interface Cost {
 // --- the answers and bodies of the factory routes (see docs/factory.md, the pages section) ---
 // The answers are the same frozen dataclasses in backend/factory/model.py; part 1 builds them, part 5 reads them.
 
-/** What the factory is doing on a request right now: the stages of its state, the unit in flight, the mirror label. */
+/** What the factory is doing on a request right now: the stages of its state, the units in flight, the mirror label. */
 export interface Current {
   stages: Stage[]
+  /** The first of `unit_ids`, for pages from before there could be several. */
   unit_id: string | null
+  /** The units in flight, in id order: started and not yet merged or failed. */
+  unit_ids: string[]
   label: string
 }
 

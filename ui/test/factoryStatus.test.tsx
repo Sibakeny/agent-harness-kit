@@ -34,7 +34,7 @@ describe('FactoryStatus', () => {
     expect(text('factory-status-facts')).toContain('auto')
     expect(text('factory-status-unattended')).toBe('できます')
     expect(text('factory-status-token')).toBe('専用トークン（AHK_FACTORY_GITHUB_TOKEN）')
-    expect(text('factory-status-writes')).toBe('7 / 60')
+    expect(text('factory-status-writes')).toBe('7 / 120')
     expect(text('factory-status-protected')).toBe('必須チェックと force push の禁止があります')
     expect(text('factory-status-inbox')).toBe('1 件')
     expect(text('factory-status-warnings')).toBe('警告はありません。')
@@ -201,7 +201,7 @@ describe('FactoryStatus', () => {
     vi.useFakeTimers()
     const { calls } = await show({}, 'en')
     expect(text('factory-status-alive')).toBe('Running')
-    expect(text('factory-status-writes')).toBe('7 of 60')
+    expect(text('factory-status-writes')).toBe('7 of 120')
     expect(calls.filter((call) => call.name === 'status')).toHaveLength(1)
     await act(async () => {
       await vi.advanceTimersByTimeAsync(5000)

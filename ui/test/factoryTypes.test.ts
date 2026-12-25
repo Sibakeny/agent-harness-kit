@@ -104,7 +104,7 @@ describe('the factory examples', () => {
     expect(detail.request.frozen?.hash).toBe(detail.request.approval?.input_hash)
     expect(detail.request.runs.length).toBeGreaterThan(5)
     expect(detail.request.units[0].pr?.number).toBe(101)
-    expect(detail.current).toEqual({ stages: [], unit_id: 'u1', label: 'factory:building' })
+    expect(detail.current).toEqual({ stages: [], unit_id: 'u1', unit_ids: ['u1'], label: 'factory:building' })
     for (const outcome of detail.outcomes) expect(outcome.action_id).toMatch(/^act-[0-9a-f]{12}$/)
   })
 
