@@ -1658,7 +1658,8 @@ class TwoWaysToReadTests(unittest.TestCase):
                     world.approve()
                 world.until_state("needs_attention")
                 self.assertEqual(world.request.attention.reason, "run_failed_repeatedly")
-                self.assertIn("the first line of ", world.request.attention.detail)
+                # The full-width writing is the word itself, so that report begins with the bad verdict and does not end in it.
+                self.assertRegex(world.request.attention.detail, "the first line of |does not end in a line with the verdict of its first line")
                 self.assertNotIn("merge", {what for what, _target, _detail in world.hub.writes})
 
     def test_a_review_that_names_two_heads_is_no_review(self):

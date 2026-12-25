@@ -84,7 +84,7 @@ class BriefTests(unittest.TestCase):
     def test_a_verdict_is_asked_for_in_the_words_the_factory_reads(self):
         for stage, (good, bad) in runner.VERDICTS.items():
             self.assertIn(f"The first line of the report is {good} or {bad} and nothing else.", text_of(stage))
-            self.assertIn("The last line is the word of the first line once more, and nothing else. Write nothing after it", text_of(stage))
+            self.assertIn("The last line is the word of the first line once more, and nothing else. Write nothing after it: a report that can be read in two ways is thrown away.", text_of(stage))
         self.assertIn(f"The second line of the report is `Head: {'1' * 40}`, the commit you were handed; the last line is still the verdict alone.", text_of("review"))
 
     def test_who_works_on_code_is_kept_in_the_worktree_and_away_from_the_default_branch(self):
