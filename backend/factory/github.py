@@ -133,6 +133,24 @@ class GitHub(GitHubApi):
             env.pop(name, None)
         env.update(GH_HOST="github.com", GH_PROMPT_DISABLED="1", GH_NO_UPDATE_NOTIFIER="1", NO_COLOR="1")
         self._env = env
+        # What was read of the repository itself in this round: the default branch's name and the rules of a branch, which every
+        # read of a head's checks and every look at a pull request would otherwise ask for again. None while no round is on.
+        self._round: dict[Any, Any] | None = None
+
+    def new_round(self) -> None:
+        """A tick begins: from here to the next call, the default branch's name and the rules of a branch are read once and hold
+        for every call of the round (`checks`, `up_to_date`, `find_pr`, `create_pr`, the protection). `default_branch` itself
+        reads anew every time, and `merge` asks it right before the one write that goes into that branch. Without a round, as
+        the tests of this class call it, every call reads them anew."""
+        self._round = {}
+
+    def _kept(self, key: Any, read: Callable[[], Any]) -> Any:
+        """What `read` gives, read once in a round."""
+        if self._round is None:
+            return read()
+        if key not in self._round:
+            self._round[key] = read()
+        return self._round[key]
 
     # --- who is asking
 
@@ -290,7 +308,7 @@ class GitHub(GitHubApi):
             whole = by_actions or not any(ours for _, _, ours in seen)
             passed = any(result == "success" and (ours or not by_actions) for _, result, ours in seen)
             names = {name for name, _, _ in seen}
-        green = ended and whole and passed and self._branch_rules(self.default_branch())[0] <= names
+        green = ended and whole and passed and self._branch_rules(self._default())[0] <= names
         with _shape("checks"):
             return CheckResult(head, "red" if failed else "green" if green else "pending", len(seen), failed)
 
@@ -322,14 +340,14 @@ class GitHub(GitHubApi):
             with _shape("pulls"):
                 head = found["head"]
                 ours = head["ref"] == branch and _same((head["repo"] or {}).get("full_name"), self.repo)  # not a fork's branch of that name
-                if ours and found["base"]["ref"] == self.default_branch():
+                if ours and found["base"]["ref"] == self._default():
                     known.append(_pull_request(found))
         return max((one for one in known if one.merged_sha is None), key=lambda one: (not one.closed, one.number), default=None)
 
     def up_to_date(self, head: str) -> bool:
         """The branch's newest commit is read first and compared by its name: a tag can have the branch's name."""
         _matches(head, _SHA, "head")
-        branch = self.default_branch()
+        branch = self._default()
         found = self._api("GET", f"repos/{self.repo}/branches/{_part(branch)}")
         with _shape("branch"):
             newest = found["commit"]["sha"]
@@ -365,7 +383,7 @@ class GitHub(GitHubApi):
         shortcut: whether the branch's own protection blocks force pushes takes a token that may read administration. Without
         one it is not known, so a branch protected only that way reads as unprotected: a warning too many, never one too few.
         """
-        branch = self.default_branch()
+        branch = self._default()
         names, force_push_blocked = self._branch_rules(branch)
         with _shape("protection"):
             return BranchProtection(branch, tuple(sorted(name[:200] for name in names)), force_push_blocked, self._clock())
@@ -380,6 +398,9 @@ class GitHub(GitHubApi):
         shortcut: GitHub's documents do not give those words. Any others, an organization's plan among them, stay an error
         until someone has read them from GitHub.
         """
+        return self._kept(("rules", branch), lambda: self._branch_rules_now(branch))
+
+    def _branch_rules_now(self, branch: str) -> tuple[set[str], bool]:
         names: set[str] = set()
         force_push_blocked = False
         try:
@@ -425,9 +446,17 @@ class GitHub(GitHubApi):
             return _required(found["protection"]) if found["protected"] else set(), False
 
     def default_branch(self) -> str:
+        """Read anew every time; the round keeps the answer for `_default`."""
         found = self._api("GET", f"repos/{self.repo}")
         with _shape("repository"):
-            return _name(found["default_branch"])
+            name = _name(found["default_branch"])
+        if self._round is not None:
+            self._round["default_branch"] = name
+        return name
+
+    def _default(self) -> str:
+        """The default branch's name as the round read it, for the reads that only need to know which branch to look at."""
+        return self._kept("default_branch", self.default_branch)
 
     def writes_last_hour(self, now: float) -> int:
         return self.budget.used(now)
@@ -438,7 +467,7 @@ class GitHub(GitHubApi):
         """Opens it against the repository's default branch."""
         self._room("create_pr")
         text = {"title": _title(title_path), "body": _body(body_path)}
-        made = self._write("create_pr", "POST", f"repos/{self.repo}/pulls", {**text, "head": branch, "base": self.default_branch(), "draft": draft})
+        made = self._write("create_pr", "POST", f"repos/{self.repo}/pulls", {**text, "head": branch, "base": self._default(), "draft": draft})
         with _shape("the new pull request"):
             return _pull_request(made)
 
@@ -470,7 +499,7 @@ class GitHub(GitHubApi):
         before, base = self._pr_and_base(number)
         if before.head != head:
             return MergeResult(number, "other_head", None)
-        if base != self.default_branch() or before.closed:
+        if base != self.default_branch() or before.closed:  # read anew right before the one write that goes into that branch
             return MergeResult(number, "not_mergeable", None)
         if before.merged_sha is not None:
             return MergeResult(number, "merged", before.merged_sha)

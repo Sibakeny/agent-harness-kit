@@ -95,7 +95,7 @@ from .redact import Redactor, block, literal, seen
 from .runner import Busy, Launcher, NotInForm, NotStarted, Unsure
 from .store import RECORD, StaleState, Store
 from .texts import PLAN_FILES, plan_hash
-from .worktree import Worktrees, WorktreeError, git_problem, in_place
+from .worktree import NotPlaced, Worktrees, WorktreeError, git_problem, in_place
 
 try:
     import fcntl
@@ -229,6 +229,11 @@ class Resident:
         self._asked = False  # whether what a person asked for on the page was read in this tick
         self._undone: set[str | None] = set()  # the requests for which something was read there and could not be done
         self._unread: dict[tuple[str, str], float] = {}  # since when GitHub does not say how the checks of a unit's head stand
+        # What GitHub said in this tick of a pull request (`_pr`) and of a head's checks (`_checks_of`): read once, for every step
+        # that looks at it. A write to the pull request, or a push to its branch, forgets what was read of it.
+        self._read: dict[tuple[str, int | str], PullRequestRef | CheckResult] = {}
+        self._trees_now: Worktrees | None = None  # the worktrees of this tick: they fetch the default branch once for all of it
+        self._late: set[str] = set()  # the warnings of the tidying after the last tick, for the status of the next one
 
     # --- the tick ---------------------------------------------------------------------------------------------------
 
@@ -247,12 +252,14 @@ class Resident:
             )
         self._behind = behind >= START_GRACE
         # A request may stand still for as long. The page's words for this code send a person to the log, which has the reason.
-        self._warnings = self._always | ({"request_step_failed"} if self._behind else set())
+        self._warnings = self._always | self._late | ({"request_step_failed"} if self._behind else set())
+        self._late = set()
         self._notes = {}
         self._heard = set()
         self._asked_for = set()
         self._pushed = set()
         self._collected = set()
+        self._read = {}
         for request in self.state.requests:
             if _of_before(request) and not self._guard(request.id, lambda: self._take_over(request)):
                 self._say(f"{request.id}: nothing is done for it until it is taken over from the earlier version. If this stays, take away "
@@ -260,6 +267,7 @@ class Resident:
         self._connect()
         self._inbox()
         self._connect()  # the settings may have changed
+        self._trees_now = None  # and with them the repository the worktrees are of
         self._each(self._hear)  # before the board is read: a run whose id is known now is on it
         self._board = self.launcher.board()
         self._mode = self.launcher.approval_mode()
@@ -282,8 +290,15 @@ class Resident:
         if self.github is not None:
             self._guard("the labels", self._labels)
             self._each(self._mirror)
-        self._guard("the finished worktrees", self._tidy)
         self._status(alive=True)
+
+    def tidy(self) -> None:
+        """The housekeeping after a tick: the worktrees of merged units and of finished requests are taken away. `run` calls it
+        once the tick is over and its status written, in the time the process would otherwise sleep, so that deleting a folder of
+        a hundred megabytes holds up no decision and no status. What goes wrong in it is said in the status of the next tick."""
+        before = frozenset(self._warnings)
+        self._guard("the finished worktrees", self._tidy)
+        self._late |= self._warnings - before
 
     def _connect(self) -> None:
         """GitHub as the settings name it. Its count of writes goes on from the one on record: a new process is no new hour."""
@@ -385,7 +400,12 @@ class Resident:
         self._log(self.redact.line(line))
 
     def _git(self) -> Worktrees:
-        return self._trees(self.settings, self.beat)
+        """The worktrees of this tick. What they fetch of the default branch holds for the rest of it (`Worktrees.new_round`): the
+        units of one tick build on one head, and a merge in the tick asks for it anew (`_merge`)."""
+        if self._trees_now is None:
+            self._trees_now = self._trees(self.settings, self.beat)
+            self._trees_now.new_round()
+        return self._trees_now
 
     # --- the record -------------------------------------------------------------------------------------------------
 
@@ -654,7 +674,7 @@ class Resident:
         if request.state != "building":
             return
         for unit in machine.units_in_flight(request):
-            if unit.pr is not None and self._closed(request, self.github.pr(unit.pr.number)):
+            if unit.pr is not None and self._closed(request, self._pr(unit.pr.number)):
                 self._save(self._stop_at_closed(request, unit, unit.pr.number))
                 return
 
@@ -1243,6 +1263,23 @@ class Resident:
             raise Later
         return self.github
 
+    def _pr(self, number: int, anew: bool = False) -> PullRequestRef:
+        """The pull request as GitHub has it in this tick: one read for `_see_closed` and `_merge` alike. `anew` reads it again
+        and keeps that: `_merge` asks so right before the merge, the one write that this read decides."""
+        if anew or ("pr", number) not in self._read:
+            self._read[("pr", number)] = self._reach().pr(number)
+        return self._read[("pr", number)]
+
+    def _checks_of(self, head: str) -> CheckResult:
+        """The checks of this head as GitHub has them in this tick: one read, whether `_checks` or `_merge` asks, or both."""
+        if ("checks", head) not in self._read:
+            self._read[("checks", head)] = self._reach().checks(head)
+        return self._read[("checks", head)]
+
+    def _forget(self, number: int) -> None:
+        """What was read of the pull request in this tick does not hold any more: it was written to, or its branch was pushed."""
+        self._read.pop(("pr", number), None)
+
     def _open_pr(self, request: Request, unit: Unit) -> Request:
         """The pull request of a pushed branch: opened once, brought up to date after that. One that a person closed is not
         opened again, and takes no other's place, before a person says so with `resume`."""
@@ -1276,7 +1313,7 @@ class Resident:
         waited, limit, head = self.now - unit.state_since, self.settings.stage_timeout_seconds, unit.pr.head
         asked = (request.id, head)
         try:
-            found = self._reach().checks(head)
+            found = self._checks_of(head)
             self._unread.pop(asked, None)
         except GitHubError as error:
             # As long as a stage may take: a token without the right to read checks would otherwise be asked for ever.
@@ -1312,6 +1349,7 @@ class Resident:
             new = self._catch_up(request, unit)
             if new is not None:
                 self._pushed.add((request.id, unit.spec.id))
+                self._forget(number)  # its head moved
                 return self._apply(request, "caught_up", "factory", unit.spec.id, head=new, reviewed=head, detail="the default branch had commits that the pull request did not hold; the factory merged them in")
             return self._apply(request, "branch_behind", "github", unit.spec.id, head=head, detail="the default branch has commits that the pull request does not hold")
 
@@ -1331,13 +1369,13 @@ class Resident:
         try:
             if hub.default_branch() != self.settings.default_branch:
                 raise Later  # it changed in this tick: the next one says so
-            now = hub.pr(number)
+            now = self._pr(number)
             if self._closed(request, now):
                 return self._stop_at_closed(request, unit, number)
             if now.head != head:
                 return refused("the pull request has another head than the one that was green and READY")
             if now.merged_sha is None:
-                checks = hub.checks(head).result
+                checks = self._checks_of(head).result
                 if checks != "green":
                     return refused("the checks are not green any more") if checks == "red" or late else None
                 if now.draft:
@@ -1346,11 +1384,19 @@ class Resident:
                     if late:
                         return refused("GitHub leaves the pull request a draft")
                     hub.mark_ready(number)
+                    self._forget(number)
                     return None  # checks can start when a draft becomes ready: the next tick reads them again, then merges
                 if self._merged:
                     return None  # GitHub may still name the commit before that merge as the newest one: the next tick asks again
             # Also of one that is merged already: `merge` says whether this head went into the branch it had to go into.
+            now = self._pr(number, anew=True)  # read again right before the write, as the default branch was: a person may have closed it since
+            if self._closed(request, now):
+                return self._stop_at_closed(request, unit, number)
+            if now.head != head:
+                return refused("the pull request has another head than the one that was green and READY")
             before, self._merged = self._merged, True  # also when no answer comes: it may have gone in
+            self._git().new_round()  # whatever comes after it in this tick fetches the default branch anew, not the head before the merge
+            self._forget(number)
             answer = hub.merge(number, head, self.settings.merge_method)
             self._merged = before or answer.result == "merged"
             if answer.result == "other_head":
@@ -1373,6 +1419,12 @@ class Resident:
         what = f"the newest `{self.settings.default_branch}` is not in {unit.spec.id}'s pull request"
         try:
             new = self._git().catch_up(request.id, unit.spec.id, unit.branch, unit.pr.head)
+        except NotPlaced as error:
+            # The push went through, so the branch on GitHub is at the merge commit while the record keeps the head that was
+            # reviewed. The next role finds the worktree at that head, and GitHub's branch ahead of it.
+            self._say(f"{request.id}: {what}; the factory merged it in and pushed the merge commit, but {error}: {self.redact.line(error.note)}. "
+                      "GitHub's branch is ahead of the record now; a role takes it in")
+            return None
         except WorktreeError as error:
             self._say(f"{request.id}: {what}, and the factory could not merge it in: {error}: {self.redact.line(error.note)}. A role takes it in")
             return None
@@ -2025,14 +2077,20 @@ class Stop:
 
 
 def run(resident: Resident, lease: Lease, stop: Stop, log: Callable[[str], None]) -> None:
-    """Tick until `stop` is asked for. The tick that runs then is finished first."""
+    """Tick until `stop` is asked for. The tick that runs then is finished first. The housekeeping comes after each tick and is
+    taken off the sleep that follows it, so that the next tick comes no later for it."""
     while not stop.asked:
         try:
             lease.beat(resident.clock())
             resident.tick()
         except Exception as error:  # noqa: BLE001 - a tick that cannot even read the state is tried again, and said
             log(resident.redact.line(f"this tick ended early: {type(error).__name__}: {error}"))
-        stop.wait(resident.settings.poll_seconds)
+        ended = resident.clock()
+        try:
+            resident.tidy()
+        except Exception as error:  # noqa: BLE001 - the same
+            log(resident.redact.line(f"the tidying after this tick ended early: {type(error).__name__}: {error}"))
+        stop.wait(resident.settings.poll_seconds - min(max(resident.clock() - ended, 0.0), resident.settings.poll_seconds))
     resident.goodbye()
 
 
@@ -2075,6 +2133,7 @@ def build(root: Path, repo: str, log: Callable[[str], None], start_with: str = "
         if source == "none":
             return None
         github.labels, github.budget.per_hour = settings.labels, settings.github_writes_per_hour
+        github.new_round()  # a new tick: the default branch's name and the rules of a branch are read once for all of it
         return github
 
     version = json.loads((Path(__file__).resolve().parents[2] / "app.json").read_text(encoding="utf-8"))["version"]

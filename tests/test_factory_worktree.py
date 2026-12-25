@@ -26,7 +26,7 @@ from unittest import mock
 import backend_path  # noqa: F401
 
 from factory import worktree
-from factory.worktree import NoSuchBranch, Worktrees, WorktreeError, _points_at, drop, git_problem, in_place
+from factory.worktree import NoSuchBranch, NotPlaced, Worktrees, WorktreeError, _points_at, drop, git_problem, in_place
 
 REPO = "example-org/example-app"
 REQUEST = "req-0123456789ab"
@@ -1832,6 +1832,64 @@ class CatchUpTests(WorktreeCase):
         self.assertEqual({name: sha for name, sha in self.on_github().items() if name != f"refs/heads/{BRANCH}"}, {name: sha for name, sha in github.items() if name != f"refs/heads/{BRANCH}"})
         self.assertNotEqual(self.on_github()[f"refs/heads/{BRANCH}"], head)  # the other push stands
         self.assertEqual(self.git(self.origin, "log", "-1", "--format=%s", BRANCH), "a role's push")
+
+    def test_a_folder_that_cannot_be_put_in_its_place_after_the_push_says_so(self):
+        """The one window in which GitHub's branch and the worktree part: the merge commit is pushed, and then the folder with it
+        cannot take the worktree's place. The error says so, nothing is lost, and the next look sees the branch ahead of the head."""
+        path, head = self.pushed_unit()
+        newest = self.land("later.txt")
+        with mock.patch.object(self.trees, "_put_aside", side_effect=OSError("device busy")), self.assertRaises(NotPlaced) as caught:
+            self.trees.catch_up(REQUEST, "u1", BRANCH, head)
+        self.assertEqual((str(caught.exception), caught.exception.note), ("the folder with the merge commit could not be put in the worktree's place", "device busy"))
+        merged = self.on_github()[f"refs/heads/{BRANCH}"]
+        self.assertEqual(self.git(self.origin, "log", "-1", "--format=%P", merged), f"{head} {newest}")  # the push went through
+        self.assertEqual((self.git(path, "rev-parse", "HEAD"), self.git(path, "status", "--porcelain")), (head, ""))  # the worktree stands where it was
+        self.assertEqual(self.trees.pushed_head(BRANCH), merged)
+        self.assertIsNone(self.trees.catch_up(REQUEST, "u1", BRANCH, head))  # GitHub's branch is not at the head any more: a role takes it in
+        self.assertTrue(self.trees.take_in(REQUEST, "u1", BRANCH))  # the next folder that is made clears what the window left
+        self.assertFalse((self.root / "record/git/making/new").exists())
+        self.assertEqual(self.warned, [])
+
+
+class RoundTests(WorktreeCase):
+    """The default branch is asked of GitHub once a round, for every unit of it: `new_round` begins one. The resident process begins
+    one at every tick, and one more after it merged a pull request in the tick. Without a round, every call asks anew, as the other
+    tests here do."""
+
+    def test_the_default_branch_is_fetched_once_a_round(self):
+        self.trees.new_round()
+        with mock.patch.object(self.trees, "_asked", wraps=self.trees._asked) as asked, mock.patch.object(self.trees, "_fetch", wraps=self.trees._fetch) as fetched:
+            first = self.trees.fresh(REQUEST, "u1", BRANCH)
+            self.trees.fresh(REQUEST, "u2", f"factory/{REQUEST}-u2-page")
+            self.commit(first, "work.txt")
+            self.assertIn("+work.txt", self.trees.diff(REQUEST, "u1"))
+            self.trees.refresh()
+            self.assertEqual(([call.args[0] for call in asked.call_args_list], len(fetched.call_args_list)), (["main"], 1))
+            self.land("later.txt")  # GitHub moved on; the round does not see it
+            self.assertFalse((self.trees.fresh(REQUEST, "u3", f"factory/{REQUEST}-u3-words") / "later.txt").exists())
+            self.trees.new_round()
+            self.assertTrue((self.trees.fresh(REQUEST, "u4", f"factory/{REQUEST}-u4-more") / "later.txt").exists())
+            self.assertEqual([call.args[0] for call in asked.call_args_list], ["main", "main"])
+
+    def test_without_a_round_every_call_asks_anew(self):
+        with mock.patch.object(self.trees, "_asked", wraps=self.trees._asked) as asked:
+            self.trees.fresh(REQUEST, "u1", BRANCH)
+            self.land("later.txt")
+            self.assertTrue((self.trees.fresh(REQUEST, "u2", f"factory/{REQUEST}-u2-page") / "later.txt").exists())
+        self.assertEqual([call.args[0] for call in asked.call_args_list], ["main", "main"])
+
+    def test_a_round_whose_fetch_failed_asks_again(self):
+        self.trees.new_round()
+        with mock.patch.object(self.trees, "_fetch", side_effect=WorktreeError("the repository could not be fetched", "fatal: no route")), self.assertRaises(WorktreeError):
+            self.trees.fresh(REQUEST, "u1", BRANCH)
+        self.assertTrue((self.trees.fresh(REQUEST, "u1", BRANCH) / "README").exists())  # the same round: nothing was fetched yet
+
+    def test_a_commit_the_copy_has_is_not_fetched_again(self):
+        path, head = self.pushed_unit()
+        with mock.patch.object(self.trees, "_fetch", wraps=self.trees._fetch) as fetched:
+            self.assertIn("+work.txt", self.trees.diff(REQUEST, "u1", head))  # the pushed commit is fetched once
+            self.assertIn("+work.txt", self.trees.diff(REQUEST, "u1", head))
+        self.assertEqual([call.args[1] for call in fetched.call_args_list if call.args[1] == head], [head])
 
 
 class WhereGitRunsTests(WorktreeCase):

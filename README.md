@@ -136,7 +136,9 @@ trusted. Before that it is refused with `app_execution_denied`.
 Your settings, tags, backups and the kit's agents stay as they are. When the new
 version brings a newer kit, the Kit view shows those agents as changed although
 you changed nothing: tick Overwrite and install to bring them in line. A factory
-that runs has to be [started anew](#keep-it-running).
+that runs has to be [started anew](#keep-it-running). If the factory's Settings
+still show 60 for "GitHub writes per hour", set it to 120, the default since units
+are built side by side, or leave it at 60 to keep the old budget.
 
 ### Move the factory's record, once
 
@@ -403,7 +405,9 @@ It is off unless you start the factory with `--start-with app`.
   is set to ask, no role starts at all, and the request says why.
 - **The reasoning effort per role reaches the roles only this way.** The kit's
   defaults (high for the architect, the developer, the architecture reviewer,
-  the security role and the coordinator, medium for the rest) and "Effort per role" in the factory's
+  the security role and the coordinator, medium for the rest; the coordinator's
+  value is only the default for when you start it yourself, as the factory never
+  starts it) and "Effort per role" in the factory's
   Settings go with each start. Started with the command, every role runs at
   the effort Kiro Crew is set to, and the status page says so.
 
