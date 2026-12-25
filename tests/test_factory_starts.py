@@ -1376,6 +1376,22 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class AtOnceWorld(AppWorld):
+    """A world whose backend looks the moment the resident process asks for a stop. The real one looks every two seconds, so it may
+    read the record right then: what it finds has to say already that the run was given up."""
+
+    def launcher(self) -> runner.Launcher:
+        world = self
+
+        class Launcher(AppLauncher):
+            def stop(self, run_id: str, label: str) -> bool:
+                asked = super().stop(run_id, label)
+                world.look()
+                return asked
+
+        return Launcher(self.root, self.host, self.host.records, lambda pid: True, lambda: self.now, self.wait)
+
+
 class StopTests(unittest.TestCase):
     """A run the factory gave up on is ended through the backend: one that timed out, and a start nobody allowed in time."""
 
@@ -1461,6 +1477,32 @@ class StopTests(unittest.TestCase):
         world.host.asks_to_start = False
         world.until_state("awaiting_approval")
         self.assertEqual((world.ended, [run.attempt for run in world.runs("intake")]), ([], [1]))
+
+    def test_the_record_has_the_run_as_given_up_before_the_backend_is_asked_to_end_it(self):
+        """Asked the other way round, a backend that looks at once finds the run still at work on the record and answers
+        `not_on_record`, a no that stands: the run is never ended, and the status says it cannot be stopped."""
+        world = AtOnceWorld(self, stage_timeout_seconds=600)
+        world.ask()
+        world.host.scripts["-/intake"] = ["hang"] * 30
+        world.until(lambda: world.runs("intake") and world.runs("intake")[0].status == "timed_out")
+        hung = world.runs("intake")[0]
+        name = name_of(f"Factory run: {world.request.id}/-/intake/1")
+        self.assertIn("Kiro Crew is asked to end it", hung.note)
+        self.assertEqual((world.ended, world.host.runs[hung.ref.id]["state"]), ([hung.ref.id], "stopped"))  # ended in the tick that gave it up
+        self.assertEqual(json.loads(place(world.starts, name, "stopped").read_text(encoding="utf-8"))["code"], "stopped")
+        world.host.scripts["-/intake"] = []
+        world.tick()
+        self.assertNotIn("timed_out_run_cannot_be_stopped", world.status.warnings)
+        self.assertEqual([run.status for run in world.runs("intake")], ["timed_out", "starting"])
+        # The same for a start nobody allowed in time.
+        world = AtOnceWorld(self, start_approval_wait_seconds=300)
+        world.host.asks_to_start = True
+        world.ask()
+        world.until(lambda: world.runs("intake") and world.runs("intake")[0].status == "blocked_on_approval", 8)
+        taken = world.runs("intake")[0]
+        self.assertEqual((world.ended, world.host.runs[taken.ref.id]["listed"]), ([taken.ref.id], False))
+        world.tick()
+        self.assertEqual([run.status for run in world.runs("intake")], ["blocked_on_approval", "starting"])
 
 
 class StopDeskTests(unittest.TestCase):

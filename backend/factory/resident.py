@@ -933,18 +933,21 @@ class Resident:
         run ends as one nobody allowed (`run_blocked_on_approval`): the stage is started again, `start_retries` times, before a person
         has to look. Where it cannot (the roles are started with the command), the wait goes on as before, and the log says so once."""
         wait = self.settings.start_approval_wait_seconds
-        if not self._stop(request, run):
+        if not self.launcher.stops_runs:
             if (request.id, run.id) not in self._said_waits:
                 self._said_waits.add((request.id, run.id))
                 self._say(f"{request.id}: {run.id} has waited more than {wait} seconds for a person to allow its start; the factory has no way to take "
                           "the start back the way the roles are started (cli), so it waits on. Allow or refuse it under Approvals")
             return False
         self._not_approved(request, run, look, counts, f"nobody allowed the start within {wait} seconds, so it was taken back", watch=True)
+        self._stop(request, run)  # after the record, as in `_time_out`
         return True
 
     def _stop(self, request: Request, run: StageRun) -> bool:
         """Ask Kiro Crew to end a run the factory gave up on, where the launcher can (`Launcher.stop`). Nothing is asked for a run whose
-        id is not known. Asked for in every tick the run is seen alive, which asks Kiro Crew once: the launcher keeps what it asked."""
+        id is not known. Asked for in every tick the run is seen alive, which asks Kiro Crew once: the launcher keeps what it asked.
+        Asked only once the record has the run as given up: the backend ends a run only when the record says so, and it may read the
+        record the moment the ask is there."""
         if run.ref is None:
             return False
         try:
@@ -1074,18 +1077,22 @@ class Resident:
         self._save(ended, cursor={"watch": self._watching(request, run)} if watch else None)
 
     def _time_out(self, request: Request, run: StageRun, why: str, counts: bool, counted: bool = True) -> None:
-        """Written down, and Kiro Crew is asked to end it where the launcher can; the roles started with the command cannot be
+        """Written down, and then Kiro Crew is asked to end it where the launcher can; the roles started with the command cannot be
         stopped, and the status says so. While it lives it is watched, and nothing else starts in its request; its stage is
         started again once it is gone. One that does not count moves nothing: the request went on without it, or was stopped.
         `counted` is that of `_without_result`."""
         if runner.asks_before_tools(self._mode):
             why += f"; the approval mode is {self._mode}, so it may have waited for a person to allow a tool"
         if run.ref is not None:
-            why += "; Kiro Crew is asked to end it" if self._stop(request, run) else "; the factory cannot end it the way the roles are started"
+            why += "; Kiro Crew is asked to end it" if self.launcher.stops_runs else "; the factory cannot end it the way the roles are started"
         ended = self._with(request, run, status="timed_out", ended_at=self.now, note=why)
         if counts:
             ended = self._without_result(ended, run.unit_id, run, why, "run_timed_out", "clock", counted)
         self._save(ended, cursor={"watch": self._watching(request, run)})
+        # The record first, the ask after: the backend ends a run only once the record has it as given up, and it may read the record
+        # the moment the ask is there. A stop that cannot be written now is said in the log and asked for again in the next tick
+        # (`_collect`), for as long as the run is seen alive.
+        self._stop(request, run)
 
     # --- the steps between the stages -------------------------------------------------------------------------------
 

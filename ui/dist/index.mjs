@@ -5284,6 +5284,7 @@ var ru = [
 	"gateway_unreachable",
 	"default_branch_mismatch",
 	"inbox_unreadable",
+	"timed_out_run_cannot_be_stopped",
 	"timed_out_run_still_alive",
 	"github_unreachable",
 	"request_step_failed"
