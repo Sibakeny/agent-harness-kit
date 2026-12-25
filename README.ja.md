@@ -200,7 +200,13 @@ gh issue edit 12 --repo owner/name --add-label factory:stop
 
 ### 動かし続ける (Keep it running)
 
-ログインのたびに始まるようにするには、[launchd か systemd で設定します](docs/running-the-factory.md#keep-it-running) (英語)。アプリを更新した後は、工場を始め直してください。それまでは古い版が動きます。
+macOS では、命令 1 つで、ログインのたびに launchd が工場を始め、落ちた時にも始め直すようになります。工場を始めている端末で、`owner/name` をあなたのリポジトリに替えて打ちます。
+
+1. `cd ~/.kiro/crew/apps/agent-harness-kit/backend`
+2. `python3 -m factory.autostart install --data ~/.kiro/crew/apps/agent-harness-kit/data --repo owner/name`。役をアプリを通して始めているなら、末尾に `--start-with app` を付けます。
+3. `python3 -m factory.autostart status` が、動いているかを言います。ログは `data/factory/record/resident.log` です。
+
+始め直すのは落ちた工場で、あなたが止めた工場ではありません。始まった時に Kiro Crew がまだ上がっていなければ (ログインの直後など)、工場は待ち、Kiro Crew が答えてから役を始めます。この job はその端末の `PATH` を持ちますが、トークンは持ちません。工場は `gh` のログインで動きます。[くわしい事と、Linux の systemd](docs/running-the-factory.md#keep-it-running) (英語)。アプリを更新した後は、工場を止めて、始め直してください。それまでは古い版が動きます。
 
 ### 役の開始を聞かれない設定 (Let the roles start without asking)
 
@@ -266,7 +272,7 @@ kirocrew config set hooks.auto_approve_subagent_spawn false
 **アプリを無効にしても、消しても、工場は止まりません。** 工場を始めたのは Kiro Crew ではないからです。マージも含めて、動き続けます。先に工場を止めてください。
 
 - 端末: Ctrl-C。今の回を終えてから止まります。
-- launchd: `launchctl bootout gui/$(id -u)/agent-harness-kit.factory`。plist も消します。消さないと、次のログインでまた始まります。
+- launchd: アプリの `backend` フォルダで `python3 -m factory.autostart uninstall`。job を外して、plist も消します。次のログインまで止めるだけなら、`launchctl bootout gui/$(id -u)/io.github.sibakeny.agent-harness-kit.factory`。
 - systemd: `systemctl --user disable --now agent-harness-kit-factory`。
 
 すでに始まった役は、Kiro Crew が動かしているので、動き続けます。工場が作った物は、[あなたが消すまで残ります](docs/running-the-factory.md#what-stays-after-you-stop-it) (英語)。

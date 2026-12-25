@@ -189,7 +189,7 @@ WARNINGS = (
     "token_is_owner_login",  # no AHK_FACTORY_GITHUB_TOKEN: running as the owner's gh login
     "default_branch_unprotected",  # no required status check or force pushes allowed on the default branch
     "github_writes_waiting",  # a write that moves the state waits for the hourly write budget
-    "gateway_unreachable",  # `kirocrew spawn list` did not answer
+    "gateway_unreachable",  # `kirocrew spawn list` did not answer; the cli way starts no role until it does
     "timed_out_run_still_alive",  # a run recorded as timed out is still listed by the gateway; the factory asks for its stop, or a person stops it
     "timed_out_run_cannot_be_stopped",  # ... and the factory has no way to stop it: the roles are started with the command (cli), which has none
     "runs_waiting_for_start_approval",  # a spawned run waits for the person's start approval on the dashboard

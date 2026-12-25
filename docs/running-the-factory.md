@@ -236,6 +236,10 @@ started this way runs on your `gh` login
   trims it; delete it while the factory is stopped when it has grown.
 - "Factory status" says "Automatically (launchd)" under "How the factory was
   started".
+- When Kiro Crew is not up yet, as right after login, the factory starts no
+  role and counts no failure: "Factory status" says Kiro Crew cannot be
+  reached, the log says once that it waits, and the roles start once Kiro Crew
+  answers.
 - `python3 -m factory.autostart status` says whether the job is installed,
   loaded and running, and the last exit code when it is not running.
 - `python3 -m factory.autostart uninstall` unloads the job, which ends the

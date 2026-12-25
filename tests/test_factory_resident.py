@@ -1365,9 +1365,44 @@ class AttentionTests(unittest.TestCase):
                 self.stopped(world, reason, "u1")
 
     def test_a_gateway_that_is_not_there(self):
+        """Right after login, launchd may start the factory before Kiro Crew is up: no role is started, and nothing counted, until it is."""
         world = World(self, stage_timeout_seconds=600)
         world.host.down = True
         world.ask()
+        world.until(lambda: "gateway_unreachable" in world.status.warnings)
+        waits = "no role is started while Kiro Crew does not answer: the factory waits for it"
+        for _ in range(30):  # longer than START_GRACE, MAX_UNCOUNTED + 1 times, with the waits between: when a start was made, the request stopped
+            world.tick()
+        self.assertEqual((world.request.state, world.request.stage_failures, len(world.request.runs), world.uncounted()), ("intake", 0, 0, []))
+        self.assertEqual(world.host.starts(), [])
+        self.assertEqual(world.logged.count(waits), 1)
+        world.host.down = False
+        world.until_state("awaiting_approval")
+        self.assertNotIn("gateway_unreachable", world.status.warnings)
+        self.assertEqual((world.host.labels(), world.request.stage_failures), (WHOLE_WAY[:5], 0))
+        # Also for the stages after the approval, and said again when it is gone once more.
+        world.approve()
+        world.host.down = True
+        for _ in range(3):
+            world.tick()
+        self.assertEqual((world.host.labels(), world.logged.count(waits)), (WHOLE_WAY[:5], 2))
+        world.host.down = False
+        world.until_state("done")
+
+    def test_a_gateway_that_goes_away_as_the_start_is_sent(self):
+        """Nothing answered the start, and the list cannot be read since: the run may have begun, so it is followed and timed out,
+        and no second start is made while nobody can say."""
+        world = World(self, stage_timeout_seconds=600)
+        world.ask()
+        world.host.unanswered = (1, "", "Error: gateway not running\n")  # what the host answers while it is down
+        point = world.point
+
+        def down_from_here(name: str) -> None:
+            point(name)
+            if name == "before a start":
+                world.host.down = True
+
+        world.point = down_from_here
         world.until(lambda: "gateway_unreachable" in world.status.warnings)
         for _ in range(5):  # minutes without it are no failure: it may have taken the start
             world.tick()
@@ -1376,8 +1411,10 @@ class AttentionTests(unittest.TestCase):
         self.assertIn("does not say whether it still lives", world.request.attention.detail)
         self.assertEqual((world.uncounted(), world.request.stage_failures), (["-:intake:1"] * (machine.MAX_UNCOUNTED + 1), 0))
         self.assertIn("does not say whether the run started", world.request.runs[0].note)
-        self.assertEqual(sum(command[1:3] == ["spawn", "run"] for command in world.host.commands), 1)
+        self.assertEqual(len(world.host.starts()), 1)
+        world.point = point  # the gateway stays up from here on
         world.host.down = False
+        world.host.unanswered = None
         world.press("resume", world.request.id)
         world.until_state("awaiting_approval")
         self.assertNotIn("gateway_unreachable", world.status.warnings)

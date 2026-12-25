@@ -168,6 +168,8 @@ class InstallTests(Case):
             self.install("--start-with", "both")
 
     def test_install_replaces_the_job_that_is_there_once_its_process_has_ended(self):
+        self.plist.parent.mkdir(parents=True)
+        self.plist.write_bytes(b"<plist/>")  # the loaded job's own file: the unloading is said, and the file is not said a second time
         there = Launchctl(loaded=True, pid=99, rounds=3)
         self.assertEqual(self.install(launchctl=there), 0)
         verbs = [call[1] for call in there.calls]
@@ -175,6 +177,34 @@ class InstallTests(Case):
         self.assertEqual(self.slept, [1, 1])
         self.assertEqual(there.plist, str(self.plist))
         self.assertIn("the job that was there is unloaded", self.said)
+        self.assertEqual([line for line in self.said if line.startswith("replacing")], [])
+        self.assertEqual(self.written()["Label"], LABEL)
+
+    def test_install_says_when_it_replaces_a_plist_whose_job_is_not_loaded(self):
+        """One of an earlier version, or of a job that was taken out with `bootout`: it is replaced, and the person learns that."""
+        self.plist.parent.mkdir(parents=True)
+        self.plist.write_bytes(plistlib.dumps({"Label": LABEL, "ProgramArguments": ["/usr/bin/python3", "-m", "factory.resident", "--data", "/elsewhere"]}))
+        self.assertEqual(self.install(), 0)
+        self.assertEqual(self.said[0], f"replacing {self.plist} (its job was not loaded)")
+        self.assertEqual(self.said[1], f"installed: {LABEL} starts the factory now, at every login, and again a minute after it ended with an error")
+        self.assertNotIn("the job that was there is unloaded", self.said)
+        self.assertEqual([call[1] for call in self.launchctl.calls], ["print", "bootstrap"])
+        self.assertEqual(self.written()["ProgramArguments"][3:5], ["--data", str(self.data.resolve())])
+
+    def test_install_refuses_a_data_folder_that_is_not_there_and_makes_nothing(self):
+        """A mistyped `--data` would get a data folder of its own, with a factory in it that the app never reads."""
+        mistyped = self.data.parent / f"{self.data.name}-mistyped"
+        a_file = self.data / "settings.json"
+        a_file.write_text("{}", encoding="utf-8")
+        for data in (mistyped, a_file):
+            with self.subTest(data.name):
+                self.said.clear()
+                self.assertEqual(self.main("install", "--data", str(data), "--repo", REPO), 2)
+                self.assertEqual(self.said, [f"cannot install: {data.resolve()} is no folder; the app's data folder is <app>/data"])
+                self.assertEqual(self.launchctl.calls, [])
+                self.assertFalse(self.plist.exists())
+        self.assertFalse(mistyped.exists())
+        self.assertEqual([path.name for path in self.data.iterdir()], ["settings.json"])  # no `factory/` beside the file
 
     def test_install_gives_up_when_the_old_job_cannot_be_unloaded_or_the_new_one_not_loaded(self):
         stuck = Launchctl(loaded=True, pid=99)

@@ -5,7 +5,8 @@
     python3 -m factory.autostart uninstall
 
 `install` writes `~/Library/LaunchAgents/<LABEL>.plist` and loads it with `launchctl bootstrap gui/<uid>`, in place of
-the one that is there. The job runs `python3 -m factory.resident` with the `--data`, `--repo` and `--start-with` that
+the one that is there; a plist that is there is replaced, and that is said. `--data` must be a folder that exists: `install`
+makes `factory/` and `factory/record/` inside it, as the resident process does, and nothing else. The job runs `python3 -m factory.resident` with the `--data`, `--repo` and `--start-with` that
 `install` was given, and `--launched-by launchd`, so that the status page says who started the factory. It runs with
 the `python3` that ran `install` and with the `PATH` of the shell that did: launchd's own has neither `kirocrew` nor
 `git`, `gh` or `node`. `AHK_KIRO_HOME` goes with it when the shell has it. `AHK_FACTORY_GITHUB_TOKEN` does not: a
@@ -112,10 +113,14 @@ def read(path: Path) -> dict | None:
 def install(job: Job, run: Run, say: Say, uid: int, sleep: Callable[[float], None] = time.sleep) -> int:
     """Write the plist and load the job, in place of the one that is there. 0, or 2 with the reason said."""
     domain = f"gui/{uid}"
+    if not job.data.is_dir():  # a mistyped `--data` would get a data folder of its own, with a factory in it that the app never reads
+        say(f"cannot install: {job.data} is no folder; the app's data folder is <app>/data")
+        return 2
     for folder in (job.data / "factory", job.log.parent):
         if not in_place(folder):
             say(f"cannot install: {folder} is a link, or lies behind one, and the factory writes in the data folder alone")
             return 2
+    there = job.plist.exists()  # of an earlier version, or of a job that was taken out with `bootout`: it is replaced, and that is said
     if run(["launchctl", "print", f"{domain}/{job.label}"])[0] == 0:
         code, said = run(["launchctl", "bootout", f"{domain}/{job.label}"])
         if code != 0:
@@ -127,6 +132,8 @@ def install(job: Job, run: Run, say: Say, uid: int, sleep: Callable[[float], Non
                 break
             sleep(1)
         say("the job that was there is unloaded")
+    elif there:
+        say(f"replacing {job.plist} (its job was not loaded)")
     for folder in (job.data / "factory", job.log.parent):  # the log's folder, before launchd opens the log; as the resident process makes them
         folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     job.plist.parent.mkdir(parents=True, exist_ok=True)

@@ -333,9 +333,10 @@ repository in place of `owner/name`:
 3. `python3 -m factory.autostart status` says whether it runs. The log is
    `data/factory/record/resident.log`.
 
-It starts a factory again that died, not one you stopped. The job keeps the
-`PATH` of that terminal and not your token: the factory then runs on your `gh`
-login. [The details, and Linux with systemd](docs/running-the-factory.md#keep-it-running).
+It starts a factory again that died, not one you stopped. When Kiro Crew is not
+up yet, as right after login, the factory waits and starts the roles once it
+answers. The job keeps the `PATH` of that terminal and not your token: the
+factory then runs on your `gh` login. [The details, and Linux with systemd](docs/running-the-factory.md#keep-it-running).
 After an update of the app, stop the factory and start it again: until then the
 old version runs.
 

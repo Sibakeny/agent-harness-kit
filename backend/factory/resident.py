@@ -195,6 +195,7 @@ class Resident:
         self._budget: KeptBudget | None = None
         self.now = clock()
         self._board = runner.Board(False, False)
+        self._waits_for_gateway = False  # whether the log was told that no role starts while the board cannot be read
         self._mode = ""
         before, now = self.state.status.start_with, launcher.start_with
         self._as_before = before == now  # else what the status says of running alone is about the other way, or about one nobody knows
@@ -260,6 +261,8 @@ class Resident:
         self._mode = self.launcher.approval_mode()
         if not self._board.reachable:
             self._warnings.add("gateway_unreachable")
+        else:
+            self._waits_for_gateway = False  # the next time it cannot be read is said again
         self._one_base = self._merged = False
         if self.github is not None:
             self._guard("the default branch", self._compare_bases)
@@ -1380,6 +1383,16 @@ class Resident:
                 return  # it said so in this tick, and would say it again
             request = self._request(request.id)
             if (stage, unit_id) not in machine.stages_due(request) or self._blocked(request, unit_id):
+                return
+            if self.launcher.asks_the_gateway and not self._board.reachable:
+                # Right after login, launchd may start the factory before Kiro Crew is up. A start now would be answered by nothing,
+                # given up after START_GRACE as one that was never answered, and `machine.MAX_UNCOUNTED` of those would stop the
+                # request for nothing. So nothing is started, and nothing counted, while the board cannot be read: the status says
+                # `gateway_unreachable` meanwhile, and the stage is due again in the first tick that reads the board. A run that was
+                # sent before and whose fate nobody knows is accounted for above (`_blocked`), as it always was.
+                if not self._waits_for_gateway:
+                    self._say("no role is started while Kiro Crew does not answer: the factory waits for it")
+                    self._waits_for_gateway = True
                 return
             if self._alive_runs() >= self.settings.max_parallel_runs:
                 return

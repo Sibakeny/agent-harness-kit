@@ -109,6 +109,7 @@ class Launcher:
     approves_tools = False  # whether every tool of a run it starts is approved, whatever the machine is set to
     takes_effort = False  # whether the reasoning effort reaches the role: `kirocrew spawn run` has no flag for it
     stops_runs = False  # whether `stop` has a way to end a run: `kirocrew spawn` has no stop, so a person stops the run on the dashboard
+    asks_the_gateway = True  # whether a start goes to the gateway whose list `board` reads: none is made while that list cannot be read
 
     def start(self, role: str, model: str, task: str, effort: str = "") -> str:
         """The id of the run. `effort` is one of `model.EFFORTS`, or empty for Kiro Crew's default; a launcher that cannot pass it on
