@@ -112,7 +112,7 @@ export const AgentList = forwardRef<HTMLDivElement, AgentListProps>(function Age
                       </Badge>
                     </td>
                     <td className="ahk-origin">{words.origin[row.origin] ?? row.origin}</td>
-                    {/* A short name stays on one line (the cell's least width); a long one breaks inside its chip, or it would push the table out of its frame. */}
+                    {/* A name stays whole: a long one breaks between its words only (at a hyphen), and the table scrolls in its frame when it must. */}
                     <td className="ahk-model">{row.model ? <span className="ahk-chip ahk-mono">{row.model}</span> : null}</td>
                     <td className="ahk-nowrap">{when(row.last_active, words)}</td>
                     <td className="ahk-num">{row.run_count}</td>

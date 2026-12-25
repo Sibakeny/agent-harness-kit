@@ -8,14 +8,18 @@
 /** How many tints there are (`.ahk-avatar[data-tint="…"]` in styles.ts). */
 export const TINTS = 6
 
-/** The letters of a name: the first of its first two parts, without the kit's `ahk-` in front. One part gives its first two. */
+/**
+ * The letters of a name, without the kit's `ahk-` in front: the first of each of its first two parts, or of one part its
+ * first and its last. The kit's roles mostly begin alike (design, delivery, developer, devsecops); their last letters differ.
+ */
 export function initials(name: string): string {
   const parts = name
     .replace(/^ahk-/, '')
     .split(/[^\p{L}\p{N}]+/u)
     .filter(Boolean)
   if (!parts.length) return ''
-  const letters = parts.length > 1 ? [...parts[0]][0] + [...parts[1]][0] : [...parts[0]].slice(0, 2).join('')
+  const first = [...parts[0]]
+  const letters = parts.length > 1 ? first[0] + [...parts[1]][0] : first.length > 1 ? first[0] + first[first.length - 1] : first[0]
   return letters.toUpperCase()
 }
 

@@ -21,16 +21,26 @@ import { setApi } from './sample-app'
 const API = '/apps/agent-harness-kit/api'
 
 describe('the mark before a name', () => {
-  it('takes its letters from the name, without the kit\'s "ahk-" in front', () => {
-    expect(initials('ahk-developer')).toBe('DE')
+  it('takes its letters from the name, without the kit\'s "ahk-" in front: the first of two parts, the first and the last of one', () => {
+    expect(initials('ahk-developer')).toBe('DR')
+    expect(initials('ahk-design')).toBe('DN')
+    expect(initials('ahk-delivery')).toBe('DY')
     expect(initials('ahk-pipeline-deploy')).toBe('PD')
     expect(initials('kirocrew-worker')).toBe('KW')
+    expect(initials('kirocrew')).toBe('KW')
     expect(initials('my_helper.v2')).toBe('MH')
     expect(initials('x')).toBe('X')
-    expect(initials('設計レビュー')).toBe('設計')
+    expect(initials('設計レビュー')).toBe('設ー')
     expect(initials('ahk-')).toBe('')
     expect(initials('')).toBe('')
     expect(initials('--')).toBe('')
+  })
+
+  it("gives each of the kit's roles, and Kiro Crew's own agent, letters of its own", () => {
+    const kit = Object.values(import.meta.glob<{ name: string }>('../../kit/agents/*.json', { eager: true, import: 'default' })).map(({ name }) => name)
+    const names = [...kit, 'kirocrew']
+    expect(names.length).toBeGreaterThanOrEqual(12)
+    expect(new Set(names.map(initials)).size, names.map((name) => `${name}=${initials(name)}`).join(' ')).toBe(names.length)
   })
 
   it('gives a name the same tint each time, one of those the styles know', () => {
@@ -50,7 +60,7 @@ describe('the mark before a name', () => {
     const mark = container.querySelector('.ahk-avatar')!
     expect(mark.textContent).toBe('')
     expect(mark.getAttribute('aria-hidden')).toBe('true')
-    expect(mark.getAttribute('data-initials')).toBe('DE')
+    expect(mark.getAttribute('data-initials')).toBe('DR')
     expect(mark.getAttribute('data-size')).toBe('small')
     expect(STYLES).toContain('.ahk-avatar::before { content: attr(data-initials); }')
   })
@@ -176,6 +186,8 @@ describe('the numbers said once more for the eye', () => {
 
 describe('the list of agents', () => {
   it('has the room of a detail nobody opened yet, and one column where the page is narrow', () => {
+    // Beside an open detail the list keeps more of the width than the other views' panes do: at 1280px its last columns stay in sight.
+    expect(STYLES).toContain('.ahk-agents { grid-template-columns: minmax(0, 3fr) minmax(260px, 1.5fr); }')
     expect(STYLES).toContain('.ahk-agents:has(> .ahk-agentpane > .ahk-empty) { grid-template-columns: minmax(0, 1fr) minmax(200px, 260px); }')
     // The rule above is stronger than the one column of a narrow page: it is taken back there by name.
     expect(NARROW_STYLES).toContain('.ahk-layout, .ahk-agents:has(> .ahk-agentpane > .ahk-empty) { grid-template-columns: minmax(0, 1fr); }')
@@ -183,8 +195,12 @@ describe('the list of agents', () => {
 
   it('breaks no tag and no model in two, and an origin only between its words', () => {
     expect(STYLES).toContain('.ahk-tagcell .ahk-chip { white-space: nowrap; }')
+    // The model's chip breaks at a hyphen only; without this the cell's least width folds `sonnet` into "sonne / t".
+    expect(STYLES).toContain('.ahk-table td.ahk-model .ahk-chip { overflow-wrap: normal; }')
     expect(STYLES).toContain('.ahk-table td.ahk-origin { min-width: 76px; overflow-wrap: normal; word-break: keep-all; }')
     expect(STYLES).toContain('.ahk-table td.ahk-nowrap { overflow-wrap: normal; }')
+    // The tags take the room their chips need and no more, so that the last columns stay in sight beside an open detail.
+    expect(STYLES).not.toContain('td.ahk-tagcell { min-width')
   })
 })
 
@@ -198,13 +214,17 @@ describe('motion', () => {
 
   it('stops every change of colour that takes time where less motion is wanted', () => {
     const still = STYLES.split('\n').find((line) => line.startsWith('@media (prefers-reduced-motion: reduce)'))!
-    // The selectors of the rule in that line that sets `transition: none`.
+    // The elements named by the rule in that line that sets `transition: none`: each selector of its list, a compound one by its last part.
     const end = still.indexOf('{ transition: none')
-    const off = still.slice(still.lastIndexOf('}', end) + 1, end)
+    const off = still
+      .slice(still.lastIndexOf('}', end) + 1, end)
+      .split(',')
+      .map((one) => one.trim().split(' ').pop()!)
     const moving = having(STYLES, 'transition')
     expect(moving.length).toBeGreaterThan(4)
     for (const selector of moving) {
       // The rule that stops it names the element the transition is on: the last part of the selector, without its state.
+      // A whole name, not a part of one: `.ahk-nav` would not be stopped by `.ahk-navitem`.
       const element = selector
         .split(',')[0]
         .trim()

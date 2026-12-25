@@ -158,7 +158,9 @@ function w(e, t) {
 }
 function T(e) {
 	let t = e.replace(/^ahk-/, "").split(/[^\p{L}\p{N}]+/u).filter(Boolean);
-	return t.length ? (t.length > 1 ? [...t[0]][0] + [...t[1]][0] : [...t[0]].slice(0, 2).join("")).toUpperCase() : "";
+	if (!t.length) return "";
+	let n = [...t[0]];
+	return (t.length > 1 ? n[0] + [...t[1]][0] : n.length > 1 ? n[0] + n[n.length - 1] : n[0]).toUpperCase();
 }
 function E(e) {
 	let t = 0;
@@ -7214,6 +7216,7 @@ var um = "var(--text-strong, var(--text))", dm = {
 .ahk-empty-icon { display: grid; place-items: center; width: 40px; height: 40px; border: 1px solid var(--ahk-line); border-radius: 999px; background: var(--ahk-card); color: var(--ahk-quiet); }
 .ahk-card .ahk-empty-icon { background: var(--ahk-inset); color: var(--ahk-quiet); }
 .ahk-layout { display: grid; grid-template-columns: minmax(0, 3fr) minmax(260px, 2fr); gap: 16px; align-items: start; }
+.ahk-agents { grid-template-columns: minmax(0, 3fr) minmax(260px, 1.5fr); }
 .ahk-agents > .ahk-card:only-child { grid-column: 1 / -1; }
 .ahk-agents:has(> .ahk-agentpane > .ahk-empty) { grid-template-columns: minmax(0, 1fr) minmax(200px, 260px); }
 .ahk-agentpane { position: sticky; top: 0; min-width: 0; }
@@ -7266,7 +7269,7 @@ var um = "var(--text-strong, var(--text))", dm = {
 .ahk-mono { font-family: var(--mono, monospace); font-size: 12px; overflow-wrap: anywhere; }
 .ahk-chip { display: inline-block; box-sizing: border-box; max-width: 100%; padding: 1px 8px; margin: 0 4px 2px 0; border: 1px solid var(--ahk-line); border-radius: 10px; font-size: 11px; line-height: 16px; overflow-wrap: anywhere; background: var(--ahk-inset); color: var(--text); }
 .ahk-table .ahk-chip { max-width: none; }
-.ahk-table td.ahk-tagcell { min-width: 104px; }
+.ahk-table td.ahk-model .ahk-chip { overflow-wrap: normal; }
 .ahk-table td.ahk-origin { min-width: 76px; overflow-wrap: normal; word-break: keep-all; }
 .ahk-tagcell .ahk-chip { white-space: nowrap; }
 .ahk-avatar { --agent-tint: var(--ahk-quiet); display: inline-grid; place-items: center; flex: none; box-sizing: border-box; width: 28px; height: 28px; border: 1px solid color-mix(in srgb, var(--agent-tint) 45%, transparent); border-radius: 9px; background: color-mix(in srgb, var(--agent-tint) 16%, transparent); color: color-mix(in srgb, var(--agent-tint) 50%, var(--text-strong, var(--text))); font-family: var(--font-body, inherit); font-size: 11px; font-weight: 700; line-height: 1; letter-spacing: 0.02em; vertical-align: middle; user-select: none; }
