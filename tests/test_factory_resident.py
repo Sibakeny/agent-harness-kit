@@ -3972,7 +3972,8 @@ class OnceATickTests(unittest.TestCase):
 
     def test_a_pull_request_and_a_heads_checks_are_read_once_a_tick(self):
         """Two units side by side: u1 waits for its checks while u2 goes from its review to the merge. `_see_closed` reads each pull
-        request once, and `_merge` takes that read, except right before the merge itself, where it reads the pull request anew;
+        request once, and `_merge` takes that read, except right before it makes the draft ready and right before the merge itself,
+        where it reads the pull request anew;
         each head's checks are read once, by `_checks` or by `_merge`."""
         world = self.approved()
         counted = self.counting(world)
@@ -3988,9 +3989,9 @@ class OnceATickTests(unittest.TestCase):
         self.assertEqual(self.states(world), {"u1": "awaiting_ci", "u2": "reviewing"})
         head = world.request.unit("u1").pr.head
         counted.calls.clear()
-        world.tick()  # u2's review says READY: merging, where its draft is made ready
+        world.tick()  # u2's review says READY: merging, where its draft is made ready, after one more read of its pull request
         self.assertEqual(self.states(world), {"u1": "awaiting_ci", "u2": "merging"})
-        self.assertEqual(dict(counted.calls), {**self.ONCE, "default_branch": 2, "pr": 2, "checks": 2, "up_to_date": 1, "mark_ready": 1, "upsert_status_comment": 1})
+        self.assertEqual(dict(counted.calls), {**self.ONCE, "default_branch": 2, "pr": 3, "checks": 2, "up_to_date": 1, "mark_ready": 1, "upsert_status_comment": 1})
         counted.calls.clear()
         world.tick()  # u2 is merged: its pull request is read once more, right before the merge
         self.assertEqual(self.states(world), {"u1": "awaiting_ci", "u2": "merged"})
@@ -4022,7 +4023,7 @@ class OnceATickTests(unittest.TestCase):
         kinds = [event.kind for event in world.request.events if event.unit_id == "u2"]
         self.assertEqual(kinds[kinds.index("caught_up"):], ["caught_up", "ci_green", "review_holds"])
         self.assertEqual(self.states(world), {"u1": "merged", "u2": "merging"})
-        self.assertEqual(dict(counted.calls), {**self.ONCE, "default_branch": 2, "pr": 1, "checks": 1, "up_to_date": 1, "mark_ready": 1, "upsert_status_comment": 1})
+        self.assertEqual(dict(counted.calls), {**self.ONCE, "default_branch": 2, "pr": 2, "checks": 1, "up_to_date": 1, "mark_ready": 1, "upsert_status_comment": 1})
         world.until_state("done")
 
     def test_the_worktrees_fetch_the_default_branch_once_a_tick_and_anew_after_a_merge(self):

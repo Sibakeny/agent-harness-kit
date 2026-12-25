@@ -1668,11 +1668,13 @@ class RoundTest(Case):
 
     def test_the_merge_reads_the_name_anew_right_before_it_writes(self):
         self.gh.add_pull(7)
+        self.gh.add_run(HEAD_1, "check")  # with a run, `checks` comes as far as the name
         self.api.new_round()
         self.api.checks(HEAD_1)  # the round holds `main`
         self.gh.default_branch = "release/next"  # renamed meanwhile: the pull request goes into another branch now
         self.assertEqual(self.api.merge(7, HEAD_1, "merge").result, "not_mergeable")
         self.assertEqual(self.gh.written(), [])
+        self.assertEqual(self.read(""), 2)  # the round's read, and the merge's own
 
 
 if __name__ == "__main__":

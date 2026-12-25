@@ -1265,7 +1265,8 @@ class Resident:
 
     def _pr(self, number: int, anew: bool = False) -> PullRequestRef:
         """The pull request as GitHub has it in this tick: one read for `_see_closed` and `_merge` alike. `anew` reads it again
-        and keeps that: `_merge` asks so right before the merge, the one write that this read decides."""
+        and keeps that: `_merge` asks so right before it makes the draft ready and right before the merge, the writes this read
+        decides."""
         if anew or ("pr", number) not in self._read:
             self._read[("pr", number)] = self._reach().pr(number)
         return self._read[("pr", number)]
@@ -1345,6 +1346,17 @@ class Resident:
         def refused(why: str) -> Request:
             return self._apply(request, "merge_failed", "factory", unit.spec.id, detail=why)
 
+        def looked_again() -> Request | None:
+            """The pull request read anew right before a write to it, as the default branch is: since the one read of the tick, a
+            person may have closed it, or pushed to it. The answer is where to stop, or None to go on."""
+            nonlocal now
+            now = self._pr(number, anew=True)
+            if self._closed(request, now):
+                return self._stop_at_closed(request, unit, number)
+            if now.head != head:
+                return refused("the pull request has another head than the one that was green and READY")
+            return None
+
         def behind() -> Request:
             new = self._catch_up(request, unit)
             if new is not None:
@@ -1379,6 +1391,10 @@ class Resident:
                 if checks != "green":
                     return refused("the checks are not green any more") if checks == "red" or late else None
                 if now.draft:
+                    stopped = looked_again()  # before the write that makes it ready
+                    if stopped is not None:
+                        return stopped
+                if now.draft:  # still, by that read
                     if not hub.up_to_date(head):
                         return behind()
                     if late:
@@ -1389,11 +1405,9 @@ class Resident:
                 if self._merged:
                     return None  # GitHub may still name the commit before that merge as the newest one: the next tick asks again
             # Also of one that is merged already: `merge` says whether this head went into the branch it had to go into.
-            now = self._pr(number, anew=True)  # read again right before the write, as the default branch was: a person may have closed it since
-            if self._closed(request, now):
-                return self._stop_at_closed(request, unit, number)
-            if now.head != head:
-                return refused("the pull request has another head than the one that was green and READY")
+            stopped = looked_again()  # before the merge
+            if stopped is not None:
+                return stopped
             before, self._merged = self._merged, True  # also when no answer comes: it may have gone in
             self._git().new_round()  # whatever comes after it in this tick fetches the default branch anew, not the head before the merge
             self._forget(number)
