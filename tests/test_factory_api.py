@@ -315,6 +315,7 @@ class PostingTest(Refusals):
             ("resume", {"id": self.request.id, "plan_hash": sample.PLAN_HASH}), ("cancel", {}), ("cancel", self.request.id),
             ("settings", {"repo": "someone/else"}), ("settings", {"unknown": 1}), ("settings", {"stage_retries": 99}), ("settings", {"cost_ceiling_usd": float("nan")}), ("settings", {"cost_ceiling_usd": "20"}),
             ("settings", {"labels": {"trigger": "x"}}), ("settings", {"labels": {**to_json(model.Labels()), "approve": "factory:awaiting-approval"}}), ("settings", {"labels": {**to_json(model.Labels()), "stop": "Factory"}}), ("settings", {"labels": {**to_json(model.Labels()), "state_prefix": "p" * 49}}), ("settings", {"role_models": {"nobody": "opus"}}),
+            ("settings", {"role_efforts": {"ahk-developer": "huge"}}), ("settings", {"role_efforts": {"nobody": "high"}}), ("settings", {"role_efforts": {"ahk-developer": ""}}),
             ("merge", {"id": self.request.id}), ("", {}), (None, {}),
         ):
             with self.subTest(kind=kind, body=str(body)[:60]):

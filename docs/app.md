@@ -129,7 +129,7 @@ though its keys, their order and its values stay as they were.
 
 - Kiro Crew's own agents: `kirocrew.json`, `kirocrew-worker.json` and the other
   files Kiro Crew writes into `~/.kiro/agents/`. The list of names is in
-  `backend/agents.py`, from Kiro Crew 0.15.0. A name that is not on it, such as
+  `backend/agents.py`, from Kiro Crew 0.16.1. A name that is not on it, such as
   your own `kirocrew-custom.json`, stays editable, and a file of one of those
   names in a project's `.kiro/agents/` is the project's.
 - A Markdown definition in `~/.kiro/agents/`: edit that file itself.
@@ -405,7 +405,7 @@ eighth one is for the backend.
 **`/api/agents/templates` and `/api/agents/detail`** make an agent in
 `~/.kiro/agents/` and change one. The page calls them only when you press
 install or save. The permission for the second address covers everything under
-it: there the dashboard (Kiro Crew 0.15.0) would also delete an agent, copy one,
+it: there the dashboard (Kiro Crew 0.16.1) would also delete an agent, copy one,
 publish one, reset one, and add an MCP server to one or remove it. The page asks
 for none of those. The reach of `/api/agents/detail` is the page's, as the
 owner: with the app's own token, the App Store's maintainer could read agent

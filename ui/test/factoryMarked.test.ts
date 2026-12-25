@@ -112,18 +112,23 @@ describe('marked', () => {
     expect(answer).toEqual(before)
   })
 
+  const pieces = [' ', ' \t', '   \n', '  \r\n', `${' '.repeat(999)}a`, 'a', 'あ', 'a\r\n', c(0x202e), tags('x'), c(0x1f600, 0xfe0f), c(0x845b, 0xe0100), c(0x2003), c(0x0e00), c(0x1f468, 0x200d), `${c(0x1f3f4)}${tags('gben')}`]
+  // Each text, with and without a letter behind it, within this; a way that grows with the square of the length would take minutes.
+  const EACH_MS = 2000
   it('is done with a text of 1 MiB at once, whatever is in it', () => {
     const size = 1024 * 1024
     const bytes = (text: string) => new TextEncoder().encode(text).length
-    for (const piece of [' ', ' \t', '   \n', '  \r\n', `${' '.repeat(999)}a`, 'a', 'あ', 'a\r\n', c(0x202e), tags('x'), c(0x1f600, 0xfe0f), c(0x845b, 0xe0100), c(0x2003), c(0x0e00), c(0x1f468, 0x200d), `${c(0x1f3f4)}${tags('gben')}`]) {
+    for (const piece of pieces) {
       // Also with a letter behind it, so that a run of blanks turns out not to end the line only when all of it is read.
       for (const end of ['', 'x']) {
         const text = piece.repeat(Math.floor(size / bytes(piece))) + end
         const began = performance.now()
         marked(text)
-        // About a tenth of a second here at the worst; a way that grows with the square of the length would take minutes.
-        expect(performance.now() - began, JSON.stringify(piece.slice(-9) + end)).toBeLessThan(2000)
+        // About a tenth of a second here at the worst.
+        expect(performance.now() - began, JSON.stringify(piece.slice(-9) + end)).toBeLessThan(EACH_MS)
       }
     }
-  })
+    // The bound is the one on each text above. The test as a whole gets their sum, so that it is not the 5 seconds vitest
+    // allows a test by default that fails it on a busy machine: check.sh runs the Python tests beside this one.
+  }, pieces.length * 2 * EACH_MS)
 })

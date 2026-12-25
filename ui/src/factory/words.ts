@@ -265,6 +265,7 @@ export interface FactoryWords {
     runStage: string
     runRole: string
     runModel: string
+    runEffort: string
     runStatus: string
     runStarted: string
     runTook: string
@@ -350,6 +351,11 @@ export interface FactoryWords {
     roleModels: string
     roleModelsNote: string
     roleModelDefault: string
+    roleEfforts: string
+    roleEffortsNote: string
+    roleEffortDefault: string
+    /** Shown faintly beside a role left at the kit's default, with that default. */
+    roleEffortIs: (effort: string) => string
     save: string
     saving: string
     nothingChanged: string
@@ -535,6 +541,8 @@ const JA: FactoryWords = {
     merged: 'マージされた',
     merge_failed: 'マージに失敗した',
     branch_behind: '既定ブランチが先に進んでいた',
+    caught_up: '工場が既定ブランチを取り込んで push した',
+    review_holds: '変更は同じなので、レビューはそのまま',
     pr_closed_by_person: '人が PR を閉じた',
   },
   unitKind: { code: 'コード', ui: '画面', docs: '文書' },
@@ -642,6 +650,7 @@ const JA: FactoryWords = {
     kiro_crew_busy: 'Kiro Crew が混んでいるので、役の開始を待っています。空くと、自分で始めます。待つだけでかまいません。ただし、Kiro Crew が開始を受けたのに役が始まらない事が、同じ工程で 6 回あると、依頼は「要注意」で止まります。',
     start_way_now_cli: '前は --start-with app を付けて始めた工場が、今は付けずに動いています。初めの設定では、役が始まるたびに開始の許可を聞かれます。戻すには、工場を止めて、起動コマンドの最後に --start-with app を付けて始めてください。わざと変えたのなら、このままでかまいません。',
     start_way_now_app: '前は --start-with app を付けずに始めた工場が、今は付けて動いています。役が始まる時も、道具を使う時も、あなたは聞かれません。戻すには、工場を止めて、起動コマンドの最後の --start-with app を外して始めてください。わざと変えたのなら、このままでかまいません。',
+    role_efforts_not_passed: 'いまの始め方（--start-with app 無し）では、役ごとの effort（考える深さ）は役に渡りません。どの役も、Kiro Crew の設定（agent.reasoning_effort）の値で動きます。「設定」の「役ごとの effort」とキットの既定が効くのは、工場を --start-with app 付きで始めた時だけです。',
   },
   outcomes: {
     taken: '工場が受け取りました。',
@@ -850,6 +859,7 @@ const JA: FactoryWords = {
     runStage: '工程',
     runRole: '役',
     runModel: 'モデル',
+    runEffort: 'effort',
     runStatus: '状態',
     runStarted: '開始',
     runTook: '時間',
@@ -936,6 +946,10 @@ const JA: FactoryWords = {
     roleModels: '役ごとのモデル',
     roleModelsNote: '空ならキットの定義のモデルです。',
     roleModelDefault: 'キットの既定',
+    roleEfforts: '役ごとの effort',
+    roleEffortsNote: '役が考える深さ（reasoning effort）です。「キットの既定」なら、横に薄く出ている値で動きます。効くのは --start-with app 付きで始めた工場だけです。付けずに始めた工場では、どの役も Kiro Crew の設定の値で動きます。',
+    roleEffortDefault: 'キットの既定',
+    roleEffortIs: (effort) => `既定は ${effort}`,
     save: '保存',
     saving: '送っています',
     nothingChanged: '変わった項目がありません。',
@@ -957,7 +971,7 @@ const JA: FactoryWords = {
       needs: ['動いている Kiro Crew 0.16.1 以上、Python 3.12 以上、git 2.32 以上', 'Kiro Crew のエージェントのハーネスは Claude Code。ほかのハーネスなら、工場の「設定」の「役ごとのモデル」で、どの役にも、使えるモデルの正式な名前を書きます', 'キット全部（「キット」の画面で入れます）', 'gh 2.48 以上（リポジトリに書ける人でログイン）と、聞かれずに push できる git', 'PR で動くチェック（GitHub Actions など）。無いと、何も既定ブランチに入りません'],
       careLabel: '気を付ける事',
       care: [
-        '本物のリポジトリでは、まだ試していません。まちがって入っても困らないリポジトリで始めてください。',
+        'このアプリ自身のリポジトリの外では、まだ使っていません。まちがって入っても困らないリポジトリで始めてください。',
         '工場が聞く承認は、計画の 1 回だけです。これとは別に、初めの設定では、役が 1 回始まるたびに、Kiro Crew があなたに開始の許可を聞きます（PR 1 本・画面なしの依頼で少なくとも 10 回）。依頼の詳細ページか Approvals で答えます。計画の承認のあとは、だれも見ないまま既定ブランチに入ります。',
         '役は、あなたの権限で、この機械の上で動きます。どの役も、ほかのファイルを読めます。レビュー役 2 つのほかは、書き換えもできます。シェルを持つ役は、あなたの git のログインで push もできます。',
         '費用がかかります。上限は「設定」で、依頼ごとの額を決めます。',
@@ -1098,6 +1112,8 @@ const EN: FactoryWords = {
     merged: 'Merged',
     merge_failed: 'Merge failed',
     branch_behind: 'The default branch had moved on',
+    caught_up: 'The factory merged the default branch in and pushed',
+    review_holds: 'The same change, so the review stands',
     pr_closed_by_person: 'A person closed the pull request',
   },
   unitKind: { code: 'code', ui: 'screen', docs: 'docs' },
@@ -1205,6 +1221,7 @@ const EN: FactoryWords = {
     kiro_crew_busy: 'Kiro Crew is busy, so a role waits to start. It starts by itself when there is room. Nothing to do but wait. But if Kiro Crew takes a start and the role never begins, 6 times for one stage, the request stops as "Needs attention".',
     start_way_now_cli: 'The factory now runs without --start-with app, and last time it was started with it. Unless you changed it, Kiro Crew asks for your permission each time a role starts. To go back, stop the factory and start it with --start-with app at the end of the command. If you meant this change, leave it as it is.',
     start_way_now_app: 'The factory now runs with --start-with app, and last time it was started without it. You are not asked before a role starts, nor before it uses a tool. To go back, stop the factory and start it without --start-with app at the end of the command. If you meant this change, leave it as it is.',
+    role_efforts_not_passed: 'Started without --start-with app, the factory cannot pass a reasoning effort to its roles: every role runs at the value Kiro Crew is set to (agent.reasoning_effort). "Effort per role" in Settings and the kit\'s defaults count only when the factory is started with --start-with app.',
   },
   outcomes: {
     taken: 'The factory accepted it.',
@@ -1413,6 +1430,7 @@ const EN: FactoryWords = {
     runStage: 'Stage',
     runRole: 'Role',
     runModel: 'Model',
+    runEffort: 'Effort',
     runStatus: 'Status',
     runStarted: 'Started',
     runTook: 'Took',
@@ -1499,6 +1517,10 @@ const EN: FactoryWords = {
     roleModels: 'Model per role',
     roleModelsNote: "Empty means the model in the kit's definition.",
     roleModelDefault: "the kit's default",
+    roleEfforts: 'Effort per role',
+    roleEffortsNote: 'How hard a role thinks (its reasoning effort). "The kit\'s default" runs it at the value shown faintly beside it. It counts only for a factory started with --start-with app; started without it, every role runs at the value Kiro Crew is set to.',
+    roleEffortDefault: "the kit's default",
+    roleEffortIs: (effort) => `default: ${effort}`,
     save: 'Save',
     saving: 'Sending',
     nothingChanged: 'Nothing changed.',
@@ -1520,7 +1542,7 @@ const EN: FactoryWords = {
       needs: ['Kiro Crew 0.16.1 or later, running, Python 3.12 or later and git 2.32 or later', 'Claude Code as the agent harness in Kiro Crew. On another one, give every role the full name of a model it can use, under "Model per role" in the factory\'s Settings', 'The whole kit (install it from the Kit screen)', 'gh 2.48 or later, signed in as someone who can write to the repository, and a git that can push without asking', 'Checks that run on pull requests, such as GitHub Actions. Without any, nothing is merged'],
       careLabel: 'What to look out for',
       care: [
-        'It has not been tried on a real repository yet. Begin with one where a wrong merge does no harm.',
+        "It has not been used outside this app's own repository yet. Begin with a repository where a wrong merge does no harm.",
         "The factory asks for one approval, the plan. Separately, unless you changed it, Kiro Crew asks for your permission each time a role starts: at least 10 times for a request with one pull request and no screen. You answer on the request's page or under Approvals. After the plan is approved, pull requests are merged and nobody looks at them.",
         'The roles run on this machine as you. All of them can read other files on it, and all but the two reviewers can change them. Those with a shell can also push with your git login.',
         'It costs money. Settings has the ceiling for each request.',

@@ -114,6 +114,9 @@ CHANGED_WAY = {
     "start_way_now_app": "this time the factory was started with `--start-with app`, and last time without it: nobody is asked before a role starts or uses a tool. "
     "To go back, stop it and start it without `--start-with app`",
 }
+# The warning that stays on the page while the roles are started with the kirocrew command: the reasoning effort of the settings
+# and of the kit's defaults reaches a role only through the app's backend (`--start-with app`).
+EFFORTS_NOT_PASSED = "role_efforts_not_passed"
 START_GRACE = 90  # seconds after a start whose fate is not known before the board's silence counts as "it never started"; more than a start may take
 CHECKS_PATIENCE = 4  # stage timeouts that checks which did start may take
 PROTECTION_EVERY = 86400
@@ -195,7 +198,9 @@ class Resident:
         self._new_way = set() if before in (None, now) else {f"start_way_now_{now}"}  # for as long as this process lives
         for code in self._new_way:
             self._say(CHANGED_WAY[code])
-        self._warnings: set[str] = set(self._new_way)
+        # Said in every tick for as long as this process lives: a start the other way, and a way that passes no reasoning effort on.
+        self._always = self._new_way | (set() if launcher.takes_effort else {EFFORTS_NOT_PASSED})
+        self._warnings: set[str] = set(self._always)
         self._notes: dict[str, set[str]] = {}
         self._known: dict[tuple[str, str], float] = {}  # when a run was last seen on a board, for as long as we live
         self._alone: bool | None = None  # whether the run that started last, or was seen waiting for its start, did without a person
@@ -236,7 +241,7 @@ class Resident:
             )
         self._behind = behind >= START_GRACE
         # A request may stand still for as long. The page's words for this code send a person to the log, which has the reason.
-        self._warnings = self._new_way | ({"request_step_failed"} if self._behind else set())
+        self._warnings = self._always | ({"request_step_failed"} if self._behind else set())
         self._notes = {}
         self._heard = set()
         self._asked_for = set()
@@ -313,7 +318,7 @@ class Resident:
         if abs(now - self._said_alive) >= BEAT_EVERY:
             self._said_alive = now
             last = self.state.status
-            warnings = tuple(sorted({one for one in last.warnings if one not in CHANGED_WAY} | self._new_way))
+            warnings = tuple(sorted({one for one in last.warnings if one not in CHANGED_WAY and one != EFFORTS_NOT_PASSED} | self._always))
             alone = last.unattended_possible if self._as_before or runner.asks_before_tools(last.approval_mode) else self._alone
             self._save(status=dataclasses.replace(
                 last, alive=True, pid=os.getpid(), last_tick=now, start_with=self.launcher.start_with, unattended_possible=alone, warnings=warnings,
@@ -1122,6 +1127,10 @@ class Resident:
                 return self._checks(request, unit)
             if unit.state == "merging":
                 return self._merge(request, unit)
+            if unit.state == "reviewing" and ("review", unit.spec.id) in machine.stages_due(request):
+                held = self._review_holds(request, unit)
+                if held is not None:
+                    return held
         stages = machine.stages_of(request)
         if machine.stages_due(request) or any(run.status in LIVE and (run.stage, run.unit_id) in stages for run in request.runs):
             return None
@@ -1248,6 +1257,9 @@ class Resident:
             return self._apply(request, "merge_failed", "factory", unit.spec.id, detail=why)
 
         def behind() -> Request:
+            new = self._catch_up(request, unit)
+            if new is not None:
+                return self._apply(request, "caught_up", "factory", unit.spec.id, head=new, reviewed=head, detail="the default branch had commits that the pull request did not hold; the factory merged them in")
             return self._apply(request, "branch_behind", "github", unit.spec.id, head=head, detail="the default branch has commits that the pull request does not hold")
 
         hub, number, head = self._reach(), unit.pr.number, unit.pr.head
@@ -1302,12 +1314,52 @@ class Resident:
             return refused("GitHub does not merge the pull request")
         return self._apply(request, "merged", "github", unit.spec.id, head=head, sha=sha)
 
+    def _catch_up(self, request: Request, unit: Unit) -> str | None:
+        """The newest default branch merged into the unit's branch by the factory and pushed, so that the checks run on the new head
+        without a role; the answer is that head. None when a role has to take it in, and the branch and its worktree are as they were."""
+        what = f"the newest `{self.settings.default_branch}` is not in {unit.spec.id}'s pull request"
+        try:
+            new = self._git().catch_up(request.id, unit.spec.id, unit.branch, unit.pr.head)
+        except WorktreeError as error:
+            self._say(f"{request.id}: {what}, and the factory could not merge it in: {error}: {self.redact.line(error.note)}. A role takes it in")
+            return None
+        if new is None:
+            self._say(f"{request.id}: {what}, and the factory does not merge it in: the merge has conflicts, GitHub does not take the push, "
+                      "or the worktree has work its branch does not hold (changes, a stash, another branch, a submodule). A role takes it in")
+        return new
+
+    def _review_holds(self, request: Request, unit: Unit) -> Request | None:
+        """The review of the head that was in `merging` stands for the pull request's new head when the factory merged the default
+        branch in (`caught_up`), the checks are green on it, and it changes the default branch exactly as the reviewed head did: no
+        reviewer reads the same change twice. Read from the record, like the limits; None when a reviewer has to read it."""
+        at = max((at for at, one in enumerate(request.events) if one.unit_id == unit.spec.id and one.kind == "caught_up"), default=None)
+        if at is None:
+            return None
+        caught, since = request.events[at], [one.kind for one in request.events[at + 1:] if one.unit_id == unit.spec.id]
+        if since != ["ci_green"]:  # then the pull request's head is the catch-up's, by the guard of `ci_green`; after anything else a reviewer reads
+            return None
+        trees, reviewed = self._git(), caught.data["reviewed"]
+        try:
+            same = _same_change(trees.diff(request.id, unit.spec.id, reviewed), trees.diff(request.id, unit.spec.id, unit.pr.head))
+        except WorktreeError as error:
+            self._say(f"{request.id}: the change of {unit.spec.id} could not be compared with the one that was reviewed: {error}: {self.redact.line(error.note)}. A reviewer reads it")
+            return None
+        if not same:
+            self._say(f"{request.id}: {unit.spec.id} changes `{self.settings.default_branch}` otherwise than its reviewed head did. A reviewer reads it")
+            return None
+        return self._apply(request, "review_holds", "factory", unit.spec.id, head=unit.pr.head, reviewed=reviewed, detail="the change is the one that was reviewed")
+
     # --- starting a stage -------------------------------------------------------------------------------------------
 
     def _role(self, role: str) -> tuple[str, bool, bool]:
         """(model, can write files, has a shell), read from the role's own file every time."""
         spec = json.loads((kit.kit_dir() / f"{role}.json").read_text(encoding="utf-8"))
         return self.settings.role_models.get(role) or spec["model"], "fs_write" in spec["tools"], "execute_bash" in spec["tools"]
+
+    def _effort(self, role: str) -> str:
+        """The reasoning effort that goes with the start and on the record: the settings' or the kit's default. Empty when the launcher
+        cannot pass one on, so the record says what reached Kiro Crew and not what was meant."""
+        return self.settings.effort_of(role) if self.launcher.takes_effort else ""
 
     def _start(self, request: Request) -> None:
         if self.github is None or not self._one_base or _of_before(request) or (request.approval is None and request.input is None):
@@ -1332,7 +1384,7 @@ class Resident:
                 self._save(self._apply(request, "unattended_not_possible", "factory", unit_id, detail=why))
                 return
             attempt = 1 + max((run.attempt for run in request.runs if (run.stage, run.unit_id) == (stage, unit_id)), default=0)
-            run = StageRun(f"{unit_id or '-'}:{stage}:{attempt}", stage, role, model, unit_id, attempt, "starting", None, self.now, None, (), "")
+            run = StageRun(f"{unit_id or '-'}:{stage}:{attempt}", stage, role, model, unit_id, attempt, "starting", None, self.now, None, (), "", effort=self._effort(role))
             lost = machine.uncounted_ends(request, unit_id, run.id)
             if lost and self.now - lost[-1] < (len(lost) - 1) * START_GRACE:
                 continue  # the first is made up for at once; what is in the way of the others may need a person, so each wait is longer
@@ -1377,7 +1429,7 @@ class Resident:
         self._save(request)
         self._asked_for.add((request.id, run.id))
         self._inherited.discard((request.id, run.id))  # also under an id an earlier process used, this start is its own
-        self._begin(request, run, lambda: self.launcher.start(run.role, run.model, task))
+        self._begin(request, run, lambda: self.launcher.start(run.role, run.model, task, run.effort))
 
     def _begin(self, request: Request, run: StageRun, start: Callable[[], str | None]) -> None:
         """Write down what came of a start: of one made now, or of one the launcher has word of only now."""
@@ -1814,6 +1866,18 @@ def _many(count: int, one: str, more: str) -> str:
 
 
 _CLOSING = re.compile(r"(?i)\b(?:fix(?:e[sd])?|close[sd]?|resolve[sd]?)(:?\s+)(?=(?:[\w.-]+/[\w.-]+)?#\d|https?://\S+/issues/\d|GH-\d)")
+
+
+_HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@")
+
+
+def _same_change(one: str, other: str) -> bool:
+    """Whether two patches against the default branch change it alike: the same files, the same lines taken out and put in, and the
+    same lines around them. Where in a file a hunk stands, and which blobs it is between, differ once the default branch moved on
+    above the change; anything else that differs is for a reviewer to read."""
+    def bare(patch: str) -> list[str]:
+        return [_HUNK.sub("@@", line) for line in patch.splitlines() if not line.startswith("index ")]
+    return bare(one) == bare(other)
 
 
 def _no_closing_words(text: str) -> str:

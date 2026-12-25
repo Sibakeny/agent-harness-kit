@@ -156,6 +156,29 @@ class StateFileTest(Folder):
             with self.assertRaises(disk_store.UnreadableState):
                 self.again().load()
 
+    def test_a_state_from_before_the_effort_was_passed_on_is_read(self):
+        """Its settings have no `role_efforts` and its runs no `effort`. Both read as empty, which is what they were: every role ran
+        at Kiro Crew's default. The next save writes them."""
+        state = sample.sample_state()
+        state = dataclasses.replace(state, revision=1, requests=(sample.with_runs(state.requests[0]), state.requests[1]))
+        self.store.save(state)
+        data = json.loads((self.folder / "state.json").read_bytes())
+        self.assertEqual(data["settings"].pop("role_efforts"), {})
+        self.assertEqual([run.pop("effort") for request in data["requests"] for run in request["runs"]], ["medium", "high"])
+        self.put("state.json", json.dumps(data))
+        read = self.again().load()
+        self.assertEqual(read.settings, state.settings)
+        self.assertEqual([run.effort for request in read.requests for run in request.runs], ["", ""])
+        self.assertEqual(dataclasses.replace(read.requests[0], runs=state.requests[0].runs), state.requests[0])
+        store = self.again()
+        store.save(dataclasses.replace(store.load(), revision=2))
+        written = json.loads((self.folder / "state.json").read_bytes())
+        self.assertEqual((written["settings"]["role_efforts"], [run["effort"] for run in written["requests"][0]["runs"]]), ({}, ["", ""]))
+        for broken in ({**data, "settings": []}, {**data, "requests": {}}, {**data, "requests": [{**data["requests"][0], "runs": [1]}]}):
+            self.put("state.json", json.dumps(broken))
+            with self.assertRaises(disk_store.UnreadableState):
+                self.again().load()
+
     def test_how_the_factory_was_started_stands_where_earlier_versions_pass_over_it(self):
         """They refuse a status with a name they do not know, and with it the whole record."""
         known = {"alive", "pid", "version", "last_tick", "gateway_reachable", "approval_mode", "unattended_possible", "token_source", "github_writes_last_hour",

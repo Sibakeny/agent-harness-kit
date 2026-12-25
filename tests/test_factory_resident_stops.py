@@ -61,7 +61,13 @@ class Case(unittest.TestCase):
 
 
 class BehindTests(Case):
-    """Only a head that holds the newest commit of the default branch goes in."""
+    """Only a head that holds the newest commit of the default branch goes in. Here the factory cannot take it in by itself (its merge
+    would have conflicts), so a role does; `test_factory_resident.CaughtUpTests` has the other case."""
+
+    def reviewed(self, **settings) -> World:
+        world = super().reviewed(**settings)
+        world.trees.catches_up = False
+        return world
 
     def test_a_head_the_default_branch_left_behind_is_made_checked_and_reviewed_again(self):
         world = self.reviewed()
@@ -167,8 +173,11 @@ class ShopTrees(GitTrees):
         tree = self.path(request_id, unit_id)
         self.git(tree, "fetch", "--quiet", "origin")
         self.git(tree, "merge", "--quiet", "-m", "take main in", "origin/main")
-        self.world.checks = "green" if self.passes(tree) else "red"
+        self.checked(request_id, unit_id)
         return super().push(request_id, unit_id, branch)
+
+    def checked(self, request_id: str, unit_id: str) -> None:
+        self.world.checks = "green" if self.passes(self.path(request_id, unit_id)) else "red"
 
     def merged(self, number: int) -> None:
         super().merged(number)
@@ -204,7 +213,7 @@ class TogetherTests(Case):
                 main = world.trees.git(world.trees.origin, "show", "main:shop.py")
                 self.assertEqual(main, "cost = 3")
                 kinds = [event.kind for one in self.all_of(world) for event in one.events]
-                self.assertIn("branch_behind", kinds)  # they did stand side by side
+                self.assertTrue({"branch_behind", "caught_up"} & set(kinds))  # they did stand side by side
                 self.assertNotIn("merge_failed", kinds)
 
     def test_a_github_that_names_the_commit_before_the_merge_as_the_newest(self):
@@ -387,6 +396,7 @@ class ClosedTests(Case):
 
         def preparing(world: World) -> None:
             self.until_unit(world, "merging")
+            world.trees.catches_up = False  # the factory's own merge would have conflicts
             world.hub.behind.add(world.request.units[0].pr.head)
             self.until_unit(world, "preparing_pr")
 

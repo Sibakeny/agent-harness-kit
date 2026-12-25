@@ -11,7 +11,7 @@ import unittest
 from unittest import mock
 
 import backend_path  # noqa: F401
-from kiro_home import fixture_home
+from kiro_home import at_most, fixture_home
 
 import paths
 import store
@@ -62,6 +62,27 @@ class TagsTest(unittest.TestCase):
             with self.assertRaises(paths.BadRequest):
                 store.set_tags("", ["code"])
             self.assertEqual(store.tags(), {})
+
+
+class NoFileInItsPlaceTest(unittest.TestCase):
+    def test_a_pipe_reads_as_no_file_at_once_and_the_next_save_takes_its_place(self):
+        # Opening a pipe waits for its writer: the list of agents reads both files, and would never answer.
+        for name, read, save in (
+            ("settings.json", store.settings, lambda: store.save_settings(60)),
+            ("tags.json", store.tags, lambda: store.set_tags("my-helper", ["chores"])),
+        ):
+            for linked in (False, True):
+                with self.subTest(name, linked=linked), fixture_home() as home, at_most():
+                    without = read()
+                    place = paths.app_data_dir() / name
+                    pipe = home / "pipe" if linked else place
+                    os.mkfifo(pipe)
+                    if linked:
+                        place.symlink_to(pipe)
+                    self.assertEqual(read(), without)
+                    saved = save()
+                    self.assertNotEqual(saved, without)
+                    self.assertEqual(read(), saved)
 
 
 class BackupTest(unittest.TestCase):

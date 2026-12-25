@@ -10,7 +10,7 @@ import dataclasses
 import backend_path  # noqa: F401
 
 from factory import machine
-from factory.model import Action, Event, FactoryState, FrozenInput, Outcome, Request, Settings, Source, StageRun, RunRef, empty_state
+from factory.model import ROLE_EFFORTS, Action, Event, FactoryState, FrozenInput, Outcome, Request, Settings, Source, StageRun, RunRef, empty_state
 
 T0 = 1798000000.0  # 2026-12-23T04:26:40Z
 HASH_A = "a" * 64
@@ -148,20 +148,22 @@ def to_done(request: Request, settings: Settings = SETTINGS) -> Request:
     return unit_to_merged(request, "u2", 102, settings)
 
 
-def run(stage: str, started_at: float, status: str, unit_id: str | None = None, attempt: int = 1) -> StageRun:
-    """One stage run as the resident process records it, with the role its stage names."""
+def run(stage: str, started_at: float, status: str, unit_id: str | None = None, attempt: int = 1, effort: str | None = None) -> StageRun:
+    """One stage run as the resident process records it, with the role its stage names, started with the kit's default effort
+    (as through the app's backend) unless `effort` says otherwise."""
     from factory.model import STAGES
 
     ended = None if status in ("starting", "running") else started_at + 60
     ref = None if status == "starting" else RunRef("subagent", f"{attempt:016x}")
-    return StageRun(f"{unit_id or '-'}:{stage}:{attempt}", stage, STAGES[stage]["role"], "sonnet", unit_id, attempt, status, ref, started_at, ended, (), "")
+    role = STAGES[stage]["role"]
+    return StageRun(f"{unit_id or '-'}:{stage}:{attempt}", stage, role, "sonnet", unit_id, attempt, status, ref, started_at, ended, (), "", ROLE_EFFORTS[role] if effort is None else effort)
 
 
 def with_runs(request: Request) -> Request:
     """The request with two stage runs recorded, one finished and one running, as the resident process writes them."""
     runs = (
-        StageRun("-:intake:1", "intake", "ahk-product", "sonnet", None, 1, "finished", RunRef("subagent", "46a00056b347de3d"), request.created_at + 1, request.created_at + 300, ("requirements.md", "intake.json"), "exit 0"),
-        StageRun("-:design_plan:1", "design_plan", "ahk-architect", "opus", None, 1, "running", RunRef("subagent", "da72838389eb7e9f"), request.created_at + 301, None, (), ""),
+        StageRun("-:intake:1", "intake", "ahk-product", "sonnet", None, 1, "finished", RunRef("subagent", "46a00056b347de3d"), request.created_at + 1, request.created_at + 300, ("requirements.md", "intake.json"), "exit 0", "medium"),
+        StageRun("-:design_plan:1", "design_plan", "ahk-architect", "opus", None, 1, "running", RunRef("subagent", "da72838389eb7e9f"), request.created_at + 301, None, (), "", "high"),
     )
     return Request(**{**request.__dict__, "runs": runs})
 

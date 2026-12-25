@@ -20,5 +20,6 @@
   "max_merge_failed": 2,
   "poll_seconds": 60,
   "max_parallel_runs": 1,
-  "role_models": {}
+  "role_models": {},
+  "role_efforts": {}
 }

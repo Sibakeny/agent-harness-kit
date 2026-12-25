@@ -416,9 +416,10 @@ the app's name. There is no switch for it on the page.
   default, you are asked before each start and can see it.
 - **The app's own copies of the roles** do the work, such as
   `ahk-factory-developer`. What you change in `ahk-developer` and the other
-  roles of the kit does not reach them. "Model per role" in the factory's
-  settings still counts. The Factory view shows the kit's names; Spend and Now
-  show the copies under their own.
+  roles of the kit does not reach them. "Model per role" and "Effort per role"
+  in the factory's settings still count; the effort, with the kit's defaults
+  behind it, reaches a role only this way. The Factory view shows the kit's
+  names; Spend and Now show the copies under their own.
 - **There is a limit.** The backend starts only what the factory's record says
   is due, and at most 120 roles an hour.
 - **After a restart of Kiro Crew you may be asked once more,** for a role that

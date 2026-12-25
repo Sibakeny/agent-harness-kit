@@ -119,9 +119,10 @@ trusted. Before that it is refused with `app_execution_denied`.
 ### What it adds even if you never run the factory
 
 - **Ten agents in your folder.** Copies of the kit's ten roles, shown as
-  `ahk-factory-developer` and so on. Only the factory uses them, and only when
-  you [let it](#start-roles-without-being-asked). Disabling or uninstalling the
-  app takes them away.
+  `ahk-factory-developer` and so on. They are in `~/.kiro/agents/`, each with a
+  `.template` file beside it. Only the factory uses them, and only when you
+  [let it](#start-roles-without-being-asked). Disabling or uninstalling the app
+  takes them away.
 - **Three permissions for the factory:** `=/api/spawn`, `=/api/approvals` and
   `/api/approvals/*/approve`. After an update from a version without them, they
   stay off until you approve them on the app's Details page
@@ -269,8 +270,10 @@ what you can do ([every step](docs/running-the-factory.md#what-happens)).
   Kiro's own, write a full name for each role under "Model per role" in the
   factory's settings, such as `claude-opus-5.5`, before the first request.
 - `python3` 3.12 or newer, `git` 2.32 or newer, `gh` 2.48 or newer, and
-  `kirocrew`, all on the `PATH` of your terminal. If `kirocrew` is not there, add
-  `~/.kiro/crew/kirocrew-bin` to the `PATH`.
+  `kirocrew`, all on the `PATH` of your terminal. The first three are at
+  [python.org](https://www.python.org/downloads/),
+  [git-scm.com](https://git-scm.com/downloads) and [cli.github.com](https://cli.github.com).
+  If `kirocrew` is not there, add `~/.kiro/crew/kirocrew-bin` to the `PATH`.
 - `gh` signed in (`gh auth login`) as someone who can write to the repository,
   and `git` able to push over HTTPS without a password (`gh auth setup-git`).
 - Checks that run on pull requests, such as a GitHub Actions workflow. Without
@@ -385,8 +388,13 @@ It is off unless you start the factory with `--start-with app`.
   issues you trust.
 - **It works only where agents need no OK for their tools.** On a machine that
   is set to ask, no role starts at all, and the request says why.
+- **The reasoning effort per role reaches the roles only this way.** The kit's
+  defaults (high for the architect, the developer, the architecture reviewer,
+  the security role and the coordinator, medium for the rest) and "Effort per role" in the factory's
+  Settings go with each start. Started with the command, every role runs at
+  the effort Kiro Crew is set to, and the status page says so.
 
-Nobody has run it this way with real roles yet. To turn it on:
+So far it has run this way only on this app's own repository. To turn it on:
 
 1. When no role is running, [stop the factory](#stop-it).
 2. Update the app: `kirocrew app update agent-harness-kit`. If the factory has

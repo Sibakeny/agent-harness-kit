@@ -56,6 +56,14 @@ const awaiting = (change: (detail: RequestDetail) => void = () => undefined) =>
 describe('FactoryDetail', () => {
   afterEach(() => vi.useRealTimers())
 
+  it('shows a dash for a run that was started without an effort, as the command starts them', async () => {
+    await show(detailOf(BUILDING, (one) => Object.assign(one.request.runs[0], { effort: '' })))
+    const cells = (id: string) => [...screen.getByTestId(id).querySelectorAll('td')].map((cell) => cell.textContent)
+    expect(cells('factory-run--:intake:1')[4]).toBe('—')
+    expect(cells('factory-run-u1:verify:1')[4]).toBe('medium')
+    expect(screen.getByTestId('factory-detail-runs').querySelectorAll('thead th')[4].textContent).toBe('effort')
+  })
+
   it('shows a building request whole: title, source, state, steps, approval, input, plan, units, runs, events, cost', async () => {
     await show(detailOf(BUILDING))
     expect(text('factory-detail-title')).toBe("Show each request's cost on the list")
@@ -84,6 +92,7 @@ describe('FactoryDetail', () => {
     expect(screen.getByTestId('factory-detail-runs').querySelectorAll('tbody tr')).toHaveLength(9)
     expect(text('factory-run-u1:verify:1')).toContain('検査')
     expect(text('factory-run-u1:verify:1')).toContain('ahk-quality')
+    expect(text('factory-run-u1:verify:1')).toContain('medium') // the effort it was started with
     expect(text('factory-run-u1:verify:1')).toContain('終了')
     expect(text('factory-run-u1:verify:1')).toContain('8 分') // 1798006601 to 1798007100
     expect(text('factory-run-u1:verify:1')).toContain('units/u1/verification.md')

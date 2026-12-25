@@ -14,11 +14,29 @@ export type Stage = (typeof STAGES)[number]
 export const ROLES = ['ahk-product', 'ahk-design', 'ahk-delivery', 'ahk-architect', 'ahk-devsecops', 'ahk-developer', 'ahk-quality', 'ahk-pipeline-deploy', 'ahk-product-lead', 'ahk-architecture-reviewer', 'ahk-crew'] as const
 export type Role = (typeof ROLES)[number]
 
+/** The reasoning effort a role runs with, as Kiro Crew takes it when a role is started. Empty is Kiro Crew's own default. */
+export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
+export type Effort = (typeof EFFORTS)[number]
+/** The kit's default per role, for when the settings name none (`ROLE_EFFORTS` in backend/factory/model.py). */
+export const ROLE_EFFORTS: Record<Role, Effort> = {
+  'ahk-product': 'medium',
+  'ahk-design': 'medium',
+  'ahk-delivery': 'medium',
+  'ahk-architect': 'high',
+  'ahk-devsecops': 'high',
+  'ahk-developer': 'high',
+  'ahk-quality': 'medium',
+  'ahk-pipeline-deploy': 'medium',
+  'ahk-product-lead': 'medium',
+  'ahk-architecture-reviewer': 'high',
+  'ahk-crew': 'high',
+}
+
 export const EVENT_KINDS = [
   'created', 'intake_started', 'intake_done', 'plan_done', 'plan_check_ready', 'plan_check_not_ready', 'approved', 'input_changed', 'cancelled', 'cost_ceiling_reached', 'resumed',
   'run_failed', 'run_timed_out', 'run_blocked_on_approval', 'unattended_not_possible', 'model_unavailable',
   'unit_started', 'design_done', 'implement_done', 'fix_done', 'verify_passed', 'verify_failed', 'pr_ready', 'ci_green', 'ci_red', 'review_ready', 'review_not_ready', 'merged', 'merge_failed',
-  'branch_behind', 'pr_closed_by_person',
+  'branch_behind', 'caught_up', 'review_holds', 'pr_closed_by_person',
 ] as const
 export type EventKind = (typeof EVENT_KINDS)[number]
 
@@ -48,7 +66,7 @@ export const MERGE_METHODS = ['merge', 'squash'] as const
 export type MergeMethod = (typeof MERGE_METHODS)[number]
 
 /** The short names `FactoryStatus.warnings` carries; the status page has words for each. */
-export const WARNINGS = ['token_is_owner_login', 'default_branch_unprotected', 'github_writes_waiting', 'gateway_unreachable', 'timed_out_run_still_alive', 'timed_out_run_cannot_be_stopped', 'runs_waiting_for_start_approval', 'inbox_unreadable', 'github_unreachable', 'request_step_failed', 'default_branch_mismatch', 'kiro_crew_busy', 'start_way_now_cli', 'start_way_now_app'] as const
+export const WARNINGS = ['token_is_owner_login', 'default_branch_unprotected', 'github_writes_waiting', 'gateway_unreachable', 'timed_out_run_still_alive', 'timed_out_run_cannot_be_stopped', 'runs_waiting_for_start_approval', 'inbox_unreadable', 'github_unreachable', 'request_step_failed', 'default_branch_mismatch', 'kiro_crew_busy', 'start_way_now_cli', 'start_way_now_app', 'role_efforts_not_passed'] as const
 export type Warning = (typeof WARNINGS)[number]
 
 /** The short names `Outcome.code` carries: `taken` when the action was done, the others when it was refused. */
@@ -89,6 +107,8 @@ export interface Settings {
   poll_seconds: number
   max_parallel_runs: number
   role_models: Record<string, string>
+  /** A role's reasoning effort when not the kit's default; a role left out runs at `ROLE_EFFORTS[role]`. */
+  role_efforts: Record<string, string>
 }
 
 export interface Source {
@@ -136,6 +156,8 @@ export interface StageRun {
   /** Relative to the request's folder; one that starts with `record/` is relative to the factory's, the folder of `requests/`. */
   outputs: string[]
   note: string
+  /** The reasoning effort passed on at the start; empty when the way the roles are started passes none, and in an older record. */
+  effort: string
 }
 
 export interface UnitSpec {

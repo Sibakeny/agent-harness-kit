@@ -96,6 +96,7 @@ class DiskStore(Store):
             if isinstance(data, dict) and isinstance(data.get("status"), dict):
                 data["status"].setdefault("github_default_branch", None)  # a file from before the status had it is still a good one
                 _start_way_from_cursor(data)
+            _efforts_filled_in(data)
             if isinstance(data, dict) and isinstance(data.get("settings"), dict):
                 for name, value in _LATER_SETTINGS:  # a file from before a setting was there has its default, which is what it ran with
                     data["settings"].setdefault(name, value)
@@ -229,6 +230,21 @@ def _start_way_from_cursor(data: dict) -> None:
     """The other way round. A way this version does not know is none: it is no reason to refuse the record."""
     way = data["cursor"].pop("start_with", None) if isinstance(data.get("cursor"), dict) else None
     data["status"]["start_with"] = way if way in START_WAYS else None
+
+
+def _efforts_filled_in(data: Any) -> None:
+    """A file from before the reasoning effort was passed on has no `role_efforts` in its settings and no `effort` in its runs. Both
+    are read as empty, which is what they were: every role ran at Kiro Crew's default. Anything else about the file is left to
+    `from_json`."""
+    if not isinstance(data, dict):
+        return
+    if isinstance(data.get("settings"), dict):
+        data["settings"].setdefault("role_efforts", {})
+    for request in data.get("requests") if isinstance(data.get("requests"), list) else ():
+        if isinstance(request, dict) and isinstance(request.get("runs"), list):
+            for run in request["runs"]:
+                if isinstance(run, dict):
+                    run.setdefault("effort", "")
 
 
 def _written(value: Any) -> bytes:

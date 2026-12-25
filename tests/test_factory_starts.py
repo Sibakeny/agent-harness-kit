@@ -32,7 +32,7 @@ import kit
 import server
 from factory import machine, resident, runner, starter, starts
 from factory.disk_store import DiskStore
-from factory.model import STAGES, START_WAYS, Malformed, RunRef, Settings, StageRun, empty_state
+from factory.model import ROLE_EFFORTS, STAGES, START_WAYS, Malformed, RunRef, Settings, StageRun, empty_state
 from factory.runner import Busy, NotStarted, Unsure
 from factory.starter import Refused, Starter, start_role, stop_run
 from factory.starts import GOOD_FOR, IN_USE, SILENT, WAIT, AppLauncher, name_of, place
@@ -51,6 +51,7 @@ class AppWorld(World):
     def __init__(self, case: unittest.TestCase, **settings):
         self.backend = True
         self.begun: list[tuple[str, str, str]] = []
+        self.efforts: list[str] = []  # the reasoning effort of each start in `begun`
         self.answers: list = []  # what the next starts do instead of starting: an error to raise
         self.ended: list[str] = []  # the runs the backend was asked to end, in order
         self.stop_answers: list = []  # what the next stops do instead of stopping: an error to raise, or a code to answer
@@ -69,8 +70,9 @@ class AppWorld(World):
     def new_backend(self) -> None:
         self.starter = Starter(self.folder, self.begin, lambda: self.now, self.end)
 
-    def begin(self, role: str, model: str, task: str, in_time) -> str:
+    def begin(self, role: str, model: str, task: str, in_time, effort: str) -> str:
         self.begun.append((role, model, starts.label_of(task)))
+        self.efforts.append(effort)
         if self.answers:
             raise self.answers.pop(0)
         return self.host.arrive(["kirocrew", "spawn", "run", "--async", "--agent", role, "--model", model, task])
@@ -184,6 +186,10 @@ class SwitchedWorld(AppWorld):
     def said(self) -> tuple[str | None, tuple[str, ...]]:
         return self.status.start_with, self.status.warnings
 
+    def warned(self, *more: str) -> tuple[str, ...]:
+        """The warnings the status has under this way: the command passes no effort on, so `cli` always says so."""
+        return tuple(sorted({*more} | ({"role_efforts_not_passed"} if self.way == "cli" else set())))
+
 
 class StartWayTests(unittest.TestCase):
     """How the factory was started is on its record, and a start the other way is said."""
@@ -194,9 +200,9 @@ class StartWayTests(unittest.TestCase):
                 world = SwitchedWorld(self, way)
                 self.assertIsNone(world.status.start_with)  # nobody has started anything yet
                 world.tick()
-                self.assertEqual((world.said, world.logged), ((way, ()), []))
+                self.assertEqual((world.said, world.logged), ((way, world.warned()), []))
                 world.process.goodbye()
-                self.assertEqual((world.status.alive, world.said), (False, (way, ())))
+                self.assertEqual((world.status.alive, world.said), (False, (way, world.warned())))
 
     def test_a_start_the_other_way_is_one_line_in_the_log_and_a_warning_for_as_long_as_that_process_lives(self):
         for before, now, how in (("app", "cli", "start it with `--start-with app`"), ("cli", "app", "start it without `--start-with app`")):
@@ -208,27 +214,27 @@ class StartWayTests(unittest.TestCase):
                 self.assertIn(how, line)
                 world.host.down = True
                 world.tick()
-                self.assertEqual(world.status.warnings, ("gateway_unreachable", f"start_way_now_{now}"))
+                self.assertEqual(world.status.warnings, world.warned("gateway_unreachable", f"start_way_now_{now}"))
                 world.host.down = False  # a warning that passes does not stay with this one
                 for _ in range(3):
                     world.tick()
-                    self.assertEqual(world.said, (now, (f"start_way_now_{now}",)))
+                    self.assertEqual(world.said, (now, world.warned(f"start_way_now_{now}")))
                 world.process.goodbye()
-                self.assertEqual(world.said, (now, (f"start_way_now_{now}",)))
+                self.assertEqual(world.said, (now, world.warned(f"start_way_now_{now}")))
                 self.assertEqual(world.logged, [line])
                 world.again(now)  # as it was last: nothing changed
                 world.tick()
-                self.assertEqual((world.said, world.logged), ((now, ()), []))
+                self.assertEqual((world.said, world.logged), ((now, world.warned()), []))
                 world.again(before)
                 world.tick()
-                self.assertEqual((world.said, len(world.logged)), ((before, (f"start_way_now_{before}",)), 1))
+                self.assertEqual((world.said, len(world.logged)), ((before, world.warned(f"start_way_now_{before}")), 1))
 
     def test_a_process_that_is_stopped_before_its_first_tick_has_said_it_too(self):
         world = SwitchedWorld(self, "app")
         world.tick()
         world.again("cli")
         world.process.goodbye()
-        self.assertEqual(world.said, ("cli", ("start_way_now_cli",)))
+        self.assertEqual(world.said, ("cli", ("role_efforts_not_passed", "start_way_now_cli")))
 
     def test_a_long_first_tick_does_not_show_how_the_last_process_was_started(self):
         world = SwitchedWorld(self, "app")
@@ -236,11 +242,11 @@ class StartWayTests(unittest.TestCase):
         world.again("cli")
         world.now += resident.BEAT_EVERY
         world.process.beat()
-        self.assertEqual((world.status.alive, world.said), (True, ("cli", ("start_way_now_cli",))))
+        self.assertEqual((world.status.alive, world.said), (True, ("cli", ("role_efforts_not_passed", "start_way_now_cli"))))
         world.again("cli")
         world.now += resident.BEAT_EVERY
         world.process.beat()  # the warning on record is the last process's, and so is the change
-        self.assertEqual(world.said, ("cli", ()))
+        self.assertEqual(world.said, ("cli", ("role_efforts_not_passed",)))
 
     def seen(self, before: str, asked: bool) -> SwitchedWorld:
         """A process that saw how one role started: with a question to a person, or without one."""
@@ -328,7 +334,7 @@ class StartWayTests(unittest.TestCase):
                     world.again(way)
                     self.assertIsNone(world.status.start_with)
                     world.tick()
-                    self.assertEqual((world.said, world.logged), ((way, ()), []))
+                    self.assertEqual((world.said, world.logged), ((way, world.warned()), []))
 
     def test_the_real_program_goes_by_the_record_and_leaves_the_repository_out_of_it(self):
         """Also with another repository, which the program puts on the record before it looks at how it was started."""
@@ -348,10 +354,23 @@ class WholeWayTests(unittest.TestCase):
         self.assertEqual(world.host.labels(), WHOLE_WAY)
         self.assertEqual(world.host.starts(), [])
         self.assertEqual(world.begun, [(run.role, run.model, f"Factory run: {world.request.id}/{run.id.replace(':', '/')}") for run in world.request.runs])
+        # Each role at the kit's default effort, and the record says which: this way passes it on, so no warning says it does not.
+        self.assertEqual(world.efforts, [ROLE_EFFORTS[run.role] for run in world.request.runs])
+        self.assertEqual([run.effort for run in world.request.runs], world.efforts)
         self.assertTrue(all(run.status == "finished" for run in world.request.runs))
         self.assertEqual((world.logged, world.status.warnings), ([], ()))
         self.assertNotIn("ahk-factory", (world.root / RECORD / "state.json").read_text(encoding="utf-8"))
         self.assertEqual(world.starts.stat().st_mode & 0o777, 0o700)
+
+    def test_a_role_runs_at_the_effort_the_settings_name_and_the_record_says_which(self):
+        world = AppWorld(self, role_efforts={"ahk-product": "low"}).intake()
+        world.until(lambda: world.begun)
+        self.assertEqual((world.efforts, world.request.runs[0].effort), (["low"], "low"))
+        world.press("settings", role_efforts={"ahk-architect": "max"})  # from the next start on; a role left out goes by the kit's default
+        world.until_state("awaiting_approval")
+        by_role = {run.role: run.effort for run in world.request.runs}
+        self.assertEqual((by_role["ahk-architect"], by_role["ahk-delivery"], by_role["ahk-product"]), ("max", ROLE_EFFORTS["ahk-delivery"], "low"))
+        self.assertEqual(world.efforts, [run.effort for run in world.request.runs])
 
     def test_an_ask_is_whole_from_the_moment_it_is_there(self):
         world, seen, replace = AppWorld(self).intake(), [], os.replace
@@ -365,8 +384,8 @@ class WholeWayTests(unittest.TestCase):
             world.until(lambda: world.begun)
         ((there, ask),) = seen
         self.assertFalse(there)
-        self.assertEqual(sorted(ask), ["good_until", "model", "role", "task"])
-        self.assertEqual((ask["role"], ask["model"]), world.begun[0][:2])
+        self.assertEqual(sorted(ask), ["good_until", "model", "reasoning_effort", "role", "task"])
+        self.assertEqual((ask["role"], ask["model"], ask["reasoning_effort"]), (*world.begun[0][:2], world.efforts[0]))
 
     def test_a_start_is_heard_of_at_the_first_look_and_its_clock_is_not_spent(self):
         world = AppWorld(self).intake()
@@ -384,9 +403,9 @@ class OnceTests(unittest.TestCase):
                 world = AppWorld(self).intake()
                 begin = world.begin
 
-                def dies(role, model, task, in_time):
+                def dies(role, model, task, in_time, effort):
                     if arrived:
-                        begin(role, model, task, in_time)
+                        begin(role, model, task, in_time, effort)
                     else:
                         world.begun.append((role, model, starts.label_of(task)))
                     world.starter._begin = begin
@@ -493,7 +512,7 @@ class TimeTests(unittest.TestCase):
                     return said
 
                 gateway.asked = []
-                desk.starter._begin = lambda *ask: start_role(*ask, gateway.environ())
+                desk.starter._begin = lambda *ask: start_role(*ask, environ=gateway.environ())
                 desk.ask()
                 with mock.patch.object(starter, "_post", slow):
                     self.assertEqual(desk.look(), wanted)
@@ -685,7 +704,7 @@ class BusyTests(unittest.TestCase):
                     return post(where, path, *more)
 
                 def begin(*ask):
-                    start_role(*ask, gateway.environ())
+                    start_role(*ask, environ=gateway.environ())
                     return world.begin(*ask)
 
                 world.starter._begin = begin
@@ -755,9 +774,10 @@ class Desk:
         self.folder.mkdir(parents=True)
         self.now = T0 + 10
         self.begun: list[tuple[str, str, str]] = []
+        self.efforts: list[str] = []  # the reasoning effort of each start in `begun`
         self.settings = Settings(repo=REPO, **settings)
         self.request = machine.apply(issue_request(), event("intake_started", "factory", T0 + 1), self.settings)
-        self.run = StageRun("-:intake:1", "intake", "ahk-product", "sonnet", None, 1, "starting", None, T0 + 9, None, (), "")
+        self.run = StageRun("-:intake:1", "intake", "ahk-product", "sonnet", None, 1, "starting", None, T0 + 9, None, (), "", "medium")
         self.name = f"{REQUEST}.-.intake.1"
         self.starter = Starter(self.data, self.begin, lambda: self.now)
         self.write()
@@ -767,8 +787,9 @@ class Desk:
         """The resident process's sign, given now."""
         (self.folder / "in-use.json").write_text(json.dumps({"at": self.now}), encoding="utf-8")
 
-    def begin(self, role: str, model: str, task: str, in_time) -> str:
+    def begin(self, role: str, model: str, task: str, in_time, effort: str) -> str:
         self.begun.append((role, model, task))
+        self.efforts.append(effort)
         return RUN_ID
 
     def write(self, request=None, more=(), **changes) -> None:
@@ -777,7 +798,7 @@ class Desk:
         store.save(dataclasses.replace(empty_state(), revision=store.load().revision + 1, settings=self.settings, requests=(request, *more)))
 
     def ask(self, name: str | None = None, **changes) -> None:
-        ask = {"role": "ahk-product", "model": "sonnet", "task": f"Factory run: {REQUEST}/-/intake/1\nRead the request.", "good_until": self.now + GOOD_FOR, **changes}
+        ask = {"role": "ahk-product", "model": "sonnet", "reasoning_effort": "medium", "task": f"Factory run: {REQUEST}/-/intake/1\nRead the request.", "good_until": self.now + GOOD_FOR, **changes}
         self.put(json.dumps(ask), name)
 
     def put(self, text: str, name: str | None = None) -> None:
@@ -875,6 +896,15 @@ class RecordTests(unittest.TestCase):
         desk.ask()
         self.assertEqual(desk.look(), {"id": RUN_ID})
         self.assertEqual(desk.begun, [("ahk-product", "sonnet", f"Factory run: {REQUEST}/-/intake/1\nRead the request.")])
+        self.assertEqual(desk.efforts, ["medium"])
+
+    def test_an_ask_that_names_no_effort_is_one_for_kiro_crews_default(self):
+        """As a resident process from before the effort was passed on writes it; the record from then names none either."""
+        desk = Desk(self)
+        desk.write(effort="")
+        ask = {"role": "ahk-product", "model": "sonnet", "task": f"Factory run: {REQUEST}/-/intake/1\nRead the request.", "good_until": desk.now + GOOD_FOR}
+        desk.put(json.dumps(ask))
+        self.assertEqual((desk.look(), desk.efforts), ({"id": RUN_ID}, [""]))
 
     def test_what_the_record_does_not_have_is_not(self):
         records = {
@@ -882,6 +912,8 @@ class RecordTests(unittest.TestCase):
             "it has its id": {"ref": RunRef("subagent", RUN_ID)},
             "it was given up": {"status": "lost", "ended_at": T0 + 9},
             "another model": {"model": "opus"},
+            "another effort": {"effort": "high"},
+            "no effort": {"effort": ""},
             "another attempt": {"id": "-:intake:2", "attempt": 2},
             "another stage": {"id": "-:design_plan:1", "stage": "design_plan", "role": "ahk-architect"},
         }
@@ -902,6 +934,11 @@ class RecordTests(unittest.TestCase):
             "a model that is an option": ({"model": "--trust-all"}, "bad_ask"),
             "no model": ({"model": ""}, "bad_ask"),
             "another model": ({"model": "opus"}, "not_on_record"),
+            "an effort nobody has": ({"reasoning_effort": "huge"}, "bad_ask"),
+            "a number for an effort": ({"reasoning_effort": 3}, "bad_ask"),
+            "an effort with more in it": ({"reasoning_effort": "high "}, "bad_ask"),
+            "another effort": ({"reasoning_effort": "max"}, "not_on_record"),
+            "Kiro Crew's default for an effort": ({"reasoning_effort": ""}, "not_on_record"),
             "another label": ({"task": task.replace("/1", "/2")}, "bad_ask"),
             "the label further down": ({"task": f"First this\n{task}"}, "bad_ask"),
             "more in the line of the label": ({"task": f"{task} and more"}, "bad_ask"),
@@ -1055,6 +1092,15 @@ class FolderTests(unittest.TestCase):
             launcher.start("ahk-product", "sonnet", f"Factory run: {REQUEST}/-/intake/1\n")
         self.assertIsNone(launcher.came_of(f"Factory run: {REQUEST}/-/intake/1"))
 
+    def test_an_effort_that_is_not_one_of_the_five_is_refused_before_anything_is_written(self):
+        desk = Desk(self)
+        launcher = AppLauncher(desk.data / "factory", lambda argv: (0, "auto\n", ""), clock=lambda: desk.now, sleep=mock.Mock(side_effect=AssertionError))
+        launcher.approval_mode()
+        for effort in ("huge", "High", "medium "):
+            with self.subTest(effort), self.assertRaisesRegex(NotStarted, "the effort has no usable name"):
+                launcher.start("ahk-product", "sonnet", f"Factory run: {REQUEST}/-/intake/1\n", effort)
+        self.assertEqual([path.name for path in desk.folder.glob("*.ask.json")], [])  # no ask went out for any of them
+
     def test_one_that_breaks_keeps_no_other_from_its_start(self):
         desk, take, said = Desk(self), Starter._take, io.StringIO()
         desk.put("{}", "req-000000000000.-.intake.1")
@@ -1143,17 +1189,20 @@ class GatewayHandler(http.server.BaseHTTPRequestHandler):
 class KiroCrewTests(unittest.TestCase):
     def refused(self, gateway: Gateway, environ: dict | None = None) -> Refused:
         with self.assertRaises(Refused) as caught:
-            start_role("ahk-developer", "opus", "TASK", lambda: True, gateway.environ() if environ is None else environ)
+            start_role("ahk-developer", "opus", "TASK", lambda: True, environ=gateway.environ() if environ is None else environ)
         return caught.exception
 
     def test_a_start_is_asked_for_as_the_app_with_every_tool_approved_and_silent(self):
         gateway = Gateway(self)
-        self.assertEqual(start_role("ahk-developer", "opus", "TASK", lambda: True, gateway.environ()), RUN_ID)
+        self.assertEqual(start_role("ahk-developer", "opus", "TASK", lambda: True, "high", gateway.environ()), RUN_ID)
         (token_path, headers, _body), (path, start_headers, body) = gateway.asked
         self.assertEqual((token_path, headers["X-App-Secret"]), ("/api/apps/agent-harness-kit/token", SECRET))
         self.assertEqual(path, "/api/spawn?token=TOKEN%2BOF%2FTHE%3DAPP-0123456789")
-        self.assertEqual(body, {"agent": "ahk-factory-developer", "model": "opus", "task": "TASK", "approval_mode": "auto", "silent": True})
+        self.assertEqual(body, {"agent": "ahk-factory-developer", "model": "opus", "reasoning_effort": "high", "task": "TASK", "approval_mode": "auto", "silent": True})
         self.assertNotIn(SECRET, str(start_headers))
+        gateway.asked = []
+        self.assertEqual(start_role("ahk-developer", "opus", "TASK", lambda: True, environ=gateway.environ()), RUN_ID)
+        self.assertEqual(gateway.asked[1][2]["reasoning_effort"], "")  # none named: Kiro Crew's default, said as Kiro Crew takes it
 
     def test_every_answer_has_its_word(self):
         ours = "spawn refused: gateway admission is closed"
@@ -1173,7 +1222,7 @@ class KiroCrewTests(unittest.TestCase):
             with self.subTest(status=status, said=said):
                 gateway.asked, gateway.start = [], (status, said)
                 if code is None:
-                    self.assertEqual(start_role("ahk-developer", "opus", "TASK", lambda: True, gateway.environ()), RUN_ID)
+                    self.assertEqual(start_role("ahk-developer", "opus", "TASK", lambda: True, environ=gateway.environ()), RUN_ID)
                 else:
                     self.assertEqual(self.refused(gateway).code, code)
                 self.assertEqual(len(gateway.asked), 2)  # no redirect is followed, nothing is tried twice
@@ -1216,7 +1265,7 @@ class KiroCrewTests(unittest.TestCase):
             with self.subTest(wanted):
                 gateway.start = answer
                 world = AppWorld(self).intake()
-                world.starter._begin = lambda *ask: start_role(*ask, gateway.environ())
+                world.starter._begin = lambda *ask: start_role(*ask, environ=gateway.environ())
                 world.until(lambda: world.store.load().requests and world.uncounted())
                 run = world.request.runs[0]
                 self.assertEqual((run.status, run.note), ("failed", f"{answer[1]['error']}; {resident.NOT_COUNTED}"))
@@ -1229,7 +1278,7 @@ class KiroCrewTests(unittest.TestCase):
         marks = (SECRET, TOKEN, "TOKEN%2BOF%2FTHE%3DAPP-0123456789", "?token=")
         echo = f"bad request: /api/spawn?token={TOKEN} by {SECRET}, as TOKEN%2BOF%2FTHE%3DAPP-0123456789".replace("?token=", " ")
         world, said = AppWorld(self).intake(), io.StringIO()
-        world.starter._begin = lambda *ask: start_role(*ask, gateway.environ())
+        world.starter._begin = lambda *ask: start_role(*ask, environ=gateway.environ())
         with contextlib.redirect_stderr(said), contextlib.redirect_stdout(said):
             for answer in ((400, {"error": echo}), (429, {"error": echo}), (500, {"error": echo}), (403, {"error": echo}), None):
                 gateway.start = answer
