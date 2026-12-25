@@ -15,6 +15,7 @@ import { factoryWordsFor } from './factory/words'
 import { KitPanel } from './KitPanel'
 import { LiveGraph } from './LiveGraph'
 import { hostPart } from './hostParts'
+import { Icon } from './icons'
 import { requestAddress } from './request'
 import { Failure, Loading, Screen } from './Screen'
 import { SideNav, type View } from './SideNav'
@@ -175,6 +176,7 @@ export default function AgentHarnessKit() {
         subtitle={words.subtitle}
         actions={
           <a className="ahk-request" href={requestAddress(version)} target="_blank" rel="noopener noreferrer" data-testid="request-link">
+            <Icon name="out" size={14} />
             {words.request.label}
             {/* Said, not shown: the page stays where it is. A browser opens a tab, the desktop app the person's own browser. */}
             <span className="ahk-hidden">{words.request.newWindow}</span>
@@ -194,9 +196,13 @@ export default function AgentHarnessKit() {
             ) : null}
             {NARROWED.includes(view) ? (
               <div className="ahk-bar ahk-topbar">
-                <span className="ahk-path ahk-grow" data-testid="project-path">
-                  {project || words.project.none}
+                <span className="ahk-scope" data-chosen={project ? 'true' : undefined}>
+                  <Icon name="folder" size={16} />
+                  <span className="ahk-path" data-testid="project-path">
+                    {project || words.project.none}
+                  </span>
                 </span>
+                <span className="ahk-grow" />
                 {Picker ? (
                   <Btn ref={browse} onClick={() => setPicking(true)} data-testid="project-pick">
                     {words.project.pick}

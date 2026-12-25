@@ -7,6 +7,7 @@
 import { Btn } from '@kirocrew/app-sdk/ui'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { failure, type Client } from './api'
+import { Avatar, tint } from './Avatar'
 import { Empty, Failure, Loading, Screen } from './Screen'
 import type { Spend, SpendAmount, SpendDays, SpendPart } from './types'
 import { compact, credits, dollars, percent, useWords, when, type Words } from './words'
@@ -179,6 +180,13 @@ export function SpendPanel({ client, project, shown, known, onOpen }: SpendPanel
               ) : null}
               {/* The table may be wider than the page: it scrolls, a shade at an edge says there is more, and the keyboard reaches it. */}
               <div className="ahk-scroll" role="region" aria-label={words.spend.tableLabel} tabIndex={0} data-testid="spend-scroll">
+                {/* The shares as one bar, each agent in the tint of its mark. The table under it says the same in numbers, so the bar is for the eye only. It stays in place while the table scrolls sideways. */}
+                <div className="ahk-sharebar" aria-hidden="true" data-testid="spend-sharebar">
+                  {current.agents.map((row) => {
+                    const part = share(row)
+                    return part === null ? null : <span key={row.name} data-tint={tint(row.name)} style={{ flexGrow: part, flexBasis: 0 }} />
+                  })}
+                </div>
                 {/* Apart: a name stays in place with its own lines, and its ground leaves the line above it free. */}
                 <table className="ahk-table ahk-apart" data-testid="spend-table">
                   <thead>
@@ -197,6 +205,7 @@ export function SpendPanel({ client, project, shown, known, onOpen }: SpendPanel
                     {current.agents.map((row, index) => (
                       <tr key={row.name} data-testid={`spend-row-${row.name || 'unnamed'}`}>
                         <td className="ahk-who">
+                          <Avatar name={row.name} size="small" />
                           {row.name && known.has(row.name) ? (
                             <button type="button" className="ahk-rowbtn" onClick={() => onOpen(row.name)} data-testid={`spend-open-${row.name}`}>
                               {row.name}
@@ -216,7 +225,7 @@ export function SpendPanel({ client, project, shown, known, onOpen }: SpendPanel
                             {row.estimated > 0 ? <p className="ahk-note">{words.spend.recorded(dollars(row.cost, words), dollars(row.estimated, words))}</p> : null}
                           </details>
                         </td>
-                        <td className="ahk-nowrap">
+                        <td className="ahk-nowrap" data-tint={tint(row.name)}>
                           <Share value={share(row)} words={words} />
                         </td>
                         {inDollars || !hasCredits ? <td className="ahk-num">{money(row, words)}</td> : null}

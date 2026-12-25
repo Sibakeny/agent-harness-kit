@@ -1,8 +1,10 @@
 // One agent: what it can do, a form to change four fields of it, and its tags.
 
-import { Btn } from '@kirocrew/app-sdk/ui'
+import { Badge, Btn } from '@kirocrew/app-sdk/ui'
 import { useEffect, useRef, useState, type FormEvent, type Ref } from 'react'
 import { failure, type Client } from './api'
+import { stateOf } from './AgentList'
+import { Avatar } from './Avatar'
 import { Empty, Failure, Loading } from './Screen'
 import type { AgentDetail as Detail, AgentRow, Changes } from './types'
 import { useWords } from './words'
@@ -139,9 +141,13 @@ export function AgentDetail({ client, row, project, headingRef, onSaved, onTags 
     }
   }
 
+  // The same word and tone as the list has for this agent: where the page is narrow the list is not beside the detail.
+  const state = stateOf(row, words)
+
   return (
     <div className="ahk-card" data-testid="agent-detail">
       <div className="ahk-agenthead">
+        <Avatar name={row.name} size="large" />
         <h2 ref={headingRef} tabIndex={-1} data-testid="agent-heading">
           {words.detail.heading}: <span className="ahk-mono">{row.name}</span>
         </h2>
@@ -150,6 +156,10 @@ export function AgentDetail({ client, row, project, headingRef, onSaved, onTags 
             {words.detail.edit}
           </Btn>
         ) : null}
+      </div>
+      <div className="ahk-agentmeta" data-testid="agent-meta">
+        <Badge variant={state.variant}>{state.label}</Badge>
+        <span className="ahk-chip">{words.origin[row.origin] ?? row.origin}</span>
       </div>
       {row.path ? (
         <p className="ahk-note">
@@ -174,19 +184,19 @@ export function AgentDetail({ client, row, project, headingRef, onSaved, onTags 
               {words.errors.edit_in_file}
             </p>
           ) : null}
-          <dl>
+          <dl className="ahk-facts">
             <dt className="ahk-note">{words.detail.description}</dt>
             <dd data-testid="agent-description">{detail.description || words.detail.none}</dd>
             <dt className="ahk-note">{words.detail.model}</dt>
-            <dd className="ahk-mono">{detail.model}</dd>
+            <dd>{detail.model ? <span className="ahk-chip ahk-mono">{detail.model}</span> : words.detail.none}</dd>
             <dt className="ahk-note">{words.detail.tools}</dt>
             <dd>{detail.tools.length ? detail.tools.map((t) => <span key={t} className="ahk-chip ahk-mono">{t}</span>) : words.detail.none}</dd>
             <dt className="ahk-note">{words.detail.mcp}</dt>
             <dd>{detail.mcp_servers.length ? detail.mcp_servers.join(', ') : words.detail.none}</dd>
             <dt className="ahk-note">{words.detail.skills}</dt>
             <dd>{detail.skills.length ? detail.skills.join(', ') : words.detail.none}</dd>
-            <dt className="ahk-note">{words.detail.prompt}</dt>
-            <dd>
+            <dt className="ahk-note ahk-wide">{words.detail.prompt}</dt>
+            <dd className="ahk-wide">
               <pre className="ahk-pre">{detail.prompt || words.detail.none}</pre>
             </dd>
           </dl>
