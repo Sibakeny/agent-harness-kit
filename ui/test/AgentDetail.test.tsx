@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { AgentDetail } from '../src/AgentDetail'
 import { client } from '../src/api'
+import { STYLES } from '../src/styles'
 import { fakeBackend, helperDetail, rows } from './sample'
 
 const helper = rows.find((row) => row.name === 'my-helper')!
@@ -48,6 +49,21 @@ describe('AgentDetail', () => {
     await waitFor(() => expect((screen.getByTestId('agent-field-description') as HTMLInputElement).value).toBe('A helper the person wrote themselves.'))
     expect(screen.getByTestId('agent-error').textContent).toContain('いまの中身を読み直して出しました')
     expect(onSaved).toHaveBeenCalled()
+  })
+
+  it('starts every field of the form at the same left edge', async () => {
+    const { api } = fakeBackend()
+    render(
+      <div className="ahk-page">
+        <style>{STYLES}</style>
+        <AgentDetail client={client(api)} row={helper} project="" onSaved={() => undefined} onTags={() => undefined} />
+      </div>,
+    )
+    await waitFor(() => screen.getByTestId('agent-edit'))
+    fireEvent.click(screen.getByTestId('agent-edit'))
+    for (const name of ['description', 'model', 'prompt', 'extra']) {
+      expect(getComputedStyle(screen.getByTestId(`agent-field-${name}`)).marginLeft || '0px', name).toMatch(/^0(px)?$/)
+    }
   })
 
   it('leaves an agent of a project to the backend alone', async () => {

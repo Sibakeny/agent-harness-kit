@@ -115,6 +115,9 @@ CHANGED_WAY = {
     "start_way_now_app": "this time the factory was started with `--start-with app`, and last time without it: nobody is asked before a role starts or uses a tool. "
     "To go back, stop it and start it without `--start-with app`",
 }
+# The warning that stays on the page while the roles are started with the kirocrew command: the reasoning effort of the settings
+# and of the kit's defaults reaches a role only through the app's backend (`--start-with app`).
+EFFORTS_NOT_PASSED = "role_efforts_not_passed"
 START_GRACE = 90  # seconds after a start whose fate is not known before the board's silence counts as "it never started"; more than a start may take
 CHECKS_PATIENCE = 4  # stage timeouts that checks which did start may take
 PROTECTION_EVERY = 86400
@@ -130,10 +133,10 @@ BEFORE_RESUMING = {
     "plan_not_ready_twice": "Read the findings on the plan, then make the issue's text clearer.",
     "verify_failed_repeatedly": "Read the verification report.",
     "run_failed_repeatedly": "Check on the factory's status page that Kiro Crew runs and that the kit is installed.",
-    "awaiting_tool_approval": "A role was not given permission to start. This is not the approval of the plan. Keep the Kiro Crew dashboard open and resume. "
-    "The new question appears on the request's page (the app's Factory view), where you can allow it. To refuse, or if there is no button there, answer under Approvals.",
+    "awaiting_tool_approval": "A role was not given permission to start. This is not the approval of the plan. The factory asked again as often as `start_retries` in its settings allows. "
+    "Keep the Kiro Crew dashboard open and resume. The new question appears on the request's page (the app's Factory view), where you can allow it. To refuse, or if there is no button there, answer under Approvals.",
     "unattended_not_possible": "This machine asks a person before a role uses a tool, so the factory cannot run alone on it.",
-    "cost_ceiling": "Raise the cost ceiling in the factory's settings, or cancel.",
+    "cost_ceiling": "Raise the cost ceiling in the factory's settings: the request goes on by itself in the next round, without a resume. Or cancel.",
     "merge_failed_repeatedly": "Look at the pull request.",
     "branch_behind_repeatedly": "The default branch moved on each time before this pull request could go in. Wait until the other merges are done.",
     "pr_closed_by_person": "Somebody closed the pull request, so the factory left it. When you resume, it goes on with the same work and opens a new one.",
@@ -198,11 +201,14 @@ class Resident:
         self._new_way = set() if before in (None, now) else {f"start_way_now_{now}"}  # for as long as this process lives
         for code in self._new_way:
             self._say(CHANGED_WAY[code])
-        self._warnings: set[str] = set(self._new_way)
+        # Said in every tick for as long as this process lives: a start the other way, and a way that passes no reasoning effort on.
+        self._always = self._new_way | (set() if launcher.takes_effort else {EFFORTS_NOT_PASSED})
+        self._warnings: set[str] = set(self._always)
         self._notes: dict[str, set[str]] = {}
         self._known: dict[tuple[str, str], float] = {}  # when a run was last seen on a board, for as long as we live
         self._alone: bool | None = None  # whether the run that started last, or was seen waiting for its start, did without a person
         self._let_start: set[tuple[str, str]] = set()  # the runs a person let start that were seen waiting for a free place after it
+        self._said_waits: set[tuple[str, str]] = set()  # the runs whose wait for a person passed the settings' limit and cannot be taken back
         self._asked_for: set[tuple[str, str]] = set()  # the runs whose start was asked for in this tick
         self._began = self._said_alive = self.now
         # The runs an earlier process left, for as long as this one has not seen them live or started them itself. One that turns out to
@@ -238,7 +244,7 @@ class Resident:
             )
         self._behind = behind >= START_GRACE
         # A request may stand still for as long. The page's words for this code send a person to the log, which has the reason.
-        self._warnings = self._new_way | ({"request_step_failed"} if self._behind else set())
+        self._warnings = self._always | ({"request_step_failed"} if self._behind else set())
         self._notes = {}
         self._heard = set()
         self._asked_for = set()
@@ -261,6 +267,7 @@ class Resident:
             self._each(self._listen)
             self._each(self._see_closed)
         self._each(self._collect)
+        self._each(self._go_on_for_cost)
         self._each(self._advance)
         for request in sorted(self._open(), key=lambda one: (one.state != "building", one.created_at)):
             self._guard(request.id, lambda: self._start(self._request(request.id)))
@@ -314,7 +321,7 @@ class Resident:
         if abs(now - self._said_alive) >= BEAT_EVERY:
             self._said_alive = now
             last = self.state.status
-            warnings = tuple(sorted({one for one in last.warnings if one not in CHANGED_WAY} | self._new_way))
+            warnings = tuple(sorted({one for one in last.warnings if one not in CHANGED_WAY and one != EFFORTS_NOT_PASSED} | self._always))
             alone = last.unattended_possible if self._as_before or runner.asks_before_tools(last.approval_mode) else self._alone
             self._save(status=dataclasses.replace(
                 last, alive=True, pid=os.getpid(), last_tick=now, start_with=self.launcher.start_with, launched_by=self.launched_by, unattended_possible=alone,
@@ -787,10 +794,15 @@ class Resident:
         for run in request.runs:
             if run.id in watched:
                 look = self._look(request, run)
-                if look.state == runner.WAITING:
-                    self._warnings.add("runs_waiting_for_start_approval")
-                elif look.state in runner.ALIVE:
-                    self._warnings.add("timed_out_run_still_alive")
+                if look.state in runner.ALIVE:
+                    # Given up, and still there: Kiro Crew is asked to end it, as long as it lives. Where nothing can ask, a person is told.
+                    stoppable = self._stop(request, run)
+                    if look.state == runner.WAITING:
+                        self._warnings.add("runs_waiting_for_start_approval")
+                    else:
+                        self._warnings.add("timed_out_run_still_alive")
+                        if run.ref is not None and not stoppable:
+                            self._warnings.add("timed_out_run_cannot_be_stopped")
                 elif not self._may_come(run):
                     self._leave(self._request(request.id), run)
 
@@ -841,6 +853,8 @@ class Resident:
         if look.state == runner.ENDED and look.ending == runner.COMPLETED:
             self._keep_answer(request, run)  # at once: the record is gone in an hour, and a stopped request may wait longer
         if look.state == runner.WAITING and run.status == "starting":
+            if self.now - run.started_at >= self.settings.start_approval_wait_seconds and self._take_back(request, run, look, counts):
+                return
             self._waits(request, run)
             return
         if look.state == runner.QUEUED and run.status == "starting":
@@ -917,6 +931,34 @@ class Resident:
             self._save(self._with(request, run, status=ended, ended_at=self.now, note="its answer was not used: the request had moved on"))
             return
         self._ended(request, run, look)
+
+    def _take_back(self, request: Request, run: StageRun, look: runner.Look, counts: bool) -> bool:
+        """A start has waited for a person longer than the settings allow. Where Kiro Crew can be asked to take it back, it is, and the
+        run ends as one nobody allowed (`run_blocked_on_approval`): the stage is started again, `start_retries` times, before a person
+        has to look. Where it cannot (the roles are started with the command), the wait goes on as before, and the log says so once."""
+        wait = self.settings.start_approval_wait_seconds
+        if not self.launcher.stops_runs:
+            if (request.id, run.id) not in self._said_waits:
+                self._said_waits.add((request.id, run.id))
+                self._say(f"{request.id}: {run.id} has waited more than {wait} seconds for a person to allow its start; the factory has no way to take "
+                          "the start back the way the roles are started (cli), so it waits on. Allow or refuse it under Approvals")
+            return False
+        self._not_approved(request, run, look, counts, f"nobody allowed the start within {wait} seconds, so it was taken back", watch=True)
+        self._stop(request, run)  # after the record, as in `_time_out`
+        return True
+
+    def _stop(self, request: Request, run: StageRun) -> bool:
+        """Ask Kiro Crew to end a run the factory gave up on, where the launcher can (`Launcher.stop`). Nothing is asked for a run whose
+        id is not known. Asked for in every tick the run is seen alive, which asks Kiro Crew once: the launcher keeps what it asked.
+        Asked only once the record has the run as given up: the backend ends a run only when the record says so, and it may read the
+        record the moment the ask is there."""
+        if run.ref is None:
+            return False
+        try:
+            return self.launcher.stop(run.ref.id, self._label(request, run))
+        except (NotStarted, OSError) as error:
+            self._say(f"{request.id}: {run.id} could not be asked to stop: {self.redact.line(str(error))}")
+            return False
 
     def _waits(self, request: Request, run: StageRun) -> None:
         """A run was seen waiting for a person to let it start."""
@@ -1030,24 +1072,48 @@ class Resident:
             why, data["counted"] = f"{why}; {NOT_COUNTED} ({times} so far, {machine.MAX_UNCOUNTED} are allowed)", False
         return self._apply(request, kind, who, unit_id, detail=f"{run.stage}, attempt {run.attempt}: {why}", **data)
 
-    def _not_approved(self, request: Request, run: StageRun, look: runner.Look, counts: bool) -> None:
-        why = "the approval to start the run was not given"
+    def _not_approved(self, request: Request, run: StageRun, look: runner.Look, counts: bool, why: str = "the approval to start the run was not given", watch: bool = False) -> None:
+        """The run never began, and nobody allowed it: refused, run out, gone, or taken back by the factory (`watch`: until Kiro Crew has
+        let go of it, nothing starts in its place). `run_blocked_on_approval` starts the stage again, `start_retries` times per stage."""
         ended = self._with(request, run, status="blocked_on_approval", ended_at=self.now, note=self.redact.line(look.note) or why)
         if counts:
             ended = self._apply(ended, "run_blocked_on_approval", "factory", run.unit_id, detail=f"{run.stage}, attempt {run.attempt}: {why}", run=run.id)
-        self._save(ended)
+        self._save(ended, cursor={"watch": self._watching(request, run)} if watch else None)
 
     def _time_out(self, request: Request, run: StageRun, why: str, counts: bool, counted: bool = True) -> None:
-        """Written down, not stopped. While it lives it is watched, and nothing else starts in its request. One that does not
-        count moves nothing: the request went on without it, or was stopped. `counted` is that of `_without_result`."""
+        """Written down, and then Kiro Crew is asked to end it where the launcher can; the roles started with the command cannot be
+        stopped, and the status says so. While it lives it is watched, and nothing else starts in its request; its stage is
+        started again once it is gone. One that does not count moves nothing: the request went on without it, or was stopped.
+        `counted` is that of `_without_result`."""
         if runner.asks_before_tools(self._mode):
             why += f"; the approval mode is {self._mode}, so it may have waited for a person to allow a tool"
+        if run.ref is not None:
+            why += "; Kiro Crew is asked to end it" if self.launcher.stops_runs else "; the factory cannot end it the way the roles are started"
         ended = self._with(request, run, status="timed_out", ended_at=self.now, note=why)
         if counts:
             ended = self._without_result(ended, run.unit_id, run, why, "run_timed_out", "clock", counted)
         self._save(ended, cursor={"watch": self._watching(request, run)})
+        # The record first, the ask after: the backend ends a run only once the record has it as given up, and it may read the record
+        # the moment the ask is there. A stop that cannot be written now is said in the log and asked for again in the next tick
+        # (`_collect`), for as long as the run is seen alive.
+        self._stop(request, run)
 
     # --- the steps between the stages -------------------------------------------------------------------------------
+
+    def _go_on_for_cost(self, request: Request) -> None:
+        """A request that stands still for its cost goes on by itself once a person raised the ceiling above what is spent: nobody
+        presses resume. The roles that were at work when it stopped went on meanwhile, and what they cost is in the amount. A ceiling
+        that is not above the one the request stopped at changes nothing, whatever the amount does."""
+        if request.state != "needs_attention" or request.attention is None or request.attention.reason != "cost_ceiling":
+            return
+        ceiling = self.settings.cost_ceiling_usd
+        stopped_at = next((one.data.get("ceiling") for one in reversed(request.events) if one.kind == "cost_ceiling_reached"), None)
+        if isinstance(stopped_at, (int, float)) and not isinstance(stopped_at, bool) and ceiling <= stopped_at:
+            return
+        cost = self.cost_of(request, self.now)
+        if cost.cost + cost.estimated >= ceiling:
+            return
+        self._save(self._apply(request, "resumed", "factory", detail=f"the cost ceiling was raised to {ceiling:.2f} US dollars, above the {cost.cost + cost.estimated:.2f} spent"))
 
     def _advance(self, request: Request) -> None:
         """Move a request on as far as it goes without a role: every step is one save, and one tick may take several."""
@@ -1072,6 +1138,10 @@ class Resident:
                 return self._checks(request, unit)
             if unit.state == "merging":
                 return self._merge(request, unit)
+            if unit.state == "reviewing" and ("review", unit.spec.id) in machine.stages_due(request):
+                held = self._review_holds(request, unit)
+                if held is not None:
+                    return held
         stages = machine.stages_of(request)
         if machine.stages_due(request) or any(run.status in LIVE and (run.stage, run.unit_id) in stages for run in request.runs):
             return None
@@ -1198,6 +1268,9 @@ class Resident:
             return self._apply(request, "merge_failed", "factory", unit.spec.id, detail=why)
 
         def behind() -> Request:
+            new = self._catch_up(request, unit)
+            if new is not None:
+                return self._apply(request, "caught_up", "factory", unit.spec.id, head=new, reviewed=head, detail="the default branch had commits that the pull request did not hold; the factory merged them in")
             return self._apply(request, "branch_behind", "github", unit.spec.id, head=head, detail="the default branch has commits that the pull request does not hold")
 
         hub, number, head = self._reach(), unit.pr.number, unit.pr.head
@@ -1252,12 +1325,52 @@ class Resident:
             return refused("GitHub does not merge the pull request")
         return self._apply(request, "merged", "github", unit.spec.id, head=head, sha=sha)
 
+    def _catch_up(self, request: Request, unit: Unit) -> str | None:
+        """The newest default branch merged into the unit's branch by the factory and pushed, so that the checks run on the new head
+        without a role; the answer is that head. None when a role has to take it in, and the branch and its worktree are as they were."""
+        what = f"the newest `{self.settings.default_branch}` is not in {unit.spec.id}'s pull request"
+        try:
+            new = self._git().catch_up(request.id, unit.spec.id, unit.branch, unit.pr.head)
+        except WorktreeError as error:
+            self._say(f"{request.id}: {what}, and the factory could not merge it in: {error}: {self.redact.line(error.note)}. A role takes it in")
+            return None
+        if new is None:
+            self._say(f"{request.id}: {what}, and the factory does not merge it in: the merge has conflicts, GitHub does not take the push, "
+                      "or the worktree has work its branch does not hold (changes, a stash, another branch, a submodule). A role takes it in")
+        return new
+
+    def _review_holds(self, request: Request, unit: Unit) -> Request | None:
+        """The review of the head that was in `merging` stands for the pull request's new head when the factory merged the default
+        branch in (`caught_up`), the checks are green on it, and it changes the default branch exactly as the reviewed head did: no
+        reviewer reads the same change twice. Read from the record, like the limits; None when a reviewer has to read it."""
+        at = max((at for at, one in enumerate(request.events) if one.unit_id == unit.spec.id and one.kind == "caught_up"), default=None)
+        if at is None:
+            return None
+        caught, since = request.events[at], [one.kind for one in request.events[at + 1:] if one.unit_id == unit.spec.id]
+        if since != ["ci_green"]:  # then the pull request's head is the catch-up's, by the guard of `ci_green`; after anything else a reviewer reads
+            return None
+        trees, reviewed = self._git(), caught.data["reviewed"]
+        try:
+            same = _same_change(trees.diff(request.id, unit.spec.id, reviewed), trees.diff(request.id, unit.spec.id, unit.pr.head))
+        except WorktreeError as error:
+            self._say(f"{request.id}: the change of {unit.spec.id} could not be compared with the one that was reviewed: {error}: {self.redact.line(error.note)}. A reviewer reads it")
+            return None
+        if not same:
+            self._say(f"{request.id}: {unit.spec.id} changes `{self.settings.default_branch}` otherwise than its reviewed head did. A reviewer reads it")
+            return None
+        return self._apply(request, "review_holds", "factory", unit.spec.id, head=unit.pr.head, reviewed=reviewed, detail="the change is the one that was reviewed")
+
     # --- starting a stage -------------------------------------------------------------------------------------------
 
     def _role(self, role: str) -> tuple[str, bool, bool]:
         """(model, can write files, has a shell), read from the role's own file every time."""
         spec = json.loads((kit.kit_dir() / f"{role}.json").read_text(encoding="utf-8"))
         return self.settings.role_models.get(role) or spec["model"], "fs_write" in spec["tools"], "execute_bash" in spec["tools"]
+
+    def _effort(self, role: str) -> str:
+        """The reasoning effort that goes with the start and on the record: the settings' or the kit's default. Empty when the launcher
+        cannot pass one on, so the record says what reached Kiro Crew and not what was meant."""
+        return self.settings.effort_of(role) if self.launcher.takes_effort else ""
 
     def _start(self, request: Request) -> None:
         if self.github is None or not self._one_base or _of_before(request) or (request.approval is None and request.input is None):
@@ -1272,7 +1385,7 @@ class Resident:
                 return
             cost, ceiling = self.cost_of(request, self.now), self.settings.cost_ceiling_usd
             if cost.cost + cost.estimated >= ceiling:
-                self._save(self._apply(request, "cost_ceiling_reached", "factory", detail=f"{cost.cost + cost.estimated:.2f} of {ceiling:.2f} US dollars are spent"))
+                self._save(self._apply(request, "cost_ceiling_reached", "factory", detail=f"{cost.cost + cost.estimated:.2f} of {ceiling:.2f} US dollars are spent", ceiling=ceiling))
                 return
             role = STAGES[stage]["role"]
             model, _can_write, shell = self._role(role)
@@ -1282,7 +1395,7 @@ class Resident:
                 self._save(self._apply(request, "unattended_not_possible", "factory", unit_id, detail=why))
                 return
             attempt = 1 + max((run.attempt for run in request.runs if (run.stage, run.unit_id) == (stage, unit_id)), default=0)
-            run = StageRun(f"{unit_id or '-'}:{stage}:{attempt}", stage, role, model, unit_id, attempt, "starting", None, self.now, None, (), "")
+            run = StageRun(f"{unit_id or '-'}:{stage}:{attempt}", stage, role, model, unit_id, attempt, "starting", None, self.now, None, (), "", effort=self._effort(role))
             lost = machine.uncounted_ends(request, unit_id, run.id)
             if lost and self.now - lost[-1] < (len(lost) - 1) * START_GRACE:
                 continue  # the first is made up for at once; what is in the way of the others may need a person, so each wait is longer
@@ -1327,7 +1440,7 @@ class Resident:
         self._save(request)
         self._asked_for.add((request.id, run.id))
         self._inherited.discard((request.id, run.id))  # also under an id an earlier process used, this start is its own
-        self._begin(request, run, lambda: self.launcher.start(run.role, run.model, task))
+        self._begin(request, run, lambda: self.launcher.start(run.role, run.model, task, run.effort))
 
     def _begin(self, request: Request, run: StageRun, start: Callable[[], str | None]) -> None:
         """Write down what came of a start: of one made now, or of one the launcher has word of only now."""
@@ -1765,6 +1878,18 @@ def _many(count: int, one: str, more: str) -> str:
 
 
 _CLOSING = re.compile(r"(?i)\b(?:fix(?:e[sd])?|close[sd]?|resolve[sd]?)(:?\s+)(?=(?:[\w.-]+/[\w.-]+)?#\d|https?://\S+/issues/\d|GH-\d)")
+
+
+_HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@")
+
+
+def _same_change(one: str, other: str) -> bool:
+    """Whether two patches against the default branch change it alike: the same files, the same lines taken out and put in, and the
+    same lines around them. Where in a file a hunk stands, and which blobs it is between, differ once the default branch moved on
+    above the change; anything else that differs is for a reviewer to read."""
+    def bare(patch: str) -> list[str]:
+        return [_HUNK.sub("@@", line) for line in patch.splitlines() if not line.startswith("index ")]
+    return bare(one) == bare(other)
 
 
 def _no_closing_words(text: str) -> str:

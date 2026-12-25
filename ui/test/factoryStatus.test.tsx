@@ -42,7 +42,7 @@ describe('FactoryStatus', () => {
 
   it('makes "not running" and the start command plain when the process is down, and says the warnings in words', async () => {
     const status = example<Status>('status.json')
-    Object.assign(status, { alive: false, pid: null, gateway_reachable: null, unattended_possible: false, token_source: 'gh', default_branch_protected: false, warnings: ['token_is_owner_login', 'default_branch_unprotected', 'timed_out_run_still_alive', 'solar_flare'], inbox_pending: 0 } satisfies Partial<Status>)
+    Object.assign(status, { alive: false, pid: null, gateway_reachable: null, unattended_possible: false, token_source: 'gh', default_branch_protected: false, warnings: ['token_is_owner_login', 'default_branch_unprotected', 'timed_out_run_still_alive', 'solar_flare', 'timed_out_run_cannot_be_stopped'], inbox_pending: 0 } satisfies Partial<Status>)
     await show({ status: async () => status })
     expect(text('factory-status-alive')).toBe('動いていません')
     expect(screen.getByTestId('factory-status-alive').getAttribute('data-tone')).toBe('warn')
@@ -57,11 +57,12 @@ describe('FactoryStatus', () => {
     expect(text('factory-status-inbox')).toBe('0 件')
     const warnings = [...screen.getByTestId('factory-status-warnings-past').querySelectorAll('li')].map((one) => one.textContent)
     // What asks for something now comes first, then a name the page does not know, then what is only to be known.
-    expect(warnings[0]).toBe('時間切れにした実行がまだ動いています。ダッシュボードで止めてください。')
-    expect(warnings[1]).toBe('solar_flare')
-    expect(warnings[2]).toContain('gh のログイン')
-    expect(warnings[3]).toContain('必須チェック')
-    expect([...screen.getByTestId('factory-status-warnings-past').querySelectorAll('li')].map((one) => one.className)).toEqual(['ahk-warn', 'ahk-warn', '', ''])
+    expect(warnings[0]).toBe('時間切れにした実行を、工場は止められません。コマンド（cli）で役を始めている時は止める手段が無く、--start-with app でも Kiro Crew が断る事があります。ダッシュボードでその実行を止めてください。') // it asks the person to act
+    expect(warnings[1]).toBe('時間切れにした実行がまだ動いています。工場は Kiro Crew に止めるよう頼んでいます。止まらない時は、ダッシュボードで止めてください。')
+    expect(warnings[2]).toBe('solar_flare')
+    expect(warnings[3]).toContain('gh のログイン')
+    expect(warnings[4]).toContain('必須チェック')
+    expect([...screen.getByTestId('factory-status-warnings-past').querySelectorAll('li')].map((one) => one.className)).toEqual(['ahk-warn', 'ahk-warn', 'ahk-warn', '', ''])
     // They are of its last round, and are said as that; of one that runs, they are how things are.
     expect(text('factory-status-warnings-then')).toBe('下は、最後の見回りの時の警告です。いまは違うかもしれません。')
     expect(screen.queryByTestId('factory-status-warnings')).toBeNull() // nothing here is of now
@@ -111,7 +112,7 @@ describe('FactoryStatus', () => {
     const before = screen.getByTestId('factory-status-before') as HTMLDetailsElement
     expect(before.open).toBe(true)
     expect(screen.getByTestId('factory-status-command').compareDocumentPosition(before) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    for (const said of ['別のプログラム', 'Kiro Crew 0.16.1 以上', 'git 2.32 以上', 'Claude Code', '「役ごとのモデル」', 'キット全部', 'gh 2.48 以上', 'PR で動くチェック', 'まだ試していません', 'あなたの権限で', 'だれも見ないまま', '費用がかかります', '開始の許可を聞きます', '工場は止まりません']) expect(before.textContent, said).toContain(said)
+    for (const said of ['別のプログラム', 'Kiro Crew 0.16.1 以上', 'git 2.32 以上', 'Claude Code', '「役ごとのモデル」', 'キット全部', 'gh 2.48 以上', 'PR で動くチェック', 'まだ使っていません', 'あなたの権限で', 'だれも見ないまま', '費用がかかります', '開始の許可を聞きます', '工場は止まりません']) expect(before.textContent, said).toContain(said)
     expect(before.querySelector('a')?.getAttribute('href')).toBe('https://github.com/Sibakeny/agent-harness-kit#run-the-factory')
     expect(text('factory-status-tick')).toBe('まだ一度も')
   })

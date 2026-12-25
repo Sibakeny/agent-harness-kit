@@ -152,7 +152,8 @@
               "requirements.md",
               "intake.json"
             ],
-            "note": "exit 0"
+            "note": "exit 0",
+            "effort": "medium"
           },
           {
             "id": "-:design_plan:1",
@@ -172,7 +173,8 @@
               "design.md",
               "design.json"
             ],
-            "note": "exit 0"
+            "note": "exit 0",
+            "effort": "high"
           },
           {
             "id": "-:split:1",
@@ -192,7 +194,8 @@
               "plan.md",
               "units.json"
             ],
-            "note": "exit 0"
+            "note": "exit 0",
+            "effort": "medium"
           },
           {
             "id": "-:plan_check_product:1",
@@ -211,7 +214,8 @@
             "outputs": [
               "record/requests/req-0123456789ab/plan-check-product.md"
             ],
-            "note": "READY"
+            "note": "READY",
+            "effort": "medium"
           },
           {
             "id": "-:plan_check_architecture:1",
@@ -230,7 +234,8 @@
             "outputs": [
               "record/requests/req-0123456789ab/plan-check-architecture.md"
             ],
-            "note": "READY"
+            "note": "READY",
+            "effort": "high"
           },
           {
             "id": "u1:implement:1",
@@ -249,7 +254,8 @@
             "outputs": [
               "units/u1/implementation.md"
             ],
-            "note": "exit 0"
+            "note": "exit 0",
+            "effort": "high"
           },
           {
             "id": "u1:verify:1",
@@ -269,7 +275,8 @@
               "units/u1/verification.md",
               "units/u1/verification.json"
             ],
-            "note": "passed"
+            "note": "passed",
+            "effort": "medium"
           },
           {
             "id": "u1:security:1",
@@ -288,7 +295,8 @@
             "outputs": [
               "record/requests/req-0123456789ab/units/u1/security.md"
             ],
-            "note": "APPROVE"
+            "note": "APPROVE",
+            "effort": "high"
           },
           {
             "id": "u1:prepare_pr:1",
@@ -309,7 +317,8 @@
               "units/u1/pr-body.md",
               "units/u1/pr.json"
             ],
-            "note": "pushed"
+            "note": "pushed",
+            "effort": "medium"
           }
         ],
         "events": [

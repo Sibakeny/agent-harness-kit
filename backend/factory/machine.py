@@ -43,6 +43,7 @@ from .model import (
     Settings,
     Unit,
     UnitSpec,
+    _SHA,
     approval_at_or_after,
     check_plan_order,
     from_json,
@@ -51,9 +52,11 @@ from .model import (
 SAME = "="  # the state does not change
 RESUME = "<"  # back to the state recorded in `resume_to`
 # How often the default branch may move on under one unit before a person looks: other pull requests that go in while this one is
-# checked and reviewed. Each time costs a run that takes the branch in and a review. shortcut: a number of the code; it becomes a
-# setting when a team's default branch moves faster than that.
+# checked and reviewed. Each time costs the checks again, and when the factory could not take it in by itself, a run that does and
+# a review. shortcut: a number of the code; it becomes a setting when a team's default branch moves faster than that.
 MAX_BRANCH_BEHIND = 5
+# The two ways the default branch's moving on is taken in; one limit counts both.
+_BEHIND = ("branch_behind", "caught_up")
 # How many runs of one stage may end through no fault of their role (`uncounted`) before a person looks. More than the failures a
 # team allows by default, for nobody did anything wrong; but each may have cost what a run costs, and what is in the way may stay there.
 MAX_UNCOUNTED = 5
@@ -109,10 +112,14 @@ REQUEST_TRANSITIONS: tuple[Transition, ...] = (
     *(Transition(state, "cost_ceiling_reached", "needs_attention", WHO_FACTORY, "always", "cost_ceiling") for state in (*_REQUEST_STAGE_STATES, "awaiting_approval", "building")),
     *(Transition(state, "cancelled", "cancelled", WHO_PERSON) for state in REQUEST_STATES if state not in TERMINAL_REQUEST_STATES),
     Transition("needs_attention", "resumed", RESUME, WHO_PERSON),
+    # The factory itself goes on when the cost ceiling that stopped a request was raised above what is spent.
+    Transition("needs_attention", "resumed", RESUME, WHO_FACTORY, "stopped_for_cost"),
     # A request-level stage run that ended without a result.
     *(Transition(state, event, SAME, who, "under_stage_retries") for state in _REQUEST_STAGE_STATES for event, who in _RUN_ENDINGS),
     *(Transition(state, event, "needs_attention", who, "at_stage_retries", "run_failed_repeatedly") for state in _REQUEST_STAGE_STATES for event, who in _RUN_ENDINGS),
-    *(Transition(state, "run_blocked_on_approval", "needs_attention", WHO_FACTORY, "always", "awaiting_tool_approval") for state in _REQUEST_STAGE_STATES),
+    # A start nobody allowed, or that Kiro Crew refused: asked for again, `start_retries` times per stage, then a person looks.
+    *(Transition(state, "run_blocked_on_approval", SAME, WHO_FACTORY, "under_start_retries") for state in _REQUEST_STAGE_STATES),
+    *(Transition(state, "run_blocked_on_approval", "needs_attention", WHO_FACTORY, "at_start_retries", "awaiting_tool_approval") for state in _REQUEST_STAGE_STATES),
     *(Transition(state, "unattended_not_possible", "needs_attention", WHO_FACTORY, "always", "unattended_not_possible") for state in _REQUEST_STAGE_STATES),
     # The same name is refused every time, so this is not tried again.
     *(Transition(state, "model_unavailable", "needs_attention", WHO_FACTORY, "always", "model_unavailable") for state in _REQUEST_STAGE_STATES),
@@ -139,15 +146,20 @@ UNIT_TRANSITIONS: tuple[Transition, ...] = (
     Transition("merging", "merged", "merged", WHO_GITHUB),
     Transition("merging", "merge_failed", "preparing_pr", WHO_FACTORY, "under_merge_failed_limit"),
     Transition("merging", "merge_failed", "failed", WHO_FACTORY, "at_merge_failed_limit", "merge_failed_repeatedly", "preparing_pr"),
-    # Nobody saw the head together with what the default branch got since: it is taken in, and the checks and the review come again.
+    # Nobody saw the head together with what the default branch got since. When the factory could merge it in and push, the checks
+    # come again, and the review only when the change is not the one that was reviewed; else a role takes it in, and both come again.
+    Transition("merging", "caught_up", "awaiting_ci", WHO_FACTORY, "under_behind_limit"),
+    Transition("merging", "caught_up", "failed", WHO_FACTORY, "at_behind_limit", "branch_behind_repeatedly", "preparing_pr"),
     Transition("merging", "branch_behind", "preparing_pr", WHO_GITHUB, "under_behind_limit"),
     Transition("merging", "branch_behind", "failed", WHO_GITHUB, "at_behind_limit", "branch_behind_repeatedly", "preparing_pr"),
+    Transition("reviewing", "review_holds", "merging", WHO_FACTORY, "head_is_current"),
     # A closed pull request is a person's no. Only a person's `resume` goes on with the unit, and then with a new pull request.
     *(Transition(state, "pr_closed_by_person", "failed", WHO_GITHUB, "always", "pr_closed_by_person") for state in ("fixing", "verifying", "preparing_pr")),
     *(Transition(state, "pr_closed_by_person", "failed", WHO_GITHUB, "always", "pr_closed_by_person", "preparing_pr") for state in ("awaiting_ci", "reviewing", "merging")),
     *(Transition(state, event, SAME, who, "under_stage_retries") for state in _UNIT_STAGE_STATES for event, who in _RUN_ENDINGS),
     *(Transition(state, event, "failed", who, "at_stage_retries", "run_failed_repeatedly") for state in _UNIT_STAGE_STATES for event, who in _RUN_ENDINGS),
-    *(Transition(state, "run_blocked_on_approval", "failed", WHO_FACTORY, "always", "awaiting_tool_approval") for state in _UNIT_STAGE_STATES),
+    *(Transition(state, "run_blocked_on_approval", SAME, WHO_FACTORY, "under_start_retries") for state in _UNIT_STAGE_STATES),
+    *(Transition(state, "run_blocked_on_approval", "failed", WHO_FACTORY, "at_start_retries", "awaiting_tool_approval") for state in _UNIT_STAGE_STATES),
     *(Transition(state, "unattended_not_possible", "failed", WHO_FACTORY, "always", "unattended_not_possible") for state in _UNIT_STAGE_STATES),
     *(Transition(state, "model_unavailable", "failed", WHO_FACTORY, "always", "model_unavailable") for state in _UNIT_STAGE_STATES),
 )
@@ -175,6 +187,15 @@ def uncounted_ends(request: Request, unit_id: str | None, run_id: str) -> list[f
     return [one.at for one in _since_resumed(request) if uncounted(one) and one.at >= since and one.data.get("run", "").rpartition(":")[0] == stage]
 
 
+def blocked_starts(request: Request, unit_id: str | None, run_id: str) -> list[float]:
+    """When starts of this run's stage were not allowed or were refused (`run_blocked_on_approval`), since the request (or its unit)
+    entered its state and a person last pressed `resume`. Each stage of each unit has its own count, like `uncounted_ends`: the run's
+    id names the unit."""
+    since = request.state_since if unit_id is None else request.unit(unit_id).state_since
+    stage = run_id.rpartition(":")[0]
+    return [one.at for one in _since_resumed(request) if one.kind == "run_blocked_on_approval" and one.at >= since and one.data.get("run", "").rpartition(":")[0] == stage]
+
+
 def _since_resumed(request: Request) -> tuple[Event, ...]:
     return request.events[max((at for at, one in enumerate(request.events) if one.kind == "resumed"), default=0):]
 
@@ -183,10 +204,12 @@ def _counter(request: Request, unit: Unit | None, event: Event) -> int:
     """The count the event's limit is measured against, before this event is added."""
     if event.kind == "plan_check_not_ready":
         return request.plan_not_ready_count
-    if event.kind == "branch_behind":  # read from the record: how often it was so since a person last pressed `resume`
-        return sum((one.kind, one.unit_id) == (event.kind, event.unit_id) for one in _since_resumed(request))
+    if event.kind in _BEHIND:  # read from the record: how often it was so since a person last pressed `resume`, whoever took it in
+        return sum(one.kind in _BEHIND and one.unit_id == event.unit_id for one in _since_resumed(request))
     if uncounted(event):
         return len(uncounted_ends(request, event.unit_id, event.data["run"]))
+    if event.kind == "run_blocked_on_approval":
+        return len(blocked_starts(request, event.unit_id, event.data.get("run", "")))
     if unit is None:
         return request.stage_failures
     return {
@@ -207,16 +230,23 @@ def _limit(event: Event, settings: Settings) -> int:
         "verify_failed": settings.max_verify_failed,
         "merge_failed": settings.max_merge_failed,
         "branch_behind": MAX_BRANCH_BEHIND,
+        "caught_up": MAX_BRANCH_BEHIND,
+        "run_blocked_on_approval": settings.start_retries,
     }.get(event.kind, settings.stage_retries)
 
 
 def _under(request: Request, unit: Unit | None, event: Event, settings: Settings) -> bool:
-    """Whether, this event counted, the limit is not yet reached. `stage_retries` is retries, so 0 means none."""
+    """Whether, this event counted, the limit is not yet reached. `stage_retries` and `start_retries` are retries, so 0 means none."""
     count = _counter(request, unit, event) + 1
     limit = _limit(event, settings)
-    if event.kind in ("run_failed", "run_timed_out"):
+    if event.kind in ("run_failed", "run_timed_out", "run_blocked_on_approval"):
         return count <= limit
     return count < limit
+
+
+def _stopped_for_cost(request: Request, unit: Unit | None, event: Event, settings: Settings) -> bool:
+    """Whether the request stands still for its cost: the one stop the factory ends by itself, once the ceiling is raised."""
+    return request.attention is not None and request.attention.reason == "cost_ceiling"
 
 
 def _head_is_current(request: Request, unit: Unit | None, event: Event, settings: Settings) -> bool:
@@ -239,6 +269,9 @@ GUARDS: dict[str, Guard] = {
     "at_behind_limit": lambda *given: not _under(*given),
     "under_stage_retries": _under,
     "at_stage_retries": lambda *given: not _under(*given),
+    "under_start_retries": _under,
+    "at_start_retries": lambda *given: not _under(*given),
+    "stopped_for_cost": _stopped_for_cost,
     "head_is_current": _head_is_current,
 }
 
@@ -458,7 +491,8 @@ def _apply_unit(request: Request, unit: Unit, row: Transition, event: Event) -> 
     to = row.to
     if to == SAME:
         to = unit.state
-        changes["stage_failures"] = unit.stage_failures + (0 if uncounted(event) else 1)
+        # A start that was not allowed is no fault of the role either: `blocked_starts` counts it, against `start_retries`.
+        changes["stage_failures"] = unit.stage_failures + (0 if uncounted(event) or event.kind == "run_blocked_on_approval" else 1)
     else:
         changes["stage_failures"] = 0
     counters = {"ci_red": "ci_red_count", "review_not_ready": "not_ready_count", "verify_failed": "verify_failed_count", "merge_failed": "merge_failed_count"}
@@ -471,6 +505,14 @@ def _apply_unit(request: Request, unit: Unit, row: Transition, event: Event) -> 
             changes["pr"] = PullRequest(event.data["number"], event.data["url"], event.data["head"], bool(event.data.get("draft", True)), None)
         except (KeyError, Malformed) as error:
             raise IllegalTransition(f"pr_ready carries no pull request: {error}") from None
+    if event.kind == "caught_up":
+        # The pull request's head is the merge commit now, on GitHub too; the checks and the review are pinned to it from here on.
+        if unit.pr is None or event.data.get("reviewed") != unit.pr.head:
+            raise IllegalTransition("caught_up for another head than the one that was green and READY")
+        head = event.data.get("head")
+        if not isinstance(head, str) or not _SHA.match(head) or head == unit.pr.head:
+            raise IllegalTransition("caught_up carries no new head")
+        changes["pr"] = dataclasses.replace(unit.pr, head=head)
     if event.kind == "merged":
         if unit.pr is None or event.data.get("head") != unit.pr.head:
             raise IllegalTransition("merged for another head than the one that was green and READY")

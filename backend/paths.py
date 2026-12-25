@@ -19,7 +19,9 @@ came from somewhere else could point that link at any folder of the machine.
 """
 from __future__ import annotations
 
+import errno
 import os
+import stat
 from pathlib import Path
 
 MAX_PATH_LENGTH = 1024
@@ -171,3 +173,15 @@ def inside(root: Path, path: str | Path) -> Path:
     if candidate.is_symlink():
         raise BadRequest("path is a symbolic link")
     return root_resolved / relative
+
+
+def read_plain(path: Path, most: int = -1) -> bytes:
+    """The bytes of a plain file, or of the plain file a link leads to, at most `most` of them; OSError for anything else.
+
+    Opening a pipe waits for its writer, and none may ever come. So the file is opened without waiting, and it is what
+    was opened that is looked at: a pipe that took the file's place a moment ago is not waited for either.
+    """
+    with open(path, "rb", opener=lambda name, flags: os.open(name, flags | getattr(os, "O_NONBLOCK", 0))) as file:
+        if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
+            raise OSError(errno.EINVAL, "not a file")
+        return file.read(most)

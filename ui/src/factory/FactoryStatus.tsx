@@ -25,7 +25,7 @@ export interface FactoryStatusProps {
 }
 
 /** The warnings that ask for something now, the most pressing first. One this page does not know comes after them. */
-const PRESSING = ['runs_waiting_for_start_approval', 'gateway_unreachable', 'default_branch_mismatch', 'inbox_unreadable', 'timed_out_run_still_alive', 'github_unreachable', 'request_step_failed']
+const PRESSING = ['runs_waiting_for_start_approval', 'gateway_unreachable', 'default_branch_mismatch', 'inbox_unreadable', 'timed_out_run_cannot_be_stopped', 'timed_out_run_still_alive', 'github_unreachable', 'request_step_failed']
 /** The ones to know of: they pass by themselves, or stay for as long as the person leaves things so. Last, and not in the danger colour. */
 const CALM = ['start_way_now_cli', 'start_way_now_app', 'kiro_crew_busy', 'github_writes_waiting', 'token_is_owner_login', 'default_branch_unprotected']
 const rank = (warning: string) => (CALM.includes(warning) ? PRESSING.length + 1 + CALM.indexOf(warning) : PRESSING.includes(warning) ? PRESSING.indexOf(warning) : PRESSING.length)

@@ -72,6 +72,25 @@ ROLES = (
     "ahk-crew",
 )
 
+# The reasoning effort a role runs with, as Kiro Crew's `/api/spawn` takes it. Empty is Kiro Crew's own default (`xhigh` in 0.16.1).
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+# The kit's default per role, for when the settings name none: `high` for the roles that write, judge or secure code and for the
+# coordinator, `medium` for the rest. `kirocrew spawn run` has no flag for it, so it reaches a role only when the app's backend
+# starts it (`--start-with app`); the other way, every role runs at Kiro Crew's default.
+ROLE_EFFORTS: dict[str, str] = {
+    "ahk-product": "medium",
+    "ahk-design": "medium",
+    "ahk-delivery": "medium",
+    "ahk-architect": "high",
+    "ahk-devsecops": "high",
+    "ahk-developer": "high",
+    "ahk-quality": "medium",
+    "ahk-pipeline-deploy": "medium",
+    "ahk-product-lead": "medium",
+    "ahk-architecture-reviewer": "high",
+    "ahk-crew": "high",
+}
+
 # A stage is one run of one role. `state` is the request or unit state that runs it; `unit` says which.
 STAGES: dict[str, dict[str, Any]] = {
     "intake": {"role": "ahk-product", "state": "intake", "unit": False},
@@ -130,7 +149,9 @@ EVENT_KINDS = (
     "review_not_ready",
     "merged",
     "merge_failed",
-    "branch_behind",  # the default branch moved on: the head that was green and READY does not hold its newest commit
+    "branch_behind",  # the default branch moved on: the head that was green and READY does not hold its newest commit, and a role takes it in
+    "caught_up",  # the same, but the factory merged it in and pushed: `data.head` is the new head, `data.reviewed` the one that was green and READY
+    "review_holds",  # the new head changes the default branch exactly as the reviewed one did, so that review stands for it
     "pr_closed_by_person",
 )
 
@@ -169,7 +190,8 @@ WARNINGS = (
     "default_branch_unprotected",  # no required status check or force pushes allowed on the default branch
     "github_writes_waiting",  # a write that moves the state waits for the hourly write budget
     "gateway_unreachable",  # `kirocrew spawn list` did not answer
-    "timed_out_run_still_alive",  # a run recorded as timed out is still listed by the gateway; stop it on the dashboard
+    "timed_out_run_still_alive",  # a run recorded as timed out is still listed by the gateway; the factory asks for its stop, or a person stops it
+    "timed_out_run_cannot_be_stopped",  # ... and the factory has no way to stop it: the roles are started with the command (cli), which has none
     "runs_waiting_for_start_approval",  # a spawned run waits for the person's start approval on the dashboard
     "inbox_unreadable",  # an action in the inbox cannot be read, so none is taken or posted; `inbox_pending` is the last count known
     "github_unreachable",  # GitHub did not answer, or refused; the next tick tries again
@@ -178,6 +200,7 @@ WARNINGS = (
     "kiro_crew_busy",  # Kiro Crew takes no start just now (no free place, starting, closing); the next tick tries again, and it counts as no failure
     "start_way_now_cli",  # this resident process was started without `--start-with app`, and the one before it with that
     "start_way_now_app",  # the other way round
+    "role_efforts_not_passed",  # the roles are started with the kirocrew command, which takes no reasoning effort: every role runs at Kiro Crew's default
 )
 # The short names `Outcome.code` carries, `taken` when the action was done and the others when it was refused. The page
 # has words for each (the design document lists them).
@@ -296,6 +319,8 @@ class Settings:
     cost_ceiling_usd: float = 20.0  # per request, over every unit and stage run
     stage_timeout_seconds: int = 1800  # per stage run
     stage_retries: int = 2  # runs that ended without a result through a fault of their own, per stage, before needs_attention
+    start_approval_wait_seconds: int = 600  # how long a run may wait for a person to allow its start before the factory takes the start back
+    start_retries: int = 3  # starts that were not allowed or were refused, per stage, before needs_attention
     github_writes_per_hour: int = 60
     max_ci_red: int = 3  # red CI runs per unit before needs_attention
     max_not_ready: int = 2  # NOT-READY verdicts, per unit review and per plan check, before needs_attention
@@ -304,6 +329,11 @@ class Settings:
     poll_seconds: int = 60
     max_parallel_runs: int = 1  # stage runs at once; the machine's memory sets this
     role_models: dict[str, str] = field(default_factory=dict)  # a role's model when not the kit's pin
+    role_efforts: dict[str, str] = field(default_factory=dict)  # a role's reasoning effort when not the kit's default (`ROLE_EFFORTS`)
+
+    def effort_of(self, role: str) -> str:
+        """The reasoning effort a role is started with: the one set here, else the kit's default for it."""
+        return self.role_efforts.get(role) or ROLE_EFFORTS[role]
 
     def __post_init__(self):
         if self.repo:
@@ -315,6 +345,8 @@ class Settings:
         for name, low, high in (
             ("stage_timeout_seconds", 60, 86400),
             ("stage_retries", 0, 10),
+            ("start_approval_wait_seconds", 60, 86400),
+            ("start_retries", 0, 10),
             ("github_writes_per_hour", 1, 1000),
             ("max_ci_red", 1, 20),
             ("max_not_ready", 1, 20),
@@ -329,6 +361,9 @@ class Settings:
         for role, model in self.role_models.items():
             _one_of(role, ROLES, "role_models key")
             _matches(model, MODEL_NAME, "role_models value")
+        for role, effort in self.role_efforts.items():  # a role left out runs at the kit's default; an empty value is not a way to say so
+            _one_of(role, ROLES, "role_efforts key")
+            _one_of(effort, EFFORTS, "role_efforts value")
 
 
 # --- the request and its parts ---------------------------------------------------------------------------------------
@@ -431,6 +466,9 @@ class StageRun:
     # from the role's answer, and is relative to the factory's folder.
     outputs: tuple[str, ...]
     note: str  # one redacted line on how it ended; never the task text
+    # The reasoning effort passed on at the start. Empty when the way the roles are started passes none (`Launcher.takes_effort`), and in a
+    # record from before any was passed: the role ran at Kiro Crew's default then.
+    effort: str = ""
 
     def __post_init__(self):
         _one_of(self.stage, tuple(STAGES), "run.stage")
@@ -438,6 +476,7 @@ class StageRun:
         if STAGES[self.stage]["role"] != self.role:
             raise Malformed(f"stage {self.stage} is run by {STAGES[self.stage]['role']}")
         _text(self.model, "run.model", MAX_MODEL_NAME)
+        _one_of(self.effort, ("", *EFFORTS), "run.effort")
         if self.unit_id is not None:
             _matches(self.unit_id, _UNIT_ID, "run.unit_id")
         if STAGES[self.stage]["unit"] != (self.unit_id is not None):

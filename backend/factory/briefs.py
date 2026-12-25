@@ -226,7 +226,7 @@ def task(
         lines += [
             f"The first line of the report is {good} or {bad} and nothing else. {bad} needs a finding that has to be fixed; a wish is not one.",
             "After it, a table of the findings: number, how serious, where, what is wrong, what to do.",
-            "The last line is the word of the first line once more, and nothing else. Write nothing after it: a report that ends in another way is thrown away.",
+            "The last line is the word of the first line once more, and nothing else. Write nothing after it: a report that can be read in two ways is thrown away.",
             "",
         ]
     if can_write:

@@ -47,7 +47,7 @@ from typing import Any
 
 import store as app_files
 
-from .model import LAUNCHERS, SCHEMA_VERSION, START_WAYS, Action, FactoryState, Malformed, Outcome, empty_state, from_json, to_json
+from .model import LAUNCHERS, SCHEMA_VERSION, START_WAYS, Action, FactoryState, Malformed, Outcome, Settings, empty_state, from_json, to_json
 from .store import KEEP_OUTCOMES, RECORD, DuplicateAction, StaleState, Store, UnknownAction
 
 try:
@@ -58,6 +58,8 @@ except ImportError:  # Windows: writers in one program still wait for each other
 # The longest action a page can send: 64 KB of text, each character up to six bytes once written as JSON.
 MAX_ACTION_BYTES = 512 * 1024
 _ACTION_FILE = re.compile(r"(act-[0-9a-f]{12})\.json\Z")
+# The settings that came after the first records were written, with what a factory without them did: `Settings` has their defaults.
+_LATER_SETTINGS = tuple((name, getattr(Settings(), name)) for name in ("start_approval_wait_seconds", "start_retries"))
 _THREADS = threading.Lock()
 
 
@@ -94,6 +96,10 @@ class DiskStore(Store):
             if isinstance(data, dict) and isinstance(data.get("status"), dict):
                 data["status"].setdefault("github_default_branch", None)  # a file from before the status had it is still a good one
                 _start_way_from_cursor(data)
+            _efforts_filled_in(data)
+            if isinstance(data, dict) and isinstance(data.get("settings"), dict):
+                for name, value in _LATER_SETTINGS:  # a file from before a setting was there has its default, which is what it ran with
+                    data["settings"].setdefault(name, value)
             state = from_json(FactoryState, data)
         except FileNotFoundError:
             return empty_state()
@@ -231,6 +237,21 @@ def _start_way_from_cursor(data: dict) -> None:
     for name, known in IN_CURSOR.items():
         value = cursor.pop(name, None) if isinstance(cursor, dict) else None
         data["status"][name] = value if value in known else None
+
+
+def _efforts_filled_in(data: Any) -> None:
+    """A file from before the reasoning effort was passed on has no `role_efforts` in its settings and no `effort` in its runs. Both
+    are read as empty, which is what they were: every role ran at Kiro Crew's default. Anything else about the file is left to
+    `from_json`."""
+    if not isinstance(data, dict):
+        return
+    if isinstance(data.get("settings"), dict):
+        data["settings"].setdefault("role_efforts", {})
+    for request in data.get("requests") if isinstance(data.get("requests"), list) else ():
+        if isinstance(request, dict) and isinstance(request.get("runs"), list):
+            for run in request["runs"]:
+                if isinstance(run, dict):
+                    run.setdefault("effort", "")
 
 
 def _written(value: Any) -> bytes:
