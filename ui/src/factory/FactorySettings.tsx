@@ -1,14 +1,14 @@
 // The factory's settings: the repository and its default branch, the merge
-// method, the four labels, the limits, and a model per role. Saving sends only
-// the fields that changed, as an action the resident process takes on its
-// next round; the box waits for it and reads the settings again.
+// method, the four labels, the limits, and a model and a reasoning effort per
+// role. Saving sends only the fields that changed, as an action the resident
+// process takes on its next round; the box waits for it and reads the settings again.
 //
-// The form is the card itself, in four groups, and its last part is the bar that stays in sight with the button and what
+// The form is the card itself, in five groups, and its last part is the bar that stays in sight with the button and what
 // is wrong. While a save waits there is no form, and what the backend refused is said at the top of the card.
 
 import { Btn } from '@kirocrew/app-sdk/ui'
 import { useEffect, useState, type FormEvent } from 'react'
-import { MERGE_METHODS, ROLES, type Action, type Labels, type Outcome, type Settings, type SettingsBody } from '../factoryTypes'
+import { EFFORTS, MERGE_METHODS, ROLE_EFFORTS, ROLES, type Action, type Labels, type Outcome, type Settings, type SettingsBody } from '../factoryTypes'
 import { Failure, Loading, Screen } from '../Screen'
 import type { Words } from '../words'
 import type { FactoryClient } from './api'
@@ -58,15 +58,17 @@ const REPO = 'ahk-f-settings-repo'
 const LABELS = 'ahk-f-settings-labels'
 const LIMITS = 'ahk-f-settings-limits'
 const MODELS = 'ahk-f-settings-models'
+const EFFORT = 'ahk-f-settings-efforts'
 const TOLD = 'ahk-f-settings-told'
 
-/** The form's text for every field, as typed. */
+/** The form's text for every field, as typed. A role's effort is '' while it is left at the kit's default. */
 interface Draft {
   default_branch: string
   merge_method: string
   labels: Record<keyof Labels, string>
   numbers: Record<NumberField, string>
   role_models: Record<string, string>
+  role_efforts: Record<string, string>
 }
 
 function draftOf(settings: Settings): Draft {
@@ -76,7 +78,15 @@ function draftOf(settings: Settings): Draft {
     labels: { trigger: settings.labels.trigger, approve: settings.labels.approve, stop: settings.labels.stop, state_prefix: settings.labels.state_prefix },
     numbers: Object.fromEntries(NUMBERS.map((key) => [key, String(settings[key])])) as Record<NumberField, string>,
     role_models: Object.fromEntries(RUN_ROLES.map((role) => [role, settings.role_models[role] ?? ''])),
+    role_efforts: Object.fromEntries(RUN_ROLES.map((role) => [role, settings.role_efforts[role] ?? ''])),
   }
+}
+
+/** The map as it is to be sent: the roles the form shows as drawn, the others as they were, and none with an empty value. */
+function perRole(before: Record<string, string>, drawn: Record<string, string>): Record<string, string> | null {
+  const after = Object.fromEntries(Object.entries({ ...before, ...drawn }).map(([role, value]) => [role, value.trim()]).filter(([, value]) => value))
+  const changed = Object.keys(after).length !== Object.keys(before).length || Object.entries(after).some(([role, value]) => before[role] !== value)
+  return changed ? after : null
 }
 
 /** What changed between the settings read and the form, as the body to send; `bad` names the first number the factory would refuse. */
@@ -95,10 +105,11 @@ export function changes(settings: Settings, draft: Draft): { body: SettingsBody;
     if (!text || !fits) return { body, bad: key }
     if (value !== settings[key]) body[key] = value
   }
-  const before = settings.role_models
-  // A model set for a role the form does not show is kept as it is.
-  const models = Object.fromEntries(Object.entries({ ...before, ...draft.role_models }).map(([role, model]) => [role, model.trim()]).filter(([, model]) => model))
-  if (Object.keys(models).length !== Object.keys(before).length || Object.entries(models).some(([role, model]) => before[role] !== model)) body.role_models = models
+  // A model or an effort set for a role the form does not show is kept as it is.
+  const models = perRole(settings.role_models, draft.role_models)
+  if (models) body.role_models = models
+  const efforts = perRole(settings.role_efforts, draft.role_efforts)
+  if (efforts) body.role_efforts = efforts
   return { body, bad: null }
 }
 
@@ -249,6 +260,30 @@ export function FactorySettings({ client, words, base, shown = true, onStatus }:
                 <label key={role} className="ahk-field">
                   <span className="ahk-mono">{role}</span>
                   <input type="text" value={draft.role_models[role] ?? ''} placeholder={words.settings.roleModelDefault} onChange={(event) => set((before) => ({ ...before, role_models: { ...before.role_models, [role]: event.target.value } }))} data-testid={`factory-settings-model-${role}`} />
+                </label>
+              ))}
+            </div>
+          </div>
+          <div className="ahk-f-group" role="group" aria-labelledby={EFFORT}>
+            <h3 id={EFFORT}>{words.settings.roleEfforts}</h3>
+            <p className="ahk-note">{words.settings.roleEffortsNote}</p>
+            <div className="ahk-f-form">
+              {RUN_ROLES.map((role) => (
+                <label key={role} className="ahk-field">
+                  <span className="ahk-mono">{role}</span>
+                  <select value={draft.role_efforts[role] ?? ''} onChange={(event) => set((before) => ({ ...before, role_efforts: { ...before.role_efforts, [role]: event.target.value } }))} data-testid={`factory-settings-effort-${role}`}>
+                    <option value="">{words.settings.roleEffortDefault}</option>
+                    {EFFORTS.map((effort) => (
+                      <option key={effort} value={effort}>
+                        {effort}
+                      </option>
+                    ))}
+                  </select>
+                  {draft.role_efforts[role] ? null : (
+                    <span className="ahk-note" data-testid={`factory-settings-effort-default-${role}`}>
+                      {words.settings.roleEffortIs(ROLE_EFFORTS[role])}
+                    </span>
+                  )}
                 </label>
               ))}
             </div>

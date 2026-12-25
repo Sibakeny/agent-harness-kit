@@ -9,7 +9,7 @@ answered and the machine's approval mode are read as before. The backend's half 
     in-use.json         the resident process's sign that it starts roles this way, given with every tick and every start.
                         Without a fresh one the backend writes nothing and starts nothing
     alive.json          the backend's sign of life. When it is old, nothing is asked
-    <name>.ask.json     one start the resident process asks for: role, model, task, and until when it counts
+    <name>.ask.json     one start the resident process asks for: role, model, reasoning effort, task, and until when it counts
     <name>.taken.json   the same file once the backend took it. What was taken is never started again
     <name>.answer.json  what came of it: the id of the run, or a code of `PASSES` or `REFUSED` with what Kiro Crew said
 
@@ -34,7 +34,7 @@ from pathlib import Path
 
 import store as app_store
 
-from .model import MODEL_NAME, STAGES
+from .model import EFFORTS, MODEL_NAME, STAGES
 from .runner import Board, Busy, Execute, NotInForm, NotStarted, SpawnLauncher, Unsure, read_json
 from .worktree import in_place
 
@@ -95,6 +95,7 @@ class Answer:
 class AppLauncher(SpawnLauncher):
     start_with = "app"
     approves_tools = True
+    takes_effort = True  # `/api/spawn` takes `reasoning_effort`; the ask carries it to the backend
 
     def __init__(
         self, root: Path, run: Execute | None = None, records: Path | None = None, alive: Callable[[int], bool] | None = None,
@@ -120,10 +121,10 @@ class AppLauncher(SpawnLauncher):
         self._mode = super().approval_mode()
         return self._mode
 
-    def start(self, role: str, model: str, task: str) -> str:
+    def start(self, role: str, model: str, task: str, effort: str = "") -> str:
         name = name_of(label_of(task))
-        if name is None or role not in ROLES_STARTED or not MODEL_NAME.match(model):
-            raise NotStarted("the role or the model has no usable name")
+        if name is None or role not in ROLES_STARTED or not MODEL_NAME.match(model) or effort not in ("", *EFFORTS):
+            raise NotStarted("the role, the model or the effort has no usable name")
         if self._mode != "auto":  # a run started this way has every tool approved, whatever the machine is set to
             raise Busy("the approval mode of this machine could not be read, or is not auto any more")
         self._say_in_use()
@@ -135,7 +136,7 @@ class AppLauncher(SpawnLauncher):
         if answer is None:
             if os.path.lexists(place(self._starts, name, "taken")):
                 raise Unsure("the app's backend took this start before")
-            answer = self._ask(name, role, model, task)
+            answer = self._ask(name, role, model, task, effort)
         return self._outcome(answer)
 
     def came_of(self, label: str) -> str | None:
@@ -156,12 +157,14 @@ class AppLauncher(SpawnLauncher):
         except OSError as error:
             raise NotStarted(f"the folder `{FOLDER}` for the starts could not be made or written in", error.strerror or "") from None
 
-    def _ask(self, name: str, role: str, model: str, task: str) -> Answer:
+    def _ask(self, name: str, role: str, model: str, task: str, effort: str) -> Answer:
         if not self._backend_lives():
             raise Busy("the app's backend gives no sign of life: Kiro Crew does not run, or the app is turned off or is an older version")
         try:
             # Written beside its place and renamed into it, so the backend never sees half an ask.
-            app_store.write_json(place(self._starts, name, "ask"), {"role": role, "model": model, "task": task, "good_until": self._clock() + GOOD_FOR})
+            app_store.write_json(
+                place(self._starts, name, "ask"), {"role": role, "model": model, "reasoning_effort": effort, "task": task, "good_until": self._clock() + GOOD_FOR},
+            )
         except OSError as error:
             raise NotStarted("the start could not be written down for the app's backend", error.strerror or "") from None
         for _ in range(round(WAIT / LOOK_EVERY)):

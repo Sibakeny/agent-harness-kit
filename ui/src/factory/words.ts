@@ -265,6 +265,7 @@ export interface FactoryWords {
     runStage: string
     runRole: string
     runModel: string
+    runEffort: string
     runStatus: string
     runStarted: string
     runTook: string
@@ -348,6 +349,11 @@ export interface FactoryWords {
     roleModels: string
     roleModelsNote: string
     roleModelDefault: string
+    roleEfforts: string
+    roleEffortsNote: string
+    roleEffortDefault: string
+    /** Shown faintly beside a role left at the kit's default, with that default. */
+    roleEffortIs: (effort: string) => string
     save: string
     saving: string
     nothingChanged: string
@@ -641,6 +647,7 @@ const JA: FactoryWords = {
     kiro_crew_busy: 'Kiro Crew が混んでいるので、役の開始を待っています。空くと、自分で始めます。待つだけでかまいません。ただし、Kiro Crew が開始を受けたのに役が始まらない事が、同じ工程で 6 回あると、依頼は「要注意」で止まります。',
     start_way_now_cli: '前は --start-with app を付けて始めた工場が、今は付けずに動いています。初めの設定では、役が始まるたびに開始の許可を聞かれます。戻すには、工場を止めて、起動コマンドの最後に --start-with app を付けて始めてください。わざと変えたのなら、このままでかまいません。',
     start_way_now_app: '前は --start-with app を付けずに始めた工場が、今は付けて動いています。役が始まる時も、道具を使う時も、あなたは聞かれません。戻すには、工場を止めて、起動コマンドの最後の --start-with app を外して始めてください。わざと変えたのなら、このままでかまいません。',
+    role_efforts_not_passed: 'いまの始め方（--start-with app 無し）では、役ごとの effort（考える深さ）は役に渡りません。どの役も、Kiro Crew の設定（agent.reasoning_effort）の値で動きます。「設定」の「役ごとの effort」とキットの既定が効くのは、工場を --start-with app 付きで始めた時だけです。',
   },
   outcomes: {
     taken: '工場が受け取りました。',
@@ -849,6 +856,7 @@ const JA: FactoryWords = {
     runStage: '工程',
     runRole: '役',
     runModel: 'モデル',
+    runEffort: 'effort',
     runStatus: '状態',
     runStarted: '開始',
     runTook: '時間',
@@ -933,6 +941,10 @@ const JA: FactoryWords = {
     roleModels: '役ごとのモデル',
     roleModelsNote: '空ならキットの定義のモデルです。',
     roleModelDefault: 'キットの既定',
+    roleEfforts: '役ごとの effort',
+    roleEffortsNote: '役が考える深さ（reasoning effort）です。「キットの既定」なら、横に薄く出ている値で動きます。効くのは --start-with app 付きで始めた工場だけです。付けずに始めた工場では、どの役も Kiro Crew の設定の値で動きます。',
+    roleEffortDefault: 'キットの既定',
+    roleEffortIs: (effort) => `既定は ${effort}`,
     save: '保存',
     saving: '送っています',
     nothingChanged: '変わった項目がありません。',
@@ -1203,6 +1215,7 @@ const EN: FactoryWords = {
     kiro_crew_busy: 'Kiro Crew is busy, so a role waits to start. It starts by itself when there is room. Nothing to do but wait. But if Kiro Crew takes a start and the role never begins, 6 times for one stage, the request stops as "Needs attention".',
     start_way_now_cli: 'The factory now runs without --start-with app, and last time it was started with it. Unless you changed it, Kiro Crew asks for your permission each time a role starts. To go back, stop the factory and start it with --start-with app at the end of the command. If you meant this change, leave it as it is.',
     start_way_now_app: 'The factory now runs with --start-with app, and last time it was started without it. You are not asked before a role starts, nor before it uses a tool. To go back, stop the factory and start it without --start-with app at the end of the command. If you meant this change, leave it as it is.',
+    role_efforts_not_passed: 'Started without --start-with app, the factory cannot pass a reasoning effort to its roles: every role runs at the value Kiro Crew is set to (agent.reasoning_effort). "Effort per role" in Settings and the kit\'s defaults count only when the factory is started with --start-with app.',
   },
   outcomes: {
     taken: 'The factory accepted it.',
@@ -1411,6 +1424,7 @@ const EN: FactoryWords = {
     runStage: 'Stage',
     runRole: 'Role',
     runModel: 'Model',
+    runEffort: 'Effort',
     runStatus: 'Status',
     runStarted: 'Started',
     runTook: 'Took',
@@ -1495,6 +1509,10 @@ const EN: FactoryWords = {
     roleModels: 'Model per role',
     roleModelsNote: "Empty means the model in the kit's definition.",
     roleModelDefault: "the kit's default",
+    roleEfforts: 'Effort per role',
+    roleEffortsNote: 'How hard a role thinks (its reasoning effort). "The kit\'s default" runs it at the value shown faintly beside it. It counts only for a factory started with --start-with app; started without it, every role runs at the value Kiro Crew is set to.',
+    roleEffortDefault: "the kit's default",
+    roleEffortIs: (effort) => `default: ${effort}`,
     save: 'Save',
     saving: 'Sending',
     nothingChanged: 'Nothing changed.',

@@ -107,8 +107,11 @@ class Unsure(Exception):
 class Launcher:
     start_with = "cli"  # which of `model.START_WAYS` it is
     approves_tools = False  # whether every tool of a run it starts is approved, whatever the machine is set to
+    takes_effort = False  # whether the reasoning effort reaches the role: `kirocrew spawn run` has no flag for it
 
-    def start(self, role: str, model: str, task: str) -> str:
+    def start(self, role: str, model: str, task: str, effort: str = "") -> str:
+        """The id of the run. `effort` is one of `model.EFFORTS`, or empty for Kiro Crew's default; a launcher that cannot pass it on
+        leaves it aside (`takes_effort`)."""
         raise NotImplementedError
 
     def board(self) -> Board:
@@ -209,9 +212,10 @@ class SpawnLauncher(Launcher):
         self._records = records
         self._alive = alive or activity.pid_alive
 
-    def start(self, role: str, model: str, task: str) -> str:
+    def start(self, role: str, model: str, task: str, effort: str = "") -> str:
         if role not in ROLES or not MODEL_NAME.match(model):
             raise NotStarted("the role or the model has no usable name")
+        # `effort` is not passed on: the command of Kiro Crew 0.16.1 takes `--agent`, `--crew` and `--model`, and no reasoning effort.
         code, out, err = self._run(["kirocrew", "spawn", "run", "--async", "--agent", role, "--model", model, task])
         if code == 0:
             started = _STARTED.search(out)

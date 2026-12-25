@@ -114,6 +114,9 @@ CHANGED_WAY = {
     "start_way_now_app": "this time the factory was started with `--start-with app`, and last time without it: nobody is asked before a role starts or uses a tool. "
     "To go back, stop it and start it without `--start-with app`",
 }
+# The warning that stays on the page while the roles are started with the kirocrew command: the reasoning effort of the settings
+# and of the kit's defaults reaches a role only through the app's backend (`--start-with app`).
+EFFORTS_NOT_PASSED = "role_efforts_not_passed"
 START_GRACE = 90  # seconds after a start whose fate is not known before the board's silence counts as "it never started"; more than a start may take
 CHECKS_PATIENCE = 4  # stage timeouts that checks which did start may take
 PROTECTION_EVERY = 86400
@@ -195,7 +198,9 @@ class Resident:
         self._new_way = set() if before in (None, now) else {f"start_way_now_{now}"}  # for as long as this process lives
         for code in self._new_way:
             self._say(CHANGED_WAY[code])
-        self._warnings: set[str] = set(self._new_way)
+        # Said in every tick for as long as this process lives: a start the other way, and a way that passes no reasoning effort on.
+        self._always = self._new_way | (set() if launcher.takes_effort else {EFFORTS_NOT_PASSED})
+        self._warnings: set[str] = set(self._always)
         self._notes: dict[str, set[str]] = {}
         self._known: dict[tuple[str, str], float] = {}  # when a run was last seen on a board, for as long as we live
         self._alone: bool | None = None  # whether the run that started last, or was seen waiting for its start, did without a person
@@ -235,7 +240,7 @@ class Resident:
             )
         self._behind = behind >= START_GRACE
         # A request may stand still for as long. The page's words for this code send a person to the log, which has the reason.
-        self._warnings = self._new_way | ({"request_step_failed"} if self._behind else set())
+        self._warnings = self._always | ({"request_step_failed"} if self._behind else set())
         self._notes = {}
         self._heard = set()
         self._asked_for = set()
@@ -311,7 +316,7 @@ class Resident:
         if abs(now - self._said_alive) >= BEAT_EVERY:
             self._said_alive = now
             last = self.state.status
-            warnings = tuple(sorted({one for one in last.warnings if one not in CHANGED_WAY} | self._new_way))
+            warnings = tuple(sorted({one for one in last.warnings if one not in CHANGED_WAY and one != EFFORTS_NOT_PASSED} | self._always))
             alone = last.unattended_possible if self._as_before or runner.asks_before_tools(last.approval_mode) else self._alone
             self._save(status=dataclasses.replace(
                 last, alive=True, pid=os.getpid(), last_tick=now, start_with=self.launcher.start_with, unattended_possible=alone, warnings=warnings,
@@ -1297,6 +1302,11 @@ class Resident:
         spec = json.loads((kit.kit_dir() / f"{role}.json").read_text(encoding="utf-8"))
         return self.settings.role_models.get(role) or spec["model"], "fs_write" in spec["tools"], "execute_bash" in spec["tools"]
 
+    def _effort(self, role: str) -> str:
+        """The reasoning effort that goes with the start and on the record: the settings' or the kit's default. Empty when the launcher
+        cannot pass one on, so the record says what reached Kiro Crew and not what was meant."""
+        return self.settings.effort_of(role) if self.launcher.takes_effort else ""
+
     def _start(self, request: Request) -> None:
         if self.github is None or not self._one_base or _of_before(request) or (request.approval is None and request.input is None):
             return  # without GitHub nothing could be finished (the status says there is no token); without a snapshot there is nothing to read
@@ -1320,7 +1330,7 @@ class Resident:
                 self._save(self._apply(request, "unattended_not_possible", "factory", unit_id, detail=why))
                 return
             attempt = 1 + max((run.attempt for run in request.runs if (run.stage, run.unit_id) == (stage, unit_id)), default=0)
-            run = StageRun(f"{unit_id or '-'}:{stage}:{attempt}", stage, role, model, unit_id, attempt, "starting", None, self.now, None, (), "")
+            run = StageRun(f"{unit_id or '-'}:{stage}:{attempt}", stage, role, model, unit_id, attempt, "starting", None, self.now, None, (), "", effort=self._effort(role))
             lost = machine.uncounted_ends(request, unit_id, run.id)
             if lost and self.now - lost[-1] < (len(lost) - 1) * START_GRACE:
                 continue  # the first is made up for at once; what is in the way of the others may need a person, so each wait is longer
@@ -1365,7 +1375,7 @@ class Resident:
         self._save(request)
         self._asked_for.add((request.id, run.id))
         self._inherited.discard((request.id, run.id))  # also under an id an earlier process used, this start is its own
-        self._begin(request, run, lambda: self.launcher.start(run.role, run.model, task))
+        self._begin(request, run, lambda: self.launcher.start(run.role, run.model, task, run.effort))
 
     def _begin(self, request: Request, run: StageRun, start: Callable[[], str | None]) -> None:
         """Write down what came of a start: of one made now, or of one the launcher has word of only now."""

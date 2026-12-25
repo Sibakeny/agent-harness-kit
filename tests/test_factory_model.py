@@ -101,9 +101,26 @@ class JsonTest(unittest.TestCase):
                 model.from_json(model.Settings, {**defaults, key: bad})
         with self.assertRaises(model.Malformed):
             model.from_json(model.Settings, {**defaults, "role_models": {"ahk-nobody": "haiku"}})
+        for efforts in ({"ahk-nobody": "high"}, {"ahk-developer": "huge"}, {"ahk-developer": ""}, {"ahk-developer": None}):
+            with self.subTest(efforts=efforts), self.assertRaises(model.Malformed):
+                model.from_json(model.Settings, {**defaults, "role_efforts": efforts})
         with self.assertRaises(model.Malformed):
             model.from_json(model.Settings, {**defaults, "labels": {**defaults["labels"], "approve": "factory"}})
         self.assertEqual(model.Labels().of_state("awaiting_approval"), "factory:awaiting-approval")
+
+    def test_every_role_has_a_default_effort_and_the_settings_name_another(self):
+        self.assertEqual(set(model.ROLE_EFFORTS), set(model.ROLES))
+        self.assertTrue(set(model.ROLE_EFFORTS.values()) <= set(model.EFFORTS))
+        self.assertEqual(model.Settings().effort_of("ahk-developer"), "high")
+        self.assertEqual(model.Settings(role_efforts={"ahk-developer": "low"}).effort_of("ahk-developer"), "low")
+        self.assertEqual(model.Settings(role_efforts={"ahk-developer": "low"}).effort_of("ahk-product"), "medium")
+        run = model.to_json(sample.run("intake", sample.T0, "finished"))
+        self.assertEqual(run["effort"], "medium")
+        for effort in ("", *model.EFFORTS):  # empty is what a run started by the command has: nothing was passed on
+            self.assertEqual(model.from_json(model.StageRun, {**run, "effort": effort}).effort, effort)
+        for effort in ("huge", "High", None, 1):
+            with self.subTest(effort=effort), self.assertRaises(model.Malformed):
+                model.from_json(model.StageRun, {**run, "effort": effort})
 
     def test_an_event_names_who_caused_it(self):
         for who in ("person", "role:ahk-nobody", "factory:x", "someone", "github:1"):
@@ -275,6 +292,13 @@ class TypeScriptTest(unittest.TestCase):
         self.assertEqual(consts["OUTCOME_CODES"], list(model.OUTCOME_CODES))
         self.assertEqual(consts["TEXTS"], list(model.TEXTS))
         self.assertEqual(consts["TEXT_STATUSES"], list(model.TEXT_STATUSES))
+        self.assertEqual(consts["EFFORTS"], list(model.EFFORTS))
+
+    def test_the_default_effort_of_every_role_is_the_same_in_the_typescript_file(self):
+        text = TYPESCRIPT.read_text(encoding="utf-8")
+        block = re.search(r"export const ROLE_EFFORTS: Record<Role, Effort> = \{(.*?)\n\}", text, re.S)
+        self.assertIsNotNone(block)
+        self.assertEqual(dict(re.findall(r"'([a-z-]+)': '([a-z]+)'", block.group(1))), model.ROLE_EFFORTS)
 
     def test_every_field_of_every_type_is_in_the_typescript_file(self):
         text = TYPESCRIPT.read_text(encoding="utf-8")
@@ -308,6 +332,13 @@ class DesignDocumentTest(unittest.TestCase):
         for label in (labels.trigger, labels.approve, labels.stop):
             self.assertIn(f"`{label}`", text, label)
         self.assertIn("593e65e42ef515b439b1bab525af6ae4f058f38e", text)  # the Manual's commit
+
+    def test_the_document_has_every_roles_model_and_default_effort_in_one_table(self):
+        text = DESIGN.read_text(encoding="utf-8")
+        for role in model.ROLES:
+            pinned = json.loads((ROOT / "kit" / "agents" / f"{role}.json").read_text(encoding="utf-8"))["model"]
+            line = f"| `{role}` | `{pinned}` | `{model.ROLE_EFFORTS[role]}` |"
+            self.assertIn(line, text, line)
 
     def test_every_transition_row_is_in_the_document(self):
         text = DESIGN.read_text(encoding="utf-8")

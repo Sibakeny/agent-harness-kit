@@ -41,6 +41,12 @@ describe('FactorySettings', () => {
     expect(field('max_parallel_runs').value).toBe('1')
     expect(field('model-ahk-developer').value).toBe('')
     expect(field('model-ahk-developer').getAttribute('placeholder')).toBe('キットの既定')
+    // The effort: a choice, left at the kit's default, which is said faintly beside it.
+    expect(field('effort-ahk-developer').value).toBe('')
+    expect([...field('effort-ahk-developer').querySelectorAll('option')].map((option) => option.value)).toEqual(['', 'low', 'medium', 'high', 'xhigh', 'max'])
+    expect(text('factory-settings-effort-default-ahk-developer')).toBe('既定は high')
+    expect(text('factory-settings-effort-default-ahk-quality')).toBe('既定は medium')
+    expect(screen.queryByTestId('factory-settings-effort-ahk-crew')).toBeNull() // runs no stage
     expect(screen.getByText(ja.cost.ceilingNote)).toBeTruthy()
   })
 
@@ -72,6 +78,8 @@ describe('FactorySettings', () => {
     type('cost_ceiling_usd', '30')
     type('label-approve', 'factory:go')
     type('model-ahk-developer', 'opus')
+    type('effort-ahk-developer', 'xhigh')
+    expect(screen.queryByTestId('factory-settings-effort-default-ahk-developer')).toBeNull() // no longer at the default
     type('merge_method', 'squash')
     await save()
     expect(calls.find((call) => call.name === 'saveSettings')?.args).toEqual([
@@ -80,6 +88,7 @@ describe('FactorySettings', () => {
         labels: { trigger: 'factory', approve: 'factory:go', stop: 'factory:stop', state_prefix: 'factory:' },
         cost_ceiling_usd: 30,
         role_models: { 'ahk-developer': 'opus' },
+        role_efforts: { 'ahk-developer': 'xhigh' },
       } satisfies SettingsBody,
     ])
     expect(text('factory-waiting')).toContain('工場が受け取るまで待っています')
@@ -92,6 +101,17 @@ describe('FactorySettings', () => {
     expect(calls.filter((call) => call.name === 'settings')).toHaveLength(2)
     fireEvent.click(screen.getByTestId('factory-settings-again'))
     expect(screen.getByTestId('factory-settings-form')).toBeTruthy()
+  })
+
+  it("sends a role put back to the kit's default as left out, and keeps an effort set for a role the form does not show", async () => {
+    const settings: Settings = { ...example<Settings>('settings.json'), role_efforts: { 'ahk-quality': 'low', 'ahk-crew': 'max' } }
+    const { calls } = await show({ settings: async () => settings })
+    expect(field('effort-ahk-quality').value).toBe('low')
+    expect(screen.queryByTestId('factory-settings-effort-default-ahk-quality')).toBeNull()
+    type('effort-ahk-quality', '')
+    expect(text('factory-settings-effort-default-ahk-quality')).toBe('既定は medium')
+    await save()
+    expect(calls.find((call) => call.name === 'saveSettings')?.args).toEqual([{ role_efforts: { 'ahk-crew': 'max' } } satisfies SettingsBody])
   })
 
   it('shows a save made before the page was opened as waiting, not the old values as if nothing was sent', async () => {
@@ -221,14 +241,14 @@ describe('FactorySettings', () => {
   /** What a field is marked with, and the sentence that mark leads to. */
   const marksOf = (name: string) => [field(name).getAttribute('aria-invalid'), (field(name).getAttribute('aria-describedby') ?? '').split(' ').filter(Boolean).map((id) => document.getElementById(id)?.textContent).join(' ')]
 
-  it('is one card in four groups, with the button in the bar at its end', async () => {
+  it('is one card in five groups, with the button in the bar at its end', async () => {
     await show()
     const form = screen.getByTestId('factory-settings-form')
     const dock = screen.getByTestId('factory-settings-dock')
     expect(form.matches('.ahk-screen-body > form.ahk-card')).toBe(true)
-    expect(groups()).toEqual([['リポジトリとマージ', true], ['ラベル', true], ['上限', true], ['役ごとのモデル', true]])
+    expect(groups()).toEqual([['リポジトリとマージ', true], ['ラベル', true], ['上限', true], ['役ごとのモデル', true], ['役ごとの effort', true]])
     // How many fields each has, the repository that cannot change among them.
-    expect([...form.querySelectorAll('.ahk-f-group')].map((one) => one.querySelectorAll('.ahk-field').length)).toEqual([3, 4, 10, 10])
+    expect([...form.querySelectorAll('.ahk-f-group')].map((one) => one.querySelectorAll('.ahk-field').length)).toEqual([3, 4, 10, 10, 10])
     expect(form.lastElementChild).toBe(dock)
     expect(dock.contains(screen.getByTestId('factory-settings-save'))).toBe(true)
     expect(screen.getByTestId('factory-settings-save').getAttribute('type')).toBe('submit')

@@ -388,6 +388,11 @@ It is off unless you start the factory with `--start-with app`.
   issues you trust.
 - **It works only where agents need no OK for their tools.** On a machine that
   is set to ask, no role starts at all, and the request says why.
+- **The reasoning effort per role reaches the roles only this way.** The kit's
+  defaults (high for the architect, the developer, the architecture reviewer,
+  the security role and the coordinator, medium for the rest) and "Effort per role" in the factory's
+  Settings go with each start. Started with the command, every role runs at
+  the effort Kiro Crew is set to, and the status page says so.
 
 So far it has run this way only on this app's own repository. To turn it on:
 
