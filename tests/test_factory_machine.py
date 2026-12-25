@@ -314,15 +314,50 @@ class UnitStopsTest(unittest.TestCase):
         request = machine.apply(request, event("review_not_ready", "role:ahk-architecture-reviewer", t + 7, "u1", head=HEAD_2), SETTINGS)
         self.assertEqual((request.state, request.attention.reason), ("needs_attention", "review_not_ready_twice"))
 
-    def test_a_run_that_waits_for_a_tool_approval_stops_at_once(self):
+    def test_a_run_that_waits_for_a_tool_approval_is_started_again_and_stops_at_the_limit(self):
         request, t = self.request, self.t
         request = machine.apply(request, event("ci_red", "github", t + 1, "u1", head=HEAD_1), SETTINGS)
-        request = machine.apply(request, event("run_blocked_on_approval", "factory", t + 2, "u1", detail="ahk-developer: reaped while awaiting approval"), SETTINGS)
+        for attempt in range(1, SETTINGS.start_retries + 1):  # each start that is not allowed is one more try, and no failure of the role
+            request = machine.apply(request, event("run_blocked_on_approval", "factory", t + 1 + attempt, "u1", detail="x", run=f"u1:fix:{attempt}"), SETTINGS)
+            self.assertEqual((request.state, request.unit("u1").state, request.unit("u1").stage_failures), ("building", "fixing", 0))
+        request = machine.apply(request, event("run_blocked_on_approval", "factory", t + 9, "u1", detail="ahk-developer: reaped while awaiting approval", run="u1:fix:4"), SETTINGS)
         self.assertEqual((request.state, request.attention.reason), ("needs_attention", "awaiting_tool_approval"))
         self.assertEqual(request.attention.detail, "ahk-developer: reaped while awaiting approval")
         self.assertEqual(request.unit("u1").resume_to, "fixing")
-        resumed = machine.apply(request, event("resumed", "person:page", t + 3), SETTINGS)
+        resumed = machine.apply(request, event("resumed", "person:page", t + 10), SETTINGS)
         self.assertEqual(resumed.unit("u1").state, "fixing")
+        for attempt in range(5, 5 + SETTINGS.start_retries):  # the resume gives the stage a new budget of starts
+            resumed = machine.apply(resumed, event("run_blocked_on_approval", "factory", t + 10 + attempt, "u1", detail="x", run=f"u1:fix:{attempt}"), SETTINGS)
+            self.assertEqual(resumed.state, "building")
+
+    def test_a_run_that_waits_for_a_tool_approval_stops_at_once_without_start_retries(self):
+        request, t = self.request, self.t
+        once = dataclasses.replace(SETTINGS, start_retries=0)
+        request = machine.apply(request, event("ci_red", "github", t + 1, "u1", head=HEAD_1), once)
+        request = machine.apply(request, event("run_blocked_on_approval", "factory", t + 2, "u1", detail="ahk-developer: reaped while awaiting approval", run="u1:fix:1"), once)
+        self.assertEqual((request.state, request.attention.reason, request.unit("u1").resume_to), ("needs_attention", "awaiting_tool_approval", "fixing"))
+
+    def test_the_cost_ceiling_is_the_one_stop_the_factory_ends_by_itself(self):
+        request, t = self.request, self.t
+        stopped = machine.apply(request, event("cost_ceiling_reached", "factory", t + 1, detail="21.50 of 20.00 US dollars are spent", ceiling=20.0), SETTINGS)
+        self.assertEqual(stopped.events[-1].data["ceiling"], 20.0)
+        resumed = machine.apply(stopped, event("resumed", "factory", t + 2, detail="the cost ceiling was raised"), SETTINGS)
+        self.assertEqual((resumed.state, resumed.attention, resumed.unit("u1").state), ("building", None, "awaiting_ci"))
+        for other in ("ci_red_repeatedly", "awaiting_tool_approval"):  # every other stop waits for a person
+            with self.subTest(other):
+                blocked = machine.apply(request, event("ci_red", "github", t + 1, "u1", head=HEAD_1), SETTINGS)  # fixing
+                if other == "ci_red_repeatedly":
+                    for round_ in range(1, SETTINGS.max_ci_red):
+                        for kind, who in (("fix_done", "role:ahk-developer"), ("verify_passed", "factory")):
+                            blocked = machine.apply(blocked, event(kind, who, t + 1 + round_, "u1"), SETTINGS)
+                        blocked = machine.apply(blocked, event("pr_ready", "factory", t + 1 + round_, "u1", number=101, url=f"https://github.com/{REPO}/pull/101", head=HEAD_1), SETTINGS)
+                        blocked = machine.apply(blocked, event("ci_red", "github", t + 1 + round_, "u1", head=HEAD_1), SETTINGS)
+                else:
+                    blocked = machine.apply(blocked, event("run_blocked_on_approval", "factory", t + 2, "u1", detail="x"), dataclasses.replace(SETTINGS, start_retries=0))
+                self.assertEqual((blocked.state, blocked.attention.reason), ("needs_attention", other))
+                with self.assertRaises(machine.IllegalTransition):
+                    machine.apply(blocked, event("resumed", "factory", t + 20), SETTINGS)
+                self.assertEqual(machine.apply(blocked, event("resumed", "person:page", t + 20), SETTINGS).state, "building")
 
     def test_the_cost_ceiling_stops_the_request_and_resume_goes_back_to_where_it_was(self):
         request, t = self.request, self.t
@@ -617,10 +652,64 @@ class UnitStopsTest(unittest.TestCase):
             machine.apply(done, event("cancelled", "person:page", done.updated_at + 1), SETTINGS)
 
 
+class StartRetriesTest(unittest.TestCase):
+    """A start nobody allowed, or that Kiro Crew refused, is asked for again `start_retries` times per stage before a person looks."""
+
+    def blocked(self, request, at: float, run: str, settings=SETTINGS, unit_id: str | None = None):
+        return machine.apply(request, event("run_blocked_on_approval", "factory", at, unit_id, detail=f"{run}: not allowed", run=run), settings)
+
+    def test_the_request_stays_where_it_is_until_the_limit_and_the_count_is_the_stages_own(self):
+        request = machine.apply(sample.issue_request(), event("intake_started", "factory", sample.T0 + 1), SETTINGS)
+        t = request.updated_at
+        for attempt in range(1, SETTINGS.start_retries + 1):
+            request = self.blocked(request, t + attempt, f"-:intake:{attempt}")
+            self.assertEqual((request.state, request.stage_failures, request.attention), ("intake", 0, None))
+        stopped = self.blocked(request, t + 9, "-:intake:4")
+        self.assertEqual((stopped.state, stopped.attention.reason, stopped.attention.resume_to), ("needs_attention", "awaiting_tool_approval", "intake"))
+        self.assertEqual(stopped.attention.detail, "-:intake:4: not allowed")
+        resumed = machine.apply(stopped, event("resumed", "person:page", t + 10), SETTINGS)
+        self.assertEqual(self.blocked(resumed, t + 11, "-:intake:5").state, "intake")  # a new budget after the resume
+        # Two stages of one state: each has its own count.
+        checking = sample.to_approval(sample.issue_request())
+        checking = dataclasses.replace(checking, state="plan_check", resume_to=None)
+        t = checking.updated_at
+        for attempt in range(1, SETTINGS.start_retries + 1):
+            checking = self.blocked(checking, t + attempt, f"-:plan_check_product:{attempt}")
+            checking = self.blocked(checking, t + attempt, f"-:plan_check_architecture:{attempt}")
+            self.assertEqual(checking.state, "plan_check")
+        self.assertEqual(self.blocked(checking, t + 9, "-:plan_check_product:4").state, "needs_attention")
+        # Without retries the first one stops the request, as before.
+        first = machine.apply(sample.issue_request(), event("intake_started", "factory", sample.T0 + 1), SETTINGS)
+        self.assertEqual(self.blocked(first, first.updated_at + 1, "-:intake:1", dataclasses.replace(SETTINGS, start_retries=0)).state, "needs_attention")
+
+    def test_the_count_is_the_units_own_and_stops_only_that_unit(self):
+        building = sample.to_building(sample.issue_request())
+        t = building.updated_at
+        request = machine.apply(building, event("unit_started", "factory", t + 1, "u1"), SETTINGS)
+        for attempt in range(1, SETTINGS.start_retries + 1):
+            request = self.blocked(request, t + 1 + attempt, f"u1:implement:{attempt}", unit_id="u1")
+            self.assertEqual((request.state, request.unit("u1").state, request.unit("u1").stage_failures), ("building", "implementing", 0))
+        self.assertEqual(len(machine.blocked_starts(request, "u1", "u1:implement:4")), SETTINGS.start_retries)
+        # Those of one unit are not the other's, nor the request's own.
+        self.assertEqual((machine.blocked_starts(request, "u2", "u2:implement:1"), machine.blocked_starts(request, None, "-:intake:1")), ([], []))
+        stopped = self.blocked(request, t + 9, "u1:implement:4", unit_id="u1")
+        self.assertEqual((stopped.state, stopped.unit("u1").state, stopped.attention.reason, stopped.attention.unit_id), ("needs_attention", "failed", "awaiting_tool_approval", "u1"))
+        self.assertEqual(stopped.unit("u2").state, building.unit("u2").state)
+
+    def test_a_blocked_start_is_no_failure_of_the_role(self):
+        request = machine.apply(sample.issue_request(), event("intake_started", "factory", sample.T0 + 1), SETTINGS)
+        t = request.updated_at
+        request = machine.apply(request, event("run_failed", "factory", t + 1, detail="x", run="-:intake:1"), SETTINGS)
+        request = self.blocked(request, t + 2, "-:intake:2")
+        self.assertEqual((request.state, request.stage_failures), ("intake", 1))
+        request = machine.apply(request, event("run_failed", "factory", t + 3, detail="x", run="-:intake:3"), SETTINGS)
+        self.assertEqual((request.state, request.stage_failures), ("intake", 2))  # `stage_retries` 2 are not spent by the blocked start
+
+
 class CancelStoppedTest(unittest.TestCase):
     """A stopped request can be cancelled, whatever stopped it, and what is left reads as a finished record."""
 
-    ONCE = dataclasses.replace(SETTINGS, stage_retries=0, max_ci_red=1, max_not_ready=1, max_verify_failed=1, max_merge_failed=1)
+    ONCE = dataclasses.replace(SETTINGS, stage_retries=0, start_retries=0, max_ci_red=1, max_not_ready=1, max_verify_failed=1, max_merge_failed=1)
 
     def stops(self):
         """(name, request in needs_attention) for every reason, at the request's level and in a unit, each reached by its events."""

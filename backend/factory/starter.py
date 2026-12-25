@@ -9,8 +9,11 @@ this program ended before it could write the answer. An ask names a run, and the
 one that waits for exactly this start. The record is in a folder closed to agents (`store.RECORD`), like the asks: a role
 cannot add a start of its own just by writing a file in one of the two.
 
-`start_role` is the one place that speaks to Kiro Crew. Neither the app's secret nor the token made with it is ever written
-anywhere: not in an answer, not in an error, not in a line of the log.
+A stop (`<name>.stop.json`) is taken the same way, and ends the run only when the record has it as one the resident process
+gave up on, under the id the stop names.
+
+`start_role` and `stop_run` are the two places that speak to Kiro Crew. Neither the app's secret nor the token made with it is
+ever written anywhere: not in an answer, not in an error, not in a line of the log.
 """
 from __future__ import annotations
 
@@ -34,7 +37,7 @@ from . import runner
 from .disk_store import DiskStore, UnreadableState
 from .model import EFFORTS, MODEL_NAME, TERMINAL_REQUEST_STATES, FactoryState, Request, StageRun
 from .redact import MASK
-from .starts import FOLDER, GOOD_FOR, IN_USE, ROLES_STARTED, UNSURE, age, clear, is_time, label_of, name_of, place
+from .starts import FOLDER, GIVEN_UP, GOOD_FOR, IN_USE, ROLES_STARTED, UNSURE, age, clear, is_time, label_of, name_of, place
 from .worktree import in_place
 
 BEAT = 5.0  # seconds between two signs of life
@@ -47,7 +50,9 @@ STANDS_STILL = (*TERMINAL_REQUEST_STATES, "needs_attention")  # nothing is start
 
 _NAME = r"(req-[0-9a-f]{12}\.(?:-|u[1-9][0-9]?)\.[a-z_]{1,40}\.[1-9][0-9]?)"  # what `starts.name_of` makes
 _ASK = re.compile(rf"{_NAME}\.ask\.json\Z")
-_LEFT = re.compile(rf"{_NAME}\.(?:taken|answer|withdrawn)\.json\Z")
+_STOP = re.compile(rf"{_NAME}\.stop\.json\Z")
+_LEFT = re.compile(rf"{_NAME}\.(?:taken|answer|withdrawn|stopping|stopped)\.json\Z")
+_RUN_ID = re.compile(r"[0-9a-f]{16}\Z")
 
 
 class Refused(Exception):
@@ -71,17 +76,7 @@ def start_role(role: str, model: str, task: str, in_time: Callable[[], bool], ef
     start as `reasoning_effort`, one of `model.EFFORTS` or empty for Kiro Crew's default; the command the other way has no flag
     for it, so this is the one place it reaches a role.
     """
-    environ = os.environ if environ is None else environ
-    app, secret = environ.get("KIROCREW_APP_NAME") or "agent-harness-kit", environ.get("KIROCREW_PROXY_SECRET", "")
-    where = _gateway(environ, secret)
-    try:
-        status, said = _post(where, f"/api/apps/{quote(app, safe='')}/token", {}, {"X-App-Secret": secret}, 10)
-    except (OSError, http.client.HTTPException):
-        raise Refused("no_answer") from None
-    token = said.get("token")
-    if status != 200 or not isinstance(token, str) or not token:
-        raise Refused("busy" if status == 429 or status >= 500 else "no_token", f"HTTP {status}")  # nothing began for sure
-
+    where, secret, token = _token(os.environ if environ is None else environ)
     if not in_time():
         raise Refused("late")
     ask = {"agent": copy_of(role), "model": model, "reasoning_effort": effort, "task": task, "approval_mode": "auto", "silent": True}
@@ -93,7 +88,7 @@ def start_role(role: str, model: str, task: str, in_time: Callable[[], bool], ef
     for hidden in (secret, token, quote(token, safe="")):
         error = error.replace(hidden, MASK)
     note = error or f"HTTP {status}"
-    if status == 200 and isinstance(run_id, str) and re.fullmatch(r"[0-9a-f]{16}", run_id):
+    if status == 200 and isinstance(run_id, str) and _RUN_ID.match(run_id):
         return run_id  # also of a run that waits for a free place: it has its id, and the list shows it
     if status in (429, 503) or said.get("code") == "app_permission_unavailable" or runner.passes_by_itself(error):
         raise Refused("busy", note)
@@ -102,6 +97,51 @@ def start_role(role: str, model: str, task: str, in_time: Callable[[], bool], ef
     if 400 <= status < 500:
         raise Refused("refused", note)
     raise Refused(UNSURE, note)
+
+
+def stop_run(run_id: str, environ: Mapping[str, str] | None = None) -> str:
+    """End one of the app's own runs, or take back a start of one that has not begun, and say what came of it: `stopped`, or `gone`
+    when nothing of that id is there to end. `Refused` with a code of `starts.STOP_PASSES` when it may work later, with any other when
+    it will not: Kiro Crew lets an app end only the runs the app started.
+
+    How Kiro Crew 0.16.1 is asked, read in its code: `DELETE /api/spawn/<id>` with the token a start uses. It ends a run that works,
+    cancels one that waits for a place or for a person, and answers `cancelled: false` for one that ended already.
+    """
+    environ = os.environ if environ is None else environ
+    where, secret, token = _token(environ)
+    try:
+        status, said = _send(where, "DELETE", f"/api/spawn/{quote(run_id, safe='')}?token={quote(token, safe='')}", None, {}, 30)
+    except (OSError, http.client.HTTPException) as error:
+        raise Refused(UNSURE, type(error).__name__) from None  # it may have come through; asking again ends the run no more than once
+    error, code = str(said.get("error") or ""), said.get("code")
+    for hidden in (secret, token, quote(token, safe="")):
+        error = error.replace(hidden, MASK)
+    note = error or f"HTTP {status}"
+    if status == 200 and said.get("ok") is True:
+        return "stopped" if said.get("cancelled") is True else "gone"
+    if status == 404 and code != "task_scope_denied":
+        return "gone"
+    if status in (401, 403, 404):
+        raise Refused("no_permission", note)
+    if status in (409, 429) or status >= 500:
+        raise Refused("busy", note)
+    if 400 <= status < 500:
+        raise Refused("refused", note)
+    raise Refused(UNSURE, note)
+
+
+def _token(environ: Mapping[str, str]) -> tuple[tuple[str, int], str, str]:
+    """Where Kiro Crew is, the app's secret, and a token of a few minutes bought with it. Nothing has begun when this raises."""
+    app, secret = environ.get("KIROCREW_APP_NAME") or "agent-harness-kit", environ.get("KIROCREW_PROXY_SECRET", "")
+    where = _gateway(environ, secret)
+    try:
+        status, said = _post(where, f"/api/apps/{quote(app, safe='')}/token", {}, {"X-App-Secret": secret}, 10)
+    except (OSError, http.client.HTTPException):
+        raise Refused("no_answer") from None
+    token = said.get("token")
+    if status != 200 or not isinstance(token, str) or not token:
+        raise Refused("busy" if status == 429 or status >= 500 else "no_token", f"HTTP {status}")
+    return where, secret, token
 
 
 def copy_of(role: str) -> str:
@@ -125,6 +165,10 @@ def _gateway(environ: Mapping[str, str], secret: str) -> tuple[str, int]:
 
 
 def _post(where: tuple[str, int], path: str, body: dict, headers: dict[str, str], seconds: float) -> tuple[int, dict]:
+    return _send(where, "POST", path, body, headers, seconds)
+
+
+def _send(where: tuple[str, int], method: str, path: str, body: dict | None, headers: dict[str, str], seconds: float) -> tuple[int, dict]:
     """One request. No redirect is followed and no proxy is used. `Refused` when there was nobody to send it to."""
     link = http.client.HTTPConnection(*where, timeout=seconds)
     try:
@@ -132,7 +176,7 @@ def _post(where: tuple[str, int], path: str, body: dict, headers: dict[str, str]
             link.connect()
         except OSError:
             raise Refused("no_answer") from None
-        link.request("POST", path, json.dumps(body).encode(), {"Content-Type": "application/json", **headers})
+        link.request(method, path, None if body is None else json.dumps(body).encode(), {"Content-Type": "application/json", **headers})
         answer = link.getresponse()
         try:
             said = json.loads(answer.read(256 * 1024))
@@ -147,11 +191,14 @@ def _post(where: tuple[str, int], path: str, body: dict, headers: dict[str, str]
 
 
 class Starter:
-    def __init__(self, data: Path, begin: Callable[[str, str, str, Callable[[], bool], str], str] = start_role, clock: Callable[[], float] = time.time):
+    def __init__(
+        self, data: Path, begin: Callable[[str, str, str, Callable[[], bool], str], str] = start_role, clock: Callable[[], float] = time.time,
+        end: Callable[[str], str] = stop_run,
+    ):
         root = data.resolve() / "factory"
         self._folder = root / FOLDER
         self._store = DiskStore(root)
-        self._begin = begin
+        self._begin, self._end = begin, end
         self._clock = clock
         self._signed = self._tidied = float("-inf")
 
@@ -162,11 +209,18 @@ class Starter:
             if not alone:
                 return  # another backend of this app does it, and gives the sign of life
             self._sign()
-            for name in sorted(found[1] for one in os.listdir(self._folder) if (found := _ASK.match(one))):
+            names = sorted(os.listdir(self._folder))
+            for name in (found[1] for one in names if (found := _ASK.match(one))):
                 try:
                     self._take(name)
                 except Exception as error:  # noqa: BLE001 - one that cannot be handled keeps no other from its start
                     print(f"agent-harness-kit: a start could not be handled ({type(error).__name__})", file=sys.stderr, flush=True)
+                self._sign()
+            for name in (found[1] for one in names if (found := _STOP.match(one))):
+                try:
+                    self._take_stop(name)
+                except Exception as error:  # noqa: BLE001
+                    print(f"agent-harness-kit: a stop could not be handled ({type(error).__name__})", file=sys.stderr, flush=True)
                 self._sign()
             if abs(self._clock() - self._tidied) >= TIDY_EVERY:
                 self._tidied = self._clock()
@@ -227,8 +281,49 @@ class Starter:
             raise Refused("hour")
         return self._begin(role, model, task, in_time, effort)
 
+    def _take_stop(self, name: str) -> None:
+        """End the run a stop names, once the record is seen to have it as one that was given up, and write what came of it."""
+        stop, stopping = place(self._folder, name, "stop"), place(self._folder, name, "stopping")
+        try:
+            os.rename(stop, stopping)
+        except FileNotFoundError:
+            return  # taken in this very moment
+        clear(place(self._folder, name, "stopped"))
+        run_id = ""
+        try:
+            run_id = self._given_up(name, stopping)
+            answer = {"id": run_id, "code": self._end(run_id), "note": ""}
+        except Refused as why:
+            answer = {"id": run_id, "code": why.code, "note": why.note[:MAX_NOTE]}
+        except Exception as error:  # noqa: BLE001 - whatever it is, nobody can say that the run was not ended
+            answer = {"id": run_id, "code": UNSURE, "note": type(error).__name__}
+        app_store.write_json(place(self._folder, name, "stopped"), {**answer, "at": self._clock()})
+        clear(stopping)
+
+    def _given_up(self, name: str, stopping: Path) -> str:
+        """The id a stop names, when the record has that run, under that id, as one the resident process gave up on."""
+        try:
+            asked = runner.read_json(stopping)
+        except runner.NotInForm:
+            raise Refused("bad_ask") from None
+        run_id = asked.get("id")
+        if not isinstance(run_id, str) or not _RUN_ID.match(run_id):
+            raise Refused("bad_ask")
+        try:
+            state = self._store.load()
+        except UnreadableState:
+            raise Refused("no_record") from None
+        given_up = {
+            name_of(runner.label(request.id, run.unit_id, run.stage, run.attempt)): run
+            for request in state.requests for run in request.runs if run.status in GIVEN_UP and run.ref is not None
+        }
+        run = given_up.get(name)
+        if run is None or run.ref.id != run_id:
+            raise Refused("not_on_record")
+        return run_id
+
     def _tidy(self) -> None:
-        """Take away the files of starts that are settled. Those of a run that still waits for its id stay, however old."""
+        """Take away the files of starts that are settled, and of stops. Those of a run that still waits for its id stay, however old."""
         try:
             unstarted = _unstarted(self._store.load())
         except UnreadableState:

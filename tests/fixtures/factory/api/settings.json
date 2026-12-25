@@ -11,6 +11,8 @@
   "cost_ceiling_usd": 20.0,
   "stage_timeout_seconds": 1800,
   "stage_retries": 2,
+  "start_approval_wait_seconds": 600,
+  "start_retries": 3,
   "github_writes_per_hour": 60,
   "max_ci_red": 3,
   "max_not_ready": 2,

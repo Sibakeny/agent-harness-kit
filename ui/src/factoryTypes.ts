@@ -66,7 +66,7 @@ export const MERGE_METHODS = ['merge', 'squash'] as const
 export type MergeMethod = (typeof MERGE_METHODS)[number]
 
 /** The short names `FactoryStatus.warnings` carries; the status page has words for each. */
-export const WARNINGS = ['token_is_owner_login', 'default_branch_unprotected', 'github_writes_waiting', 'gateway_unreachable', 'timed_out_run_still_alive', 'runs_waiting_for_start_approval', 'inbox_unreadable', 'github_unreachable', 'request_step_failed', 'default_branch_mismatch', 'kiro_crew_busy', 'start_way_now_cli', 'start_way_now_app', 'role_efforts_not_passed'] as const
+export const WARNINGS = ['token_is_owner_login', 'default_branch_unprotected', 'github_writes_waiting', 'gateway_unreachable', 'timed_out_run_still_alive', 'timed_out_run_cannot_be_stopped', 'runs_waiting_for_start_approval', 'inbox_unreadable', 'github_unreachable', 'request_step_failed', 'default_branch_mismatch', 'kiro_crew_busy', 'start_way_now_cli', 'start_way_now_app', 'role_efforts_not_passed'] as const
 export type Warning = (typeof WARNINGS)[number]
 
 /** The short names `Outcome.code` carries: `taken` when the action was done, the others when it was refused. */
@@ -97,6 +97,8 @@ export interface Settings {
   cost_ceiling_usd: number
   stage_timeout_seconds: number
   stage_retries: number
+  start_approval_wait_seconds: number
+  start_retries: number
   github_writes_per_hour: number
   max_ci_red: number
   max_not_ready: number

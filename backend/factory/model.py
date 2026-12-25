@@ -189,7 +189,8 @@ WARNINGS = (
     "default_branch_unprotected",  # no required status check or force pushes allowed on the default branch
     "github_writes_waiting",  # a write that moves the state waits for the hourly write budget
     "gateway_unreachable",  # `kirocrew spawn list` did not answer
-    "timed_out_run_still_alive",  # a run recorded as timed out is still listed by the gateway; stop it on the dashboard
+    "timed_out_run_still_alive",  # a run recorded as timed out is still listed by the gateway; the factory asks for its stop, or a person stops it
+    "timed_out_run_cannot_be_stopped",  # ... and the factory has no way to stop it: the roles are started with the command (cli), which has none
     "runs_waiting_for_start_approval",  # a spawned run waits for the person's start approval on the dashboard
     "inbox_unreadable",  # an action in the inbox cannot be read, so none is taken or posted; `inbox_pending` is the last count known
     "github_unreachable",  # GitHub did not answer, or refused; the next tick tries again
@@ -317,6 +318,8 @@ class Settings:
     cost_ceiling_usd: float = 20.0  # per request, over every unit and stage run
     stage_timeout_seconds: int = 1800  # per stage run
     stage_retries: int = 2  # runs that ended without a result through a fault of their own, per stage, before needs_attention
+    start_approval_wait_seconds: int = 600  # how long a run may wait for a person to allow its start before the factory takes the start back
+    start_retries: int = 3  # starts that were not allowed or were refused, per stage, before needs_attention
     github_writes_per_hour: int = 60
     max_ci_red: int = 3  # red CI runs per unit before needs_attention
     max_not_ready: int = 2  # NOT-READY verdicts, per unit review and per plan check, before needs_attention
@@ -341,6 +344,8 @@ class Settings:
         for name, low, high in (
             ("stage_timeout_seconds", 60, 86400),
             ("stage_retries", 0, 10),
+            ("start_approval_wait_seconds", 60, 86400),
+            ("start_retries", 0, 10),
             ("github_writes_per_hour", 1, 1000),
             ("max_ci_red", 1, 20),
             ("max_not_ready", 1, 20),

@@ -123,6 +123,23 @@ class StateFileTest(Folder):
             self.put("state.json", newer)
             self.store.load()
 
+    def test_a_state_from_before_the_start_settings_were_there_is_read_with_their_defaults(self):
+        self.store.save(dataclasses.replace(sample.sample_state(), revision=1))
+        data = json.loads((self.folder / "state.json").read_bytes())
+        for name in ("start_approval_wait_seconds", "start_retries"):
+            data["settings"].pop(name)
+        self.put("state.json", json.dumps(data))
+        state = self.again().load()
+        self.assertEqual((state.settings.start_approval_wait_seconds, state.settings.start_retries), (600, 3))
+        self.assertEqual(state.requests, sample.sample_state().requests)
+        store = self.again()
+        store.save(dataclasses.replace(store.load(), revision=2))
+        self.assertEqual(json.loads((self.folder / "state.json").read_bytes())["settings"]["start_retries"], 3)
+        for broken in ({**data, "settings": {**data["settings"], "start_retries": "3"}}, {**data, "settings": {**data["settings"], "start_approval_wait_seconds": 59}}):
+            self.put("state.json", json.dumps(broken))
+            with self.assertRaises(disk_store.UnreadableState):
+                self.again().load()
+
     def test_a_state_from_before_the_status_named_githubs_default_branch_is_read(self):
         self.store.save(dataclasses.replace(sample.sample_state(), revision=1))
         data = json.loads((self.folder / "state.json").read_bytes())

@@ -1587,7 +1587,7 @@ var tt = "~/.kiro/crew/apps/agent-harness-kit", nt = "https://github.com/Sibaken
 				before: "理由は、「詳細」と、下の「実行」の表の「メモ」にあります。時間が足りない時は、「設定」の「工程 1 回の上限（秒）」を上げます。Kiro Crew に届かない時は、Kiro Crew を起動します。それから再開します。"
 			},
 			awaiting_tool_approval: {
-				what: "役の開始の許可が出ないまま、止まりました。",
+				what: "役の開始の許可が出ないまま、止まりました。工場は「設定」の回数だけ起動をやり直してから止まっています。",
 				before: "これは計画の承認とは別の、Kiro Crew の開始の許可です。ダッシュボードを開いたまま「再開」を押すと、新しい許可の問いがこのページに出ます。断る時とボタンが出ない時は、Approvals で答えてください。",
 				readme: "くわしくは README の「Before you start it」"
 			},
@@ -1597,8 +1597,8 @@ var tt = "~/.kiro/crew/apps/agent-harness-kit", nt = "https://github.com/Sibaken
 				readme: "くわしくは README の「Before you start it」"
 			},
 			cost_ceiling: {
-				what: "費用が上限に達しました。",
-				before: "続けるなら、「設定」で上限を上げてから再開します。やめるなら取り消します。"
+				what: "費用が上限に達しました。新しい役は始めず、動いていた役は最後まで動きます。",
+				before: "続けるなら、「設定」で上限を使った額より大きくします。次の見回りで工場が自分で再開するので、「再開」は要りません。やめるなら取り消します。"
 			},
 			merge_failed_repeatedly: {
 				what: "PR を既定ブランチに入れられませんでした。",
@@ -1655,7 +1655,8 @@ var tt = "~/.kiro/crew/apps/agent-harness-kit", nt = "https://github.com/Sibaken
 			default_branch_unprotected: "既定ブランチを守る決まりが足りません。GitHub のルールセットで、必須チェックと force push の禁止を付けると安全です。無くても、工場はテストとレビューが通った物だけを入れます。",
 			github_writes_waiting: "1 時間の GitHub への書き込みが上限に達したので、issue のコメントとラベルの更新を次の見回りに回しています。依頼は先に進みます。待つだけでかまいません。",
 			gateway_unreachable: "Kiro Crew に届きません。Kiro Crew を起動してください。",
-			timed_out_run_still_alive: "時間切れにした実行がまだ動いています。ダッシュボードで止めてください。",
+			timed_out_run_still_alive: "時間切れにした実行がまだ動いています。工場は Kiro Crew に止めるよう頼んでいます。止まらない時は、ダッシュボードで止めてください。",
+			timed_out_run_cannot_be_stopped: "時間切れにした実行を、工場は止められません。コマンド（cli）で役を始めている時は止める手段が無く、--start-with app でも Kiro Crew が断る事があります。ダッシュボードでその実行を止めてください。",
 			runs_waiting_for_start_approval: "役の実行が、開始の許可を待っています。一覧からその依頼を開くと、詳細ページで許可できます。断る時とボタンが出ない時は、Kiro Crew のダッシュボードの Approvals で答えてください。",
 			inbox_unreadable: "読めない操作のファイルがあります。直すまで、画面からの操作は進みません。アプリのデータの factory/record/inbox フォルダで、ファイルの権限と中身を確かめてください。",
 			github_unreachable: "GitHub に届かないか、断られました。次の見回りでやり直します。続く時は、ネットと、この機械の gh のログインを確かめてください。",
@@ -1969,6 +1970,8 @@ var tt = "~/.kiro/crew/apps/agent-harness-kit", nt = "https://github.com/Sibaken
 			cost_ceiling_usd: "依頼ごとの費用の上限（ドル）",
 			stage_timeout_seconds: "工程 1 回の上限（秒）",
 			stage_retries: "結果を返さなかった実行のやり直し回数",
+			start_approval_wait_seconds: "開始の許可を待つ上限（秒）。過ぎると工場が起動を取り下げ、もう一度始めます",
+			start_retries: "許可が出なかった起動のやり直し回数（工程ごと）",
 			github_writes_per_hour: "1 時間の GitHub への書き込み数",
 			max_ci_red: "unit ごとの赤い CI の回数",
 			max_not_ready: "NOT-READY の回数（unit のレビュー、計画の審査、それぞれ）",
@@ -2204,7 +2207,7 @@ var tt = "~/.kiro/crew/apps/agent-harness-kit", nt = "https://github.com/Sibaken
 				before: "The reason is in \"Detail\", and in the Note column under Runs. If it took too long, raise \"Time limit of one stage run (seconds)\" in Settings. If Kiro Crew cannot be reached, start Kiro Crew. Then resume."
 			},
 			awaiting_tool_approval: {
-				what: "A role was not given permission to start.",
+				what: "A role was not given permission to start. The factory asked again as often as Settings allow, then stopped.",
 				before: "This is Kiro Crew's permission to start, not the approval of the plan. Keep the dashboard open and press \"Resume\". The new question appears on this page, where you can allow it. To refuse, or if there is no button, use Approvals.",
 				readme: "More in \"Before you start it\" in the README"
 			},
@@ -2214,8 +2217,8 @@ var tt = "~/.kiro/crew/apps/agent-harness-kit", nt = "https://github.com/Sibaken
 				readme: "More in \"Before you start it\" in the README"
 			},
 			cost_ceiling: {
-				what: "The cost reached the ceiling.",
-				before: "To go on, raise it in Settings, then resume. To stop here, cancel."
+				what: "The cost reached the ceiling. No new role starts; the roles at work finish.",
+				before: "To go on, raise the ceiling in Settings to more than what is spent. The factory resumes by itself on its next round, so Resume is not needed. To stop here, cancel."
 			},
 			merge_failed_repeatedly: {
 				what: "The pull request could not be merged.",
@@ -2272,7 +2275,8 @@ var tt = "~/.kiro/crew/apps/agent-harness-kit", nt = "https://github.com/Sibaken
 			default_branch_unprotected: "The default branch is not fully guarded. A GitHub ruleset with a required check and a ban on force pushes makes it safer. Without one, the factory still merges only what passed the checks and the review.",
 			github_writes_waiting: "GitHub writes reached the hourly limit, so issue comments and labels wait for the next round. The requests themselves move on. Nothing to do but wait.",
 			gateway_unreachable: "Kiro Crew cannot be reached. Start Kiro Crew.",
-			timed_out_run_still_alive: "A run that timed out is still alive. Stop it from the dashboard.",
+			timed_out_run_still_alive: "A run that timed out is still alive. The factory has asked Kiro Crew to end it. If it stays, stop it from the dashboard.",
+			timed_out_run_cannot_be_stopped: "The factory cannot stop a run that timed out: started with the command (cli) it has no way to, and started with --start-with app Kiro Crew may refuse. Stop the run from the dashboard.",
 			runs_waiting_for_start_approval: "A run is waiting for permission to start. Open its request from the list to allow it on its page. To refuse, or if there is no button, use Approvals in the Kiro Crew dashboard.",
 			inbox_unreadable: "An action file cannot be read, so no button pressed on this page takes effect until it is fixed. Check the permissions and contents of the files in the factory/record/inbox folder of the app's data.",
 			github_unreachable: "GitHub could not be reached, or refused. The factory tries again on its next round. If this stays, check the network and this machine's gh login.",
@@ -2586,6 +2590,8 @@ var tt = "~/.kiro/crew/apps/agent-harness-kit", nt = "https://github.com/Sibaken
 			cost_ceiling_usd: "Cost ceiling per request (US dollars)",
 			stage_timeout_seconds: "Time limit of one stage run (seconds)",
 			stage_retries: "Retries of a run that returned no result",
+			start_approval_wait_seconds: "Longest wait for permission to start (seconds); then the factory takes the start back and asks again",
+			start_retries: "Retries of a start that was not allowed (per stage)",
 			github_writes_per_hour: "GitHub writes per hour",
 			max_ci_red: "Red CI runs per unit",
 			max_not_ready: "NOT-READY verdicts (unit review and plan check, each)",
@@ -4892,6 +4898,8 @@ var tl = {
 	cost_ceiling_usd: [0, 1e5],
 	stage_timeout_seconds: [60, 86400],
 	stage_retries: [0, 10],
+	start_approval_wait_seconds: [60, 86400],
+	start_retries: [0, 10],
 	github_writes_per_hour: [1, 1e3],
 	max_ci_red: [1, 20],
 	max_not_ready: [1, 20],
@@ -5276,6 +5284,7 @@ var ru = [
 	"gateway_unreachable",
 	"default_branch_mismatch",
 	"inbox_unreadable",
+	"timed_out_run_cannot_be_stopped",
 	"timed_out_run_still_alive",
 	"github_unreachable",
 	"request_step_failed"

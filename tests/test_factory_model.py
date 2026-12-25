@@ -96,7 +96,8 @@ class JsonTest(unittest.TestCase):
 
     def test_settings_are_bounded(self):
         defaults = model.to_json(model.Settings())
-        for key, bad in (("cost_ceiling_usd", 0), ("stage_retries", 11), ("poll_seconds", 1), ("merge_method", "rebase"), ("repo", "just-a-name"), ("max_parallel_runs", 0)):
+        self.assertEqual((defaults["start_approval_wait_seconds"], defaults["start_retries"]), (600, 3))
+        for key, bad in (("cost_ceiling_usd", 0), ("stage_retries", 11), ("start_approval_wait_seconds", 59), ("start_retries", 11), ("start_retries", 2.0), ("poll_seconds", 1), ("merge_method", "rebase"), ("repo", "just-a-name"), ("max_parallel_runs", 0)):
             with self.subTest(key=key), self.assertRaises(model.Malformed):
                 model.from_json(model.Settings, {**defaults, key: bad})
         with self.assertRaises(model.Malformed):
