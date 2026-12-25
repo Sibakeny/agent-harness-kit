@@ -265,6 +265,7 @@ export interface FactoryWords {
     runStage: string
     runRole: string
     runModel: string
+    runEffort: string
     runStatus: string
     runStarted: string
     runTook: string
@@ -338,6 +339,8 @@ export interface FactoryWords {
     cost_ceiling_usd: string
     stage_timeout_seconds: string
     stage_retries: string
+    start_approval_wait_seconds: string
+    start_retries: string
     github_writes_per_hour: string
     max_ci_red: string
     max_not_ready: string
@@ -345,9 +348,15 @@ export interface FactoryWords {
     max_merge_failed: string
     poll_seconds: string
     max_parallel_runs: string
+    max_parallel_units: string
     roleModels: string
     roleModelsNote: string
     roleModelDefault: string
+    roleEfforts: string
+    roleEffortsNote: string
+    roleEffortDefault: string
+    /** Shown faintly beside a role left at the kit's default, with that default. */
+    roleEffortIs: (effort: string) => string
     save: string
     saving: string
     nothingChanged: string
@@ -392,6 +401,9 @@ export interface FactoryWords {
     startWay: string
     /** Each says whether a person is asked. */
     startWays: { cli: string; app: string }
+    launchedBy: string
+    /** Who started the resident process: a person, or a login service that starts it again. */
+    launchers: { hand: string; launchd: string; systemd: string }
     unattended: string
     unattendedYes: string
     /** Why not, by who is asked for what (`unattendedCause` in parts.tsx). */
@@ -533,6 +545,8 @@ const JA: FactoryWords = {
     merged: 'マージされた',
     merge_failed: 'マージに失敗した',
     branch_behind: '既定ブランチが先に進んでいた',
+    caught_up: '工場が既定ブランチを取り込んで push した',
+    review_holds: '変更は同じなので、レビューはそのまま',
     pr_closed_by_person: '人が PR を閉じた',
   },
   unitKind: { code: 'コード', ui: '画面', docs: '文書' },
@@ -562,7 +576,7 @@ const JA: FactoryWords = {
       before: '理由は、「詳細」と、下の「実行」の表の「メモ」にあります。時間が足りない時は、「設定」の「工程 1 回の上限（秒）」を上げます。Kiro Crew に届かない時は、Kiro Crew を起動します。それから再開します。',
     },
     awaiting_tool_approval: {
-      what: '役の開始の許可が出ないまま、止まりました。',
+      what: '役の開始の許可が出ないまま、止まりました。工場は「設定」の回数だけ起動をやり直してから止まっています。',
       before: 'これは計画の承認とは別の、Kiro Crew の開始の許可です。ダッシュボードを開いたまま「再開」を押すと、新しい許可の問いがこのページに出ます。断る時とボタンが出ない時は、Approvals で答えてください。',
       readme: 'くわしくは README の「Before you start it」',
     },
@@ -572,8 +586,8 @@ const JA: FactoryWords = {
       readme: 'くわしくは README の「Before you start it」',
     },
     cost_ceiling: {
-      what: '費用が上限に達しました。',
-      before: '続けるなら、「設定」で上限を上げてから再開します。やめるなら取り消します。',
+      what: '費用が上限に達しました。新しい役は始めず、動いていた役は最後まで動きます。',
+      before: '続けるなら、「設定」で上限を使った額より大きくします。次の見回りで工場が自分で再開するので、「再開」は要りません。やめるなら取り消します。',
     },
     merge_failed_repeatedly: {
       what: 'PR を既定ブランチに入れられませんでした。',
@@ -630,7 +644,8 @@ const JA: FactoryWords = {
     default_branch_unprotected: '既定ブランチを守る決まりが足りません。GitHub のルールセットで、必須チェックと force push の禁止を付けると安全です。無くても、工場はテストとレビューが通った物だけを入れます。',
     github_writes_waiting: '1 時間の GitHub への書き込みが上限に達したので、issue のコメントとラベルの更新を次の見回りに回しています。依頼は先に進みます。待つだけでかまいません。',
     gateway_unreachable: 'Kiro Crew に届きません。Kiro Crew を起動してください。',
-    timed_out_run_still_alive: '時間切れにした実行がまだ動いています。ダッシュボードで止めてください。',
+    timed_out_run_still_alive: '時間切れにした実行がまだ動いています。工場は Kiro Crew に止めるよう頼んでいます。止まらない時は、ダッシュボードで止めてください。',
+    timed_out_run_cannot_be_stopped: '時間切れにした実行を、工場は止められません。コマンド（cli）で役を始めている時は止める手段が無く、--start-with app でも Kiro Crew が断る事があります。ダッシュボードでその実行を止めてください。',
     runs_waiting_for_start_approval: '役の実行が、開始の許可を待っています。一覧からその依頼を開くと、詳細ページで許可できます。断る時とボタンが出ない時は、Kiro Crew のダッシュボードの Approvals で答えてください。',
     inbox_unreadable: '読めない操作のファイルがあります。直すまで、画面からの操作は進みません。アプリのデータの factory/record/inbox フォルダで、ファイルの権限と中身を確かめてください。',
     github_unreachable: 'GitHub に届かないか、断られました。次の見回りでやり直します。続く時は、ネットと、この機械の gh のログインを確かめてください。',
@@ -639,6 +654,7 @@ const JA: FactoryWords = {
     kiro_crew_busy: 'Kiro Crew が混んでいるので、役の開始を待っています。空くと、自分で始めます。待つだけでかまいません。ただし、Kiro Crew が開始を受けたのに役が始まらない事が、同じ工程で 6 回あると、依頼は「要注意」で止まります。',
     start_way_now_cli: '前は --start-with app を付けて始めた工場が、今は付けずに動いています。初めの設定では、役が始まるたびに開始の許可を聞かれます。戻すには、工場を止めて、起動コマンドの最後に --start-with app を付けて始めてください。わざと変えたのなら、このままでかまいません。',
     start_way_now_app: '前は --start-with app を付けずに始めた工場が、今は付けて動いています。役が始まる時も、道具を使う時も、あなたは聞かれません。戻すには、工場を止めて、起動コマンドの最後の --start-with app を外して始めてください。わざと変えたのなら、このままでかまいません。',
+    role_efforts_not_passed: 'いまの始め方（--start-with app 無し）では、役ごとの effort（考える深さ）は役に渡りません。どの役も、Kiro Crew の設定（agent.reasoning_effort）の値で動きます。「設定」の「役ごとの effort」とキットの既定が効くのは、工場を --start-with app 付きで始めた時だけです。',
   },
   outcomes: {
     taken: '工場が受け取りました。',
@@ -847,6 +863,7 @@ const JA: FactoryWords = {
     runStage: '工程',
     runRole: '役',
     runModel: 'モデル',
+    runEffort: 'effort',
     runStatus: '状態',
     runStarted: '開始',
     runTook: '時間',
@@ -921,6 +938,8 @@ const JA: FactoryWords = {
     cost_ceiling_usd: '依頼ごとの費用の上限（ドル）',
     stage_timeout_seconds: '工程 1 回の上限（秒）',
     stage_retries: '結果を返さなかった実行のやり直し回数',
+    start_approval_wait_seconds: '開始の許可を待つ上限（秒）。過ぎると工場が起動を取り下げ、もう一度始めます',
+    start_retries: '許可が出なかった起動のやり直し回数（工程ごと）',
     github_writes_per_hour: '1 時間の GitHub への書き込み数',
     max_ci_red: 'unit ごとの赤い CI の回数',
     max_not_ready: 'NOT-READY の回数（unit のレビュー、計画の審査、それぞれ）',
@@ -928,9 +947,14 @@ const JA: FactoryWords = {
     max_merge_failed: 'unit ごとのマージ失敗の回数',
     poll_seconds: '見回りの間隔（秒）',
     max_parallel_runs: '同時に動かす実行の数',
+    max_parallel_units: '1 つの依頼で同時に進める unit の数（1 で 1 つずつ）',
     roleModels: '役ごとのモデル',
     roleModelsNote: '空ならキットの定義のモデルです。',
     roleModelDefault: 'キットの既定',
+    roleEfforts: '役ごとの effort',
+    roleEffortsNote: '役が考える深さ（reasoning effort）です。「キットの既定」なら、横に薄く出ている値で動きます。効くのは --start-with app 付きで始めた工場だけです。付けずに始めた工場では、どの役も Kiro Crew の設定の値で動きます。',
+    roleEffortDefault: 'キットの既定',
+    roleEffortIs: (effort) => `既定は ${effort}`,
     save: '保存',
     saving: '送っています',
     nothingChanged: '変わった項目がありません。',
@@ -963,7 +987,7 @@ const JA: FactoryWords = {
     startCommand: '起動コマンド',
     readFirst: '初めて起動する時は、先に「始める前に」を読んでください。',
     startPython: 'Python 3.12 以上が要ります。版は python3 --version で分かります。Kiro Crew 0.16.1 以上も要ります。',
-    startNote: 'Kiro Crew のエージェントの子としては起動しないでください。常駐させるには launchd か systemd の user unit を使います。',
+    startNote: 'Kiro Crew のエージェントの子としては起動しないでください。ログイン時に自動で起動させるには、macOS では python3 -m factory.autostart install（README の「Keep it running」）、Linux では systemd の user unit を使います。',
     otherWay: {
       cli: '役が始まる時に聞かれないようにするには、起動コマンドの最後に --start-with app を付けます。役が使う道具も聞かれなくなるので、先に読んでください:',
       app: '役が始まるたびに聞かれるようにするには、起動コマンドの最後の --start-with app を外します。くわしくは:',
@@ -984,6 +1008,8 @@ const JA: FactoryWords = {
     approvalMode: '道具の承認の設定',
     startWay: '役の始め方',
     startWays: { cli: 'kirocrew のコマンドで始めます（初めの設定では、役が始まるたびに許可を聞かれます）', app: 'アプリを通して始めます（役が始まる時も、道具を使う時も、聞かれません）' },
+    launchedBy: '工場の起動の仕方',
+    launchers: { hand: '人が起動しました（端末から）', launchd: '自動起動（launchd。ログイン時に始まり、落ちたら立て直します）', systemd: '自動起動（systemd。ログイン時に始まり、落ちたら立て直します）' },
     unattended: '無人運転',
     unattendedYes: 'できます',
     unattendedNoStart: 'できません（役の開始の許可が要ります。計画の承認とは別です）',
@@ -1093,6 +1119,8 @@ const EN: FactoryWords = {
     merged: 'Merged',
     merge_failed: 'Merge failed',
     branch_behind: 'The default branch had moved on',
+    caught_up: 'The factory merged the default branch in and pushed',
+    review_holds: 'The same change, so the review stands',
     pr_closed_by_person: 'A person closed the pull request',
   },
   unitKind: { code: 'code', ui: 'screen', docs: 'docs' },
@@ -1122,7 +1150,7 @@ const EN: FactoryWords = {
       before: 'The reason is in "Detail", and in the Note column under Runs. If it took too long, raise "Time limit of one stage run (seconds)" in Settings. If Kiro Crew cannot be reached, start Kiro Crew. Then resume.',
     },
     awaiting_tool_approval: {
-      what: 'A role was not given permission to start.',
+      what: 'A role was not given permission to start. The factory asked again as often as Settings allow, then stopped.',
       before: "This is Kiro Crew's permission to start, not the approval of the plan. Keep the dashboard open and press \"Resume\". The new question appears on this page, where you can allow it. To refuse, or if there is no button, use Approvals.",
       readme: 'More in "Before you start it" in the README',
     },
@@ -1132,8 +1160,8 @@ const EN: FactoryWords = {
       readme: 'More in "Before you start it" in the README',
     },
     cost_ceiling: {
-      what: 'The cost reached the ceiling.',
-      before: 'To go on, raise it in Settings, then resume. To stop here, cancel.',
+      what: 'The cost reached the ceiling. No new role starts; the roles at work finish.',
+      before: 'To go on, raise the ceiling in Settings to more than what is spent. The factory resumes by itself on its next round, so Resume is not needed. To stop here, cancel.',
     },
     merge_failed_repeatedly: {
       what: 'The pull request could not be merged.',
@@ -1190,7 +1218,8 @@ const EN: FactoryWords = {
     default_branch_unprotected: "The default branch is not fully guarded. A GitHub ruleset with a required check and a ban on force pushes makes it safer. Without one, the factory still merges only what passed the checks and the review.",
     github_writes_waiting: 'GitHub writes reached the hourly limit, so issue comments and labels wait for the next round. The requests themselves move on. Nothing to do but wait.',
     gateway_unreachable: 'Kiro Crew cannot be reached. Start Kiro Crew.',
-    timed_out_run_still_alive: 'A run that timed out is still alive. Stop it from the dashboard.',
+    timed_out_run_still_alive: 'A run that timed out is still alive. The factory has asked Kiro Crew to end it. If it stays, stop it from the dashboard.',
+    timed_out_run_cannot_be_stopped: 'The factory cannot stop a run that timed out: started with the command (cli) it has no way to, and started with --start-with app Kiro Crew may refuse. Stop the run from the dashboard.',
     runs_waiting_for_start_approval: 'A run is waiting for permission to start. Open its request from the list to allow it on its page. To refuse, or if there is no button, use Approvals in the Kiro Crew dashboard.',
     inbox_unreadable: "An action file cannot be read, so no button pressed on this page takes effect until it is fixed. Check the permissions and contents of the files in the factory/record/inbox folder of the app's data.",
     github_unreachable: "GitHub could not be reached, or refused. The factory tries again on its next round. If this stays, check the network and this machine's gh login.",
@@ -1199,6 +1228,7 @@ const EN: FactoryWords = {
     kiro_crew_busy: 'Kiro Crew is busy, so a role waits to start. It starts by itself when there is room. Nothing to do but wait. But if Kiro Crew takes a start and the role never begins, 6 times for one stage, the request stops as "Needs attention".',
     start_way_now_cli: 'The factory now runs without --start-with app, and last time it was started with it. Unless you changed it, Kiro Crew asks for your permission each time a role starts. To go back, stop the factory and start it with --start-with app at the end of the command. If you meant this change, leave it as it is.',
     start_way_now_app: 'The factory now runs with --start-with app, and last time it was started without it. You are not asked before a role starts, nor before it uses a tool. To go back, stop the factory and start it without --start-with app at the end of the command. If you meant this change, leave it as it is.',
+    role_efforts_not_passed: 'Started without --start-with app, the factory cannot pass a reasoning effort to its roles: every role runs at the value Kiro Crew is set to (agent.reasoning_effort). "Effort per role" in Settings and the kit\'s defaults count only when the factory is started with --start-with app.',
   },
   outcomes: {
     taken: 'The factory accepted it.',
@@ -1407,6 +1437,7 @@ const EN: FactoryWords = {
     runStage: 'Stage',
     runRole: 'Role',
     runModel: 'Model',
+    runEffort: 'Effort',
     runStatus: 'Status',
     runStarted: 'Started',
     runTook: 'Took',
@@ -1481,6 +1512,8 @@ const EN: FactoryWords = {
     cost_ceiling_usd: 'Cost ceiling per request (US dollars)',
     stage_timeout_seconds: 'Time limit of one stage run (seconds)',
     stage_retries: 'Retries of a run that returned no result',
+    start_approval_wait_seconds: 'Longest wait for permission to start (seconds); then the factory takes the start back and asks again',
+    start_retries: 'Retries of a start that was not allowed (per stage)',
     github_writes_per_hour: 'GitHub writes per hour',
     max_ci_red: 'Red CI runs per unit',
     max_not_ready: 'NOT-READY verdicts (unit review and plan check, each)',
@@ -1488,9 +1521,14 @@ const EN: FactoryWords = {
     max_merge_failed: 'Failed merges per unit',
     poll_seconds: 'Seconds between rounds',
     max_parallel_runs: 'Runs at the same time',
+    max_parallel_units: 'Units of one request in flight at once (1 for one at a time)',
     roleModels: 'Model per role',
     roleModelsNote: "Empty means the model in the kit's definition.",
     roleModelDefault: "the kit's default",
+    roleEfforts: 'Effort per role',
+    roleEffortsNote: 'How hard a role thinks (its reasoning effort). "The kit\'s default" runs it at the value shown faintly beside it. It counts only for a factory started with --start-with app; started without it, every role runs at the value Kiro Crew is set to.',
+    roleEffortDefault: "the kit's default",
+    roleEffortIs: (effort) => `default: ${effort}`,
     save: 'Save',
     saving: 'Sending',
     nothingChanged: 'Nothing changed.',
@@ -1523,7 +1561,7 @@ const EN: FactoryWords = {
     startCommand: 'Start command',
     readFirst: 'Before the first start, read "Before you start it".',
     startPython: 'Needs Python 3.12 or later. python3 --version tells which one you have. It also needs Kiro Crew 0.16.1 or later.',
-    startNote: "Do not start it as a child of a Kiro Crew agent. To keep it running, use launchd or a systemd user unit.",
+    startNote: 'Do not start it as a child of a Kiro Crew agent. To have it start at login, use python3 -m factory.autostart install on macOS ("Keep it running" in the README) or a systemd user unit on Linux.',
     otherWay: {
       cli: 'To have the roles start without asking you, add --start-with app to the end of the command. You are then not asked about the tools they use either, so read this first:',
       app: 'To be asked each time a role starts, leave out --start-with app at the end of the command. More in:',
@@ -1544,6 +1582,8 @@ const EN: FactoryWords = {
     approvalMode: 'Tool approval setting',
     startWay: 'How roles start',
     startWays: { cli: 'With the kirocrew command (unless you changed it, you are asked each time a role starts)', app: 'Through the app (you are not asked before a role starts or uses a tool)' },
+    launchedBy: 'How the factory was started',
+    launchers: { hand: 'By a person, in a terminal', launchd: 'Automatically (launchd: it starts at login and is started again when it dies)', systemd: 'Automatically (systemd: it starts at login and is started again when it dies)' },
     unattended: 'Unattended operation',
     unattendedYes: 'Possible',
     unattendedNoStart: 'Not possible (each role needs your permission to start; this is not the plan approval)',

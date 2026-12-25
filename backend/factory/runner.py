@@ -107,8 +107,13 @@ class Unsure(Exception):
 class Launcher:
     start_with = "cli"  # which of `model.START_WAYS` it is
     approves_tools = False  # whether every tool of a run it starts is approved, whatever the machine is set to
+    takes_effort = False  # whether the reasoning effort reaches the role: `kirocrew spawn run` has no flag for it
+    stops_runs = False  # whether `stop` has a way to end a run: `kirocrew spawn` has no stop, so a person stops the run on the dashboard
+    asks_the_gateway = True  # whether a start goes to the gateway whose list `board` reads: none is made while that list cannot be read
 
-    def start(self, role: str, model: str, task: str) -> str:
+    def start(self, role: str, model: str, task: str, effort: str = "") -> str:
+        """The id of the run. `effort` is one of `model.EFFORTS`, or empty for Kiro Crew's default; a launcher that cannot pass it on
+        leaves it aside (`takes_effort`)."""
         raise NotImplementedError
 
     def board(self) -> Board:
@@ -123,6 +128,13 @@ class Launcher:
     def came_of(self, label: str) -> str | None:
         """Raises like `start` when nothing was started after all. None while there is no word."""
         return None
+
+    def stop(self, run_id: str, label: str) -> bool:
+        """Ask Kiro Crew to end a run that timed out, or to take back a start nobody allowed. True once the stop is asked for and
+        may still come, whether the run ends with it or not; False when this launcher has no way to stop a run, or Kiro Crew said no
+        for good. `kirocrew spawn` has no stop, so the first way to start the roles has none either: the status says so, and a
+        person stops the run on the dashboard."""
+        return False
 
 
 def asks_before_tools(approval_mode: str) -> bool:
@@ -209,9 +221,10 @@ class SpawnLauncher(Launcher):
         self._records = records
         self._alive = alive or activity.pid_alive
 
-    def start(self, role: str, model: str, task: str) -> str:
+    def start(self, role: str, model: str, task: str, effort: str = "") -> str:
         if role not in ROLES or not MODEL_NAME.match(model):
             raise NotStarted("the role or the model has no usable name")
+        # `effort` is not passed on: the command of Kiro Crew 0.16.1 takes `--agent`, `--crew` and `--model`, and no reasoning effort.
         code, out, err = self._run(["kirocrew", "spawn", "run", "--async", "--agent", role, "--model", model, task])
         if code == 0:
             started = _STARTED.search(out)
@@ -425,8 +438,16 @@ VERDICTS: dict[str, tuple[str, str]] = {
     "review": ("READY", "NOT-READY"),
     "security": ("APPROVE", "REQUEST_CHANGES"),
 }
+NO_VERDICT = "(no verdict was read from this report)"  # the last line of a redacted report whose original gave none: it gives none either
 # What says at the beginning of a line that a verdict comes next: "最終判定: ", "**Final verdict:** ", "2. Summary: ".
 _SAYS_IT = r"[\W\d_]*(?:(?:最終|総合)?(?:判定|結論|要約|総評)|(?:(?:the|my|final|overall)\s+)*(?:verdict|conclusion|summary|decision))[\s*`_]*:[\W_]*"
+# A line that gives a verdict word as it has to be written: right behind "Verdict:" and the like, and nothing but marks after it.
+_GIVES = {word: re.compile(rf"(?i:{_SAYS_IT}){word}[\W_]*\Z") for pair in VERDICTS.values() for word in pair}
+# A line that gives the bad verdict in any of its writings, read on the line as `_spelled` puts it: the word alone, whatever marks stand
+# around it, or right behind "Verdict:" and the like, with anything after it. "NOT-READY_LIMIT" and "NOT-READY2" are names, not verdicts.
+_AGAINST = {bad: re.compile(rf"[\W_]*{bad}[\W_]*\Z|{_SAYS_IT}{bad}(?!_{{0,2}}[A-Z0-9])", re.IGNORECASE) for _good, bad in VERDICTS.values()}
+# The good word somewhere in a line, as written: not "already", and not the end of the bad word.
+_GOOD_IN = {good: re.compile(rf"(?<![\w-]){good}(?![\w-])") for good, _bad in VERDICTS.values()}
 _HEADINGS: dict[str, tuple[str, ...]] = {
     "requirements.md": ("## Summary", "## Requirements", "## Acceptance criteria", "## Open questions"),
     "{u}/design.md": ("## Screens", "## States", "## Accessibility"),
@@ -509,13 +530,18 @@ def check_form(stage: str, folder: Path, unit_id: str | None) -> None:
 
 
 def verdict(stage: str, folder: Path, unit_id: str | None) -> str:
-    """The verdict of a review: one of the stage's two words, alone on the first line and alone again on the last one.
+    """The verdict of a review: the one of the stage's two words the report gives, in a way that can be read in one way only.
 
-    Nobody reads the report before the factory acts on it. One that was cut off, that changed its mind on the way or that
-    goes on after its end does not end in the word it began with, so it has no verdict. Between two lines with the good word
-    a line that gives the other one counts too: the word alone, or right behind "Verdict:" and the like. Sentences and tables
+    Nobody reads the report before the factory acts on it. A line gives a word when the word stands alone on it, or right behind
+    "Verdict:" and the like and ends the line. When the first line gives a word, the report has to end in a line that gives the
+    same word: one that was cut off, that changed its mind on the way or that goes on after its end does not, so it has no verdict.
+    Between two lines with the good word a line that gives the other one counts too, in any of its writings; sentences and tables
     are not read, for a review of this very code speaks of both words. Between two lines with the bad one nothing is read:
     whatever stands there, nothing is merged.
+
+    When the first line gives no word (a heading, a remark, "The plan is READY"), the rest has to be plain: one word given, in a
+    line of its own or behind its name, and the other word nowhere in the text, not even in a sentence ("not READY" is the bad
+    one in another writing). The good word has to end the report then too; the bad one may stand anywhere, for it merges nothing.
     """
     path = outputs_of(stage, unit_id)[0]
     return _verdict_in(stage, handed_text(folder / path), path)
@@ -523,28 +549,59 @@ def verdict(stage: str, folder: Path, unit_id: str | None) -> str:
 
 def _verdict_in(stage: str, text: str, path: str) -> str:
     good, bad = VERDICTS[stage]
-    lines = [line for line in _unmarked(text).splitlines() if line.strip()]
-    word = _bare(lines[0]) if lines else ""
-    if word not in (good, bad):
-        raise NotInForm(f"the first line of {path} is not {good} or {bad}")
-    lines = _with_words(lines)
-    if len(lines) < 3 or _bare(lines[-1]) != word:
-        raise NotInForm(f"{path} does not end in a line with the verdict of its first line, after what was found")
-    against = re.compile(rf"[\W_]*{bad}[\W_]*\Z|{_SAYS_IT}{bad}(?!_{{0,2}}[A-Z0-9])", re.IGNORECASE)
-    if word == good and any(against.match(_spelled(line, bad)) for line in lines[1:-1]):
-        raise NotInForm(f"{path} has a line with the other verdict")
+    lines = _with_words(_unmarked(text).splitlines())
+    first = next((word for word in (good, bad) if lines and _gives(lines[0], word)), None)
+    if first is not None:
+        if len(lines) < 3 or not _gives(lines[-1], first):
+            raise NotInForm(f"{path} does not end in a line with the verdict of its first line, after what was found")
+        if first == good and any(_against(line, bad) for line in lines[1:-1]):
+            raise NotInForm(f"{path} has a line with the other verdict")
+        return first
+    begins = f"the first line of {path} is not {good} or {bad}"
+    given = {word for word in (good, bad) if any(_gives(line, word) for line in lines)}
+    if any(_against(line, bad) for line in lines):
+        given.add(bad)
+    if not given:
+        raise NotInForm(f"{begins}, and no other line gives one")
+    if len(given) == 2 or all(any(_speaks_of(line, word, bad) for line in lines) for word in (good, bad)):
+        raise NotInForm(f"{begins}, and the rest speaks of both")
+    word = given.pop()
+    if word == good and not _gives(lines[-1], good):
+        raise NotInForm(f"{begins}, and the rest does not end in the {good} it gives")
     return word
 
 
+def _gives(line: str, word: str) -> bool:
+    """Whether the line gives this verdict word, as it has to be written: alone, or right behind "Verdict:" and the like. Full-width
+    letters and signs count as the letters they are."""
+    line = unicodedata.normalize("NFKC", line)
+    return _bare(line) == word or _GIVES[word].match(line) is not None
+
+
+def _against(line: str, bad: str) -> bool:
+    """Whether the line gives the bad verdict, in any of its writings."""
+    return _AGAINST[bad].match(_spelled(line, bad)) is not None
+
+
+def _speaks_of(line: str, word: str, bad: str) -> bool:
+    """Whether the word is anywhere in the line: the bad one in any of its writings, the good one as written."""
+    spelled = _spelled(line, bad)
+    return bad in spelled if word == bad else _GOOD_IN[word].search(spelled) is not None
+
+
 def with_its_verdict(stage: str, report: str, redacted: str) -> str:
-    """A redacted report that still ends in the verdict the report had. What looks like a secret without an end, as the head
-    of a private key or a last "password:", is masked up to the end of the text, and the last line with it. Then the word is
-    put back: ours, not the line as the role wrote it, so nothing of the role gets around the redaction."""
+    """A redacted report that still ends in the verdict the report had, and in none when the report had none. What looks like a
+    secret without an end, as the head of a private key or a last "password:", is masked up to the end of the text, and the last
+    line with it. Then the word is put back: ours, not the line as the role wrote it, so nothing of the role gets around the
+    redaction. The other way round, a mask can take the one line away that spoke of the other word (`secret: NOT-READY-...`), and
+    the report that was refused would read as a good verdict: so a report without a verdict ends in `NO_VERDICT`, a line that gives
+    none, and the good word cannot end it any more. The bad one may stand anywhere, so it is read as before."""
     try:
         word = _verdict_in(stage, report, "") if stage in VERDICTS else ""
     except NotInForm:
-        return redacted  # it had none
-    return redacted if not word or _bare(_with_words(redacted.splitlines())[-1]) == word else f"{redacted}\n{word}\n"
+        return f"{redacted}\n{NO_VERDICT}\n"  # it had none
+    last = _with_words(redacted.splitlines())
+    return redacted if not word or (last and _gives(last[-1], word)) else f"{redacted}\n{word}\n"
 
 
 def _with_words(lines: list[str]) -> list[str]:

@@ -55,7 +55,7 @@ describe('FactoryList', () => {
   it('says what each request is doing now and by which role', async () => {
     const answer = list()
     // One request with a run going: the running stage and its role.
-    const going: StageRun = { id: 'u1:implement:1', stage: 'implement', role: 'ahk-developer', model: 'opus', unit_id: 'u1', attempt: 1, status: 'running', ref: { kind: 'subagent', id: 'abc' }, started_at: Date.parse(answer.now) / 1000 - 360, ended_at: null, outputs: [], note: '' }
+    const going: StageRun = { id: 'u1:implement:1', stage: 'implement', role: 'ahk-developer', model: 'opus', effort: 'high', unit_id: 'u1', attempt: 1, status: 'running', ref: { kind: 'subagent', id: 'abc' }, started_at: Date.parse(answer.now) / 1000 - 360, ended_at: null, outputs: [], note: '' }
     rowOf(answer, 'done').request.runs = [going]
     // One whose stage is due and not started: the role that will run it.
     rowOf(answer, 'received').current.stages = ['intake']
@@ -66,6 +66,32 @@ describe('FactoryList', () => {
     const [awaiting, building] = ['req-0123456789ac', 'req-0123456789ab'].map((id) => cell(id, 'now')[0].textContent)
     expect(awaiting).toBe('あなたの承認を待っています')
     expect(building).toBe('u1: CI 待ち') // no run going: the unit in flight and its state
+  })
+
+  it('names every unit in flight when a request builds several at once', async () => {
+    const answer = list()
+    const row = rowOf(answer, 'building')
+    row.request.units[1].state = 'implementing'
+    row.current.unit_ids = ['u1', 'u2']
+    await show({ requests: async () => answer })
+    expect(cell('req-0123456789ab', 'now')[0].textContent).toBe('u1: CI 待ち / u2: 実装中')
+    // With a run going for one of them, the running one is what is said, as before; a stage due for both is said once.
+    row.request.runs = [{ id: 'u2:implement:1', stage: 'implement', role: 'ahk-developer', model: 'opus', effort: 'high', unit_id: 'u2', attempt: 1, status: 'running', ref: { kind: 'subagent', id: 'abc' }, started_at: Date.parse(answer.now) / 1000 - 60, ended_at: null, outputs: [], note: '' }]
+    cleanup()
+    await show({ requests: async () => answer })
+    expect(cell('req-0123456789ab', 'now')[0].textContent).toBe('u2: 実装（ahk-developer、始めてから 1 分）')
+    row.request.runs = []
+    row.request.units[0].state = 'implementing'
+    row.current.stages = ['implement', 'implement']
+    cleanup()
+    await show({ requests: async () => answer })
+    expect(cell('req-0123456789ab', 'now')[0].textContent).toBe('実装（ahk-developer の起動待ち）')
+    // An answer from a factory that names no unit_ids: the units that are neither queued nor at an end.
+    row.current.stages = []
+    delete (row.current as Partial<typeof row.current>).unit_ids
+    cleanup()
+    await show({ requests: async () => answer })
+    expect(cell('req-0123456789ab', 'now')[0].textContent).toBe('u1: 実装中 / u2: 実装中')
   })
 
   it('shows each unit as a row of steps with its pull request, opened in a new window', async () => {
@@ -138,7 +164,7 @@ describe('FactoryList', () => {
   const everyState = () => {
     const answer = list()
     const like = rowOf(answer, 'received')
-    const run: StageRun = { id: '-:intake:1', stage: 'intake', role: 'ahk-product', model: 'sonnet', unit_id: null, attempt: 1, status: 'starting', ref: null, started_at: 1798007600, ended_at: null, outputs: [], note: WAITS }
+    const run: StageRun = { id: '-:intake:1', stage: 'intake', role: 'ahk-product', model: 'sonnet', effort: 'medium', unit_id: null, attempt: 1, status: 'starting', ref: null, started_at: 1798007600, ended_at: null, outputs: [], note: WAITS }
     const row = (id: string, state: RequestState, runs: StageRun[] = []) => {
       const one = structuredClone(state === 'needs_attention' ? rowOf(answer, 'needs_attention') : like)
       Object.assign(one.request, { id, state, runs })
@@ -339,14 +365,14 @@ describe('FactoryList', () => {
 
   it('says a run that has not started is waiting to, never that it is running', async () => {
     const answer = list()
-    rowOf(answer, 'building').request.runs = [{ id: 'u1:implement:1', stage: 'implement', role: 'ahk-developer', model: 'opus', unit_id: 'u1', attempt: 1, status: 'starting', ref: null, started_at: 1798007600, ended_at: null, outputs: [], note: '' }]
+    rowOf(answer, 'building').request.runs = [{ id: 'u1:implement:1', stage: 'implement', role: 'ahk-developer', model: 'opus', effort: 'high', unit_id: 'u1', attempt: 1, status: 'starting', ref: null, started_at: 1798007600, ended_at: null, outputs: [], note: '' }]
     await show({ requests: async () => answer })
     expect(cell('req-0123456789ab', 'now').at(-1)!.textContent).toBe('u1: 実装（ahk-developer が始まるのを待っています）')
   })
 
   it('puts a request whose role waits for the person’s permission up with those that wait for approval, and says where to give it', async () => {
     const answer = list()
-    const run: StageRun = { id: '-:intake:1', stage: 'intake', role: 'ahk-product', model: 'sonnet', unit_id: null, attempt: 1, status: 'starting', ref: null, started_at: 1798007600, ended_at: null, outputs: [], note: WAITS }
+    const run: StageRun = { id: '-:intake:1', stage: 'intake', role: 'ahk-product', model: 'sonnet', effort: 'medium', unit_id: null, attempt: 1, status: 'starting', ref: null, started_at: 1798007600, ended_at: null, outputs: [], note: WAITS }
     const asking = rowOf(answer, 'received').request
     asking.runs = [run]
     asking.updated_at = 1 // the oldest of all
@@ -379,7 +405,7 @@ describe('FactoryList', () => {
     const answer = list()
     const run = (id: string, note: string): StageRun => {
       const [unit_id, stage] = id.split(':') as [string, StageRun['stage']]
-      return { id, stage, role: STAGE_ROLE[stage] as StageRun['role'], model: 'opus', unit_id: unit_id === '-' ? null : unit_id, attempt: 1, status: 'starting', ref: null, started_at: 1798007600, ended_at: null, outputs: [], note }
+      return { id, stage, role: STAGE_ROLE[stage] as StageRun['role'], model: 'opus', effort: 'high', unit_id: unit_id === '-' ? null : unit_id, attempt: 1, status: 'starting', ref: null, started_at: 1798007600, ended_at: null, outputs: [], note }
     }
     const queued = rowOf(answer, 'received').request
     const building = rowOf(answer, 'building').request
@@ -397,7 +423,7 @@ describe('FactoryList', () => {
     const building = rowOf(answer, 'building').request
     building.units = [building.units[0], { ...structuredClone(building.units[0]), spec: { ...building.units[0].spec, id: 'u2' }, state: 'queued', pr: null }]
     building.units[0].state = 'implementing'
-    const run = (status: StageRun['status']): StageRun => ({ id: 'u1:implement:1', stage: 'implement', role: 'ahk-developer', model: 'opus', unit_id: 'u1', attempt: 1, status, ref: null, started_at: 1798007600, ended_at: null, outputs: [], note: '' })
+    const run = (status: StageRun['status']): StageRun => ({ id: 'u1:implement:1', stage: 'implement', role: 'ahk-developer', model: 'opus', effort: 'high', unit_id: 'u1', attempt: 1, status, ref: null, started_at: 1798007600, ended_at: null, outputs: [], note: '' })
     const moving = () => screen.getByTestId('factory-table').querySelectorAll('li[data-moving="true"]').length
     building.runs = [run('running')]
     await show({ requests: async () => answer })

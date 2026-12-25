@@ -123,6 +123,47 @@ class StateFileTest(Folder):
             self.put("state.json", newer)
             self.store.load()
 
+    def test_a_state_from_before_the_start_settings_were_there_is_read_with_their_defaults(self):
+        self.store.save(dataclasses.replace(sample.sample_state(), revision=1))
+        data = json.loads((self.folder / "state.json").read_bytes())
+        for name in ("start_approval_wait_seconds", "start_retries"):
+            data["settings"].pop(name)
+        self.put("state.json", json.dumps(data))
+        state = self.again().load()
+        self.assertEqual((state.settings.start_approval_wait_seconds, state.settings.start_retries), (600, 3))
+        self.assertEqual(state.requests, sample.sample_state().requests)
+        store = self.again()
+        store.save(dataclasses.replace(store.load(), revision=2))
+        self.assertEqual(json.loads((self.folder / "state.json").read_bytes())["settings"]["start_retries"], 3)
+        for broken in ({**data, "settings": {**data["settings"], "start_retries": "3"}}, {**data, "settings": {**data["settings"], "start_approval_wait_seconds": 59}}):
+            self.put("state.json", json.dumps(broken))
+            with self.assertRaises(disk_store.UnreadableState):
+                self.again().load()
+
+    def test_a_state_from_before_units_went_side_by_side_is_read_with_the_new_defaults_and_keeps_what_it_names(self):
+        """No `max_parallel_units`, no `github_writes_per_hour`: 2 and 120, the shipped defaults. A value that is there stays."""
+        self.store.save(dataclasses.replace(sample.sample_state(), revision=1))
+        data = json.loads((self.folder / "state.json").read_bytes())
+        self.assertEqual((data["settings"].pop("max_parallel_units"), data["settings"].pop("github_writes_per_hour")), (2, 120))
+        self.put("state.json", json.dumps(data))
+        state = self.again().load()
+        self.assertEqual((state.settings.max_parallel_units, state.settings.github_writes_per_hour), (2, 120))
+        self.assertEqual(state.requests, sample.sample_state().requests)
+        store = self.again()
+        store.save(dataclasses.replace(store.load(), revision=2))
+        written = json.loads((self.folder / "state.json").read_bytes())["settings"]
+        self.assertEqual((written["max_parallel_units"], written["github_writes_per_hour"]), (2, 120))
+        for kept in ({"github_writes_per_hour": 60}, {"max_parallel_units": 1}, {"max_parallel_units": 1, "github_writes_per_hour": 60}):
+            with self.subTest(kept=kept):
+                self.put("state.json", json.dumps({**data, "settings": {**data["settings"], **kept}}))
+                settings = self.again().load().settings
+                self.assertEqual((settings.max_parallel_units, settings.github_writes_per_hour), (kept.get("max_parallel_units", 2), kept.get("github_writes_per_hour", 120)))
+        for broken in ({"max_parallel_units": "2"}, {"max_parallel_units": 0}, {"max_parallel_units": 2.5}, {"github_writes_per_hour": 0}):
+            with self.subTest(broken=broken):
+                self.put("state.json", json.dumps({**data, "settings": {**data["settings"], **broken}}))
+                with self.assertRaises(disk_store.UnreadableState):
+                    self.again().load()
+
     def test_a_state_from_before_the_status_named_githubs_default_branch_is_read(self):
         self.store.save(dataclasses.replace(sample.sample_state(), revision=1))
         data = json.loads((self.folder / "state.json").read_bytes())
@@ -139,19 +180,46 @@ class StateFileTest(Folder):
             with self.assertRaises(disk_store.UnreadableState):
                 self.again().load()
 
+    def test_a_state_from_before_the_effort_was_passed_on_is_read(self):
+        """Its settings have no `role_efforts` and its runs no `effort`. Both read as empty, which is what they were: every role ran
+        at Kiro Crew's default. The next save writes them."""
+        state = sample.sample_state()
+        state = dataclasses.replace(state, revision=1, requests=(sample.with_runs(state.requests[0]), state.requests[1]))
+        self.store.save(state)
+        data = json.loads((self.folder / "state.json").read_bytes())
+        self.assertEqual(data["settings"].pop("role_efforts"), {})
+        self.assertEqual([run.pop("effort") for request in data["requests"] for run in request["runs"]], ["medium", "high"])
+        self.put("state.json", json.dumps(data))
+        read = self.again().load()
+        self.assertEqual(read.settings, state.settings)
+        self.assertEqual([run.effort for request in read.requests for run in request.runs], ["", ""])
+        self.assertEqual(dataclasses.replace(read.requests[0], runs=state.requests[0].runs), state.requests[0])
+        store = self.again()
+        store.save(dataclasses.replace(store.load(), revision=2))
+        written = json.loads((self.folder / "state.json").read_bytes())
+        self.assertEqual((written["settings"]["role_efforts"], [run["effort"] for run in written["requests"][0]["runs"]]), ({}, ["", ""]))
+        for broken in ({**data, "settings": []}, {**data, "requests": {}}, {**data, "requests": [{**data["requests"][0], "runs": [1]}]}):
+            self.put("state.json", json.dumps(broken))
+            with self.assertRaises(disk_store.UnreadableState):
+                self.again().load()
+
     def test_how_the_factory_was_started_stands_where_earlier_versions_pass_over_it(self):
         """They refuse a status with a name they do not know, and with it the whole record."""
         known = {"alive", "pid", "version", "last_tick", "gateway_reachable", "approval_mode", "unattended_possible", "token_source", "github_writes_last_hour",
                  "default_branch_protected", "github_default_branch", "warnings", "inbox_pending"}
         state = sample.sample_state()
-        for at, way in enumerate(("app", "cli", None), 1):
+        for at, (way, who) in enumerate((("app", "launchd"), ("cli", "hand"), (None, "systemd"), ("cli", None), (None, None)), 1):
             store = self.again()
-            store.save(dataclasses.replace(state, revision=at, status=dataclasses.replace(state.status, start_with=way)))
+            store.save(dataclasses.replace(state, revision=at, status=dataclasses.replace(state.status, start_with=way, launched_by=who)))
             data = json.loads((self.folder / "state.json").read_bytes())
             self.assertEqual(set(data["status"]), known)
-            self.assertEqual(data["cursor"], state.cursor | ({"start_with": way} if way else {}))
+            self.assertEqual(data["cursor"], state.cursor | ({"start_with": way} if way else {}) | ({"launched_by": who} if who else {}))
             read = self.again().load()
-            self.assertEqual((read.status.start_with, read.cursor), (way, state.cursor))
+            self.assertEqual((read.status.start_with, read.status.launched_by, read.cursor), (way, who, state.cursor))
+        # A value a later version may write is none here, and no reason to refuse the record.
+        self.put("state.json", json.dumps({**data, "cursor": {**state.cursor, "start_with": "other", "launched_by": "cron"}}))
+        read = self.again().load()
+        self.assertEqual((read.status.start_with, read.status.launched_by, read.cursor), (None, None, state.cursor))
         self.put("state.json", json.dumps({**data, "cursor": None}))
         with self.assertRaises(disk_store.UnreadableState):
             self.again().load()

@@ -76,11 +76,12 @@ BRIEFS: dict[str, Brief] = {
     ),
     "split": Brief(
         ("requirements.md", "design.md", "design.json"),
-        "Split the work into units. One unit is one pull request that can be reviewed and merged by itself; the units are built one "
-        f"after the other, each on top of the merged ones. Make 1 to {MAX_UNITS} units, and no more than the work needs.\n"
-        "plan.md says the order and why, and when each unit is done.\n"
+        "Split the work into units. One unit is one pull request that can be reviewed and merged by itself. Units whose depends_on "
+        "are all merged are built at the same time, each from the default branch as it is then: name in depends_on every unit whose "
+        f"files or code this one needs, and no other. Make 1 to {MAX_UNITS} units, and no more than the work needs.\n"
+        "plan.md says which units wait for which and why, and when each unit is done.\n"
         'units.json is {{"units": [{{"id": "u1", "title": text, "kind": "code" or "ui" or "docs", "slug": text, "depends_on": ["u1"], '
-        '"files": [path], "done_when": [text]}}]}}. The ids are u1, u2, u3 in the order they are built. depends_on names only units with '
+        '"files": [path], "done_when": [text]}}]}}. The ids are u1, u2, u3; depends_on names only units with '
         "a smaller number. kind is ui when the unit changes what a person sees on a screen. slug is your own short name in lowercase "
         "letters, digits and hyphens, at most 40 characters. Every done_when is a statement someone can check. "
         "Keep the whole file under 3500 characters: a title of at most 80 characters, and only the files and statements that matter.",
@@ -226,7 +227,7 @@ def task(
         lines += [
             f"The first line of the report is {good} or {bad} and nothing else. {bad} needs a finding that has to be fixed; a wish is not one.",
             "After it, a table of the findings: number, how serious, where, what is wrong, what to do.",
-            "The last line is the word of the first line once more, and nothing else. Write nothing after it: a report that ends in another way is thrown away.",
+            "The last line is the word of the first line once more, and nothing else. Write nothing after it: a report that can be read in two ways is thrown away.",
             "",
         ]
     if can_write:

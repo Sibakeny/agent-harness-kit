@@ -25,7 +25,7 @@ export interface FactoryStatusProps {
 }
 
 /** The warnings that ask for something now, the most pressing first. One this page does not know comes after them. */
-const PRESSING = ['runs_waiting_for_start_approval', 'gateway_unreachable', 'default_branch_mismatch', 'inbox_unreadable', 'timed_out_run_still_alive', 'github_unreachable', 'request_step_failed']
+const PRESSING = ['runs_waiting_for_start_approval', 'gateway_unreachable', 'default_branch_mismatch', 'inbox_unreadable', 'timed_out_run_cannot_be_stopped', 'timed_out_run_still_alive', 'github_unreachable', 'request_step_failed']
 /** The ones to know of: they pass by themselves, or stay for as long as the person leaves things so. Last, and not in the danger colour. */
 const CALM = ['start_way_now_cli', 'start_way_now_app', 'kiro_crew_busy', 'github_writes_waiting', 'token_is_owner_login', 'default_branch_unprotected']
 const rank = (warning: string) => (CALM.includes(warning) ? PRESSING.length + 1 + CALM.indexOf(warning) : PRESSING.includes(warning) ? PRESSING.indexOf(warning) : PRESSING.length)
@@ -105,7 +105,9 @@ export function FactoryStatus({ client, words, base, shown }: FactoryStatusProps
           {words.status.otherWay.readme}
         </Outward>
       </p>
-      <p className="ahk-note">{words.status.startNote}</p>
+      <p className="ahk-note" data-testid="factory-status-start-note">
+        {words.status.startNote}
+      </p>
     </div>
   )
   // Open before the first start; a factory that ran before is started again without reading it all.
@@ -159,6 +161,8 @@ export function FactoryStatus({ client, words, base, shown }: FactoryStatusProps
         <dd className="ahk-mono">{status.approval_mode || words.now.nothing}</dd>
         <dt>{words.status.startWay}</dt>
         <dd data-testid="factory-status-start-way">{way ? words.status.startWays[way] : words.status.unknown}</dd>
+        <dt>{words.status.launchedBy}</dt>
+        <dd data-testid="factory-status-launched-by">{status.launched_by ? words.status.launchers[status.launched_by] : words.status.unknown}</dd>
         <dt>{words.status.unattended}</dt>
         <dd>
           <span data-testid="factory-status-unattended">{yesNo(status.unattended_possible, words.status.unattendedYes, cause === 'start' ? words.status.unattendedNoStart : words.status.unattendedNoTool)}</span>

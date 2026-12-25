@@ -45,12 +45,12 @@ class HappyPathTest(unittest.TestCase):
         self.assertEqual(request.frozen.hash, sample.HASH_A)
         self.assertEqual([unit.state for unit in request.units], ["queued", "queued"])
         self.assertEqual(request.units[1].branch, "factory/req-0123456789ab-u2-request-list")
-        self.assertEqual(machine.next_unit(request).spec.id, "u1")
+        self.assertEqual([unit.spec.id for unit in machine.next_units(request, SETTINGS)], ["u1"])  # u2 depends on u1: not yet
         request = sample.unit_to_merged(request, "u1", 101)
         self.assertEqual(request.state, "building")
         self.assertEqual(request.unit("u1").state, "merged")
         self.assertEqual(request.unit("u1").pr.merged_sha, MERGE_SHA)
-        self.assertEqual(machine.next_unit(request).spec.id, "u2")
+        self.assertEqual([unit.spec.id for unit in machine.next_units(request, SETTINGS)], ["u2"])
         request = sample.unit_to_merged(request, "u2", 102)
         self.assertEqual((request.state, request.state_since), ("done", request.updated_at))  # done since the last merge
         self.assertEqual([e.kind for e in request.events][:5], ["created", "intake_started", "intake_done", "plan_done", "plan_check_ready"])
@@ -126,7 +126,7 @@ class HappyPathTest(unittest.TestCase):
     def test_one_unit_moves_at_a_time_and_a_plan_whose_order_contradicts_its_dependencies_is_refused(self):
         request = sample.to_building(sample.issue_request())
         request = machine.apply(request, event("unit_started", "factory", request.updated_at + 1, "u1"), SETTINGS)
-        self.assertIsNone(machine.next_unit(request))
+        self.assertEqual(machine.next_units(request, SETTINGS), ())  # u2 waits for u1, whatever the setting allows
         with self.assertRaises(machine.IllegalTransition):
             machine.apply(request, event("unit_started", "factory", request.updated_at + 1, "u3"), SETTINGS)
         # u1 depends on u2 and comes first: the plan would wait on itself, so `plan_done` refuses it, visibly.
@@ -148,6 +148,113 @@ class HappyPathTest(unittest.TestCase):
             self.assertEqual((planning.state, planning.stage_failures), ("planning", attempt + 1))
         stopped = machine.apply(planning, event("run_failed", "factory", t + 9, detail="split: plan refused"), SETTINGS)
         self.assertEqual((stopped.state, stopped.attention.reason, stopped.attention.resume_to), ("needs_attention", "run_failed_repeatedly", "planning"))
+
+
+# Three units of which the first two stand on their own and the third needs the second: u1 and u2 may go side by side, u3 waits.
+THREE = [
+    {**sample.UNITS[0]},
+    {"id": "u2", "title": "Docs: the words", "kind": "docs", "slug": "words", "depends_on": [], "files": ["docs/factory.md"], "done_when": ["the words are there"]},
+    {**sample.UNITS[1], "id": "u3", "depends_on": ["u2"]},
+]
+# Three units that stand on their own: as many go side by side as the setting allows.
+TRIO = [{**unit, "depends_on": []} for unit in THREE]
+
+
+def building(units: list, settings: model.Settings = SETTINGS) -> model.Request:
+    """A request in `building` with a plan of its own, every unit `queued`."""
+    request = sample.issue_request()
+    t = request.updated_at
+    for step in (
+        event("intake_started", "factory", t + 1),
+        event("intake_done", "role:ahk-product", t + 300),
+        event("plan_done", "role:ahk-delivery", t + 900, units=units, plan_hash=PLAN_HASH),
+        event("plan_check_ready", "factory", t + 1200),
+    ):
+        request = machine.apply(request, step, settings)
+    return machine.apply(request, event("approved", "person:maintainer", t + 3600, **sample.approval_data(t + 3600)), settings)
+
+
+class ParallelUnitsTest(unittest.TestCase):
+    """Units of one request side by side, `max_parallel_units` at most: the queued ones whose dependencies are merged, in id order."""
+
+    def ids(self, units) -> list[str]:
+        return [unit.spec.id for unit in units]
+
+    def finish(self, request: model.Request, unit_id: str, number: int, settings: model.Settings = SETTINGS) -> model.Request:
+        """A started code unit through the rest of its happy path to `merged`."""
+        t = request.updated_at
+        for step in (
+            event("implement_done", "role:ahk-developer", t + 1, unit_id),
+            event("verify_passed", "factory", t + 2, unit_id),
+            event("pr_ready", "factory", t + 3, unit_id, number=number, url=f"https://github.com/{REPO}/pull/{number}", head=HEAD_1, draft=True),
+            event("ci_green", "github", t + 4, unit_id, head=HEAD_1),
+            event("review_ready", "role:ahk-architecture-reviewer", t + 5, unit_id, head=HEAD_1),
+            event("merged", "github", t + 6, unit_id, head=HEAD_1, sha=MERGE_SHA),
+        ):
+            request = machine.apply(request, step, settings)
+        return request
+
+    def test_two_units_that_stand_on_their_own_start_together_and_a_dependent_one_waits_for_its_dependency(self):
+        request = building(THREE)
+        self.assertEqual(SETTINGS.max_parallel_units, 2)
+        self.assertEqual(self.ids(machine.next_units(request, SETTINGS)), ["u1", "u2"])  # not u3: u2 is not merged
+        t = request.updated_at
+        request = machine.apply(request, event("unit_started", "factory", t + 1, "u1"), SETTINGS)
+        self.assertEqual(self.ids(machine.next_units(request, SETTINGS)), ["u2"])
+        request = machine.apply(request, event("unit_started", "factory", t + 1, "u2"), SETTINGS)
+        self.assertEqual((self.ids(machine.units_in_flight(request)), machine.next_units(request, SETTINGS)), (["u1", "u2"], ()))
+        self.assertEqual(machine.unit_in_flight(request).spec.id, "u1")
+        # The stages of both, unit by unit; each unit's clock is its own.
+        self.assertEqual(machine.stages_of(request), (("implement", "u1"), ("implement", "u2")))
+        self.assertEqual(machine.stages_due(request), (("implement", "u1"), ("implement", "u2")))
+        request = machine.apply(request, event("implement_done", "role:ahk-developer", t + 100, "u1"), SETTINGS)
+        busy = dataclasses.replace(request, runs=(sample.run("verify", t + 101, "finished", "u1"), sample.run("implement", t + 2, "running", "u2")))
+        self.assertEqual(machine.stages_of(busy), (("verify", "u1"), ("security", "u1"), ("implement", "u2")))
+        self.assertEqual(machine.stages_due(busy), (("security", "u1"),))  # verify is done since u1 entered verifying; u2's run is at work
+        # u1's merge makes room, but u3 still waits for u2; u2's merge lets it go.
+        for step in (
+            event("verify_passed", "factory", t + 200, "u1"),
+            event("pr_ready", "factory", t + 201, "u1", number=101, url=f"https://github.com/{REPO}/pull/101", head=HEAD_1, draft=True),
+            event("ci_green", "github", t + 202, "u1", head=HEAD_1),
+            event("review_ready", "role:ahk-architecture-reviewer", t + 203, "u1", head=HEAD_1),
+            event("merged", "github", t + 204, "u1", head=HEAD_1, sha=MERGE_SHA),
+        ):
+            request = machine.apply(request, step, SETTINGS)
+        self.assertEqual((request.unit("u1").state, self.ids(machine.units_in_flight(request)), machine.next_units(request, SETTINGS)), ("merged", ["u2"], ()))
+        request = self.finish(request, "u2", 102)
+        self.assertEqual((self.ids(machine.units_in_flight(request)), self.ids(machine.next_units(request, SETTINGS))), ([], ["u3"]))
+        request = sample.unit_to_merged(request, "u3", 103)
+        self.assertEqual((request.state, [unit.state for unit in request.units]), ("done", ["merged", "merged", "merged"]))
+
+    def test_with_one_unit_at_a_time_the_order_is_the_one_of_before(self):
+        one = dataclasses.replace(SETTINGS, max_parallel_units=1)
+        request = building(TRIO, one)
+        self.assertEqual(self.ids(machine.next_units(request, one)), ["u1"])
+        request = machine.apply(request, event("unit_started", "factory", request.updated_at + 1, "u1"), one)
+        self.assertEqual((machine.next_units(request, one), machine.stages_of(request)), ((), (("implement", "u1"),)))
+        request = self.finish(request, "u1", 101, one)
+        self.assertEqual(self.ids(machine.next_units(request, one)), ["u2"])  # and only once u1 is merged, u3 after u2
+        request = sample.unit_to_merged(request, "u2", 102, one)
+        self.assertEqual(self.ids(machine.next_units(request, one)), ["u3"])
+        self.assertEqual(self.ids(machine.next_units(request, SETTINGS)), ["u3"])  # the setting's room is never more than what is queued
+
+    def test_a_unit_that_stands_still_holds_its_place(self):
+        """In flight is every unit that is started and not at an end, whatever it waits for: a person, GitHub, or a role."""
+        request = building(TRIO)
+        t = request.updated_at
+        request = machine.apply(request, event("unit_started", "factory", t + 1, "u1"), SETTINGS)
+        request = machine.apply(request, event("unit_started", "factory", t + 1, "u2"), SETTINGS)
+        waiting = dataclasses.replace(request, runs=(dataclasses.replace(sample.run("implement", t + 2, "starting", "u1"), note="waits for a person"),))
+        self.assertEqual((self.ids(machine.units_in_flight(waiting)), machine.next_units(waiting, SETTINGS)), (["u1", "u2"], ()))
+        request = machine.apply(request, event("run_blocked_on_approval", "factory", t + 700, "u1", run="u1:implement:1"), SETTINGS)
+        self.assertEqual((request.unit("u1").state, machine.next_units(request, SETTINGS)), ("implementing", ()))
+        for kind, who, data in (("implement_done", "role:ahk-developer", {}), ("verify_passed", "factory", {}), ("pr_ready", "factory", dict(number=101, url=f"https://github.com/{REPO}/pull/101", head=HEAD_1, draft=True))):
+            request = machine.apply(request, event(kind, who, t + 800, "u1", **data), SETTINGS)
+        self.assertEqual((request.unit("u1").state, self.ids(machine.units_in_flight(request)), machine.next_units(request, SETTINGS)), ("awaiting_ci", ["u1", "u2"], ()))
+        wide = dataclasses.replace(SETTINGS, max_parallel_units=3)
+        self.assertEqual(self.ids(machine.next_units(request, wide)), ["u3"])  # the setting is read where it is applied
+        stopped = dataclasses.replace(request, state="needs_attention", attention=model.Attention("cost_ceiling", "", t + 900, None, "building", model.ATTENTION_ACTIONS))
+        self.assertEqual(machine.next_units(stopped, wide), ())
 
 
 class PlanTest(unittest.TestCase):
@@ -314,15 +421,50 @@ class UnitStopsTest(unittest.TestCase):
         request = machine.apply(request, event("review_not_ready", "role:ahk-architecture-reviewer", t + 7, "u1", head=HEAD_2), SETTINGS)
         self.assertEqual((request.state, request.attention.reason), ("needs_attention", "review_not_ready_twice"))
 
-    def test_a_run_that_waits_for_a_tool_approval_stops_at_once(self):
+    def test_a_run_that_waits_for_a_tool_approval_is_started_again_and_stops_at_the_limit(self):
         request, t = self.request, self.t
         request = machine.apply(request, event("ci_red", "github", t + 1, "u1", head=HEAD_1), SETTINGS)
-        request = machine.apply(request, event("run_blocked_on_approval", "factory", t + 2, "u1", detail="ahk-developer: reaped while awaiting approval"), SETTINGS)
+        for attempt in range(1, SETTINGS.start_retries + 1):  # each start that is not allowed is one more try, and no failure of the role
+            request = machine.apply(request, event("run_blocked_on_approval", "factory", t + 1 + attempt, "u1", detail="x", run=f"u1:fix:{attempt}"), SETTINGS)
+            self.assertEqual((request.state, request.unit("u1").state, request.unit("u1").stage_failures), ("building", "fixing", 0))
+        request = machine.apply(request, event("run_blocked_on_approval", "factory", t + 9, "u1", detail="ahk-developer: reaped while awaiting approval", run="u1:fix:4"), SETTINGS)
         self.assertEqual((request.state, request.attention.reason), ("needs_attention", "awaiting_tool_approval"))
         self.assertEqual(request.attention.detail, "ahk-developer: reaped while awaiting approval")
         self.assertEqual(request.unit("u1").resume_to, "fixing")
-        resumed = machine.apply(request, event("resumed", "person:page", t + 3), SETTINGS)
+        resumed = machine.apply(request, event("resumed", "person:page", t + 10), SETTINGS)
         self.assertEqual(resumed.unit("u1").state, "fixing")
+        for attempt in range(5, 5 + SETTINGS.start_retries):  # the resume gives the stage a new budget of starts
+            resumed = machine.apply(resumed, event("run_blocked_on_approval", "factory", t + 10 + attempt, "u1", detail="x", run=f"u1:fix:{attempt}"), SETTINGS)
+            self.assertEqual(resumed.state, "building")
+
+    def test_a_run_that_waits_for_a_tool_approval_stops_at_once_without_start_retries(self):
+        request, t = self.request, self.t
+        once = dataclasses.replace(SETTINGS, start_retries=0)
+        request = machine.apply(request, event("ci_red", "github", t + 1, "u1", head=HEAD_1), once)
+        request = machine.apply(request, event("run_blocked_on_approval", "factory", t + 2, "u1", detail="ahk-developer: reaped while awaiting approval", run="u1:fix:1"), once)
+        self.assertEqual((request.state, request.attention.reason, request.unit("u1").resume_to), ("needs_attention", "awaiting_tool_approval", "fixing"))
+
+    def test_the_cost_ceiling_is_the_one_stop_the_factory_ends_by_itself(self):
+        request, t = self.request, self.t
+        stopped = machine.apply(request, event("cost_ceiling_reached", "factory", t + 1, detail="21.50 of 20.00 US dollars are spent", ceiling=20.0), SETTINGS)
+        self.assertEqual(stopped.events[-1].data["ceiling"], 20.0)
+        resumed = machine.apply(stopped, event("resumed", "factory", t + 2, detail="the cost ceiling was raised"), SETTINGS)
+        self.assertEqual((resumed.state, resumed.attention, resumed.unit("u1").state), ("building", None, "awaiting_ci"))
+        for other in ("ci_red_repeatedly", "awaiting_tool_approval"):  # every other stop waits for a person
+            with self.subTest(other):
+                blocked = machine.apply(request, event("ci_red", "github", t + 1, "u1", head=HEAD_1), SETTINGS)  # fixing
+                if other == "ci_red_repeatedly":
+                    for round_ in range(1, SETTINGS.max_ci_red):
+                        for kind, who in (("fix_done", "role:ahk-developer"), ("verify_passed", "factory")):
+                            blocked = machine.apply(blocked, event(kind, who, t + 1 + round_, "u1"), SETTINGS)
+                        blocked = machine.apply(blocked, event("pr_ready", "factory", t + 1 + round_, "u1", number=101, url=f"https://github.com/{REPO}/pull/101", head=HEAD_1), SETTINGS)
+                        blocked = machine.apply(blocked, event("ci_red", "github", t + 1 + round_, "u1", head=HEAD_1), SETTINGS)
+                else:
+                    blocked = machine.apply(blocked, event("run_blocked_on_approval", "factory", t + 2, "u1", detail="x"), dataclasses.replace(SETTINGS, start_retries=0))
+                self.assertEqual((blocked.state, blocked.attention.reason), ("needs_attention", other))
+                with self.assertRaises(machine.IllegalTransition):
+                    machine.apply(blocked, event("resumed", "factory", t + 20), SETTINGS)
+                self.assertEqual(machine.apply(blocked, event("resumed", "person:page", t + 20), SETTINGS).state, "building")
 
     def test_the_cost_ceiling_stops_the_request_and_resume_goes_back_to_where_it_was(self):
         request, t = self.request, self.t
@@ -468,6 +610,81 @@ class UnitStopsTest(unittest.TestCase):
             request = machine.apply(request, event(kind, who, t + 1, "u2", **data), SETTINGS)
         self.assertEqual((request.state, request.unit("u2").state), ("building", "preparing_pr"))
 
+    def caught_up(self, request, head, new):
+        """The factory merged the default branch into the unit's branch, on top of `head`, and pushed `new`."""
+        return machine.apply(request, event("caught_up", "factory", request.updated_at + 1, "u1", head=new, reviewed=head, detail="the factory merged it in"), SETTINGS)
+
+    def test_the_factorys_own_merge_moves_the_head_and_brings_the_checks_again_then_the_review_stands_or_comes_again(self):
+        request = self.caught_up(self.to_merging(self.request, HEAD_1), HEAD_1, HEAD_2)
+        unit = request.unit("u1")
+        self.assertEqual((request.state, unit.state, unit.pr.head, unit.pr.number, unit.pr.draft), ("building", "awaiting_ci", HEAD_2, 101, True))
+        self.assertEqual((unit.merge_failed_count, unit.stage_failures, unit.ci_red_count, unit.not_ready_count), (0, 0, 0, 0))  # no failure of the unit's
+        with self.assertRaises(machine.IllegalTransition):  # the checks of the head before the merge do not count
+            machine.apply(request, event("ci_green", "github", request.updated_at + 1, "u1", head=HEAD_1), SETTINGS)
+        green = machine.apply(request, event("ci_green", "github", request.updated_at + 1, "u1", head=HEAD_2), SETTINGS)
+        self.assertEqual(green.unit("u1").state, "reviewing")
+        for who, head in (("role:ahk-architecture-reviewer", HEAD_2), ("github", HEAD_2), ("person:page", HEAD_2), ("factory", HEAD_1), ("factory", None)):
+            with self.subTest(who=who, head=head), self.assertRaises(machine.IllegalTransition):
+                machine.apply(green, event("review_holds", who, green.updated_at + 1, "u1", **({"head": head} if head else {})), SETTINGS)
+        held = machine.apply(green, event("review_holds", "factory", green.updated_at + 1, "u1", head=HEAD_2), SETTINGS)
+        self.assertEqual((held.unit("u1").state, held.unit("u1").not_ready_count, held.unit("u1").pr.head), ("merging", 0, HEAD_2))
+        merged = machine.apply(held, event("merged", "github", held.updated_at + 1, "u1", head=HEAD_2, sha=MERGE_SHA), SETTINGS)
+        self.assertEqual((merged.unit("u1").state, merged.unit("u1").pr.merged_sha), ("merged", MERGE_SHA))
+        with self.assertRaises(machine.IllegalTransition):  # the head before the merge is not merged either
+            machine.apply(held, event("merged", "github", held.updated_at + 1, "u1", head=HEAD_1, sha=MERGE_SHA), SETTINGS)
+        # Or a reviewer reads the new head, as any other.
+        reviewed = machine.apply(green, event("review_ready", "role:ahk-architecture-reviewer", green.updated_at + 1, "u1", head=HEAD_2), SETTINGS)
+        self.assertEqual(reviewed.unit("u1").state, "merging")
+        for where in (reviewed, request, self.request):  # a review holds in `reviewing` alone
+            with self.assertRaises(machine.IllegalTransition):
+                machine.apply(where, event("review_holds", "factory", where.updated_at + 1, "u1", head=where.unit("u1").pr.head), SETTINGS)
+
+    def test_caught_up_is_the_factorys_and_names_the_reviewed_head_and_the_new_one(self):
+        merging = self.to_merging(self.request, HEAD_1)
+        for name, who, data in (
+            ("from GitHub", "github", {"head": HEAD_2, "reviewed": HEAD_1}),
+            ("from the role that prepares the pull request", "role:ahk-pipeline-deploy", {"head": HEAD_2, "reviewed": HEAD_1}),
+            ("from a person", "person:page", {"head": HEAD_2, "reviewed": HEAD_1}),
+            ("on top of another head than the reviewed one", "factory", {"head": HEAD_2, "reviewed": HEAD_2}),
+            ("without the reviewed head", "factory", {"head": HEAD_2}),
+            ("without a new head", "factory", {"reviewed": HEAD_1}),
+            ("with the head it had", "factory", {"head": HEAD_1, "reviewed": HEAD_1}),
+            ("with a branch name as the head", "factory", {"head": "main", "reviewed": HEAD_1}),
+            ("with a number as the head", "factory", {"head": 7, "reviewed": HEAD_1}),
+        ):
+            with self.subTest(name), self.assertRaises(machine.IllegalTransition):
+                machine.apply(merging, event("caught_up", who, merging.updated_at + 1, "u1", **data), SETTINGS)
+        self.assertEqual(merging.unit("u1").pr.head, HEAD_1)
+        for where in (self.request, machine.apply(self.request, event("ci_green", "github", self.t + 1, "u1", head=HEAD_1), SETTINGS)):  # in `merging` alone
+            with self.assertRaises(machine.IllegalTransition):
+                machine.apply(where, event("caught_up", "factory", where.updated_at + 1, "u1", head=HEAD_2, reviewed=HEAD_1), SETTINGS)
+
+    def test_the_factorys_merges_and_the_roles_count_together_toward_the_limit(self):
+        for first in ("factory", "role"):
+            with self.subTest(first=first):
+                request, heads = self.request, iter(f"{n:040x}" for n in range(4, 40))
+                for round_ in range(machine.MAX_BRANCH_BEHIND - 1):
+                    head = request.unit("u1").pr.head
+                    request = self.to_merging(request, head)
+                    if (round_ % 2 == 0) == (first == "factory"):
+                        request = self.caught_up(request, head, next(heads))
+                        self.assertEqual(request.unit("u1").state, "awaiting_ci", round_)
+                    else:
+                        request = self.behind(request)
+                        self.assertEqual(request.unit("u1").state, "preparing_pr", round_)
+                        request = machine.apply(request, event("pr_ready", "factory", request.updated_at + 1, "u1", number=101, url=f"https://github.com/{REPO}/pull/101", head=next(heads)), SETTINGS)
+                    self.assertEqual((request.state, request.unit("u1").merge_failed_count), ("building", 0), round_)
+                head, last = request.unit("u1").pr.head, next(heads)
+                stopped = self.caught_up(self.to_merging(request, head), head, last) if first == "factory" else self.behind(self.to_merging(request, head))
+                self.assertEqual((stopped.state, stopped.attention.reason, stopped.attention.unit_id), ("needs_attention", "branch_behind_repeatedly", "u1"))
+                self.assertEqual((stopped.unit("u1").state, stopped.unit("u1").resume_to), ("failed", "preparing_pr"))
+                self.assertEqual(stopped.unit("u1").pr.head, last if first == "factory" else head)  # what the factory pushed is the pull request's head
+                resumed = machine.apply(stopped, event("resumed", "person:page", stopped.updated_at + 1), SETTINGS)
+                self.assertEqual((resumed.state, resumed.unit("u1").state), ("building", "preparing_pr"))
+                again = machine.apply(resumed, event("pr_ready", "factory", resumed.updated_at + 1, "u1", number=101, url=f"https://github.com/{REPO}/pull/101", head=next(heads)), SETTINGS)
+                head = again.unit("u1").pr.head
+                self.assertEqual(self.caught_up(self.to_merging(again, head), head, next(heads)).unit("u1").state, "awaiting_ci")  # it counts from the start
+
     def test_a_pull_request_a_person_closed_stops_the_unit_wherever_it_is(self):
         walked = [(None, None, None), ("ci_green", "github", "reviewing"), ("review_ready", "role:ahk-architecture-reviewer", "merging")]
         request, seen = self.request, []
@@ -542,10 +759,64 @@ class UnitStopsTest(unittest.TestCase):
             machine.apply(done, event("cancelled", "person:page", done.updated_at + 1), SETTINGS)
 
 
+class StartRetriesTest(unittest.TestCase):
+    """A start nobody allowed, or that Kiro Crew refused, is asked for again `start_retries` times per stage before a person looks."""
+
+    def blocked(self, request, at: float, run: str, settings=SETTINGS, unit_id: str | None = None):
+        return machine.apply(request, event("run_blocked_on_approval", "factory", at, unit_id, detail=f"{run}: not allowed", run=run), settings)
+
+    def test_the_request_stays_where_it_is_until_the_limit_and_the_count_is_the_stages_own(self):
+        request = machine.apply(sample.issue_request(), event("intake_started", "factory", sample.T0 + 1), SETTINGS)
+        t = request.updated_at
+        for attempt in range(1, SETTINGS.start_retries + 1):
+            request = self.blocked(request, t + attempt, f"-:intake:{attempt}")
+            self.assertEqual((request.state, request.stage_failures, request.attention), ("intake", 0, None))
+        stopped = self.blocked(request, t + 9, "-:intake:4")
+        self.assertEqual((stopped.state, stopped.attention.reason, stopped.attention.resume_to), ("needs_attention", "awaiting_tool_approval", "intake"))
+        self.assertEqual(stopped.attention.detail, "-:intake:4: not allowed")
+        resumed = machine.apply(stopped, event("resumed", "person:page", t + 10), SETTINGS)
+        self.assertEqual(self.blocked(resumed, t + 11, "-:intake:5").state, "intake")  # a new budget after the resume
+        # Two stages of one state: each has its own count.
+        checking = sample.to_approval(sample.issue_request())
+        checking = dataclasses.replace(checking, state="plan_check", resume_to=None)
+        t = checking.updated_at
+        for attempt in range(1, SETTINGS.start_retries + 1):
+            checking = self.blocked(checking, t + attempt, f"-:plan_check_product:{attempt}")
+            checking = self.blocked(checking, t + attempt, f"-:plan_check_architecture:{attempt}")
+            self.assertEqual(checking.state, "plan_check")
+        self.assertEqual(self.blocked(checking, t + 9, "-:plan_check_product:4").state, "needs_attention")
+        # Without retries the first one stops the request, as before.
+        first = machine.apply(sample.issue_request(), event("intake_started", "factory", sample.T0 + 1), SETTINGS)
+        self.assertEqual(self.blocked(first, first.updated_at + 1, "-:intake:1", dataclasses.replace(SETTINGS, start_retries=0)).state, "needs_attention")
+
+    def test_the_count_is_the_units_own_and_stops_only_that_unit(self):
+        building = sample.to_building(sample.issue_request())
+        t = building.updated_at
+        request = machine.apply(building, event("unit_started", "factory", t + 1, "u1"), SETTINGS)
+        for attempt in range(1, SETTINGS.start_retries + 1):
+            request = self.blocked(request, t + 1 + attempt, f"u1:implement:{attempt}", unit_id="u1")
+            self.assertEqual((request.state, request.unit("u1").state, request.unit("u1").stage_failures), ("building", "implementing", 0))
+        self.assertEqual(len(machine.blocked_starts(request, "u1", "u1:implement:4")), SETTINGS.start_retries)
+        # Those of one unit are not the other's, nor the request's own.
+        self.assertEqual((machine.blocked_starts(request, "u2", "u2:implement:1"), machine.blocked_starts(request, None, "-:intake:1")), ([], []))
+        stopped = self.blocked(request, t + 9, "u1:implement:4", unit_id="u1")
+        self.assertEqual((stopped.state, stopped.unit("u1").state, stopped.attention.reason, stopped.attention.unit_id), ("needs_attention", "failed", "awaiting_tool_approval", "u1"))
+        self.assertEqual(stopped.unit("u2").state, building.unit("u2").state)
+
+    def test_a_blocked_start_is_no_failure_of_the_role(self):
+        request = machine.apply(sample.issue_request(), event("intake_started", "factory", sample.T0 + 1), SETTINGS)
+        t = request.updated_at
+        request = machine.apply(request, event("run_failed", "factory", t + 1, detail="x", run="-:intake:1"), SETTINGS)
+        request = self.blocked(request, t + 2, "-:intake:2")
+        self.assertEqual((request.state, request.stage_failures), ("intake", 1))
+        request = machine.apply(request, event("run_failed", "factory", t + 3, detail="x", run="-:intake:3"), SETTINGS)
+        self.assertEqual((request.state, request.stage_failures), ("intake", 2))  # `stage_retries` 2 are not spent by the blocked start
+
+
 class CancelStoppedTest(unittest.TestCase):
     """A stopped request can be cancelled, whatever stopped it, and what is left reads as a finished record."""
 
-    ONCE = dataclasses.replace(SETTINGS, stage_retries=0, max_ci_red=1, max_not_ready=1, max_verify_failed=1, max_merge_failed=1)
+    ONCE = dataclasses.replace(SETTINGS, stage_retries=0, start_retries=0, max_ci_red=1, max_not_ready=1, max_verify_failed=1, max_merge_failed=1)
 
     def stops(self):
         """(name, request in needs_attention) for every reason, at the request's level and in a unit, each reached by its events."""
@@ -578,6 +849,16 @@ class CancelStoppedTest(unittest.TestCase):
                     request = machine.apply(request, event("branch_behind", "github", request.updated_at + 1, unit_id), self.ONCE)
                 request = machine.apply(request, event(kind, who, request.updated_at + 1, unit_id, **data), self.ONCE)
             yield f"{stop[0]} {'of a unit' if unit_id else 'of the request'}", request
+        caught = sample.to_building(sample.issue_request())
+        for kind, who, data in in_unit:
+            caught = machine.apply(caught, event(kind, who, caught.updated_at + 1, "u1", **data), self.ONCE)
+        heads = [HEAD_1, *(f"{n:040x}" for n in range(4, 4 + machine.MAX_BRANCH_BEHIND))]
+        for before, after in zip(heads, heads[1:]):  # the factory took the default branch in each time, and the review held
+            if caught.unit("u1").state == "awaiting_ci":
+                caught = machine.apply(caught, event("ci_green", "github", caught.updated_at + 1, "u1", head=before), self.ONCE)
+                caught = machine.apply(caught, event("review_holds", "factory", caught.updated_at + 1, "u1", head=before), self.ONCE)
+            caught = machine.apply(caught, event("caught_up", "factory", caught.updated_at + 1, "u1", head=after, reviewed=before), self.ONCE)
+        yield "caught_up of a unit", caught
         building = machine.apply(sample.to_building(sample.issue_request()), event("unit_started", "factory", sample.T0 + 9000, "u1"), SETTINGS)
         yield "cost_ceiling_reached while a unit works", machine.apply(building, event("cost_ceiling_reached", "factory", sample.T0 + 9001, cost=20.1), SETTINGS)
 
@@ -595,7 +876,7 @@ class CancelStoppedTest(unittest.TestCase):
                 self.assertEqual([unit.state for unit in cancelled.units], [unit.state for unit in stopped.units])
                 self.assertTrue(all(unit.resume_to is None for unit in cancelled.units))
                 self.assertEqual(cancelled.events[:-1], stopped.events)  # what stopped it is still in the history
-                self.assertEqual((machine.stages_of(cancelled), machine.stages_due(cancelled), machine.next_unit(cancelled)), ((), (), None))
+                self.assertEqual((machine.stages_of(cancelled), machine.stages_due(cancelled), machine.next_units(cancelled, SETTINGS)), ((), (), ()))
                 with self.assertRaises(machine.IllegalTransition):
                     machine.apply(cancelled, event("resumed", "person:page", cancelled.updated_at + 1), SETTINGS)
         self.assertEqual(seen, set(model.ATTENTION_REASONS))

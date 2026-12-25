@@ -480,7 +480,7 @@ class FakeGitHub(GitHubApi):
 
     def mark_ready(self, number: int) -> PullRequestRef:
         self._write("mark_ready", number, "")
-        self.prs[number] = PullRequestRef(number, self.prs[number].url, self.prs[number].head, False, self.prs[number].merged_sha)
+        self.prs[number] = replace(self.prs[number], draft=False)  # and closed stays closed, as GitHub keeps it
         return self.prs[number]
 
     def merge(self, number: int, head: str, method: str) -> MergeResult:

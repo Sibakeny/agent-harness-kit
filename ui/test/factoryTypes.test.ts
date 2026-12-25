@@ -6,8 +6,11 @@ import {
   ACTION_KINDS,
   ATTENTION_ACTIONS,
   ATTENTION_REASONS,
+  EFFORTS,
   EVENT_KINDS,
+  LAUNCHERS,
   REQUEST_STATES,
+  ROLE_EFFORTS,
   ROLES,
   RUN_STATUSES,
   STAGES,
@@ -52,6 +55,7 @@ function checkRequest(request: Request): void {
     oneOf(STAGES, run.stage, run.id)
     oneOf(ROLES, run.role, run.id)
     oneOf(RUN_STATUSES, run.status, run.id)
+    oneOf(['', ...EFFORTS], run.effort, run.id)
     expect(run.id).toBe(`${run.unit_id ?? '-'}:${run.stage}:${run.attempt}`)
   }
   for (const event of request.events) {
@@ -100,7 +104,7 @@ describe('the factory examples', () => {
     expect(detail.request.frozen?.hash).toBe(detail.request.approval?.input_hash)
     expect(detail.request.runs.length).toBeGreaterThan(5)
     expect(detail.request.units[0].pr?.number).toBe(101)
-    expect(detail.current).toEqual({ stages: [], unit_id: 'u1', label: 'factory:building' })
+    expect(detail.current).toEqual({ stages: [], unit_id: 'u1', unit_ids: ['u1'], label: 'factory:building' })
     for (const outcome of detail.outcomes) expect(outcome.action_id).toMatch(/^act-[0-9a-f]{12}$/)
   })
 
@@ -120,6 +124,7 @@ describe('the factory examples', () => {
     const status = read<FactoryStatus>('status.json')
     oneOf(TOKEN_SOURCES, status.token_source, 'status')
     oneOf(START_WAYS, status.start_with!, 'status')
+    oneOf(LAUNCHERS, status.launched_by!, 'status')
     expect(status.alive).toBe(true)
     const actions = read<ActionList>('actions.json')
     for (const action of actions.pending) oneOf(ACTION_KINDS, action.kind, action.id)
@@ -131,5 +136,13 @@ describe('the factory examples', () => {
     for (const name of ['resume', 'cancel']) expect(Object.keys(read<RequestBody>(`${name}.body.json`))).toEqual(['id'])
     expect(Object.keys(read<object>('create.body.json'))).toEqual(['title', 'body', 'repo'])
     expect(read<{ error: string }>('error.json').error).toBe('not_awaiting_approval')
+    expect(settings.role_efforts).toEqual({})
+  })
+
+  it('give every role a default effort, one of the five', () => {
+    expect(Object.keys(ROLE_EFFORTS).sort()).toEqual([...ROLES].sort())
+    for (const [role, effort] of Object.entries(ROLE_EFFORTS)) oneOf(EFFORTS, effort, role)
+    expect(ROLE_EFFORTS['ahk-developer']).toBe('high')
+    expect(ROLE_EFFORTS['ahk-product']).toBe('medium')
   })
 })

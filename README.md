@@ -136,7 +136,9 @@ trusted. Before that it is refused with `app_execution_denied`.
 Your settings, tags, backups and the kit's agents stay as they are. When the new
 version brings a newer kit, the Kit view shows those agents as changed although
 you changed nothing: tick Overwrite and install to bring them in line. A factory
-that runs has to be [started anew](#keep-it-running).
+that runs has to be [started anew](#keep-it-running). If the factory's Settings
+still show 60 for "GitHub writes per hour", set it to 120, the default since units
+are built side by side, or leave it at 60 to keep the old budget.
 
 ### Move the factory's record, once
 
@@ -323,9 +325,22 @@ not stop a role that is running: stop that one in the dashboard. More on
 
 ### Keep it running
 
-To have it start at every login,
-[set it up with launchd or systemd](docs/running-the-factory.md#keep-it-running).
-After an update of the app, start it anew: until then the old version runs.
+On macOS, one command makes launchd start the factory at every login, and
+again when it died. In the terminal you start the factory from, with your
+repository in place of `owner/name`:
+
+1. `cd ~/.kiro/crew/apps/agent-harness-kit/backend`
+2. `python3 -m factory.autostart install --data ~/.kiro/crew/apps/agent-harness-kit/data --repo owner/name`,
+   with `--start-with app` at the end if that is how you start the roles.
+3. `python3 -m factory.autostart status` says whether it runs. The log is
+   `data/factory/record/resident.log`.
+
+It starts a factory again that died, not one you stopped. When Kiro Crew is not
+up yet, as right after login, the factory waits and starts the roles once it
+answers. The job keeps the `PATH` of that terminal and not your token: the
+factory then runs on your `gh` login. [The details, and Linux with systemd](docs/running-the-factory.md#keep-it-running).
+After an update of the app, stop the factory and start it again: until then the
+old version runs.
 
 ### Let the roles start without asking
 
@@ -388,6 +403,13 @@ It is off unless you start the factory with `--start-with app`.
   issues you trust.
 - **It works only where agents need no OK for their tools.** On a machine that
   is set to ask, no role starts at all, and the request says why.
+- **The reasoning effort per role reaches the roles only this way.** The kit's
+  defaults (high for the architect, the developer, the architecture reviewer,
+  the security role and the coordinator, medium for the rest; the coordinator's
+  value is only the default for when you start it yourself, as the factory never
+  starts it) and "Effort per role" in the factory's
+  Settings go with each start. Started with the command, every role runs at
+  the effort Kiro Crew is set to, and the status page says so.
 
 So far it has run this way only on this app's own repository. To turn it on:
 
@@ -411,8 +433,9 @@ To go back, stop the factory and start it without `--start-with app`.
 Crew did not start it. It goes on, merges included. Stop it first:
 
 - In a terminal: Ctrl-C. It finishes the round it is in and ends.
-- launchd: `launchctl bootout gui/$(id -u)/agent-harness-kit.factory`. Delete
-  the plist as well, or it starts again at the next login.
+- launchd: `python3 -m factory.autostart uninstall`, in the `backend` folder of
+  the app. It unloads the job and deletes its plist. To stop it only until the
+  next login: `launchctl bootout gui/$(id -u)/io.github.sibakeny.agent-harness-kit.factory`.
 - systemd: `systemctl --user disable --now agent-harness-kit-factory`.
 
 Roles that were started already run on, because Kiro Crew runs them. What the

@@ -549,6 +549,7 @@ export function FactoryDetail({ client, approvals = null, words, base, id, shown
                     <th scope="col">{words.detail.runStage}</th>
                     <th scope="col">{words.detail.runRole}</th>
                     <th scope="col">{words.detail.runModel}</th>
+                    <th scope="col">{words.detail.runEffort}</th>
                     <th scope="col">{words.detail.runStatus}</th>
                     <th scope="col">{words.detail.runStarted}</th>
                     <th scope="col" className="ahk-num">{words.detail.runTook}</th>
@@ -566,6 +567,7 @@ export function FactoryDetail({ client, approvals = null, words, base, id, shown
                       </td>
                       <td className="ahk-mono ahk-f-cell-name">{run.role}</td>
                       <td className="ahk-mono ahk-f-cell-name">{run.model}</td>
+                      <td className="ahk-mono ahk-f-cell-name">{run.effort || words.now.nothing}</td>
                       <td className="ahk-nowrap">
                         <StateBadge name={run.status} table={words.runStatus} tone={isLive(run) ? 'aim' : run.status === 'finished' ? 'ok' : (['failed', 'timed_out', 'blocked_on_approval', 'lost'] as string[]).includes(run.status) ? 'warn' : 'unknown'} />
                       </td>

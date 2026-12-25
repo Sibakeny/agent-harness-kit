@@ -18,7 +18,7 @@ from test_factory_resident import REPO, T0, UNITS, WHOLE_WAY, Crash, GitTrees, W
 
 from factory import machine, resident, runner
 from factory.disk_store import DiskStore
-from factory.model import empty_state
+from factory.model import Cost, empty_state
 from factory.ports import STATE_MOVING_WRITES, BranchProtection, GitHubError, zero_cost
 
 
@@ -61,7 +61,13 @@ class Case(unittest.TestCase):
 
 
 class BehindTests(Case):
-    """Only a head that holds the newest commit of the default branch goes in."""
+    """Only a head that holds the newest commit of the default branch goes in. Here the factory cannot take it in by itself (its merge
+    would have conflicts), so a role does; `test_factory_resident.CaughtUpTests` has the other case."""
+
+    def reviewed(self, **settings) -> World:
+        world = super().reviewed(**settings)
+        world.trees.catches_up = False
+        return world
 
     def test_a_head_the_default_branch_left_behind_is_made_checked_and_reviewed_again(self):
         world = self.reviewed()
@@ -167,8 +173,11 @@ class ShopTrees(GitTrees):
         tree = self.path(request_id, unit_id)
         self.git(tree, "fetch", "--quiet", "origin")
         self.git(tree, "merge", "--quiet", "-m", "take main in", "origin/main")
-        self.world.checks = "green" if self.passes(tree) else "red"
+        self.checked(request_id, unit_id)
         return super().push(request_id, unit_id, branch)
+
+    def checked(self, request_id: str, unit_id: str) -> None:
+        self.world.checks = "green" if self.passes(self.path(request_id, unit_id)) else "red"
 
     def merged(self, number: int) -> None:
         super().merged(number)
@@ -204,7 +213,7 @@ class TogetherTests(Case):
                 main = world.trees.git(world.trees.origin, "show", "main:shop.py")
                 self.assertEqual(main, "cost = 3")
                 kinds = [event.kind for one in self.all_of(world) for event in one.events]
-                self.assertIn("branch_behind", kinds)  # they did stand side by side
+                self.assertTrue({"branch_behind", "caught_up"} & set(kinds))  # they did stand side by side
                 self.assertNotIn("merge_failed", kinds)
 
     def test_a_github_that_names_the_commit_before_the_merge_as_the_newest(self):
@@ -387,6 +396,7 @@ class ClosedTests(Case):
 
         def preparing(world: World) -> None:
             self.until_unit(world, "merging")
+            world.trees.catches_up = False  # the factory's own merge would have conflicts
             world.hub.behind.add(world.request.units[0].pr.head)
             self.until_unit(world, "preparing_pr")
 
@@ -426,6 +436,24 @@ class ClosedTests(Case):
         del world.hub.pr
         self.assertEqual((world.request.state, world.request.attention.reason), ("needs_attention", "pr_closed_by_person"))
         self.assertNotIn(("merge", 100), self.moves(world))
+
+    def test_one_that_is_closed_in_the_tick_that_would_make_it_ready(self):
+        """The review is read and the draft would be made ready: between the one read of the pull request at the start of the tick
+        and that step, a person closes it. The step reads the pull request anew before it writes, and stops there."""
+        world = self.reviewed()
+        advance = world.process._advance
+
+        def closing(request):
+            if not world.hub.prs[100].closed:
+                world.hub.close(100)  # after the look of `_see_closed` found it open
+            return advance(request)
+
+        world.process._advance = closing
+        world.tick()
+        del world.process._advance
+        self.assertEqual((world.request.state, world.request.attention.reason), ("needs_attention", "pr_closed_by_person"))
+        self.assertEqual([move for move in self.moves(world) if move in (("mark_ready", 100), ("merge", 100))], [])
+        self.assertNotIn("github_unreachable", world.status.warnings)
 
     def test_the_new_one_closed_too_stops_again(self):
         world = self.building()
@@ -831,3 +859,136 @@ class OtherRepoTests(Case):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StopsAndResumesTests(Case):
+    """The factory ends what it gave up on where it can, asks again for a start nobody allowed, and goes on by itself when the cost
+    ceiling is raised. The roles are started with the command here, which has no stop; `test_factory_starts` has the other way."""
+
+    def cost_by_runs(self, world: World) -> None:
+        world.cost_of = lambda request, now: Cost(1.0 * len(request.runs), 0.5, 0.0, 1, 0, 1, 0)
+
+    def test_a_run_that_timed_out_cannot_be_stopped_from_the_command_and_the_status_says_so(self):
+        world = World(self, stage_timeout_seconds=600)
+        world.ask()
+        world.host.scripts["-/intake"] = ["hang"] * 30
+        world.until(lambda: world.runs("intake") and world.runs("intake")[0].status == "timed_out")
+        hung = world.runs("intake")[0]
+        self.assertIn("the factory cannot end it the way the roles are started", hung.note)
+        for _ in range(3):
+            world.tick()
+            self.assertLessEqual({"timed_out_run_still_alive", "timed_out_run_cannot_be_stopped"}, set(world.status.warnings))
+            self.assertEqual(len(world.runs("intake")), 1)  # nothing starts beside it
+        self.assertEqual(world.host.stopped, [])
+        world.host.scripts["-/intake"] = []
+        world.host.complete(hung.ref.id, "late")
+        world.tick()
+        self.assertNotIn("timed_out_run_cannot_be_stopped", world.status.warnings)
+        world.until_state("awaiting_approval")
+        self.assertEqual([run.status for run in world.runs("intake")], ["timed_out", "finished"])
+
+    def test_a_start_that_waits_for_a_person_longer_than_allowed_waits_on_from_the_command_and_the_log_says_so_once(self):
+        world = World(self, start_approval_wait_seconds=300)
+        world.host.asks_to_start = True
+        world.ask()
+        self.ticks(world, 9)
+        (run,) = world.request.runs
+        self.assertEqual((run.status, run.note), ("starting", resident.WAITS))
+        self.assertIn("runs_waiting_for_start_approval", world.status.warnings)
+        self.assertEqual(len([line for line in world.logged if "has waited more than 300 seconds" in line]), 1)
+        self.assertEqual((world.host.stopped, world.kinds().count("run_blocked_on_approval")), ([], 0))
+        world.host.start_waiting()
+        world.host.asks_to_start = False
+        world.until_state("awaiting_approval")
+        self.assertEqual([run.attempt for run in world.runs("intake")], [1])
+
+    def test_a_start_that_is_refused_is_asked_for_again_and_the_request_stops_at_the_limit(self):
+        world = World(self)
+        world.host.asks_to_start = True
+        world.ask()
+        for attempt in range(1, 5):
+            world.until(lambda: len(world.runs("intake")) == attempt and world.runs("intake")[-1].ref is not None, 5)
+            world.host.fail(world.runs("intake")[-1].ref.id, "spawn rejected")
+            world.tick()
+            self.assertEqual(world.runs("intake")[attempt - 1].status, "blocked_on_approval")
+            if attempt <= 3:
+                self.assertEqual((world.request.state, world.request.stage_failures, world.kinds().count("run_blocked_on_approval")), ("intake", 0, attempt))
+        self.assertEqual((world.request.state, world.request.attention.reason), ("needs_attention", "awaiting_tool_approval"))
+        self.assertEqual([run.attempt for run in world.runs("intake")], [1, 2, 3, 4])
+        self.assertIn("asked again as often as `start_retries`", self.comment(world))
+        self.assertNotIn("run_failed", world.kinds())
+        self.ticks(world, 3)  # the cost is under the ceiling, which is no reason to go on from this stop: only a person resumes it
+        self.assertEqual((world.request.state, world.kinds().count("resumed"), "request_step_failed" in world.status.warnings), ("needs_attention", 0, False))
+        world.host.asks_to_start = False
+        world.press("resume", world.request.id)
+        world.until_state("awaiting_approval")
+        self.assertEqual([run.attempt for run in world.runs("intake")], [1, 2, 3, 4, 5])
+
+    def test_a_refused_start_of_a_unit_is_asked_for_again_too(self):
+        world = self.building(start_retries=1)
+        world.until(lambda: world.runs("implement") and world.runs("implement")[-1].ref is not None, 5)
+        world.host.fail(world.runs("implement")[-1].ref.id, "spawn rejected")
+        world.tick()
+        self.assertEqual((world.request.state, world.request.units[0].state, world.request.units[0].stage_failures), ("building", "implementing", 0))
+        self.assertEqual([run.status for run in world.runs("implement")], ["blocked_on_approval", "starting"])
+        world.host.fail(world.runs("implement")[-1].ref.id, "spawn rejected")
+        world.tick()
+        self.assertEqual((world.request.state, world.request.attention.reason, world.request.attention.unit_id), ("needs_attention", "awaiting_tool_approval", "u1"))
+        world.press("resume", world.request.id)
+        world.until_state("done")
+        self.assertEqual([run.attempt for run in world.runs("implement") if run.unit_id == "u1"], [1, 2, 3])
+
+    def test_at_the_cost_ceiling_the_roles_at_work_finish_and_a_raised_ceiling_goes_on_without_a_resume(self):
+        world = self.building(cost_ceiling_usd=7.0, max_parallel_runs=2)
+        self.cost_by_runs(world)
+        world.until_state("needs_attention")
+        self.assertEqual((world.request.attention.reason, world.request.attention.detail), ("cost_ceiling", "7.50 of 7.00 US dollars are spent"))
+        self.assertEqual(world.request.events[-1].data["ceiling"], 7.0)
+        (verify,) = world.runs("verify")  # started in the tick the ceiling was reached, with `security` the one start too many
+        self.assertEqual((world.host.runs[verify.ref.id]["state"], world.host.stopped), ("completed", []))  # it went on and ended, unasked
+        self.assertEqual(world.runs("security"), [])  # the role that was not started yet stays unstarted
+        self.ticks(world)
+        self.assertEqual(world.request.state, "needs_attention")
+        self.assertNotIn(world.runs("verify")[0].status, ("failed", "timed_out", "lost"))  # its answer is kept for the resume
+        self.assertIn(resident.BEFORE_RESUMING["cost_ceiling"], self.comment(world))
+        world.press("settings", cost_ceiling_usd=100.0)
+        world.tick()
+        self.assertEqual(world.request.state, "building")
+        resumed = [event for event in world.request.events if event.kind == "resumed"]
+        self.assertEqual([(event.who, event.data["detail"]) for event in resumed], [("factory", "the cost ceiling was raised to 100.00 US dollars, above the 7.50 spent")])
+        world.until_state("done")
+        self.assertEqual([(run.stage, run.attempt) for run in world.runs("verify") + world.runs("security") if run.unit_id == "u1"], [("verify", 1), ("security", 1)])
+        self.assertEqual([outcome.code for outcome in world.store.outcomes()], ["taken"])  # the settings; nobody pressed resume
+
+    def test_a_ceiling_that_is_not_above_the_old_one_or_what_is_spent_keeps_the_request_stopped(self):
+        world = self.building(cost_ceiling_usd=5.0)
+        self.cost_by_runs(world)
+        self.stopped(world, "cost_ceiling", None)
+        world.cost_of = lambda request, now: Cost(1.0, 0.0, 0.0, 1, 0, 1, 0)  # less is counted now, under the same ceiling
+        self.ticks(world, 3)
+        self.assertEqual(world.request.state, "needs_attention")
+        self.cost_by_runs(world)
+        world.press("settings", cost_ceiling_usd=4.0)  # lower
+        self.ticks(world, 2)
+        world.press("settings", cost_ceiling_usd=5.5)  # higher, and not above the 5.50 spent
+        self.ticks(world, 2)
+        self.assertEqual((world.request.state, world.kinds().count("resumed")), ("needs_attention", 0))
+        world.press("settings", cost_ceiling_usd=6.0)  # above both: it goes on, and stops again at the new ceiling
+        world.until(lambda: world.kinds().count("cost_ceiling_reached") == 2)
+        self.assertEqual((world.request.state, world.kinds().count("resumed"), world.request.events[-1].data["ceiling"]), ("needs_attention", 1, 6.0))
+        world.press("settings", cost_ceiling_usd=100.0)
+        world.until_state("done")
+
+    def test_a_record_from_before_the_ceiling_was_written_down_goes_on_by_the_amount_alone(self):
+        world = self.building(cost_ceiling_usd=5.0)
+        self.cost_by_runs(world)
+        self.stopped(world, "cost_ceiling", None)
+        state = world.store.load()
+        request = state.requests[-1]
+        events = tuple(dataclasses.replace(one, data={"detail": one.data["detail"]}) if one.kind == "cost_ceiling_reached" else one for one in request.events)
+        world.store.save(dataclasses.replace(state, revision=state.revision + 1, requests=(dataclasses.replace(request, events=events),)))
+        self.ticks(world, 2)
+        self.assertEqual(world.request.state, "needs_attention")
+        world.press("settings", cost_ceiling_usd=100.0)
+        world.until_state("done")
+        self.assertEqual([event.who for event in world.request.events if event.kind == "resumed"], ["factory"])

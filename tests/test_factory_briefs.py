@@ -84,7 +84,7 @@ class BriefTests(unittest.TestCase):
     def test_a_verdict_is_asked_for_in_the_words_the_factory_reads(self):
         for stage, (good, bad) in runner.VERDICTS.items():
             self.assertIn(f"The first line of the report is {good} or {bad} and nothing else.", text_of(stage))
-            self.assertIn("The last line is the word of the first line once more, and nothing else. Write nothing after it", text_of(stage))
+            self.assertIn("The last line is the word of the first line once more, and nothing else. Write nothing after it: a report that can be read in two ways is thrown away.", text_of(stage))
         self.assertIn(f"The second line of the report is `Head: {'1' * 40}`, the commit you were handed; the last line is still the verdict alone.", text_of("review"))
 
     def test_who_works_on_code_is_kept_in_the_worktree_and_away_from_the_default_branch(self):
@@ -113,6 +113,14 @@ class BriefTests(unittest.TestCase):
         for stage in STAGES:
             with self.subTest(stage):
                 self.assertEqual("makes the project's checks weaker: its CI configuration" in text_of(stage), stage in ("security", "review"))
+
+    def test_the_planner_is_told_that_independent_units_are_built_side_by_side(self):
+        text = text_of("split")
+        self.assertIn("Units whose depends_on are all merged are built at the same time, each from the default branch as it is then", text)
+        self.assertIn("name in depends_on every unit whose files or code this one needs, and no other", text)
+        self.assertIn("depends_on names only units with a smaller number", text)
+        for old in ("one after the other", "on top of the merged ones"):
+            self.assertNotIn(old, text)
 
     def test_the_default_branch_is_merged_in_and_a_red_check_is_pushed(self):
         text = text_of("prepare_pr")

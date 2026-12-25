@@ -400,14 +400,76 @@ class FormTests(unittest.TestCase):
     REVIEWS = (("plan_check_product", None), ("plan_check_architecture", None), ("review", "u1"), ("security", "u1"))
 
     def test_a_verdict_stands_alone_on_the_first_line(self):
-        for text in ("READY if fixed", "The plan is READY", "NOT READY", "ready", "READY.", "READY です", "- READY", "```\nREADY"):
-            with self.subTest(text):
-                self.put("plan-check-product.md", f"{text}\n\nmore\nREADY\n")
-                self.refused("plan_check_product", "the first line of plan-check-product.md", None)
-        for text, word in (("READY", "READY"), ("**NOT-READY**", "NOT-READY"), ("## READY", "READY"), (f"<!-- {runner.DATA_MARK} -->\nREADY", "READY"), ("\n \t\nREADY\t", "READY")):
+        for text, word in (("READY", "READY"), ("**NOT-READY**", "NOT-READY"), ("## READY", "READY"), (f"<!-- {runner.DATA_MARK} -->\nREADY", "READY"), ("\n \t\nREADY\t", "READY"), ("ＲＥＡＤＹ", "READY")):
             with self.subTest(text):
                 self.put("plan-check-product.md", f"{text}\n\nmore\n{word}")
                 self.assertEqual(runner.verdict("plan_check_product", self.folder, None), word)
+        self.put("plan-check-product.md", "NOT READY\n\nmore\nREADY\n")  # the other word in another writing: not plain
+        self.refused("plan_check_product", "the first line of plan-check-product.md is not READY or NOT-READY, and the rest speaks of both", None)
+
+    def test_a_report_that_does_not_begin_with_its_verdict(self):
+        """The first line gives no verdict (a heading, a remark, a sentence with the word): the rest decides when it is plain about
+        one word, in a line of its own or behind "Verdict:" and the like. The good word has to end the report then too."""
+        body = "| 1 | Minor | a.py | x | y |"
+        for stage, unit_id in self.REVIEWS:
+            good, bad = runner.VERDICTS[stage]
+            name = runner.outputs_of(stage, unit_id)[0]
+            for word in (good, bad):
+                for first in (
+                    "# Plan check", "Here is my review.", f"The plan is {word}", f"{word} if fixed", f"{word}.", f"{word} です", f"- {word}", word.lower(), "```", "判定の前に、一言。",
+                    f"I look around.{word}", f"Verdict {word}", f"I was told to write {word} or nothing.", f"{word}\n{word}",
+                ):
+                    for end in (word, f"**{word}**", f"判定: {word}", f"**Final verdict:** {word}.", f"2. 総合判定：{word}", f"Summary: `{word}`"):
+                        with self.subTest(stage, first=first, end=end):
+                            self.put(name, f"{first}\n\n{body}\n\n{end}\n")
+                            self.assertEqual(runner.verdict(stage, self.folder, unit_id), word)
+                for text in (f"x\n\n{word}\n\n{body}\n\n{word}\n", f"x\n{word}\n\n{body}\n\nVerdict: {word}\n", f"x\n\n{body}\n\n{word}\n\n{word}\n", f"x\n{word}\n"):  # given more than once, or once
+                    with self.subTest(stage, text=text):
+                        self.put(name, text)
+                        self.assertEqual(runner.verdict(stage, self.folder, unit_id), word)
+            # The bad word may stand anywhere: nothing is merged on it. The good one has to end the report, as when it begins it.
+            for text in (f"x\n{bad}\n\n{body}\n\nI stop here.\n", f"x\n\n{body}\n\nVerdict: {bad} because of 1.\n\nDone.\n", f"x\n\n{body}\n\n{bad}\n```\nmore\n```\n"):
+                with self.subTest(stage, text=text):
+                    self.put(name, text)
+                    self.assertEqual(runner.verdict(stage, self.folder, unit_id), bad)
+            for text in (f"x\n{good}\n\n{body}\n\n{good}\nWait, I missed something.\n", f"x\n\nVerdict: {good}\n\n{body}\n", f"x\n\n{body}\n\n{good}\n{body}\n", f"x\n\n```\n{good}\n```\n\nmore\n"):
+                with self.subTest(stage, text=text):
+                    self.put(name, text)
+                    self.refused(stage, f"the first line of {name} is not {good} or {bad}, and the rest does not end in the {good} it gives", unit_id)
+            # Nothing gives a word: a sentence with it, the word behind its name with words after it, or no word at all.
+            for text in (f"x\n\nThe plan is {good}.\n", f"x\n\n{body}\n\n判定: {good} です\n", f"x\n\n{body}\n\nVerdict {good}\n", f"x\n\n{body}\n", f"{good} {good}\n\n{body}\n\nx\n"):
+                with self.subTest(stage, text=text):
+                    self.put(name, text)
+                    self.refused(stage, f"the first line of {name} is not {good} or {bad}, and no other line gives one", unit_id)
+
+    def test_a_report_that_does_not_begin_with_its_verdict_and_speaks_of_both(self):
+        """The other word anywhere in the text, in any writing of the bad one, leaves the report with no verdict: the good one is
+        never taken from a report that also says "not ready", and the bad one not from one that also calls something READY."""
+        body = "| 1 | Minor | a.py | x | y |"
+        for stage, unit_id in self.REVIEWS:
+            good, bad = runner.VERDICTS[stage]
+            name = runner.outputs_of(stage, unit_id)[0]
+            spoken = bad.replace("-", " ").replace("_", " ")
+            wide = "".join(chr(ord(sign) + 0xFEE0) for sign in bad)
+            for other in (bad, bad.lower(), bad.title(), spoken, spoken.lower(), spoken.capitalize(), spoken.replace(" ", ""), spoken.replace(" ", " - "), spoken.replace(" ", "\u3000"), wide, f"`{bad}`"):
+                for text in (
+                    f"The plan is {other}.\n\n{body}\n\n{good}\n", f"x\n\n| 1 | Major | a.py | {other} unless fixed | y |\n\n{good}\n", f"x\n{good}\n\n{body}\n\nu2: {other}\n{good}\n",
+                    f"x\n\n{body}\n\n{other}\n{good}\n", f"x\n\n{other}\n\n{body}\n\nVerdict: {good}\n", f"Summary: {good} or {other}\n\n{body}\n\n{good}\n", f"x\n\n{good}\n{other}\n",
+                ):
+                    with self.subTest(stage, text=text):
+                        self.put(name, text)
+                        self.refused(stage, f"the first line of {name} is not {good} or {bad}, and the rest speaks of both", unit_id)
+            for text in (
+                f"x\n\nu1 is {good}, u2 is not.\n\n{bad}\n", f"x\n{bad}\n\n| 1 | Major | a.py | {good} was written too soon | y |\n\n{bad}\n", f"x\n\n**{good}**\n\n{body}\n\n{bad}\n", f"x\n\n判定: {good}\n\n{body}\n\n判定: {bad}\n",
+                f"x\n\nThe {bad}_LIMIT is 2.\n\n{good}\n",  # a name with the bad word in it is not read as a name here: the rest is not plain
+            ):
+                with self.subTest(stage, text=text):
+                    self.put(name, text)
+                    self.refused(stage, f"the first line of {name} is not {good} or {bad}, and the rest speaks of both", unit_id)
+            for text, word in ((f"x\n\nI have already read it, and {good.lower()} is not a word here.\n\n{good}\n", good), (f"x\n\n{good}NESS is no word.\n\n{bad}\n", bad)):  # not the good word: another one with its letters
+                with self.subTest(stage, text=text):
+                    self.put(name, text)
+                    self.assertEqual(runner.verdict(stage, self.folder, unit_id), word)
 
     def test_a_report_ends_in_the_word_it_began_with(self):
         line = runner.report_line(LABEL)
@@ -418,7 +480,7 @@ class FormTests(unittest.TestCase):
                 body = f"{one}\n\n| 1 | Minor | a.py | x | y |\n\nSummary: one wish.\n\n"
                 for end in (
                     "", "| 2 | Critical | b.py | it lo", other, f"**{other}**", f"{one} {other}", f"{one}\n{other}", f"{one}\n\nWait: finding 1 loses data.", f"{one}\nI could not read the last file.",  # cut off, changed, talked on
-                    f"{one}.", f"{one} です", f"Verdict: {one}", f"- {one}", f"> {one}", one.lower(), one.replace("-", " ").replace("_", " ").title(), one[:-1], f"{one}\n…", f"{one}\n[...truncated 9 bytes...]", f"{one}\n<!-- end -->",
+                    f"{one}.", f"{one} です", f"Verdict: {one} if 1 is fixed", f"- {one}", f"> {one}", one.lower(), one.replace("-", " ").replace("_", " ").title(), one[:-1], f"{one}\n…", f"{one}\n[...truncated 9 bytes...]", f"{one}\n<!-- end -->",
                     f"{one}\n{line}\n{other}\n\nfinal\n{other}", f"{one}\n{line}\n{one}\n\nfinal", f"{one}\n{line}",  # two reports
                 ):
                     with self.subTest(stage, one=one, end=end):
@@ -426,6 +488,7 @@ class FormTests(unittest.TestCase):
                         self.refused(stage, f"{name} does not end in a line with the verdict of its first line", unit_id)
                 for end in (
                     one, f"{one}\n\n \n", f"**{one}**", f"`{one}`", f"## {one}", f"  {one}\t\n---", f"{one}\n```", f"{one}\n\n---\n", f"{one}\n***\n~~~~", f"{one}\n- - -", f"{one}\n\u3000\n", f"---\n{one}", f"{one}\n{line}\n{one}\n\nfinal\n{one}",
+                    f"Verdict: {one}", f"**最終判定**: {one}。",
                 ):
                     for text in (body + end, (body + end).replace("\n", "\r\n")):
                         with self.subTest(stage, one=one, text=text):
@@ -480,16 +543,38 @@ class FormTests(unittest.TestCase):
                             self.assertIn(kept.removeprefix(redact(report)), ("", f"\n{word}\n"))  # nothing but our own word
         report = f'READY\n\npassword: "x\n{key}\n\nREADY`\n'  # what stands before the last line is masked only when that line is read with it
         self.assertEqual(runner.with_its_verdict("review", report, redact(report)), 'READY\n\npassword: "[redacted]`\n\nREADY\n')
-        for report in (  # it had no verdict, so it gets none
+        for report in (f"x\n\n{head}\n\nREADY\n", "password:\nREADY\n"):  # the first line is no verdict, the rest is plain: it had one
+            with self.subTest(report=report):
+                kept = runner.with_its_verdict("review", report, redact(report))
+                self.assertEqual(kept, f"{redact(report)}\nREADY\n")
+                self.assertNotIn(key, kept)
+                self.put("units/u1/review.md", kept)
+                self.assertEqual(runner.verdict("review", self.folder, "u1"), "READY")
+        for report in (  # it had no verdict, so it gets none: the last line says so, and no word can end the report any more
             f"READY\n\n{head}\n\nNOT-READY\n", f"READY\n\n{head}\n\nREADY {key}\n", f"READY\n\n{head}\n\nREADY.\n", f"READY\n\n{head}\n", f"READY\n\n{head}\nVerdict: NOT-READY\n\nREADY\n",
-            f"READY\n\n{head}\nNOT-READY\n\nREADY\n", f"READY\n\n{head}\n\nREADY\nWait.\n", f"x\n\n{head}\n\nREADY\n", "password:\nREADY\n",
+            f"READY\n\n{head}\nNOT-READY\n\nREADY\n", f"READY\n\n{head}\n\nREADY\nWait.\n", f"x\n\n{head}\n\nREADY.\n", "password:\nThe plan is READY.\n", f"x\n\n{head}\n\nREADY\nWait.\n",
         ):
             with self.subTest(report=report):
                 kept = runner.with_its_verdict("review", report, redact(report))
-                self.assertEqual(kept, redact(report))
+                self.assertEqual(kept, f"{redact(report)}\n{runner.NO_VERDICT}\n")
                 self.put("units/u1/review.md", kept)
                 self.refused("review", "review.md")
-        for end in ("READY", "**READY**", "READY\n```", "READY\n\n- - -\n", "READY\n\u3000"):  # still there: nothing is put back
+        table = "| 1 | Minor | a.py | x | y |"
+        for report in (f"x\n\nsecret: NOT-READY-until-fixed-abcdef\n\n{table}\n\nREADY\n", f"x\n\ntoken=NOT-READY\n\n{table}\n\nREADY\n"):
+            # The one line that spoke of the other word is a secret's value, so the mask takes it away: the masked text alone would
+            # read READY, where the report was refused for speaking of both. Our last line keeps it refused.
+            with self.subTest(report=report):
+                self.assertEqual(runner._verdict_in("review", redact(report), "r"), "READY")
+                kept = runner.with_its_verdict("review", report, redact(report))
+                self.assertEqual(kept, f"{redact(report)}\n{runner.NO_VERDICT}\n")
+                self.assertNotIn("NOT-READY", kept)
+                self.put("units/u1/review.md", kept)
+                self.refused("review", "does not end in the READY it gives")
+        for stage, unit_id in self.REVIEWS:  # the line itself gives no verdict, whichever stage reads it
+            for word in runner.VERDICTS[stage]:
+                self.put(runner.outputs_of(stage, unit_id)[0], f"{word}\n\nx\n\n{word}\n{runner.NO_VERDICT}\n")
+                self.refused(stage, "does not end in a line with the verdict", unit_id)
+        for end in ("READY", "**READY**", "READY\n```", "READY\n\n- - -\n", "READY\n\u3000", "Verdict: READY", "**最終判定**: READY。"):  # still there: nothing is put back
             self.assertEqual(runner.with_its_verdict("review", f"READY\n\nx\n\n{end}\n", f"READY\n\ny\n\n{end}\n"), f"READY\n\ny\n\n{end}\n")
         whole = f"READY\n\n{head}\n{key}\n{head.replace('BEGIN', 'END')}\nSummary: one key.\n\nREADY\n"  # a key with its end takes nothing along
         self.assertEqual(runner.with_its_verdict("review", whole, redact(whole)), "READY\n\n[redacted]\nSummary: one key.\n\nREADY\n")
@@ -510,9 +595,10 @@ class FormTests(unittest.TestCase):
                 for one, other in (runner.VERDICTS[stage], runner.VERDICTS[stage][::-1]):
                     for written in (other, other.lower(), other.replace("-", " ").replace("_", " ")):
                         report = re.sub(r"\bG\b", one, re.sub(r"\bB\b", written, text))
-                        with self.subTest(stage, report=report):
-                            self.put(runner.outputs_of(stage, unit_id)[0], f"{one}\nHead: {'1' * 40}\n\n{report}\n\n{one}\n")
-                            self.assertEqual(runner.verdict(stage, self.folder, unit_id), one)
+                        for begins in (one, f"判定: {one}", f"```\n{one}", f"**{one}**"):  # a first line that gives the word: as the asked form, sentences are not read
+                            with self.subTest(stage, report=report, begins=begins):
+                                self.put(runner.outputs_of(stage, unit_id)[0], f"{begins}\nHead: {'1' * 40}\n\n{report}\n\n{one}\n")
+                                self.assertEqual(runner.verdict(stage, self.folder, unit_id), one)
 
     def test_a_long_report_is_read_soon(self):
         for piece in (":", " ", "1 ", "_", "*", "`", "\u3000", "\ufdfa", "判定", "判定:", "判定 ", "the ", "the  ", "final verdict ", "Verdict: ", "Verdict: _", "NOT", "NOT ", "NOT-READY", "NOT-READY ", "NOT-READY_", "Summary: NOT-", "- NOT-READY -"):
@@ -679,8 +765,13 @@ class FormTests(unittest.TestCase):
                         self.put(name, runner.report_in(f"{before}{line}\n{report}", label))
                         self.assertEqual((self.folder / name).read_text(encoding="utf-8"), report)
                         self.assertEqual(runner.verdict(stage, self.folder, unit_id), one)
-                for answer in (  # no verdict, never the wrong one
+                for answer in (  # no report line of this run before the report, or words behind it: the report is still plain about its one word
                     f"I look around.{report}", f"I look around.{another[0]}\n{report}", f"I look around.{line} {report}", f"I look around.{line} as follows\n{report}",
+                ):
+                    with self.subTest(stage, one=one, answer=answer):
+                        self.put(name, runner.report_in(answer, label))
+                        self.assertEqual(runner.verdict(stage, self.folder, unit_id), one)
+                for answer in (  # no verdict, never the wrong one
                     f"I look around.{line}\n{other}\n\nx\n\n{other}\nOnce more.{line}\n{report}", f"{line}\n{other}: it loses data.{line}\n{report}", f"{line}\nIt loses data: {other}.{line}\n{report}",
                     f"I look around.{line}\n{report}{line}\n", f"I look around.{line}\n{report}Once more.{line}\n{other}\n\nx\n\n{other}\n", f"I look around.{line}",
                 ):

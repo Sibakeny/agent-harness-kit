@@ -6,6 +6,7 @@ that goes through a real repository in a temporary folder. The clock is a number
 """
 from __future__ import annotations
 
+import collections
 import dataclasses
 import html
 import io
@@ -28,7 +29,7 @@ from factory.model import STAGES, Action, Cost, Settings, empty_state
 from factory.ports import MIRROR_WRITES, STATE_MOVING_WRITES, BranchProtection, FakeGitHub, GitHubError, WriteBudget, WriteDeferred, zero_cost
 from factory.redact import Redactor
 from factory.store import RECORD, MemoryStore, StaleState
-from factory.worktree import BEAT_SECONDS, Worktrees, WorktreeError
+from factory.worktree import BEAT_SECONDS, NotPlaced, Worktrees, WorktreeError
 
 T0 = 1798000000.0
 REPO = "example-org/example-app"
@@ -62,6 +63,7 @@ class Host:
         self.queues = False  # Kiro Crew takes a start and has no free place for it
         self.down = False
         self.unanswered: tuple[int, str, str] | None = None  # what every start answers instead of starting
+        self.stopped: list[str] = []  # the runs that were asked to stop, in order
         self.scripts: dict[str, list] = {}  # "<unit or ->/<stage>" -> what its next runs do instead of their work
 
     def __call__(self, argv) -> tuple[int, str, str]:
@@ -120,6 +122,19 @@ class Host:
         self.runs[run_id].update(state="failed", why=why)
         self._record(run_id, "tombstone.json", {"cause": "refused", "detail": why, "outcome": "failed"})
 
+    def stop(self, run_id: str) -> bool:
+        """`DELETE /api/spawn/<id>`: a run at work is stopped, one that waits for a place or a person is cancelled and forgotten."""
+        self.stopped.append(run_id)
+        run = self.runs[run_id]
+        if run["state"] in ("waiting", "queued"):
+            self.forget(run_id)
+            return True
+        if run["state"] != "running":
+            return False
+        run["state"] = "stopped"
+        self._record(run_id, "tombstone.json", {"cause": "cancelled", "detail": "", "outcome": "stopped"})
+        return True
+
     def complete(self, run_id: str, answer: str) -> None:
         self.runs[run_id]["state"] = "completed"
         self._record(run_id, "result.txt", answer)
@@ -160,6 +175,10 @@ class Trees:
         self.there: set[tuple[str, str]] = set()
         self.heads: dict[str, str] = {}  # what is pushed
         self.problem: str | None = None
+        self.catches_up = True  # whether the factory's own merge of the default branch goes through, or a role has to do it
+        self.pushes_nothing_new = False  # a role's push that leaves the branch where it was
+        self.caught: list[tuple[str, str, str]] = []  # (unit, the head that was green and READY, the merge commit)
+        self.diffs: dict[str, str] = {}  # the change of a head against the default branch, where it is not the usual one
 
     def refresh(self) -> Path:
         return self.clone
@@ -179,6 +198,14 @@ class Trees:
     def take_in(self, request_id: str, unit_id: str, branch: str) -> bool:
         return True
 
+    def catch_up(self, request_id: str, unit_id: str, branch: str, head: str) -> str | None:
+        if not self.catches_up or self.heads.get(branch) != head:
+            return None
+        new = self.push(request_id, unit_id, branch)
+        self.world.pushed_by_the_factory(branch, new)
+        self.caught.append((unit_id, head, new))
+        return new
+
     def work_problem(self, request_id: str, unit_id: str, branch: str) -> str | None:
         return self.problem
 
@@ -186,7 +213,7 @@ class Trees:
         return self.heads.get(branch)
 
     def diff(self, request_id: str, unit_id: str, head: str | None = None) -> str:
-        return "diff --git a/x b/x\n"
+        return self.diffs.get(head or "", "diff --git a/x b/x\n")
 
     def remove(self, request_id: str, unit_id: str) -> bool:
         self.there.discard((request_id, unit_id))
@@ -195,11 +222,15 @@ class Trees:
     def left(self) -> list[tuple[str, str]]:
         return sorted(self.there)
 
+    def new_round(self) -> None:
+        pass
+
     def commit(self, request_id: str, unit_id: str, branch: str, stage: str) -> None:
         pass
 
     def push(self, request_id: str, unit_id: str, branch: str) -> str:
-        self.heads[branch] = f"{len(self.world.pushes) + 1:040x}"
+        if not (self.pushes_nothing_new and branch in self.heads):
+            self.heads[branch] = f"{len(self.world.pushes) + 1:040x}"
         return self.heads[branch]
 
 
@@ -304,6 +335,7 @@ class World:
             if self.hub.prs[number].merged_sha is None and head and self.hub.prs[number].head != head:
                 self.hub.push(number, head)
         self.process.tick()
+        self.process.tidy()  # as `resident.run` does after every tick
         if work:
             self.host.work()
         self.now += seconds
@@ -363,6 +395,14 @@ class World:
 
     def outcome(self, action_id: str):
         return next((outcome for outcome in self.store.outcomes() if outcome.action_id == action_id), None)
+
+    def pushed_by_the_factory(self, branch: str, head: str) -> None:
+        """What GitHub does when the factory pushes a unit's branch: the pull request's head follows at once, and the checks run."""
+        self.pushes.append((branch, head))
+        self.hub.set_checks(head, self.checks, ("unit tests",) if self.checks == "red" else (), total=2)
+        for number, named in self.hub.pr_branches.items():
+            if named == branch and self.hub.prs[number].merged_sha is None:
+                self.hub.push(number, head)
 
     # --- the roles
 
@@ -438,7 +478,7 @@ class WholeWayTests(unittest.TestCase):
         self.assertEqual(world.logged, [])
 
     def test_every_stage_runs_its_own_role_on_the_model_the_kit_pins(self):
-        world = World(self, role_models={"ahk-developer": "haiku"})
+        world = World(self, role_models={"ahk-developer": "haiku"}, role_efforts={"ahk-developer": "max"})
         world.ask()
         world.until_state("awaiting_approval")
         world.approve()
@@ -448,7 +488,9 @@ class WholeWayTests(unittest.TestCase):
             self.assertEqual((started["role"], started["model"]), (STAGES[run.stage]["role"], run.model))
             pinned = json.loads((kit.kit_dir() / f"{run.role}.json").read_text(encoding="utf-8"))["model"]
             self.assertEqual(run.model, "haiku" if run.role == "ahk-developer" else pinned)
+            self.assertEqual(run.effort, "")  # the command passes no effort on, whatever the settings say: the record says what reached Kiro Crew
             self.assertEqual(run.status, "finished")
+        self.assertEqual(world.status.warnings, ("role_efforts_not_passed",))  # and the page is told, for as long as this way is used
         for role in {run.role for run in world.request.runs}:
             tools = json.loads((kit.kit_dir() / f"{role}.json").read_text(encoding="utf-8"))["tools"]
             self.assertEqual("fs_write" not in tools, role in NO_PEN)
@@ -698,6 +740,7 @@ class ApprovedOnceTests(unittest.TestCase):
         world.hub.edit_issue(42, "TITLE", "ANOTHER BODY")  # the label of the approval is still on the issue
         world.until(lambda: world.request.units[0].state == "reviewing" and world.runs("fix"))
         world.start()
+        world.until(lambda: world.request.units[0].state == "merging")
         world.hub.behind.add(world.request.units[0].pr.head)
         world.until_state("needs_attention")
         self.assertEqual((world.request.attention.reason, world.request.attention.unit_id), ("run_failed_repeatedly", "u2"))
@@ -705,7 +748,7 @@ class ApprovedOnceTests(unittest.TestCase):
         world.press("resume", world.request.id)
         world.until_state("done")
         kinds = world.kinds()
-        happened = {"run_failed": 4, "review_not_ready": 1, "branch_behind": 1, "input_changed": 1, "resumed": 1}
+        happened = {"run_failed": 4, "review_not_ready": 1, "caught_up": 1, "review_holds": 1, "input_changed": 1, "resumed": 1}
         self.assertEqual({kind: kinds.count(kind) for kind in happened}, happened)
         self.assertEqual((kinds.count("approved"), kinds.count("plan_check_ready")), (1, 1))
         self.assertEqual(states[-1], "done")
@@ -770,7 +813,7 @@ class ApprovedOnceTests(unittest.TestCase):
             self.assertIs(world.status.unattended_possible, True)
             self.assertNotIn("Waiting for a person", status_comment(world))
             self.assertLess(world.now, T0 + 80 * 60)
-        self.assertEqual((warned, world.actions), (set(), 0))
+        self.assertEqual((warned, world.actions), ({"role_efforts_not_passed"}, 0))  # the command passes no effort on: said, not a question
         self.assertEqual([event.kind for event in world.request.events if event.who.startswith("person:")], ["created", "approved"])
         self.assertEqual((world.status.approval_mode, world.host.labels()), ("auto", WHOLE_WAY))
 
@@ -856,8 +899,8 @@ class TriggerTests(unittest.TestCase):
 class StartApprovalTests(unittest.TestCase):
     """Runs that wait for a person before they start."""
 
-    def waiting(self) -> World:
-        world = World(self)
+    def waiting(self, **settings) -> World:
+        world = World(self, **settings)
         world.host.asks_to_start = True
         world.ask()
         world.tick()
@@ -878,7 +921,7 @@ class StartApprovalTests(unittest.TestCase):
         (run,) = world.request.runs
         self.assertEqual(run.status, "running")
         self.assertEqual(run.started_at, world.now - 60)
-        self.assertEqual(world.status.warnings, ())
+        self.assertEqual(world.status.warnings, ("role_efforts_not_passed",))  # what the command says of itself, and nothing else
         world.host.work()
         world.tick()
         self.assertEqual(world.request.state, "planning")
@@ -892,7 +935,7 @@ class StartApprovalTests(unittest.TestCase):
         }
         for name, end in ends.items():
             with self.subTest(name):
-                world = self.waiting()
+                world = self.waiting(start_retries=0)  # without retries of the start, the first one that is not given stops the request
                 end(world.host, world.host.last())
                 world.tick()
                 self.assertEqual(world.request.state, "needs_attention")
@@ -1016,9 +1059,9 @@ class StartApprovalTests(unittest.TestCase):
         self.assertIn("runs_waiting_for_start_approval", world.status.warnings)
         self.assertNotIn("Waiting for a person", status_comment(world))
 
-    def one_of_two_refused(self) -> World:
+    def one_of_two_refused(self, **settings) -> World:
         """Two roles waited for their start, the first that were asked about. One was refused, which stopped the request; the other waits on."""
-        world = World(self, max_parallel_runs=2)
+        world = World(self, max_parallel_runs=2, start_retries=0, **settings)
         world.ask()
         world.until_state("awaiting_approval")
         world.approve()
@@ -1060,7 +1103,7 @@ class StartApprovalTests(unittest.TestCase):
                             world.start()
                         world.tick()
                         self.assertNotIn("Waiting for a person", status_comment(world))
-                        self.assertEqual((world.status.warnings, world.status.unattended_possible), ((), False))  # a person was asked, all the same
+                        self.assertEqual((world.status.warnings, world.status.unattended_possible), (("role_efforts_not_passed",), False))  # a person was asked, all the same
                     (security,) = world.runs("security")
                     self.assertEqual((security.status, security.note), ("starting", resident.WAITED))
                     # And the request goes on as it would have: work that was done is taken, a start that was not given is no failure.
@@ -1085,16 +1128,16 @@ class StartApprovalTests(unittest.TestCase):
 
     def test_a_start_that_was_refused_was_not_one_without_a_person(self):
         """Also when every role before it began without one."""
-        world = World(self)
+        world = World(self, start_retries=0)
         world.ask()
         world.until_state("planning")
         self.assertIs(world.status.unattended_possible, True)
         world.host.asks_to_start = True
-        world.until(lambda: world.status.warnings, 5)
+        world.until(lambda: "runs_waiting_for_start_approval" in world.status.warnings, 5)
         world.host.fail(world.host.last(), "spawn rejected")
         for _ in range(2):
             world.tick()
-            self.assertEqual((world.request.state, world.status.warnings, world.status.unattended_possible), ("needs_attention", (), False))
+            self.assertEqual((world.request.state, world.status.warnings, world.status.unattended_possible), ("needs_attention", ("role_efforts_not_passed",), False))
         world.host.asks_to_start = False
         world.press("resume", world.request.id)
         world.until_state("awaiting_approval")
@@ -1113,7 +1156,7 @@ class StartApprovalTests(unittest.TestCase):
                     world.start()
                 world.tick(work=False)
                 self.assertEqual((world.request.runs[0].status, world.request.runs[0].note), ("running", ""))
-                self.assertEqual((world.status.unattended_possible, world.status.warnings), (False, ()))
+                self.assertEqual((world.status.unattended_possible, world.status.warnings), (False, ("role_efforts_not_passed",)))
 
     def test_the_second_look_at_the_board_is_made_in_the_tick_of_a_start_and_can_fail(self):
         def looks() -> int:
@@ -1180,7 +1223,7 @@ class StartApprovalTests(unittest.TestCase):
         world.start()
         for _ in range(2):
             world.tick()
-            self.assertEqual((world.status.approval_mode, world.status.unattended_possible, world.status.warnings), ("auto", False, ()))
+            self.assertEqual((world.status.approval_mode, world.status.unattended_possible, world.status.warnings), ("auto", False, ("role_efforts_not_passed",)))
 
     def test_whether_the_factory_can_run_alone_is_said_when_it_is_known(self):
         world = World(self)
@@ -1327,9 +1370,44 @@ class AttentionTests(unittest.TestCase):
                 self.stopped(world, reason, "u1")
 
     def test_a_gateway_that_is_not_there(self):
+        """Right after login, launchd may start the factory before Kiro Crew is up: no role is started, and nothing counted, until it is."""
         world = World(self, stage_timeout_seconds=600)
         world.host.down = True
         world.ask()
+        world.until(lambda: "gateway_unreachable" in world.status.warnings)
+        waits = "no role is started while Kiro Crew does not answer: the factory waits for it"
+        for _ in range(30):  # longer than START_GRACE, MAX_UNCOUNTED + 1 times, with the waits between: when a start was made, the request stopped
+            world.tick()
+        self.assertEqual((world.request.state, world.request.stage_failures, len(world.request.runs), world.uncounted()), ("intake", 0, 0, []))
+        self.assertEqual(world.host.starts(), [])
+        self.assertEqual(world.logged.count(waits), 1)
+        world.host.down = False
+        world.until_state("awaiting_approval")
+        self.assertNotIn("gateway_unreachable", world.status.warnings)
+        self.assertEqual((world.host.labels(), world.request.stage_failures), (WHOLE_WAY[:5], 0))
+        # Also for the stages after the approval, and said again when it is gone once more.
+        world.approve()
+        world.host.down = True
+        for _ in range(3):
+            world.tick()
+        self.assertEqual((world.host.labels(), world.logged.count(waits)), (WHOLE_WAY[:5], 2))
+        world.host.down = False
+        world.until_state("done")
+
+    def test_a_gateway_that_goes_away_as_the_start_is_sent(self):
+        """Nothing answered the start, and the list cannot be read since: the run may have begun, so it is followed and timed out,
+        and no second start is made while nobody can say."""
+        world = World(self, stage_timeout_seconds=600)
+        world.ask()
+        world.host.unanswered = (1, "", "Error: gateway not running\n")  # what the host answers while it is down
+        point = world.point
+
+        def down_from_here(name: str) -> None:
+            point(name)
+            if name == "before a start":
+                world.host.down = True
+
+        world.point = down_from_here
         world.until(lambda: "gateway_unreachable" in world.status.warnings)
         for _ in range(5):  # minutes without it are no failure: it may have taken the start
             world.tick()
@@ -1338,8 +1416,10 @@ class AttentionTests(unittest.TestCase):
         self.assertIn("does not say whether it still lives", world.request.attention.detail)
         self.assertEqual((world.uncounted(), world.request.stage_failures), (["-:intake:1"] * (machine.MAX_UNCOUNTED + 1), 0))
         self.assertIn("does not say whether the run started", world.request.runs[0].note)
-        self.assertEqual(sum(command[1:3] == ["spawn", "run"] for command in world.host.commands), 1)
+        self.assertEqual(len(world.host.starts()), 1)
+        world.point = point  # the gateway stays up from here on
         world.host.down = False
+        world.host.unanswered = None
         world.press("resume", world.request.id)
         world.until_state("awaiting_approval")
         self.assertNotIn("gateway_unreachable", world.status.warnings)
@@ -1446,7 +1526,7 @@ class AttentionTests(unittest.TestCase):
         world.tick()
         broken = world.store.load().requests[0].id
         step = world.process._step
-        world.process._step = lambda request: step(request) if request.id != broken else 1 / 0
+        world.process._step = lambda request, resting: step(request, resting) if request.id != broken else 1 / 0
         world.until_state("awaiting_approval")
         self.assertIn("request_step_failed", world.status.warnings)
 
@@ -1658,7 +1738,8 @@ class TwoWaysToReadTests(unittest.TestCase):
                     world.approve()
                 world.until_state("needs_attention")
                 self.assertEqual(world.request.attention.reason, "run_failed_repeatedly")
-                self.assertIn("the first line of ", world.request.attention.detail)
+                # The full-width writing is the word itself, so that report begins with the bad verdict and does not end in it.
+                self.assertRegex(world.request.attention.detail, "the first line of |does not end in a line with the verdict of its first line")
                 self.assertNotIn("merge", {what for what, _target, _detail in world.hub.writes})
 
     def test_a_review_that_names_two_heads_is_no_review(self):
@@ -1934,7 +2015,7 @@ class UnansweredStartTests(unittest.TestCase):
                 world.host.unanswered = None
                 world.host.complete(late, "late")
                 world.until_state("awaiting_approval")
-                self.assertEqual(world.status.warnings, ())
+                self.assertEqual(world.status.warnings, ("role_efforts_not_passed",))
                 self.assertEqual(world.host.labels(), ["-/intake/1", "-/intake/3", *WHOLE_WAY[1:5]])
 
     def test_one_that_was_given_up_and_never_came_holds_no_place(self):
@@ -1946,7 +2027,7 @@ class UnansweredStartTests(unittest.TestCase):
         with mock.patch.object(Host, "_row", staticmethod(lambda _run_id, _run: "  something new")):  # a line of a form nobody knows
             for _ in range(3):
                 world.tick(work=False)
-                self.assertEqual(world.status.warnings, ())
+                self.assertEqual(world.status.warnings, ("role_efforts_not_passed",))
         world.until_state("awaiting_approval")
         self.assertEqual(world.host.labels(), ["-/intake/2", *WHOLE_WAY[1:5]])
 
@@ -2103,7 +2184,7 @@ class FoundRunTests(unittest.TestCase):
     def test_a_stopped_request_does_not_ask_for_a_marked_run_that_waits_no_more_and_keeps_the_mark(self):
         for restarted in (False, True):
             with self.subTest(restarted=restarted):
-                world = World(self, max_parallel_runs=2)
+                world = World(self, max_parallel_runs=2, start_retries=0)
                 world.ask()
                 world.until_state("awaiting_approval")
                 world.approve()
@@ -3516,6 +3597,548 @@ class HeadTests(unittest.TestCase):
         self.assertNotIn("@someone", body)
 
 
+class CaughtUpTests(unittest.TestCase):
+    """A default branch that moved on under a reviewed head is merged in by the factory itself, pushed, and checked again; a reviewer
+    reads the new head only when it changes the default branch otherwise than the reviewed one did. `test_factory_resident_stops` has
+    the merges the factory cannot make."""
+
+    def reviewed(self, **settings) -> World:
+        """The first unit's pull request is green and READY, and its draft was made ready: the merge comes with the next tick."""
+        world = World(self, **settings)
+        world.ask()
+        world.until_state("awaiting_approval")
+        world.approve()
+        world.until(lambda: world.request.units and world.request.units[0].state == "merging")
+        return world
+
+    def moves(self, world: World) -> list[tuple]:
+        return [(what, target) for what, target, _detail in world.hub.writes if what in STATE_MOVING_WRITES]
+
+    def runs_of(self, world: World, stage: str, unit_id: str = "u1") -> list:
+        return [run for run in world.runs(stage) if run.unit_id == unit_id]
+
+    def after_caught_up(self, world: World) -> list[str]:
+        kinds = [event.kind for event in world.request.events if event.unit_id == "u1"]
+        return kinds[kinds.index("caught_up"):] if "caught_up" in kinds else kinds
+
+    def test_the_factory_merges_the_default_branch_in_and_the_review_stands_for_the_same_change(self):
+        world = self.reviewed()
+        old = world.request.units[0].pr.head
+        self.assertEqual(self.moves(world), [("create_pr", None), ("mark_ready", 100)])
+        world.hub.behind.add(old)
+        world.tick()
+        ((unit_id, reviewed, new),) = world.trees.caught
+        self.assertEqual((unit_id, reviewed), ("u1", old))
+        caught = next(event for event in world.request.events if event.kind == "caught_up")
+        self.assertEqual((caught.who, caught.unit_id, caught.data["head"], caught.data["reviewed"]), ("factory", "u1", new, old))
+        world.until_state("done")
+        first = world.request.units[0]
+        self.assertEqual((first.pr.number, first.pr.head, first.pr.merged_sha is not None), (100, new, True))
+        self.assertEqual((first.merge_failed_count, first.stage_failures, first.ci_red_count, first.not_ready_count), (0, 0, 0, 0))
+        self.assertEqual([len(self.runs_of(world, stage)) for stage in ("prepare_pr", "review", "implement", "fix")], [1, 1, 1, 0])  # no role ran again
+        self.assertEqual(self.after_caught_up(world), ["caught_up", "ci_green", "review_holds", "merged"])
+        held = next(event for event in world.request.events if event.kind == "review_holds")
+        self.assertEqual((held.who, held.data["head"], held.data["reviewed"]), ("factory", new, old))
+        self.assertNotIn("branch_behind", world.kinds())
+        self.assertEqual([event.data["head"] for event in world.request.events if event.kind == "merged"], [unit.pr.head for unit in world.request.units])
+        self.assertEqual(self.moves(world), [("create_pr", None), ("mark_ready", 100), ("merge", 100), ("create_pr", None), ("mark_ready", 101), ("merge", 101)])
+        self.assertEqual(len(world.hub.prs), 2)  # the same pull request went on
+        self.assertEqual(world.logged, [])
+
+    def test_a_changed_change_is_reviewed_again(self):
+        world = self.reviewed()
+        old, new = world.request.units[0].pr.head, f"{len(world.pushes) + 1:040x}"  # the name the next push gets
+        world.trees.diffs[new] = "diff --git a/x b/x\n+and a line the merge brought\n"
+        world.hub.behind.add(old)
+        world.until_state("done")
+        self.assertEqual(world.trees.caught, [("u1", old, new)])
+        self.assertEqual([len(self.runs_of(world, stage)) for stage in ("prepare_pr", "review")], [1, 2])
+        self.assertEqual(self.after_caught_up(world), ["caught_up", "ci_green", "review_ready", "merged"])
+        second = world.host.runs[self.runs_of(world, "review")[1].ref.id]["task"]
+        self.assertIn(new, second)  # the reviewer read the new head
+        self.assertNotIn(old, second)
+        self.assertEqual(world.logged, [f"{world.request.id}: u1 changes `main` otherwise than its reviewed head did. A reviewer reads it"])
+
+    def test_what_differs_only_by_where_the_hunks_stand_is_the_same_change(self):
+        world = self.reviewed()
+        old, new = world.request.units[0].pr.head, f"{len(world.pushes) + 1:040x}"
+        world.trees.diffs[old] = "diff --git a/x b/x\nindex 1111111..2222222 100644\n--- a/x\n+++ b/x\n@@ -1,3 +1,4 @@\n a\n+b\n c\n"
+        world.trees.diffs[new] = "diff --git a/x b/x\nindex 3333333..4444444 100644\n--- a/x\n+++ b/x\n@@ -11,3 +11,4 @@\n a\n+b\n c\n"
+        world.hub.behind.add(old)
+        world.until_state("done")
+        self.assertEqual(world.trees.caught, [("u1", old, new)])
+        self.assertEqual((len(self.runs_of(world, "review")), self.after_caught_up(world)[:3]), (1, ["caught_up", "ci_green", "review_holds"]))
+
+    def test_red_checks_on_the_merge_go_the_usual_way(self):
+        world = self.reviewed()
+        old = world.request.units[0].pr.head
+        world.hub.behind.add(old)
+        world.checks = "red"
+        world.tick()
+        self.assertEqual((world.request.units[0].state, self.after_caught_up(world)), ("fixing", ["caught_up", "ci_red"]))
+        world.checks = "green"
+        world.until_state("done")
+        self.assertEqual([len(self.runs_of(world, stage)) for stage in ("fix", "prepare_pr", "review")], [1, 2, 2])
+        self.assertNotIn("review_holds", world.kinds())  # the head after the fix is another change
+        self.assertEqual(world.request.units[0].pr.head, world.pushes[-2][1])  # the one the role pushed after the fix
+
+    def test_after_red_checks_a_reviewer_reads_even_when_the_fix_pushed_nothing_new(self):
+        world = self.reviewed()
+        old = world.request.units[0].pr.head
+        world.hub.behind.add(old)
+        world.checks = "red"
+        world.tick()
+        self.assertEqual(self.after_caught_up(world), ["caught_up", "ci_red"])
+        world.checks, world.trees.pushes_nothing_new = "green", True  # the fix changed nothing, and the role pushed the head as it was
+        world.until_state("done")
+        ((_unit, _reviewed, new),) = world.trees.caught
+        self.assertEqual(world.request.units[0].pr.head, new)
+        self.assertEqual(self.after_caught_up(world), ["caught_up", "ci_red", "fix_done", "verify_passed", "pr_ready", "ci_green", "review_ready", "merged"])
+        self.assertEqual(len(self.runs_of(world, "review")), 2)
+
+    def test_a_merge_that_does_not_go_by_itself_is_a_roles_to_do(self):
+        world = self.reviewed()
+        world.trees.catches_up = False
+        old = world.request.units[0].pr.head
+        world.hub.behind.add(old)
+        world.tick()
+        self.assertEqual((world.request.units[0].state, world.kinds()[-1]), ("preparing_pr", "branch_behind"))
+        self.assertEqual(world.logged, [
+            f"{world.request.id}: the newest `main` is not in u1's pull request, and the factory does not merge it in: the merge has conflicts, GitHub does not "
+            "take the push, or the worktree has work its branch does not hold (changes, a stash, another branch, a submodule). A role takes it in",
+        ])
+        world.until_state("done")
+        self.assertEqual([len(self.runs_of(world, stage)) for stage in ("prepare_pr", "review")], [2, 2])
+        self.assertNotIn("caught_up", world.kinds())
+
+    def test_git_that_does_not_answer_leaves_it_to_a_role_too(self):
+        world = self.reviewed()
+        world.trees.catch_up = mock.Mock(side_effect=WorktreeError("the repository could not be fetched", "fatal: no route"))
+        world.hub.behind.add(world.request.units[0].pr.head)
+        world.tick()
+        self.assertEqual((world.request.units[0].state, world.kinds()[-1]), ("preparing_pr", "branch_behind"))
+        self.assertEqual(world.logged, [
+            f"{world.request.id}: the newest `main` is not in u1's pull request, and the factory could not merge it in: the repository could not be fetched: fatal: no route. A role takes it in",
+        ])
+        self.assertNotIn("request_step_failed", world.status.warnings)
+        world.until_state("done")
+
+    def test_a_merge_commit_that_was_pushed_but_not_placed_is_said_as_such(self):
+        """The one window in which GitHub's branch and the worktree part: the log says what stands where, and a role takes it in."""
+        world = self.reviewed()
+        world.trees.catch_up = mock.Mock(side_effect=NotPlaced("the folder with the merge commit could not be put in the worktree's place", "device busy"))
+        world.hub.behind.add(world.request.units[0].pr.head)
+        world.tick()
+        self.assertEqual((world.request.units[0].state, world.kinds()[-1]), ("preparing_pr", "branch_behind"))
+        self.assertEqual(world.logged, [
+            f"{world.request.id}: the newest `main` is not in u1's pull request; the factory merged it in and pushed the merge commit, but the folder with the "
+            "merge commit could not be put in the worktree's place: device busy. GitHub's branch is ahead of the record now; a role takes it in",
+        ])
+        self.assertNotIn("request_step_failed", world.status.warnings)
+        world.until_state("done")
+
+    def test_a_change_that_cannot_be_compared_is_reviewed(self):
+        world = self.reviewed()
+        old, diff = world.request.units[0].pr.head, world.trees.diff
+        world.trees.diff = mock.Mock(side_effect=[WorktreeError("the change could not be read", "fatal: bad object"), diff(None, None, None)])
+        world.hub.behind.add(old)
+        world.tick()
+        self.assertEqual((self.after_caught_up(world), len(self.runs_of(world, "review"))), (["caught_up", "ci_green"], 2))  # the reviewer was started
+        self.assertEqual(world.logged, [
+            f"{world.request.id}: the change of u1 could not be compared with the one that was reviewed: the change could not be read: fatal: bad object. A reviewer reads it",
+        ])
+        self.assertNotIn("request_step_failed", world.status.warnings)
+        world.trees.diff = diff
+        world.until_state("done")
+        self.assertEqual(self.after_caught_up(world), ["caught_up", "ci_green", "review_ready", "merged"])  # and not overtaken once git answered again
+
+    def test_the_factorys_merges_count_toward_the_limit_of_a_default_branch_that_never_stands_still(self):
+        world = self.reviewed()
+        world.hub.up_to_date = lambda head: False
+        world.until_state("needs_attention")
+        self.assertEqual((world.request.attention.reason, world.request.attention.unit_id), ("branch_behind_repeatedly", "u1"))
+        self.assertEqual((world.kinds().count("caught_up"), world.kinds().count("review_holds"), world.kinds().count("branch_behind")), (machine.MAX_BRANCH_BEHIND, machine.MAX_BRANCH_BEHIND - 1, 0))
+        self.assertEqual([len(self.runs_of(world, stage)) for stage in ("prepare_pr", "review")], [1, 1])  # no role ran for it
+        self.assertEqual((world.request.units[0].state, world.request.units[0].resume_to), ("failed", "preparing_pr"))
+        self.assertEqual(world.request.units[0].pr.head, world.trees.caught[-1][2])  # the pull request's head is the last merge the factory pushed
+        self.assertEqual(len(world.trees.caught), machine.MAX_BRANCH_BEHIND)
+        del world.hub.up_to_date
+        world.press("resume", world.request.id)
+        world.until_state("done")
+        self.assertEqual(len(self.runs_of(world, "prepare_pr")), 2)
+
+
+# Plans for units side by side: two that stand on their own and a third that needs the second; three that all stand on their own;
+# and two that stand on their own and touch the same default branch.
+SIDE_BY_SIDE = [
+    UNITS[0],
+    {"id": "u2", "title": "TITLE-OF-U2 the words", "kind": "docs", "slug": "words", "depends_on": [], "files": ["FILE-OF-U2.md"], "done_when": ["DONE-WHEN-OF-U2"]},
+    {**UNITS[1], "id": "u3", "slug": "page", "depends_on": ["u2"]},
+]
+THREE_ALONE = [{**unit, "depends_on": []} for unit in SIDE_BY_SIDE]
+TWO_ALONE = [UNITS[0], {**UNITS[1], "depends_on": []}]
+
+
+class SideBySideTests(unittest.TestCase):
+    """Units of one request in flight at once, `max_parallel_units` at most (2 unless set): the queued ones whose dependencies are
+    merged, in id order. In flight is every unit that is started and not merged or failed, one that waits for a person included."""
+
+    def approved(self, units: list, **settings) -> World:
+        world = World(self, units=units, **settings)
+        world.ask()
+        world.until_state("awaiting_approval")
+        world.approve()
+        return world
+
+    @staticmethod
+    def moves(world: World) -> list[tuple]:
+        return [(what, target) for what, target, _detail in world.hub.writes if what in STATE_MOVING_WRITES]
+
+    @staticmethod
+    def flying(world: World) -> list[str]:
+        return [unit.spec.id for unit in machine.units_in_flight(world.request)]
+
+    def test_two_units_that_stand_on_their_own_are_built_together_and_the_third_waits_for_the_one_it_needs(self):
+        world = self.approved(SIDE_BY_SIDE, max_parallel_runs=4)
+        seen, merges_per_tick = [], []
+        while world.request.state != "done":
+            merged_before = sum(what == "merge" for what, _target, _detail in world.hub.writes)
+            world.tick()
+            seen.append(tuple(self.flying(world)))
+            merges_per_tick.append(sum(what == "merge" for what, _target, _detail in world.hub.writes) - merged_before)
+            self.assertLess(len(seen), 80)
+        self.assertIn(("u1", "u2"), seen)  # both in flight at once
+        self.assertNotIn("u3", {unit for flying in seen if "u2" in flying for unit in flying})  # never beside the one it needs
+        self.assertEqual(max(merges_per_tick), 1)  # and still one merge a tick
+        # Both worktrees were made from the default branch as it was, before either was merged; the third after both.
+        self.assertEqual(world.trees.made, [("u1", "after "), ("u2", "after "), ("u3", "after #100 #101")])
+        self.assertEqual([unit.pr.number for unit in world.request.units], [100, 101, 102])
+        self.assertEqual(self.moves(world), [
+            ("create_pr", None), ("create_pr", None), ("mark_ready", 100), ("mark_ready", 101), ("merge", 100), ("merge", 101),
+            ("create_pr", None), ("mark_ready", 102), ("merge", 102),
+        ])
+        labels = world.host.labels()
+        self.assertLess(labels.index("u2/implement/1"), labels.index("u1/verify/1"))  # u2 started before u1 was through
+        self.assertGreater(labels.index("u3/design/1"), labels.index("u2/review/1"))
+        self.assertEqual(sorted(labels), sorted([*WHOLE_WAY[:10], "u2/implement/1", "u2/verify/1", "u2/security/1", "u2/prepare_pr/1", "u2/review/1", *(label.replace("u2/", "u3/") for label in WHOLE_WAY[10:])]))
+        self.assertEqual(world.trees.there, set())
+        self.assertNotIn("branch_behind", world.kinds())
+        self.assertEqual(world.logged, [])
+
+    def test_the_status_comment_names_the_units_in_work(self):
+        world = self.approved(SIDE_BY_SIDE, max_parallel_runs=4)
+        world.until(lambda: self.flying(world) == ["u1", "u2"])
+        self.assertIn("The pull requests are made up to 2 at a time; in work now: u1, u2.", status_comment(world))
+        world.until_state("done")
+        self.assertNotIn("one after the other", status_comment(world))
+        one = self.approved(TWO_ALONE, max_parallel_units=1)
+        one.until(lambda: self.flying(one) == ["u1"])
+        self.assertIn("The pull requests are made one after the other.", status_comment(one))
+
+    def test_with_one_unit_at_a_time_the_way_is_the_one_of_before(self):
+        """Two units that stand on their own, one at a time, go exactly as two of which the second needs the first always went."""
+        before = World(self)  # u2 depends on u1: one at a time whatever the setting says
+        before.ask()
+        before.until_state("awaiting_approval")
+        before.approve()
+        before.until_state("done")
+        alone = self.approved(TWO_ALONE, max_parallel_units=1)
+        alone.until_state("done")
+        self.assertEqual(alone.kinds(), before.kinds())
+        self.assertEqual(alone.host.labels(), before.host.labels())
+        self.assertEqual(self.moves(alone), self.moves(before))
+        self.assertEqual(alone.trees.made, before.trees.made)
+        self.assertEqual(alone.trees.made, [("u1", "after "), ("u2", "after #100")])  # the second from the first one's merge, as before
+        together = self.approved(TWO_ALONE)
+        together.until_state("done")
+        self.assertEqual(together.trees.made, [("u1", "after "), ("u2", "after ")])  # the default: both from the same default branch
+
+    def test_a_unit_that_waits_for_a_person_keeps_its_place_under_the_cap(self):
+        world = self.approved(THREE_ALONE, max_parallel_runs=4)
+        world.host.asks_to_start = True  # every start waits for the person from here on
+
+        def let_start(unit_id: str) -> None:
+            for run_id, run in world.host.runs.items():
+                if run["state"] == "waiting" and world.host.label(run_id).startswith(f"{unit_id}/"):
+                    run["state"] = "running"
+                    world.host._record(run_id, "state.json", {"task": run["task"], "pid": os.getpid()})
+
+        world.tick()
+        self.assertEqual((self.flying(world), world.request.unit("u3").state), (["u1", "u2"], "queued"))
+        for _ in range(40):  # only u2's roles may start: u1 stands still, and u3 has to wait for a place
+            let_start("u2")
+            world.tick()
+            if world.request.unit("u2").state == "merged":
+                break
+            self.assertEqual((self.flying(world), world.request.unit("u3").state), (["u1", "u2"], "queued"))
+        self.assertEqual(world.request.unit("u2").state, "merged")
+        self.assertEqual((self.flying(world), world.request.unit("u3").state), (["u1", "u3"], "designing"))  # u2's place went to u3, a unit with a screen
+        first = next(run for run in world.request.runs if run.unit_id == "u1")
+        self.assertEqual((first.status, first.note.startswith(resident.WAITS)), ("starting", True))  # u1 still waits for the person
+        self.assertIn("runs_waiting_for_start_approval", world.status.warnings)
+        world.host.asks_to_start = False
+        while world.request.state != "done":
+            world.host.start_waiting()
+            world.tick()
+        self.assertEqual([unit.pr.number for unit in world.request.units], [101, 100, 102])  # u2 went first; u1 and u3 after the person let them
+        self.assertEqual(world.logged, [])
+
+    def test_a_unit_of_the_same_request_that_falls_behind_is_caught_up_by_the_factory(self):
+        """Two units built together from the same default branch: the first one's merge moves it under the second, which the factory
+        takes in as it does for any other pull request, and its review stands."""
+        world = self.approved(TWO_ALONE, max_parallel_runs=4)
+        merge = world.hub.merge
+
+        def merged_moves_the_branch(number: int, head: str, method: str):
+            answer = merge(number, head, method)
+            if answer.result == "merged":  # as on GitHub: every other open pull request is behind now
+                world.hub.behind |= {pr.head for other, pr in world.hub.prs.items() if other != number and pr.merged_sha is None}
+            return answer
+
+        world.hub.merge = merged_moves_the_branch
+        world.until_state("done")
+        self.assertEqual(world.trees.made, [("u1", "after "), ("u2", "after ")])  # both from the same default branch
+        caught = next(event for event in world.request.events if event.kind == "caught_up")
+        ((unit_id, reviewed, new),) = world.trees.caught
+        self.assertEqual((unit_id, reviewed, caught.unit_id, caught.data["reviewed"], caught.data["head"]), ("u2", reviewed, "u2", reviewed, new))
+        self.assertEqual([event.data["head"] for event in world.request.events if event.kind == "review_ready" and event.unit_id == "u2"], [reviewed])  # the reviewed head was open when u1 went in
+        kinds = [event.kind for event in world.request.events if event.unit_id == "u2"]
+        self.assertEqual(kinds[kinds.index("review_ready"):], ["review_ready", "caught_up", "ci_green", "review_holds", "merged"])
+        self.assertNotIn("branch_behind", world.kinds())
+        self.assertEqual([len([run for run in world.runs(stage) if run.unit_id == "u2"]) for stage in ("prepare_pr", "review", "fix")], [1, 1, 0])  # no role ran again
+        self.assertEqual((world.request.units[1].pr.head, world.request.units[1].pr.merged_sha is not None), (new, True))
+        self.assertEqual([target for what, target, _detail in world.hub.writes if what == "merge"], [100, 101])
+        self.assertEqual([unit.stage_failures for unit in world.request.units], [0, 0])
+        self.assertEqual(world.logged, [])
+
+    def test_a_unit_of_the_same_request_that_falls_behind_is_caught_up_with_real_git(self):
+        world = self.approved(TWO_ALONE, trees=GitTrees, max_parallel_runs=4)
+        world.hub.up_to_date = lambda head: subprocess.run(["git", "-C", str(world.trees.origin), "merge-base", "--is-ancestor", "main", head], env=world.trees.environ).returncode == 0
+        world.until_state("done")
+        self.assertEqual(world.trees.seen, {"u1": ["README"], "u2": ["README"]})  # both from the same default branch
+        kinds = [event.kind for event in world.request.events if event.unit_id == "u2"]
+        self.assertEqual(kinds[kinds.index("review_ready"):], ["review_ready", "caught_up", "ci_green", "review_holds", "merged"])
+        self.assertNotIn("branch_behind", world.kinds())
+        self.assertEqual([len([run for run in world.runs(stage) if run.unit_id == "u2"]) for stage in ("prepare_pr", "review", "fix")], [1, 1, 0])
+        self.assertEqual([unit.stage_failures for unit in world.request.units], [0, 0])
+        self.assertEqual(sorted(world.trees.git(world.trees.origin, "ls-tree", "--name-only", "main").splitlines()), ["README", "u1.txt", "u2.txt"])
+        self.assertEqual(world.trees.left(), [])
+
+
+class Counting:
+    """A GitHub stand-in in front of the world's: it counts, by name, what the resident process asks of GitHub, and nothing the
+    stand-in asks of itself."""
+
+    def __init__(self, hub: FakeGitHub):
+        object.__setattr__(self, "hub", hub)
+        object.__setattr__(self, "calls", collections.Counter())
+
+    def __getattr__(self, name: str):
+        found = getattr(self.hub, name)
+        if not callable(found):
+            return found
+
+        def call(*args, **kwargs):
+            self.calls[name] += 1
+            return found(*args, **kwargs)
+        return call
+
+    def __setattr__(self, name: str, value) -> None:
+        setattr(self.hub, name, value)
+
+
+class OnceATickTests(unittest.TestCase):
+    """What one tick asks of GitHub, counted: a pull request and a head's checks are read once and shared by the steps that look at
+    them, the default branch is fetched once for all the worktrees of the tick, and the worktrees of merged units are taken away
+    after the tick, not in it. The counts are pinned so that a change that reads twice is noticed."""
+
+    ONCE = {"default_branch": 1, "trigger_events": 1, "stop_event": 1, "issue_input": 1, "writes_last_hour": 1}  # every tick, one request on an issue
+
+    def counting(self, world: World) -> Counting:
+        counted = Counting(world.hub)
+        world.process._hub = lambda settings: counted
+        return counted
+
+    @staticmethod
+    def states(world: World) -> dict[str, str]:
+        return {unit.spec.id: unit.state for unit in world.request.units}
+
+    def approved(self, **settings) -> World:
+        world = World(self, units=TWO_ALONE, max_parallel_runs=4, **settings)
+        world.ask()
+        world.until_state("awaiting_approval")
+        world.approve()
+        return world
+
+    def test_a_pull_request_and_a_heads_checks_are_read_once_a_tick(self):
+        """Two units side by side: u1 waits for its checks while u2 goes from its review to the merge. `_see_closed` reads each pull
+        request once, and `_merge` takes that read, except right before it makes the draft ready and right before the merge itself,
+        where it reads the pull request anew;
+        each head's checks are read once, by `_checks` or by `_merge`."""
+        world = self.approved()
+        counted = self.counting(world)
+        for _ in range(80):
+            now = self.states(world)
+            if now.get("u1") == "verifying":
+                world.checks = "pending"  # the head u1 pushes next gets pending checks
+            if now.get("u2") == "verifying":
+                world.checks = "green"
+            if now == {"u1": "awaiting_ci", "u2": "reviewing"}:
+                break
+            world.tick()
+        self.assertEqual(self.states(world), {"u1": "awaiting_ci", "u2": "reviewing"})
+        head = world.request.unit("u1").pr.head
+        counted.calls.clear()
+        world.tick()  # u2's review says READY: merging, where its draft is made ready, after one more read of its pull request
+        self.assertEqual(self.states(world), {"u1": "awaiting_ci", "u2": "merging"})
+        self.assertEqual(dict(counted.calls), {**self.ONCE, "default_branch": 2, "pr": 3, "checks": 2, "up_to_date": 1, "mark_ready": 1, "upsert_status_comment": 1})
+        counted.calls.clear()
+        world.tick()  # u2 is merged: its pull request is read once more, right before the merge
+        self.assertEqual(self.states(world), {"u1": "awaiting_ci", "u2": "merged"})
+        self.assertEqual(dict(counted.calls), {**self.ONCE, "default_branch": 2, "pr": 3, "checks": 2, "merge": 1, "upsert_status_comment": 1})
+        counted.calls.clear()
+        world.tick()  # nothing moves: u1's checks are pending still
+        self.assertEqual(dict(counted.calls), {**self.ONCE, "pr": 1, "checks": 1})
+        world.hub.set_checks(head, "green", (), total=2)
+        world.until_state("done")
+
+    def test_the_checks_of_a_caught_up_head_are_read_once_for_the_green_and_for_the_merge(self):
+        """After the factory's own catch-up, one tick reads the new head's checks, finds them green, lets the review stand and comes
+        to the merge step: that step takes the checks it has, and does not ask GitHub again."""
+        world = self.approved()
+        counted = self.counting(world)
+        merge = world.hub.merge
+
+        def merged_moves_the_branch(number: int, head: str, method: str):
+            answer = merge(number, head, method)
+            if answer.result == "merged":
+                world.hub.behind |= {pr.head for other, pr in world.hub.prs.items() if other != number and pr.merged_sha is None}
+            return answer
+
+        world.hub.merge = merged_moves_the_branch
+        world.until(lambda: "caught_up" in world.kinds())
+        self.assertEqual(self.states(world), {"u1": "merged", "u2": "awaiting_ci"})
+        counted.calls.clear()
+        world.tick()
+        kinds = [event.kind for event in world.request.events if event.unit_id == "u2"]
+        self.assertEqual(kinds[kinds.index("caught_up"):], ["caught_up", "ci_green", "review_holds"])
+        self.assertEqual(self.states(world), {"u1": "merged", "u2": "merging"})
+        self.assertEqual(dict(counted.calls), {**self.ONCE, "default_branch": 2, "pr": 2, "checks": 1, "up_to_date": 1, "mark_ready": 1, "upsert_status_comment": 1})
+        world.until_state("done")
+
+    def test_the_worktrees_fetch_the_default_branch_once_a_tick_and_anew_after_a_merge(self):
+        """With real git: the first tick of the building makes two worktrees from one fetch, and the unit that starts in the tick of
+        a merge is made from the default branch as it is after that merge."""
+        world = World(self, trees=GitTrees, units=SIDE_BY_SIDE, max_parallel_runs=4)
+        world.hub.up_to_date = lambda head: subprocess.run(["git", "-C", str(world.trees.origin), "merge-base", "--is-ancestor", "main", head], env=world.trees.environ).returncode == 0
+        asked_in: list[list[str]] = []  # per tick, the branches the factory's git asked GitHub for
+        merged_in: list[int] = []  # per tick, the merges
+        inside, real, tick = [False], world.trees._asked, world.process.tick
+
+        def asked(branch: str, failed: str) -> str | None:
+            if inside[0]:
+                asked_in[-1].append(branch)
+            return real(branch, failed)
+
+        def counted_tick() -> None:
+            asked_in.append([])
+            before = sum(what == "merge" for what, _target, _detail in world.hub.writes)
+            inside[0] = True
+            try:
+                tick()
+            finally:
+                inside[0] = False
+                merged_in.append(sum(what == "merge" for what, _target, _detail in world.hub.writes) - before)
+
+        world.trees._asked, world.process.tick = asked, counted_tick
+        world.ask()
+        world.until_state("awaiting_approval")
+        world.approve()
+        world.until_state("done")
+        first = next(branches for branches in asked_in if "main" in branches)
+        self.assertEqual(first.count("main"), 1)  # u1 and u2 from one fetch
+        asked_of_main = [(branches.count("main"), merged) for branches, merged in zip(asked_in, merged_in)]
+        self.assertTrue(all(count <= 1 + merged for count, merged in asked_of_main), asked_of_main)  # once a tick, and once more after a merge
+        self.assertIn((2, 1), asked_of_main)  # the tick that merged u2 and started u3 asked anew for u3
+        self.assertEqual(world.trees.seen, {"u1": ["README"], "u2": ["README"], "u3": ["README", "u1.txt", "u2.txt"]})  # u3 from the merge of the tick it started in
+        self.assertEqual(world.trees.left(), [])
+
+    def test_the_worktrees_of_a_tick_are_one_and_begin_a_round(self):
+        world = World(self)
+        handed, rounds = [], []
+        world.process._trees = lambda settings, beat: handed.append(world.now) or world.trees
+        world.trees.new_round = lambda: rounds.append(world.now)
+        world.ask()
+        world.until_state("awaiting_approval")
+        self.assertGreater(len(handed), 3)
+        self.assertEqual(len(set(handed)), len(handed))  # one a tick: every tick has its own clock
+        self.assertEqual(rounds, handed)
+
+    def test_the_worktrees_of_merged_units_are_taken_away_after_the_tick_not_in_it(self):
+        world = World(self)
+        world.ask()
+        world.until_state("awaiting_approval")
+        world.approve()
+        world.until(lambda: world.request.units and world.request.units[0].state == "merging")
+        world.process.tick()  # the merge, and nothing else
+        self.assertEqual(world.request.units[0].state, "merged")
+        self.assertIn((world.request.id, "u1"), world.trees.there)
+        world.process.tidy()
+        self.assertNotIn((world.request.id, "u1"), world.trees.there)
+
+    def test_run_tidies_after_the_tick_in_the_time_it_would_sleep(self):
+        world, stop, said, order, waits = World(self), resident.Stop(), [], [], []
+
+        def tidy() -> None:
+            order.append("tidy")
+            world.now += 7  # a folder that takes its time
+
+        def wait(seconds: float) -> None:
+            waits.append(seconds)
+            stop()
+
+        world.process.tick, world.process.tidy = lambda: order.append("tick"), tidy
+        lease = resident.Lease(world.root)
+        self.assertTrue(lease.take())
+        with mock.patch.object(resident.Stop, "wait", lambda _self, seconds: wait(seconds)):
+            resident.run(world.process, lease, stop, said.append)
+        lease.release()
+        self.assertEqual((order, waits, said), (["tick", "tidy"], [world.settings.poll_seconds - 7], []))
+
+    def test_a_tidying_that_breaks_is_said_and_the_next_tick_comes(self):
+        world, stop, said = World(self), resident.Stop(), []
+        ticks = iter([None, stop])
+        world.process.tick = lambda: (next(ticks) or (lambda: None))()
+        world.process.tidy = mock.Mock(side_effect=[OSError("busy"), None])
+        lease = resident.Lease(world.root)
+        self.assertTrue(lease.take())
+        with mock.patch.object(resident.Stop, "wait"):
+            resident.run(world.process, lease, stop, said.append)
+        lease.release()
+        self.assertEqual((said, world.process.tidy.call_count), (["the tidying after this tick ended early: OSError: busy"], 2))
+
+    def test_what_goes_wrong_in_the_tidying_is_said_in_the_next_status(self):
+        world = World(self)
+        world.ask()
+        world.until_state("awaiting_approval")
+        world.approve()
+        world.until(lambda: world.request.units and world.request.units[0].state == "merging")
+        remove = world.trees.remove
+        world.trees.remove = mock.Mock(side_effect=OSError("busy"))
+        world.process.tick()  # the merge
+        world.process.tidy()
+        self.assertEqual((world.request.units[0].state, world.trees.remove.call_count), ("merged", 1))
+        self.assertNotIn("request_step_failed", world.status.warnings)  # the status of the tick was written before
+        world.tick()
+        self.assertIn("request_step_failed", world.status.warnings)
+        self.assertIn(f"the worktree of {world.request.id} u1: OSError: busy", world.logged)
+        world.trees.remove = remove
+        world.tick()
+        self.assertNotIn("request_step_failed", world.status.warnings)
+        world.until_state("done")
+        self.assertEqual(world.trees.there, set())
+
+
 class DataIsNotAnInstructionTests(unittest.TestCase):
     MARKS = ("TITLE-OF-", "BODY-OF-", "FILE-OF-", "DONE-WHEN-OF-", "PLAN-TEXT", "SPOKEN-BY-A-ROLE", "rm -rf")
 
@@ -3815,7 +4438,7 @@ class WriteBudgetTests(unittest.TestCase):
         world.hub.protection = BranchProtection("main", (), False, 0.0)
         world.ask()
         world.until_state("awaiting_approval")
-        self.assertEqual((world.status.default_branch_protected, world.status.warnings), (False, ("default_branch_unprotected",)))
+        self.assertEqual((world.status.default_branch_protected, world.status.warnings), (False, ("default_branch_unprotected", "role_efforts_not_passed")))
         (path,) = world.hub.comments[42].values()
         self.assertIn("has no required check", Path(path).read_text(encoding="utf-8"))
 
@@ -3851,7 +4474,7 @@ class WriteBudgetTests(unittest.TestCase):
         world.process._hub = lambda settings: asked.append(settings.github_writes_per_hour) or world.hub
         world.press("settings", github_writes_per_hour=7)
         world.tick()
-        self.assertEqual(asked, [60, 7])
+        self.assertEqual(asked, [120, 7])
 
     def test_the_report_is_written_once_or_when_that_is_not_sure_not_at_all(self):
         world = World(self)
@@ -4372,6 +4995,16 @@ class GitTrees(Worktrees):
         tree = self.path(request_id, unit_id)
         self.git(tree, "push", "--quiet", "origin", branch)
         return self.git(tree, "rev-parse", "HEAD")
+
+    def catch_up(self, request_id: str, unit_id: str, branch: str, head: str) -> str | None:
+        new = super().catch_up(request_id, unit_id, branch, head)
+        if new is not None:
+            self.checked(request_id, unit_id)
+            self.world.pushed_by_the_factory(branch, new)
+        return new
+
+    def checked(self, request_id: str, unit_id: str) -> None:
+        """What the checks say of the unit's worktree as it is now: the world's word, unless a repository has checks of its own."""
 
     def merged(self, number: int) -> None:
         self.git(self.side, "pull", "--quiet", "origin", "main")

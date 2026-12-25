@@ -26,7 +26,7 @@ from unittest import mock
 import backend_path  # noqa: F401
 
 from factory import worktree
-from factory.worktree import NoSuchBranch, Worktrees, WorktreeError, _points_at, drop, git_problem, in_place
+from factory.worktree import NoSuchBranch, NotPlaced, Worktrees, WorktreeError, _points_at, drop, git_problem, in_place
 
 REPO = "example-org/example-app"
 REQUEST = "req-0123456789ab"
@@ -1701,6 +1701,197 @@ class TakeInTests(WorktreeCase):
                     self.trees.remove(REQUEST, "u1")
 
 
+class CatchUpTests(WorktreeCase):
+    """The newest default branch merged into a reviewed unit's branch and pushed by the factory itself; whatever cannot go so leaves
+    the worktree and the branch on GitHub as they were."""
+
+    def as_it_is(self, path: Path) -> tuple:
+        return path.stat().st_ino, self.git(path, "rev-parse", "HEAD"), self.git(path, "status", "--porcelain", "--ignored"), self.all_of(path)
+
+    def on_github(self) -> dict[str, str]:
+        return dict(line.split("\t")[::-1] for line in self.git(self.origin, "show-ref").replace(" ", "\t").splitlines())
+
+    def pushed_anew(self) -> tuple[Path, str]:
+        """`pushed_unit` once more, in the place of what the subtest before left, on GitHub too."""
+        self.trees.remove(REQUEST, "u1")
+        path = self.trees.fresh(REQUEST, "u1", BRANCH)
+        head = self.commit(path, "work.txt")
+        self.git(path, "push", "--quiet", "--force", "origin", BRANCH)
+        return path, head
+
+    def not_caught(self, path: Path, head: str) -> None:
+        before, pushed = self.as_it_is(path), self.on_github()
+        self.assertIsNone(self.trees.catch_up(REQUEST, "u1", BRANCH, head))
+        self.assertEqual((self.as_it_is(path), self.on_github()), (before, pushed))
+        self.assertFalse((self.root / "record/git/making/new").exists())
+
+    def test_the_merge_is_pushed_and_is_the_new_head(self):
+        path, head = self.pushed_unit()
+        newest = self.land("later.txt")
+        merged = self.trees.catch_up(REQUEST, "u1", BRANCH, head)
+        self.assertEqual(merged, self.git(path, "rev-parse", "HEAD"))
+        self.assertEqual(self.on_github(), {"refs/heads/main": newest, f"refs/heads/{BRANCH}": merged})  # the unit's branch alone moved
+        self.assertEqual(self.trees.pushed_head(BRANCH), merged)
+        self.assertEqual(self.git(self.origin, "cat-file", "-t", merged), "commit")
+        self.assertEqual(self.git(path, "log", "-1", "--format=%P|%an|%ae|%cn|%ce|%s"), f"{head} {newest}|t|t@example.invalid|t|t@example.invalid|Merge main into {BRANCH}")
+        self.assertEqual(sorted(one.name for one in path.iterdir()), [".git", "README", "later.txt", "work.txt"])
+        self.assertEqual((self.git(path, "symbolic-ref", "--short", "HEAD"), self.git(path, "status", "--porcelain")), (BRANCH, ""))
+        self.assertIsNone(self.trees.work_problem(REQUEST, "u1", BRANCH))
+        self.assertEqual(self.trees.diff(REQUEST, "u1", merged), self.trees.diff(REQUEST, "u1", head))  # the same change, against the newest default branch
+        self.assertIn("+work.txt", self.trees.diff(REQUEST, "u1", merged))
+        self.assertNotIn("later.txt", self.trees.diff(REQUEST, "u1", merged))
+        self.assertEqual((list((self.root / "gone").iterdir()), self.warned), ([], []))
+        self.git(path, "push", "--quiet", "origin", BRANCH)  # a role after it has nothing to push, and needs no force
+        self.not_caught(path, merged)  # nothing of the default branch is missing now
+        self.assertTrue(self.trees.take_in(REQUEST, "u1", BRANCH))
+
+    def test_a_merge_with_conflicts_is_a_roles_to_do(self):
+        path, head = self.pushed_unit()
+        (self.side / "work.txt").write_text("theirs", encoding="utf-8")
+        self.git(self.side, "add", "work.txt")
+        self.land("later.txt")
+        self.not_caught(path, head)
+        self.assertEqual(self.warned, [])
+        self.git(path, "fetch", "--quiet", "origin")  # a role resolves it, as before
+        self.assertNotEqual(subprocess.run(["git", "-C", str(path), "merge", "--quiet", "origin/main"], env=self.environ, capture_output=True, check=False).returncode, 0)
+        self.git(path, "checkout", "--quiet", "--theirs", "work.txt")
+        self.git(path, "add", "work.txt")
+        self.git(path, "commit", "--quiet", "--no-edit")
+        self.git(path, "push", "--quiet", "origin", BRANCH)
+
+    def test_a_branch_that_is_not_at_the_reviewed_head_is_left_alone(self):
+        for where in ("in the worktree", "on GitHub", "in both"):
+            with self.subTest(where):
+                path, head = self.pushed_anew()
+                self.land(f"later {where}.txt")
+                more = self.commit(path, f"more {where}.txt")
+                if where != "in the worktree":
+                    self.git(path, "push", "--quiet", "origin", BRANCH)
+                if where == "on GitHub":
+                    self.git(path, "reset", "--quiet", "--hard", head)
+                self.not_caught(path, head)
+                self.assertEqual(self.trees.catch_up(REQUEST, "u1", BRANCH, more) is not None, where == "in both")
+        with self.assertRaisesRegex(WorktreeError, "the head is not a commit"):
+            self.trees.catch_up(REQUEST, "u1", BRANCH, "main")
+        with self.assertRaisesRegex(WorktreeError, "not the unit's own"):
+            self.trees.catch_up(REQUEST, "u1", f"factory/{REQUEST}-u2-page", head)
+
+    def test_what_needs_a_role_stays_as_it_is(self):
+        for name in ("changed", "new file", "stash", "another branch", "no common commit"):
+            with self.subTest(name):
+                path, head = self.pushed_anew()
+                self.land(f"later {name}.txt")
+                if name == "changed":
+                    (path / "work.txt").write_text("half done", encoding="utf-8")
+                elif name == "new file":
+                    (path / "half.txt").write_text("half done", encoding="utf-8")
+                elif name == "stash":
+                    (path / "half.txt").write_text("half done", encoding="utf-8")
+                    self.git(path, "stash", "--include-untracked")
+                elif name == "another branch":
+                    self.git(path, "branch", "backup", "HEAD^")
+                elif name == "no common commit":
+                    other = self.git(self.side, "commit-tree", "-m", "anew", "HEAD^{tree}")
+                    self.git(self.side, "push", "--quiet", "--force", "origin", f"{other}:refs/heads/main")
+                self.not_caught(path, head)
+                self.git(self.side, "push", "--quiet", "--force", "origin", "HEAD:main")
+
+    def test_a_default_branch_github_names_as_behind_but_has_in_it_is_nothing_to_push(self):
+        path, head = self.pushed_unit()
+        self.not_caught(path, head)  # the default branch is in it: GitHub and the factory's copy do not agree, and a role looks
+
+    def test_a_push_github_refuses_leaves_everything_as_it_was(self):
+        path, head = self.pushed_unit()
+        self.land("later.txt")
+        refs = self.origin / "refs/heads/factory"
+        refs.chmod(0o500)
+        self.addCleanup(refs.chmod, 0o700)
+        self.not_caught(path, head)
+        refs.chmod(0o700)
+        self.assertEqual(self.warned, [])
+        merged = self.trees.catch_up(REQUEST, "u1", BRANCH, head)
+        self.assertEqual((merged, self.trees.pushed_head(BRANCH)), (self.git(path, "rev-parse", "HEAD"), merged))
+
+    def test_the_push_is_not_forced_and_goes_nowhere_else(self):
+        """Between the factory's look at GitHub and its push, another push can come: git refuses to move the branch over it."""
+        path, head = self.pushed_unit()
+        self.land("later.txt")
+        asked = self.trees.pushed_head
+
+        def meanwhile(branch: str) -> str | None:
+            found = asked(branch)
+            self.git(self.side, "fetch", "--quiet", "origin", BRANCH)
+            other = self.git(self.side, "commit-tree", "-p", "FETCH_HEAD", "-m", "a role's push", "FETCH_HEAD^{tree}")
+            self.git(self.side, "push", "--quiet", "origin", f"{other}:refs/heads/{BRANCH}")
+            return found
+
+        with mock.patch.object(self.trees, "pushed_head", meanwhile):
+            before, github = self.as_it_is(path), self.on_github()
+            self.assertIsNone(self.trees.catch_up(REQUEST, "u1", BRANCH, head))
+        self.assertEqual(self.as_it_is(path), before)
+        self.assertEqual({name: sha for name, sha in self.on_github().items() if name != f"refs/heads/{BRANCH}"}, {name: sha for name, sha in github.items() if name != f"refs/heads/{BRANCH}"})
+        self.assertNotEqual(self.on_github()[f"refs/heads/{BRANCH}"], head)  # the other push stands
+        self.assertEqual(self.git(self.origin, "log", "-1", "--format=%s", BRANCH), "a role's push")
+
+    def test_a_folder_that_cannot_be_put_in_its_place_after_the_push_says_so(self):
+        """The one window in which GitHub's branch and the worktree part: the merge commit is pushed, and then the folder with it
+        cannot take the worktree's place. The error says so, nothing is lost, and the next look sees the branch ahead of the head."""
+        path, head = self.pushed_unit()
+        newest = self.land("later.txt")
+        with mock.patch.object(self.trees, "_put_aside", side_effect=OSError("device busy")), self.assertRaises(NotPlaced) as caught:
+            self.trees.catch_up(REQUEST, "u1", BRANCH, head)
+        self.assertEqual((str(caught.exception), caught.exception.note), ("the folder with the merge commit could not be put in the worktree's place", "device busy"))
+        merged = self.on_github()[f"refs/heads/{BRANCH}"]
+        self.assertEqual(self.git(self.origin, "log", "-1", "--format=%P", merged), f"{head} {newest}")  # the push went through
+        self.assertEqual((self.git(path, "rev-parse", "HEAD"), self.git(path, "status", "--porcelain")), (head, ""))  # the worktree stands where it was
+        self.assertEqual(self.trees.pushed_head(BRANCH), merged)
+        self.assertIsNone(self.trees.catch_up(REQUEST, "u1", BRANCH, head))  # GitHub's branch is not at the head any more: a role takes it in
+        self.assertTrue(self.trees.take_in(REQUEST, "u1", BRANCH))  # the next folder that is made clears what the window left
+        self.assertFalse((self.root / "record/git/making/new").exists())
+        self.assertEqual(self.warned, [])
+
+
+class RoundTests(WorktreeCase):
+    """The default branch is asked of GitHub once a round, for every unit of it: `new_round` begins one. The resident process begins
+    one at every tick, and one more after it merged a pull request in the tick. Without a round, every call asks anew, as the other
+    tests here do."""
+
+    def test_the_default_branch_is_fetched_once_a_round(self):
+        self.trees.new_round()
+        with mock.patch.object(self.trees, "_asked", wraps=self.trees._asked) as asked, mock.patch.object(self.trees, "_fetch", wraps=self.trees._fetch) as fetched:
+            first = self.trees.fresh(REQUEST, "u1", BRANCH)
+            self.trees.fresh(REQUEST, "u2", f"factory/{REQUEST}-u2-page")
+            self.commit(first, "work.txt")
+            self.assertIn("+work.txt", self.trees.diff(REQUEST, "u1"))
+            self.trees.refresh()
+            self.assertEqual(([call.args[0] for call in asked.call_args_list], len(fetched.call_args_list)), (["main"], 1))
+            self.land("later.txt")  # GitHub moved on; the round does not see it
+            self.assertFalse((self.trees.fresh(REQUEST, "u3", f"factory/{REQUEST}-u3-words") / "later.txt").exists())
+            self.trees.new_round()
+            self.assertTrue((self.trees.fresh(REQUEST, "u4", f"factory/{REQUEST}-u4-more") / "later.txt").exists())
+            self.assertEqual([call.args[0] for call in asked.call_args_list], ["main", "main"])
+
+    def test_without_a_round_every_call_asks_anew(self):
+        with mock.patch.object(self.trees, "_asked", wraps=self.trees._asked) as asked:
+            self.trees.fresh(REQUEST, "u1", BRANCH)
+            self.land("later.txt")
+            self.assertTrue((self.trees.fresh(REQUEST, "u2", f"factory/{REQUEST}-u2-page") / "later.txt").exists())
+        self.assertEqual([call.args[0] for call in asked.call_args_list], ["main", "main"])
+
+    def test_a_round_whose_fetch_failed_asks_again(self):
+        self.trees.new_round()
+        with mock.patch.object(self.trees, "_fetch", side_effect=WorktreeError("the repository could not be fetched", "fatal: no route")), self.assertRaises(WorktreeError):
+            self.trees.fresh(REQUEST, "u1", BRANCH)
+        self.assertTrue((self.trees.fresh(REQUEST, "u1", BRANCH) / "README").exists())  # the same round: nothing was fetched yet
+
+    def test_a_commit_the_copy_has_is_not_fetched_again(self):
+        path, head = self.pushed_unit()
+        with mock.patch.object(self.trees, "_fetch", wraps=self.trees._fetch) as fetched:
+            self.assertIn("+work.txt", self.trees.diff(REQUEST, "u1", head))  # the pushed commit is fetched once
+            self.assertIn("+work.txt", self.trees.diff(REQUEST, "u1", head))
+        self.assertEqual([call.args[1] for call in fetched.call_args_list if call.args[1] == head], [head])
+
+
 class WhereGitRunsTests(WorktreeCase):
     """The one rule: the factory's git works on a repository in the closed folder, and a role's folder is read alone."""
 
@@ -1717,7 +1908,7 @@ class WhereGitRunsTests(WorktreeCase):
             f"echo \"$HOME ${{XDG_CONFIG_HOME-none}}\" >> '{self.homes}'\n"
             f"printf '%s\\t' \"${{GIT_DIR-none}}\" \"${{GIT_WORK_TREE-none}}\" \"${{GIT_ALLOW_PROTOCOL-any}}\" \"$(pwd -P)\" \"$@\" >> '{self.log}'\necho >> '{self.log}'\n"
             f"if [ -e '{self.theirs}' ]; then sh '{self.theirs}'; '{real}' config --list --show-origin | cut -f 1 >> '{self.origins}'; fi\n"
-            "case \" $* \" in *' ls-remote '*|*' fetch '*)\n"
+            "case \" $* \" in *' ls-remote '*|*' fetch '*|*' push '*)\n"
             f"  for one; do shift; if [ \"$one\" = '{self.address}' ]; then one='{self.origin}'; GIT_ALLOW_PROTOCOL=file; fi; set -- \"$@\" \"$one\"; done;;\n"
             f"esac\nexec '{real}' \"$@\"\n", encoding="utf-8",
         )
@@ -1751,6 +1942,11 @@ class WhereGitRunsTests(WorktreeCase):
         self.assertFalse(self.trees.take_in(REQUEST, "u1", BRANCH))
         (path / "loose.txt").unlink()
         self.assertTrue(self.trees.take_in(REQUEST, "u1", BRANCH))
+        self.git(path, "push", "--quiet", str(self.origin), BRANCH)
+        taken = self.git(path, "rev-parse", "HEAD")
+        self.land("later again.txt")
+        self.assertEqual(self.trees.catch_up(REQUEST, "u1", BRANCH, taken), self.git(path, "rev-parse", "HEAD"))
+        self.assertEqual(self.trees.pushed_head(BRANCH), self.git(path, "rev-parse", "HEAD"))
         self.trees.refresh()
         self.trees.remove(REQUEST, "u1")
         return path
@@ -1813,8 +2009,9 @@ class WhereGitRunsTests(WorktreeCase):
         asks = {"https": [], "file": [], "": []}
         for _git_dir, _files, transport, _where, args in self.calls():
             asks[transport].append(args)
-        self.assertEqual({args[0] for args in asks["https"]}, {"ls-remote", "fetch"})
+        self.assertEqual({args[0] for args in asks["https"]}, {"ls-remote", "fetch", "push"})
         self.assertTrue(all(self.address in args and str(self.trees._copy) not in args for args in asks["https"]))
+        self.assertEqual([args[-1] for args in asks["https"] if args[0] == "push"], [f"{self.git(self.origin, 'rev-parse', BRANCH)}:refs/heads/{BRANCH}"])  # the one push: the unit's branch, forward
         self.assertEqual({args[0] for args in asks["file"]}, {"fetch"})
         self.assertTrue(all(str(self.trees._copy) in args and self.address not in args for args in asks["file"]))
         self.assertFalse({"ls-remote", "fetch", "clone", "pull", "push"} & {args[0] for args in asks[""]})

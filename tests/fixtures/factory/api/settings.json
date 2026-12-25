@@ -11,12 +11,16 @@
   "cost_ceiling_usd": 20.0,
   "stage_timeout_seconds": 1800,
   "stage_retries": 2,
-  "github_writes_per_hour": 60,
+  "start_approval_wait_seconds": 600,
+  "start_retries": 3,
+  "github_writes_per_hour": 120,
   "max_ci_red": 3,
   "max_not_ready": 2,
   "max_verify_failed": 3,
   "max_merge_failed": 2,
   "poll_seconds": 60,
   "max_parallel_runs": 1,
-  "role_models": {}
+  "max_parallel_units": 2,
+  "role_models": {},
+  "role_efforts": {}
 }

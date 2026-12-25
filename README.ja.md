@@ -95,7 +95,7 @@ Kiro Crew 0.16.1 以上が要ります。
 
 ### 更新の後
 
-設定、タグ、バックアップ、キットのエージェントは、そのまま残ります。新しい版でキットも新しくなると、あなたが何も変えていなくても、「キット」の画面でそのエージェントに「中身が変わっている (contents changed)」と出ます。「上書きする (Overwrite)」にチェックを入れて導入すると、そろいます。動いている工場は、[始め直す](#動かし続ける-keep-it-running)必要があります。
+設定、タグ、バックアップ、キットのエージェントは、そのまま残ります。新しい版でキットも新しくなると、あなたが何も変えていなくても、「キット」の画面でそのエージェントに「中身が変わっている (contents changed)」と出ます。「上書きする (Overwrite)」にチェックを入れて導入すると、そろいます。動いている工場は、[始め直す](#動かし続ける-keep-it-running)必要があります。工場の「設定」の「1 時間の GitHub への書き込み数」がまだ 60 なら、unit を同時に進めるようになった今の既定の 120 にしてください。前の予算のままでよければ、60 のままでも構いません。
 
 ### 工場の記録を一度だけ移す (Move the factory's record, once)
 
@@ -200,7 +200,13 @@ gh issue edit 12 --repo owner/name --add-label factory:stop
 
 ### 動かし続ける (Keep it running)
 
-ログインのたびに始まるようにするには、[launchd か systemd で設定します](docs/running-the-factory.md#keep-it-running) (英語)。アプリを更新した後は、工場を始め直してください。それまでは古い版が動きます。
+macOS では、命令 1 つで、ログインのたびに launchd が工場を始め、落ちた時にも始め直すようになります。工場を始めている端末で、`owner/name` をあなたのリポジトリに替えて打ちます。
+
+1. `cd ~/.kiro/crew/apps/agent-harness-kit/backend`
+2. `python3 -m factory.autostart install --data ~/.kiro/crew/apps/agent-harness-kit/data --repo owner/name`。役をアプリを通して始めているなら、末尾に `--start-with app` を付けます。
+3. `python3 -m factory.autostart status` が、動いているかを言います。ログは `data/factory/record/resident.log` です。
+
+始め直すのは落ちた工場で、あなたが止めた工場ではありません。始まった時に Kiro Crew がまだ上がっていなければ (ログインの直後など)、工場は待ち、Kiro Crew が答えてから役を始めます。この job はその端末の `PATH` を持ちますが、トークンは持ちません。工場は `gh` のログインで動きます。[くわしい事と、Linux の systemd](docs/running-the-factory.md#keep-it-running) (英語)。アプリを更新した後は、工場を止めて、始め直してください。それまでは古い版が動きます。
 
 ### 役の開始を聞かれない設定 (Let the roles start without asking)
 
@@ -245,6 +251,7 @@ kirocrew config set hooks.auto_approve_subagent_spawn false
 - **役が始まる前にも、役がツールを使う前にも、だれにも聞きません。** シェルも同じです。工場が計画ごとに承認を待つのは、変わりません。
 - **おかしくなった役が工場を動かし、あなたが気付かない事があります。** その役は、あなたの物ではない依頼や承認を作れます。すると工場は、役をさらに始め、その役が作った物をマージします。信頼できる役と issue だけで使ってください。
 - **エージェントのツールに許可が要らない所でだけ動きます。** 聞く設定の機械では、役は 1 つも始まらず、依頼に理由が出ます。
+- **役ごとの effort（考える深さ）が役に届くのは、このやり方だけです。** キットの既定 (アーキテクト、開発者、アーキテクチャレビュア、セキュリティの役とまとめ役は high、ほかは medium。まとめ役の値は人が自分で始める時の既定で、工場はまとめ役を始めません) と、工場の「設定」の「役ごとの effort」が、役を始めるたびに渡ります。コマンドで始めた工場では、どの役も Kiro Crew の設定の値で動き、状態のページにそう出ます。
 
 このやり方で本物の役を動かしたのは、まだこのアプリ自身のリポジトリだけです。オンにするには、次の順に進めます。
 
@@ -265,7 +272,7 @@ kirocrew config set hooks.auto_approve_subagent_spawn false
 **アプリを無効にしても、消しても、工場は止まりません。** 工場を始めたのは Kiro Crew ではないからです。マージも含めて、動き続けます。先に工場を止めてください。
 
 - 端末: Ctrl-C。今の回を終えてから止まります。
-- launchd: `launchctl bootout gui/$(id -u)/agent-harness-kit.factory`。plist も消します。消さないと、次のログインでまた始まります。
+- launchd: アプリの `backend` フォルダで `python3 -m factory.autostart uninstall`。job を外して、plist も消します。次のログインまで止めるだけなら、`launchctl bootout gui/$(id -u)/io.github.sibakeny.agent-harness-kit.factory`。
 - systemd: `systemctl --user disable --now agent-harness-kit-factory`。
 
 すでに始まった役は、Kiro Crew が動かしているので、動き続けます。工場が作った物は、[あなたが消すまで残ります](docs/running-the-factory.md#what-stays-after-you-stop-it) (英語)。
