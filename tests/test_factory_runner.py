@@ -550,15 +550,30 @@ class FormTests(unittest.TestCase):
                 self.assertNotIn(key, kept)
                 self.put("units/u1/review.md", kept)
                 self.assertEqual(runner.verdict("review", self.folder, "u1"), "READY")
-        for report in (  # it had no verdict, so it gets none
+        for report in (  # it had no verdict, so it gets none: the last line says so, and no word can end the report any more
             f"READY\n\n{head}\n\nNOT-READY\n", f"READY\n\n{head}\n\nREADY {key}\n", f"READY\n\n{head}\n\nREADY.\n", f"READY\n\n{head}\n", f"READY\n\n{head}\nVerdict: NOT-READY\n\nREADY\n",
             f"READY\n\n{head}\nNOT-READY\n\nREADY\n", f"READY\n\n{head}\n\nREADY\nWait.\n", f"x\n\n{head}\n\nREADY.\n", "password:\nThe plan is READY.\n", f"x\n\n{head}\n\nREADY\nWait.\n",
         ):
             with self.subTest(report=report):
                 kept = runner.with_its_verdict("review", report, redact(report))
-                self.assertEqual(kept, redact(report))
+                self.assertEqual(kept, f"{redact(report)}\n{runner.NO_VERDICT}\n")
                 self.put("units/u1/review.md", kept)
                 self.refused("review", "review.md")
+        table = "| 1 | Minor | a.py | x | y |"
+        for report in (f"x\n\nsecret: NOT-READY-until-fixed-abcdef\n\n{table}\n\nREADY\n", f"x\n\ntoken=NOT-READY\n\n{table}\n\nREADY\n"):
+            # The one line that spoke of the other word is a secret's value, so the mask takes it away: the masked text alone would
+            # read READY, where the report was refused for speaking of both. Our last line keeps it refused.
+            with self.subTest(report=report):
+                self.assertEqual(runner._verdict_in("review", redact(report), "r"), "READY")
+                kept = runner.with_its_verdict("review", report, redact(report))
+                self.assertEqual(kept, f"{redact(report)}\n{runner.NO_VERDICT}\n")
+                self.assertNotIn("NOT-READY", kept)
+                self.put("units/u1/review.md", kept)
+                self.refused("review", "does not end in the READY it gives")
+        for stage, unit_id in self.REVIEWS:  # the line itself gives no verdict, whichever stage reads it
+            for word in runner.VERDICTS[stage]:
+                self.put(runner.outputs_of(stage, unit_id)[0], f"{word}\n\nx\n\n{word}\n{runner.NO_VERDICT}\n")
+                self.refused(stage, "does not end in a line with the verdict", unit_id)
         for end in ("READY", "**READY**", "READY\n```", "READY\n\n- - -\n", "READY\n\u3000", "Verdict: READY", "**最終判定**: READY。"):  # still there: nothing is put back
             self.assertEqual(runner.with_its_verdict("review", f"READY\n\nx\n\n{end}\n", f"READY\n\ny\n\n{end}\n"), f"READY\n\ny\n\n{end}\n")
         whole = f"READY\n\n{head}\n{key}\n{head.replace('BEGIN', 'END')}\nSummary: one key.\n\nREADY\n"  # a key with its end takes nothing along

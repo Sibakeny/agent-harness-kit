@@ -1627,5 +1627,55 @@ class RealProcessTest(unittest.TestCase):
             GitHub(REPO).pr(7)
 
 
+class RoundTest(Case):
+    """One tick is one round (`new_round`): the default branch's name and the rules of a branch are read once and hold for every
+    call of the round. `default_branch` itself reads anew every time, and the merge asks it right before its one write. Without
+    a round, as the other tests here call the class, every call reads anew."""
+
+    def read(self, path: str) -> int:
+        return sum(args[-1] == f"repos/{REPO}{path}" for args, _stdin, _env in self.gh.calls if args[:1] == ["api"])
+
+    def test_the_name_and_the_rules_are_read_once_a_round(self):
+        self.gh.add_run(HEAD_1, "check")
+        self.gh.add_run(HEAD_2, "check")
+        self.gh.add_pull(7)
+        self.api.new_round()
+        self.api.default_branch()  # the resident compares the bases first
+        self.api.checks(HEAD_1)
+        self.api.checks(HEAD_2)
+        self.api.up_to_date(HEAD_1)
+        self.api.find_pr(BRANCH)
+        self.api.default_branch_protection()
+        rules = "/rules/branches/main?per_page=100"
+        self.assertEqual((self.read(""), self.read(rules), self.read("/branches/main/protection")), (1, 1, 1))
+        self.api.new_round()
+        self.api.checks(HEAD_1)
+        self.assertEqual((self.read(""), self.read(rules), self.read("/branches/main/protection")), (2, 2, 2))
+
+    def test_without_a_round_every_call_reads_anew(self):
+        self.gh.add_run(HEAD_1, "check")
+        self.api.checks(HEAD_1)
+        self.api.checks(HEAD_1)
+        self.assertEqual((self.read(""), self.read("/rules/branches/main?per_page=100")), (2, 2))
+
+    def test_the_name_itself_is_read_anew_and_the_round_takes_it(self):
+        self.api.new_round()
+        self.assertEqual(self.api.default_branch(), "main")
+        self.gh.default_branch = "release/next"
+        self.assertEqual(self.api.default_branch(), "release/next")
+        self.assertEqual(self.api.default_branch_protection().branch, "release/next")  # what the round holds now
+        self.assertEqual(self.read(""), 2)
+
+    def test_the_merge_reads_the_name_anew_right_before_it_writes(self):
+        self.gh.add_pull(7)
+        self.gh.add_run(HEAD_1, "check")  # with a run, `checks` comes as far as the name
+        self.api.new_round()
+        self.api.checks(HEAD_1)  # the round holds `main`
+        self.gh.default_branch = "release/next"  # renamed meanwhile: the pull request goes into another branch now
+        self.assertEqual(self.api.merge(7, HEAD_1, "merge").result, "not_mergeable")
+        self.assertEqual(self.gh.written(), [])
+        self.assertEqual(self.read(""), 2)  # the round's read, and the merge's own
+
+
 if __name__ == "__main__":
     unittest.main()

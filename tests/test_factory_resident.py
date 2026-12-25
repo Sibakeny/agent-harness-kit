@@ -6,6 +6,7 @@ that goes through a real repository in a temporary folder. The clock is a number
 """
 from __future__ import annotations
 
+import collections
 import dataclasses
 import html
 import io
@@ -28,7 +29,7 @@ from factory.model import STAGES, Action, Cost, Settings, empty_state
 from factory.ports import MIRROR_WRITES, STATE_MOVING_WRITES, BranchProtection, FakeGitHub, GitHubError, WriteBudget, WriteDeferred, zero_cost
 from factory.redact import Redactor
 from factory.store import RECORD, MemoryStore, StaleState
-from factory.worktree import BEAT_SECONDS, Worktrees, WorktreeError
+from factory.worktree import BEAT_SECONDS, NotPlaced, Worktrees, WorktreeError
 
 T0 = 1798000000.0
 REPO = "example-org/example-app"
@@ -221,6 +222,9 @@ class Trees:
     def left(self) -> list[tuple[str, str]]:
         return sorted(self.there)
 
+    def new_round(self) -> None:
+        pass
+
     def commit(self, request_id: str, unit_id: str, branch: str, stage: str) -> None:
         pass
 
@@ -331,6 +335,7 @@ class World:
             if self.hub.prs[number].merged_sha is None and head and self.hub.prs[number].head != head:
                 self.hub.push(number, head)
         self.process.tick()
+        self.process.tidy()  # as `resident.run` does after every tick
         if work:
             self.host.work()
         self.now += seconds
@@ -3718,6 +3723,20 @@ class CaughtUpTests(unittest.TestCase):
         self.assertNotIn("request_step_failed", world.status.warnings)
         world.until_state("done")
 
+    def test_a_merge_commit_that_was_pushed_but_not_placed_is_said_as_such(self):
+        """The one window in which GitHub's branch and the worktree part: the log says what stands where, and a role takes it in."""
+        world = self.reviewed()
+        world.trees.catch_up = mock.Mock(side_effect=NotPlaced("the folder with the merge commit could not be put in the worktree's place", "device busy"))
+        world.hub.behind.add(world.request.units[0].pr.head)
+        world.tick()
+        self.assertEqual((world.request.units[0].state, world.kinds()[-1]), ("preparing_pr", "branch_behind"))
+        self.assertEqual(world.logged, [
+            f"{world.request.id}: the newest `main` is not in u1's pull request; the factory merged it in and pushed the merge commit, but the folder with the "
+            "merge commit could not be put in the worktree's place: device busy. GitHub's branch is ahead of the record now; a role takes it in",
+        ])
+        self.assertNotIn("request_step_failed", world.status.warnings)
+        world.until_state("done")
+
     def test_a_change_that_cannot_be_compared_is_reviewed(self):
         world = self.reviewed()
         old, diff = world.request.units[0].pr.head, world.trees.diff
@@ -3904,6 +3923,220 @@ class SideBySideTests(unittest.TestCase):
         self.assertEqual([unit.stage_failures for unit in world.request.units], [0, 0])
         self.assertEqual(sorted(world.trees.git(world.trees.origin, "ls-tree", "--name-only", "main").splitlines()), ["README", "u1.txt", "u2.txt"])
         self.assertEqual(world.trees.left(), [])
+
+
+class Counting:
+    """A GitHub stand-in in front of the world's: it counts, by name, what the resident process asks of GitHub, and nothing the
+    stand-in asks of itself."""
+
+    def __init__(self, hub: FakeGitHub):
+        object.__setattr__(self, "hub", hub)
+        object.__setattr__(self, "calls", collections.Counter())
+
+    def __getattr__(self, name: str):
+        found = getattr(self.hub, name)
+        if not callable(found):
+            return found
+
+        def call(*args, **kwargs):
+            self.calls[name] += 1
+            return found(*args, **kwargs)
+        return call
+
+    def __setattr__(self, name: str, value) -> None:
+        setattr(self.hub, name, value)
+
+
+class OnceATickTests(unittest.TestCase):
+    """What one tick asks of GitHub, counted: a pull request and a head's checks are read once and shared by the steps that look at
+    them, the default branch is fetched once for all the worktrees of the tick, and the worktrees of merged units are taken away
+    after the tick, not in it. The counts are pinned so that a change that reads twice is noticed."""
+
+    ONCE = {"default_branch": 1, "trigger_events": 1, "stop_event": 1, "issue_input": 1, "writes_last_hour": 1}  # every tick, one request on an issue
+
+    def counting(self, world: World) -> Counting:
+        counted = Counting(world.hub)
+        world.process._hub = lambda settings: counted
+        return counted
+
+    @staticmethod
+    def states(world: World) -> dict[str, str]:
+        return {unit.spec.id: unit.state for unit in world.request.units}
+
+    def approved(self, **settings) -> World:
+        world = World(self, units=TWO_ALONE, max_parallel_runs=4, **settings)
+        world.ask()
+        world.until_state("awaiting_approval")
+        world.approve()
+        return world
+
+    def test_a_pull_request_and_a_heads_checks_are_read_once_a_tick(self):
+        """Two units side by side: u1 waits for its checks while u2 goes from its review to the merge. `_see_closed` reads each pull
+        request once, and `_merge` takes that read, except right before it makes the draft ready and right before the merge itself,
+        where it reads the pull request anew;
+        each head's checks are read once, by `_checks` or by `_merge`."""
+        world = self.approved()
+        counted = self.counting(world)
+        for _ in range(80):
+            now = self.states(world)
+            if now.get("u1") == "verifying":
+                world.checks = "pending"  # the head u1 pushes next gets pending checks
+            if now.get("u2") == "verifying":
+                world.checks = "green"
+            if now == {"u1": "awaiting_ci", "u2": "reviewing"}:
+                break
+            world.tick()
+        self.assertEqual(self.states(world), {"u1": "awaiting_ci", "u2": "reviewing"})
+        head = world.request.unit("u1").pr.head
+        counted.calls.clear()
+        world.tick()  # u2's review says READY: merging, where its draft is made ready, after one more read of its pull request
+        self.assertEqual(self.states(world), {"u1": "awaiting_ci", "u2": "merging"})
+        self.assertEqual(dict(counted.calls), {**self.ONCE, "default_branch": 2, "pr": 3, "checks": 2, "up_to_date": 1, "mark_ready": 1, "upsert_status_comment": 1})
+        counted.calls.clear()
+        world.tick()  # u2 is merged: its pull request is read once more, right before the merge
+        self.assertEqual(self.states(world), {"u1": "awaiting_ci", "u2": "merged"})
+        self.assertEqual(dict(counted.calls), {**self.ONCE, "default_branch": 2, "pr": 3, "checks": 2, "merge": 1, "upsert_status_comment": 1})
+        counted.calls.clear()
+        world.tick()  # nothing moves: u1's checks are pending still
+        self.assertEqual(dict(counted.calls), {**self.ONCE, "pr": 1, "checks": 1})
+        world.hub.set_checks(head, "green", (), total=2)
+        world.until_state("done")
+
+    def test_the_checks_of_a_caught_up_head_are_read_once_for_the_green_and_for_the_merge(self):
+        """After the factory's own catch-up, one tick reads the new head's checks, finds them green, lets the review stand and comes
+        to the merge step: that step takes the checks it has, and does not ask GitHub again."""
+        world = self.approved()
+        counted = self.counting(world)
+        merge = world.hub.merge
+
+        def merged_moves_the_branch(number: int, head: str, method: str):
+            answer = merge(number, head, method)
+            if answer.result == "merged":
+                world.hub.behind |= {pr.head for other, pr in world.hub.prs.items() if other != number and pr.merged_sha is None}
+            return answer
+
+        world.hub.merge = merged_moves_the_branch
+        world.until(lambda: "caught_up" in world.kinds())
+        self.assertEqual(self.states(world), {"u1": "merged", "u2": "awaiting_ci"})
+        counted.calls.clear()
+        world.tick()
+        kinds = [event.kind for event in world.request.events if event.unit_id == "u2"]
+        self.assertEqual(kinds[kinds.index("caught_up"):], ["caught_up", "ci_green", "review_holds"])
+        self.assertEqual(self.states(world), {"u1": "merged", "u2": "merging"})
+        self.assertEqual(dict(counted.calls), {**self.ONCE, "default_branch": 2, "pr": 2, "checks": 1, "up_to_date": 1, "mark_ready": 1, "upsert_status_comment": 1})
+        world.until_state("done")
+
+    def test_the_worktrees_fetch_the_default_branch_once_a_tick_and_anew_after_a_merge(self):
+        """With real git: the first tick of the building makes two worktrees from one fetch, and the unit that starts in the tick of
+        a merge is made from the default branch as it is after that merge."""
+        world = World(self, trees=GitTrees, units=SIDE_BY_SIDE, max_parallel_runs=4)
+        world.hub.up_to_date = lambda head: subprocess.run(["git", "-C", str(world.trees.origin), "merge-base", "--is-ancestor", "main", head], env=world.trees.environ).returncode == 0
+        asked_in: list[list[str]] = []  # per tick, the branches the factory's git asked GitHub for
+        merged_in: list[int] = []  # per tick, the merges
+        inside, real, tick = [False], world.trees._asked, world.process.tick
+
+        def asked(branch: str, failed: str) -> str | None:
+            if inside[0]:
+                asked_in[-1].append(branch)
+            return real(branch, failed)
+
+        def counted_tick() -> None:
+            asked_in.append([])
+            before = sum(what == "merge" for what, _target, _detail in world.hub.writes)
+            inside[0] = True
+            try:
+                tick()
+            finally:
+                inside[0] = False
+                merged_in.append(sum(what == "merge" for what, _target, _detail in world.hub.writes) - before)
+
+        world.trees._asked, world.process.tick = asked, counted_tick
+        world.ask()
+        world.until_state("awaiting_approval")
+        world.approve()
+        world.until_state("done")
+        first = next(branches for branches in asked_in if "main" in branches)
+        self.assertEqual(first.count("main"), 1)  # u1 and u2 from one fetch
+        asked_of_main = [(branches.count("main"), merged) for branches, merged in zip(asked_in, merged_in)]
+        self.assertTrue(all(count <= 1 + merged for count, merged in asked_of_main), asked_of_main)  # once a tick, and once more after a merge
+        self.assertIn((2, 1), asked_of_main)  # the tick that merged u2 and started u3 asked anew for u3
+        self.assertEqual(world.trees.seen, {"u1": ["README"], "u2": ["README"], "u3": ["README", "u1.txt", "u2.txt"]})  # u3 from the merge of the tick it started in
+        self.assertEqual(world.trees.left(), [])
+
+    def test_the_worktrees_of_a_tick_are_one_and_begin_a_round(self):
+        world = World(self)
+        handed, rounds = [], []
+        world.process._trees = lambda settings, beat: handed.append(world.now) or world.trees
+        world.trees.new_round = lambda: rounds.append(world.now)
+        world.ask()
+        world.until_state("awaiting_approval")
+        self.assertGreater(len(handed), 3)
+        self.assertEqual(len(set(handed)), len(handed))  # one a tick: every tick has its own clock
+        self.assertEqual(rounds, handed)
+
+    def test_the_worktrees_of_merged_units_are_taken_away_after_the_tick_not_in_it(self):
+        world = World(self)
+        world.ask()
+        world.until_state("awaiting_approval")
+        world.approve()
+        world.until(lambda: world.request.units and world.request.units[0].state == "merging")
+        world.process.tick()  # the merge, and nothing else
+        self.assertEqual(world.request.units[0].state, "merged")
+        self.assertIn((world.request.id, "u1"), world.trees.there)
+        world.process.tidy()
+        self.assertNotIn((world.request.id, "u1"), world.trees.there)
+
+    def test_run_tidies_after_the_tick_in_the_time_it_would_sleep(self):
+        world, stop, said, order, waits = World(self), resident.Stop(), [], [], []
+
+        def tidy() -> None:
+            order.append("tidy")
+            world.now += 7  # a folder that takes its time
+
+        def wait(seconds: float) -> None:
+            waits.append(seconds)
+            stop()
+
+        world.process.tick, world.process.tidy = lambda: order.append("tick"), tidy
+        lease = resident.Lease(world.root)
+        self.assertTrue(lease.take())
+        with mock.patch.object(resident.Stop, "wait", lambda _self, seconds: wait(seconds)):
+            resident.run(world.process, lease, stop, said.append)
+        lease.release()
+        self.assertEqual((order, waits, said), (["tick", "tidy"], [world.settings.poll_seconds - 7], []))
+
+    def test_a_tidying_that_breaks_is_said_and_the_next_tick_comes(self):
+        world, stop, said = World(self), resident.Stop(), []
+        ticks = iter([None, stop])
+        world.process.tick = lambda: (next(ticks) or (lambda: None))()
+        world.process.tidy = mock.Mock(side_effect=[OSError("busy"), None])
+        lease = resident.Lease(world.root)
+        self.assertTrue(lease.take())
+        with mock.patch.object(resident.Stop, "wait"):
+            resident.run(world.process, lease, stop, said.append)
+        lease.release()
+        self.assertEqual((said, world.process.tidy.call_count), (["the tidying after this tick ended early: OSError: busy"], 2))
+
+    def test_what_goes_wrong_in_the_tidying_is_said_in_the_next_status(self):
+        world = World(self)
+        world.ask()
+        world.until_state("awaiting_approval")
+        world.approve()
+        world.until(lambda: world.request.units and world.request.units[0].state == "merging")
+        remove = world.trees.remove
+        world.trees.remove = mock.Mock(side_effect=OSError("busy"))
+        world.process.tick()  # the merge
+        world.process.tidy()
+        self.assertEqual((world.request.units[0].state, world.trees.remove.call_count), ("merged", 1))
+        self.assertNotIn("request_step_failed", world.status.warnings)  # the status of the tick was written before
+        world.tick()
+        self.assertIn("request_step_failed", world.status.warnings)
+        self.assertIn(f"the worktree of {world.request.id} u1: OSError: busy", world.logged)
+        world.trees.remove = remove
+        world.tick()
+        self.assertNotIn("request_step_failed", world.status.warnings)
+        world.until_state("done")
+        self.assertEqual(world.trees.there, set())
 
 
 class DataIsNotAnInstructionTests(unittest.TestCase):

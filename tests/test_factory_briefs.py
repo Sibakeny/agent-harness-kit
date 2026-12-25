@@ -114,6 +114,14 @@ class BriefTests(unittest.TestCase):
             with self.subTest(stage):
                 self.assertEqual("makes the project's checks weaker: its CI configuration" in text_of(stage), stage in ("security", "review"))
 
+    def test_the_planner_is_told_that_independent_units_are_built_side_by_side(self):
+        text = text_of("split")
+        self.assertIn("Units whose depends_on are all merged are built at the same time, each from the default branch as it is then", text)
+        self.assertIn("name in depends_on every unit whose files or code this one needs, and no other", text)
+        self.assertIn("depends_on names only units with a smaller number", text)
+        for old in ("one after the other", "on top of the merged ones"):
+            self.assertNotIn(old, text)
+
     def test_the_default_branch_is_merged_in_and_a_red_check_is_pushed(self):
         text = text_of("prepare_pr")
         self.assertIn("then merge origin/main", text)

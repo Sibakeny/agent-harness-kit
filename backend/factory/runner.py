@@ -438,6 +438,7 @@ VERDICTS: dict[str, tuple[str, str]] = {
     "review": ("READY", "NOT-READY"),
     "security": ("APPROVE", "REQUEST_CHANGES"),
 }
+NO_VERDICT = "(no verdict was read from this report)"  # the last line of a redacted report whose original gave none: it gives none either
 # What says at the beginning of a line that a verdict comes next: "最終判定: ", "**Final verdict:** ", "2. Summary: ".
 _SAYS_IT = r"[\W\d_]*(?:(?:最終|総合)?(?:判定|結論|要約|総評)|(?:(?:the|my|final|overall)\s+)*(?:verdict|conclusion|summary|decision))[\s*`_]*:[\W_]*"
 # A line that gives a verdict word as it has to be written: right behind "Verdict:" and the like, and nothing but marks after it.
@@ -589,13 +590,16 @@ def _speaks_of(line: str, word: str, bad: str) -> bool:
 
 
 def with_its_verdict(stage: str, report: str, redacted: str) -> str:
-    """A redacted report that still ends in the verdict the report had. What looks like a secret without an end, as the head
-    of a private key or a last "password:", is masked up to the end of the text, and the last line with it. Then the word is
-    put back: ours, not the line as the role wrote it, so nothing of the role gets around the redaction."""
+    """A redacted report that still ends in the verdict the report had, and in none when the report had none. What looks like a
+    secret without an end, as the head of a private key or a last "password:", is masked up to the end of the text, and the last
+    line with it. Then the word is put back: ours, not the line as the role wrote it, so nothing of the role gets around the
+    redaction. The other way round, a mask can take the one line away that spoke of the other word (`secret: NOT-READY-...`), and
+    the report that was refused would read as a good verdict: so a report without a verdict ends in `NO_VERDICT`, a line that gives
+    none, and the good word cannot end it any more. The bad one may stand anywhere, so it is read as before."""
     try:
         word = _verdict_in(stage, report, "") if stage in VERDICTS else ""
     except NotInForm:
-        return redacted  # it had none
+        return f"{redacted}\n{NO_VERDICT}\n"  # it had none
     last = _with_words(redacted.splitlines())
     return redacted if not word or (last and _gives(last[-1], word)) else f"{redacted}\n{word}\n"
 

@@ -90,6 +90,11 @@ class NotPushed(WorktreeError):
     """GitHub did not take the unit's branch: it moved there, or nothing reaches it."""
 
 
+class NotPlaced(WorktreeError):
+    """The merge commit was pushed, and then the folder with it could not be put in the worktree's place: GitHub has the
+    commit, the worktree does not."""
+
+
 def in_place(path: Path) -> bool:
     """Whether a path is where it says: no symbolic link stands on the way to it, nor in its place. Asked before the
     factory reads, writes or removes anything in a folder a role can write in. A path that is not there yet can be in place."""
@@ -169,6 +174,14 @@ class Worktrees:
             "GIT_GRAFT_FILE": os.devnull,  # nor with other parents
             "GIT_DEFAULT_REF_FORMAT": "files",  # a branch is a file here, whatever a later git prefers: `_points_at` reads it
         }
+        self._rounds = False  # whether `_newest` holds its answer for a round; the resident process asks for rounds, a test does not
+        self._newest_head: str | None = None  # the default branch's head as `_newest` fetched it in this round, or None before that
+
+    def new_round(self) -> None:
+        """A round begins: the default branch is asked of GitHub once, at the first need, and that head holds for every unit of the
+        round. The resident process begins one at every tick, and one more after it merged a pull request in the tick, so that
+        nothing after the merge builds on the head before it. Without a round, every call asks anew."""
+        self._rounds, self._newest_head = True, None
 
     def path(self, request_id: str, unit_id: str) -> Path:
         if not _REQUEST_ID.match(request_id) or not _UNIT_ID.match(unit_id):
@@ -234,7 +247,9 @@ class Worktrees:
         the factory pushes, and only the unit's own branch, forward. `head` is the commit that was green and READY: the branch has to
         point at it on GitHub and in the worktree, or nothing is done. The answer is the new head, or None when a role has to take
         it in: the folder has work its branch does not hold, the merge has conflicts, or GitHub does not take the push. Then the
-        folder stays as it is, as with `take_in`."""
+        folder stays as it is, as with `take_in`. One window is the exception, `NotPlaced`: the push went through and then the folder
+        with the merge commit could not be put in the worktree's place. GitHub's branch is at the merge commit then, while the
+        worktree stays at `head`, or is made again there from the mark as after a death between the two moves."""
         path = self.path(request_id, unit_id)
         self._check_branch(request_id, unit_id, branch)
         if not _SHA.match(head):
@@ -319,8 +334,8 @@ class Worktrees:
             branch = _text(store / "HEAD").removeprefix("ref: refs/heads/").rstrip("\n")
             self._check_branch(request_id, unit_id, branch)
             head = self._bring(path, branch)
-        else:
-            self._fetch(self._copy, head)
+        elif self._try("cat-file", "-e", f"{head}^{{commit}}") is None:
+            self._fetch(self._copy, head)  # a commit the copy has under this name is this commit: git names each one by what is in it
         whole = ("--no-color", "--no-ext-diff", "--no-textconv", "--text", "--ignore-submodules=none", "--submodule=short")
         return self._git("diff", *whole, f"{_BASE}...{head}", "--", failed="the change could not be read", strip=False)
 
@@ -355,15 +370,20 @@ class Worktrees:
     # --- the factory's copy
 
     def _newest(self) -> None:
-        """The factory's copy, with the default branch as GitHub has it now. One that git cannot use any more (a lock left by a git
-        that was killed) is made again, once. That is done beside it: when GitHub does not answer, the old one stays."""
+        """The factory's copy, with the default branch as GitHub has it now: asked once a round (`new_round`), since every unit of
+        the round builds on the same head. One that git cannot use any more (a lock left by a git that was killed) is made again,
+        once. That is done beside it: when GitHub does not answer, the old one stays."""
+        if self._rounds and self._newest_head is not None:
+            return
         base = self._asked(self._default, "the repository could not be fetched")
         if base is None:
             raise NoSuchBranch(f"GitHub has no branch `{self._default}`: correct the default branch in the factory's settings")
         why = None
         if self._copy.is_dir():
             try:
-                return self._fetch(self._copy, base, _BASE)
+                self._fetch(self._copy, base, _BASE)
+                self._newest_head = base
+                return
             except WorktreeError as error:
                 why = error
         try:
@@ -374,6 +394,7 @@ class Worktrees:
                 os.rename(self._copy, old)
             os.rename(new, self._copy)
             self._empty("copy")
+            self._newest_head = base
         except WorktreeError as again:
             if why is None:
                 raise
@@ -454,6 +475,8 @@ class Worktrees:
                     self._mark(path).write_text("", encoding="utf-8")
                 return aside, merged
         except OSError as error:
+            if push:  # GitHub has the merge commit by now; the worktree stays at `head`, or is made again there from the mark
+                raise NotPlaced("the folder with the merge commit could not be put in the worktree's place", str(error)) from None
             raise WorktreeError(failed, str(error)) from None
 
     def _clear(self) -> None:

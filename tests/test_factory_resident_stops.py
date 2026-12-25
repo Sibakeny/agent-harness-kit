@@ -437,6 +437,24 @@ class ClosedTests(Case):
         self.assertEqual((world.request.state, world.request.attention.reason), ("needs_attention", "pr_closed_by_person"))
         self.assertNotIn(("merge", 100), self.moves(world))
 
+    def test_one_that_is_closed_in_the_tick_that_would_make_it_ready(self):
+        """The review is read and the draft would be made ready: between the one read of the pull request at the start of the tick
+        and that step, a person closes it. The step reads the pull request anew before it writes, and stops there."""
+        world = self.reviewed()
+        advance = world.process._advance
+
+        def closing(request):
+            if not world.hub.prs[100].closed:
+                world.hub.close(100)  # after the look of `_see_closed` found it open
+            return advance(request)
+
+        world.process._advance = closing
+        world.tick()
+        del world.process._advance
+        self.assertEqual((world.request.state, world.request.attention.reason), ("needs_attention", "pr_closed_by_person"))
+        self.assertEqual([move for move in self.moves(world) if move in (("mark_ready", 100), ("merge", 100))], [])
+        self.assertNotIn("github_unreachable", world.status.warnings)
+
     def test_the_new_one_closed_too_stops_again(self):
         world = self.building()
         self.until_unit(world, "reviewing")
