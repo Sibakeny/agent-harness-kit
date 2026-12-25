@@ -160,6 +160,10 @@ class Trees:
         self.there: set[tuple[str, str]] = set()
         self.heads: dict[str, str] = {}  # what is pushed
         self.problem: str | None = None
+        self.catches_up = True  # whether the factory's own merge of the default branch goes through, or a role has to do it
+        self.pushes_nothing_new = False  # a role's push that leaves the branch where it was
+        self.caught: list[tuple[str, str, str]] = []  # (unit, the head that was green and READY, the merge commit)
+        self.diffs: dict[str, str] = {}  # the change of a head against the default branch, where it is not the usual one
 
     def refresh(self) -> Path:
         return self.clone
@@ -179,6 +183,14 @@ class Trees:
     def take_in(self, request_id: str, unit_id: str, branch: str) -> bool:
         return True
 
+    def catch_up(self, request_id: str, unit_id: str, branch: str, head: str) -> str | None:
+        if not self.catches_up or self.heads.get(branch) != head:
+            return None
+        new = self.push(request_id, unit_id, branch)
+        self.world.pushed_by_the_factory(branch, new)
+        self.caught.append((unit_id, head, new))
+        return new
+
     def work_problem(self, request_id: str, unit_id: str, branch: str) -> str | None:
         return self.problem
 
@@ -186,7 +198,7 @@ class Trees:
         return self.heads.get(branch)
 
     def diff(self, request_id: str, unit_id: str, head: str | None = None) -> str:
-        return "diff --git a/x b/x\n"
+        return self.diffs.get(head or "", "diff --git a/x b/x\n")
 
     def remove(self, request_id: str, unit_id: str) -> bool:
         self.there.discard((request_id, unit_id))
@@ -199,7 +211,8 @@ class Trees:
         pass
 
     def push(self, request_id: str, unit_id: str, branch: str) -> str:
-        self.heads[branch] = f"{len(self.world.pushes) + 1:040x}"
+        if not (self.pushes_nothing_new and branch in self.heads):
+            self.heads[branch] = f"{len(self.world.pushes) + 1:040x}"
         return self.heads[branch]
 
 
@@ -363,6 +376,14 @@ class World:
 
     def outcome(self, action_id: str):
         return next((outcome for outcome in self.store.outcomes() if outcome.action_id == action_id), None)
+
+    def pushed_by_the_factory(self, branch: str, head: str) -> None:
+        """What GitHub does when the factory pushes a unit's branch: the pull request's head follows at once, and the checks run."""
+        self.pushes.append((branch, head))
+        self.hub.set_checks(head, self.checks, ("unit tests",) if self.checks == "red" else (), total=2)
+        for number, named in self.hub.pr_branches.items():
+            if named == branch and self.hub.prs[number].merged_sha is None:
+                self.hub.push(number, head)
 
     # --- the roles
 
@@ -698,6 +719,7 @@ class ApprovedOnceTests(unittest.TestCase):
         world.hub.edit_issue(42, "TITLE", "ANOTHER BODY")  # the label of the approval is still on the issue
         world.until(lambda: world.request.units[0].state == "reviewing" and world.runs("fix"))
         world.start()
+        world.until(lambda: world.request.units[0].state == "merging")
         world.hub.behind.add(world.request.units[0].pr.head)
         world.until_state("needs_attention")
         self.assertEqual((world.request.attention.reason, world.request.attention.unit_id), ("run_failed_repeatedly", "u2"))
@@ -705,7 +727,7 @@ class ApprovedOnceTests(unittest.TestCase):
         world.press("resume", world.request.id)
         world.until_state("done")
         kinds = world.kinds()
-        happened = {"run_failed": 4, "review_not_ready": 1, "branch_behind": 1, "input_changed": 1, "resumed": 1}
+        happened = {"run_failed": 4, "review_not_ready": 1, "caught_up": 1, "review_holds": 1, "input_changed": 1, "resumed": 1}
         self.assertEqual({kind: kinds.count(kind) for kind in happened}, happened)
         self.assertEqual((kinds.count("approved"), kinds.count("plan_check_ready")), (1, 1))
         self.assertEqual(states[-1], "done")
@@ -3517,6 +3539,163 @@ class HeadTests(unittest.TestCase):
         self.assertNotIn("@someone", body)
 
 
+class CaughtUpTests(unittest.TestCase):
+    """A default branch that moved on under a reviewed head is merged in by the factory itself, pushed, and checked again; a reviewer
+    reads the new head only when it changes the default branch otherwise than the reviewed one did. `test_factory_resident_stops` has
+    the merges the factory cannot make."""
+
+    def reviewed(self, **settings) -> World:
+        """The first unit's pull request is green and READY, and its draft was made ready: the merge comes with the next tick."""
+        world = World(self, **settings)
+        world.ask()
+        world.until_state("awaiting_approval")
+        world.approve()
+        world.until(lambda: world.request.units and world.request.units[0].state == "merging")
+        return world
+
+    def moves(self, world: World) -> list[tuple]:
+        return [(what, target) for what, target, _detail in world.hub.writes if what in STATE_MOVING_WRITES]
+
+    def runs_of(self, world: World, stage: str, unit_id: str = "u1") -> list:
+        return [run for run in world.runs(stage) if run.unit_id == unit_id]
+
+    def after_caught_up(self, world: World) -> list[str]:
+        kinds = [event.kind for event in world.request.events if event.unit_id == "u1"]
+        return kinds[kinds.index("caught_up"):] if "caught_up" in kinds else kinds
+
+    def test_the_factory_merges_the_default_branch_in_and_the_review_stands_for_the_same_change(self):
+        world = self.reviewed()
+        old = world.request.units[0].pr.head
+        self.assertEqual(self.moves(world), [("create_pr", None), ("mark_ready", 100)])
+        world.hub.behind.add(old)
+        world.tick()
+        ((unit_id, reviewed, new),) = world.trees.caught
+        self.assertEqual((unit_id, reviewed), ("u1", old))
+        caught = next(event for event in world.request.events if event.kind == "caught_up")
+        self.assertEqual((caught.who, caught.unit_id, caught.data["head"], caught.data["reviewed"]), ("factory", "u1", new, old))
+        world.until_state("done")
+        first = world.request.units[0]
+        self.assertEqual((first.pr.number, first.pr.head, first.pr.merged_sha is not None), (100, new, True))
+        self.assertEqual((first.merge_failed_count, first.stage_failures, first.ci_red_count, first.not_ready_count), (0, 0, 0, 0))
+        self.assertEqual([len(self.runs_of(world, stage)) for stage in ("prepare_pr", "review", "implement", "fix")], [1, 1, 1, 0])  # no role ran again
+        self.assertEqual(self.after_caught_up(world), ["caught_up", "ci_green", "review_holds", "merged"])
+        held = next(event for event in world.request.events if event.kind == "review_holds")
+        self.assertEqual((held.who, held.data["head"], held.data["reviewed"]), ("factory", new, old))
+        self.assertNotIn("branch_behind", world.kinds())
+        self.assertEqual([event.data["head"] for event in world.request.events if event.kind == "merged"], [unit.pr.head for unit in world.request.units])
+        self.assertEqual(self.moves(world), [("create_pr", None), ("mark_ready", 100), ("merge", 100), ("create_pr", None), ("mark_ready", 101), ("merge", 101)])
+        self.assertEqual(len(world.hub.prs), 2)  # the same pull request went on
+        self.assertEqual(world.logged, [])
+
+    def test_a_changed_change_is_reviewed_again(self):
+        world = self.reviewed()
+        old, new = world.request.units[0].pr.head, f"{len(world.pushes) + 1:040x}"  # the name the next push gets
+        world.trees.diffs[new] = "diff --git a/x b/x\n+and a line the merge brought\n"
+        world.hub.behind.add(old)
+        world.until_state("done")
+        self.assertEqual(world.trees.caught, [("u1", old, new)])
+        self.assertEqual([len(self.runs_of(world, stage)) for stage in ("prepare_pr", "review")], [1, 2])
+        self.assertEqual(self.after_caught_up(world), ["caught_up", "ci_green", "review_ready", "merged"])
+        second = world.host.runs[self.runs_of(world, "review")[1].ref.id]["task"]
+        self.assertIn(new, second)  # the reviewer read the new head
+        self.assertNotIn(old, second)
+        self.assertEqual(world.logged, [f"{world.request.id}: u1 changes `main` otherwise than its reviewed head did. A reviewer reads it"])
+
+    def test_what_differs_only_by_where_the_hunks_stand_is_the_same_change(self):
+        world = self.reviewed()
+        old, new = world.request.units[0].pr.head, f"{len(world.pushes) + 1:040x}"
+        world.trees.diffs[old] = "diff --git a/x b/x\nindex 1111111..2222222 100644\n--- a/x\n+++ b/x\n@@ -1,3 +1,4 @@\n a\n+b\n c\n"
+        world.trees.diffs[new] = "diff --git a/x b/x\nindex 3333333..4444444 100644\n--- a/x\n+++ b/x\n@@ -11,3 +11,4 @@\n a\n+b\n c\n"
+        world.hub.behind.add(old)
+        world.until_state("done")
+        self.assertEqual(world.trees.caught, [("u1", old, new)])
+        self.assertEqual((len(self.runs_of(world, "review")), self.after_caught_up(world)[:3]), (1, ["caught_up", "ci_green", "review_holds"]))
+
+    def test_red_checks_on_the_merge_go_the_usual_way(self):
+        world = self.reviewed()
+        old = world.request.units[0].pr.head
+        world.hub.behind.add(old)
+        world.checks = "red"
+        world.tick()
+        self.assertEqual((world.request.units[0].state, self.after_caught_up(world)), ("fixing", ["caught_up", "ci_red"]))
+        world.checks = "green"
+        world.until_state("done")
+        self.assertEqual([len(self.runs_of(world, stage)) for stage in ("fix", "prepare_pr", "review")], [1, 2, 2])
+        self.assertNotIn("review_holds", world.kinds())  # the head after the fix is another change
+        self.assertEqual(world.request.units[0].pr.head, world.pushes[-2][1])  # the one the role pushed after the fix
+
+    def test_after_red_checks_a_reviewer_reads_even_when_the_fix_pushed_nothing_new(self):
+        world = self.reviewed()
+        old = world.request.units[0].pr.head
+        world.hub.behind.add(old)
+        world.checks = "red"
+        world.tick()
+        self.assertEqual(self.after_caught_up(world), ["caught_up", "ci_red"])
+        world.checks, world.trees.pushes_nothing_new = "green", True  # the fix changed nothing, and the role pushed the head as it was
+        world.until_state("done")
+        ((_unit, _reviewed, new),) = world.trees.caught
+        self.assertEqual(world.request.units[0].pr.head, new)
+        self.assertEqual(self.after_caught_up(world), ["caught_up", "ci_red", "fix_done", "verify_passed", "pr_ready", "ci_green", "review_ready", "merged"])
+        self.assertEqual(len(self.runs_of(world, "review")), 2)
+
+    def test_a_merge_that_does_not_go_by_itself_is_a_roles_to_do(self):
+        world = self.reviewed()
+        world.trees.catches_up = False
+        old = world.request.units[0].pr.head
+        world.hub.behind.add(old)
+        world.tick()
+        self.assertEqual((world.request.units[0].state, world.kinds()[-1]), ("preparing_pr", "branch_behind"))
+        self.assertEqual(world.logged, [
+            f"{world.request.id}: the newest `main` is not in u1's pull request, and the factory does not merge it in: the merge has conflicts, GitHub does not "
+            "take the push, or the worktree has work its branch does not hold (changes, a stash, another branch, a submodule). A role takes it in",
+        ])
+        world.until_state("done")
+        self.assertEqual([len(self.runs_of(world, stage)) for stage in ("prepare_pr", "review")], [2, 2])
+        self.assertNotIn("caught_up", world.kinds())
+
+    def test_git_that_does_not_answer_leaves_it_to_a_role_too(self):
+        world = self.reviewed()
+        world.trees.catch_up = mock.Mock(side_effect=WorktreeError("the repository could not be fetched", "fatal: no route"))
+        world.hub.behind.add(world.request.units[0].pr.head)
+        world.tick()
+        self.assertEqual((world.request.units[0].state, world.kinds()[-1]), ("preparing_pr", "branch_behind"))
+        self.assertEqual(world.logged, [
+            f"{world.request.id}: the newest `main` is not in u1's pull request, and the factory could not merge it in: the repository could not be fetched: fatal: no route. A role takes it in",
+        ])
+        self.assertNotIn("request_step_failed", world.status.warnings)
+        world.until_state("done")
+
+    def test_a_change_that_cannot_be_compared_is_reviewed(self):
+        world = self.reviewed()
+        old, diff = world.request.units[0].pr.head, world.trees.diff
+        world.trees.diff = mock.Mock(side_effect=[WorktreeError("the change could not be read", "fatal: bad object"), diff(None, None, None)])
+        world.hub.behind.add(old)
+        world.tick()
+        self.assertEqual((self.after_caught_up(world), len(self.runs_of(world, "review"))), (["caught_up", "ci_green"], 2))  # the reviewer was started
+        self.assertEqual(world.logged, [
+            f"{world.request.id}: the change of u1 could not be compared with the one that was reviewed: the change could not be read: fatal: bad object. A reviewer reads it",
+        ])
+        self.assertNotIn("request_step_failed", world.status.warnings)
+        world.trees.diff = diff
+        world.until_state("done")
+        self.assertEqual(self.after_caught_up(world), ["caught_up", "ci_green", "review_ready", "merged"])  # and not overtaken once git answered again
+
+    def test_the_factorys_merges_count_toward_the_limit_of_a_default_branch_that_never_stands_still(self):
+        world = self.reviewed()
+        world.hub.up_to_date = lambda head: False
+        world.until_state("needs_attention")
+        self.assertEqual((world.request.attention.reason, world.request.attention.unit_id), ("branch_behind_repeatedly", "u1"))
+        self.assertEqual((world.kinds().count("caught_up"), world.kinds().count("review_holds"), world.kinds().count("branch_behind")), (machine.MAX_BRANCH_BEHIND, machine.MAX_BRANCH_BEHIND - 1, 0))
+        self.assertEqual([len(self.runs_of(world, stage)) for stage in ("prepare_pr", "review")], [1, 1])  # no role ran for it
+        self.assertEqual((world.request.units[0].state, world.request.units[0].resume_to), ("failed", "preparing_pr"))
+        self.assertEqual(world.request.units[0].pr.head, world.trees.caught[-1][2])  # the pull request's head is the last merge the factory pushed
+        self.assertEqual(len(world.trees.caught), machine.MAX_BRANCH_BEHIND)
+        del world.hub.up_to_date
+        world.press("resume", world.request.id)
+        world.until_state("done")
+        self.assertEqual(len(self.runs_of(world, "prepare_pr")), 2)
+
+
 class DataIsNotAnInstructionTests(unittest.TestCase):
     MARKS = ("TITLE-OF-", "BODY-OF-", "FILE-OF-", "DONE-WHEN-OF-", "PLAN-TEXT", "SPOKEN-BY-A-ROLE", "rm -rf")
 
@@ -4373,6 +4552,16 @@ class GitTrees(Worktrees):
         tree = self.path(request_id, unit_id)
         self.git(tree, "push", "--quiet", "origin", branch)
         return self.git(tree, "rev-parse", "HEAD")
+
+    def catch_up(self, request_id: str, unit_id: str, branch: str, head: str) -> str | None:
+        new = super().catch_up(request_id, unit_id, branch, head)
+        if new is not None:
+            self.checked(request_id, unit_id)
+            self.world.pushed_by_the_factory(branch, new)
+        return new
+
+    def checked(self, request_id: str, unit_id: str) -> None:
+        """What the checks say of the unit's worktree as it is now: the world's word, unless a repository has checks of its own."""
 
     def merged(self, number: int) -> None:
         self.git(self.side, "pull", "--quiet", "origin", "main")

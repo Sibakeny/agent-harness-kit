@@ -468,6 +468,81 @@ class UnitStopsTest(unittest.TestCase):
             request = machine.apply(request, event(kind, who, t + 1, "u2", **data), SETTINGS)
         self.assertEqual((request.state, request.unit("u2").state), ("building", "preparing_pr"))
 
+    def caught_up(self, request, head, new):
+        """The factory merged the default branch into the unit's branch, on top of `head`, and pushed `new`."""
+        return machine.apply(request, event("caught_up", "factory", request.updated_at + 1, "u1", head=new, reviewed=head, detail="the factory merged it in"), SETTINGS)
+
+    def test_the_factorys_own_merge_moves_the_head_and_brings_the_checks_again_then_the_review_stands_or_comes_again(self):
+        request = self.caught_up(self.to_merging(self.request, HEAD_1), HEAD_1, HEAD_2)
+        unit = request.unit("u1")
+        self.assertEqual((request.state, unit.state, unit.pr.head, unit.pr.number, unit.pr.draft), ("building", "awaiting_ci", HEAD_2, 101, True))
+        self.assertEqual((unit.merge_failed_count, unit.stage_failures, unit.ci_red_count, unit.not_ready_count), (0, 0, 0, 0))  # no failure of the unit's
+        with self.assertRaises(machine.IllegalTransition):  # the checks of the head before the merge do not count
+            machine.apply(request, event("ci_green", "github", request.updated_at + 1, "u1", head=HEAD_1), SETTINGS)
+        green = machine.apply(request, event("ci_green", "github", request.updated_at + 1, "u1", head=HEAD_2), SETTINGS)
+        self.assertEqual(green.unit("u1").state, "reviewing")
+        for who, head in (("role:ahk-architecture-reviewer", HEAD_2), ("github", HEAD_2), ("person:page", HEAD_2), ("factory", HEAD_1), ("factory", None)):
+            with self.subTest(who=who, head=head), self.assertRaises(machine.IllegalTransition):
+                machine.apply(green, event("review_holds", who, green.updated_at + 1, "u1", **({"head": head} if head else {})), SETTINGS)
+        held = machine.apply(green, event("review_holds", "factory", green.updated_at + 1, "u1", head=HEAD_2), SETTINGS)
+        self.assertEqual((held.unit("u1").state, held.unit("u1").not_ready_count, held.unit("u1").pr.head), ("merging", 0, HEAD_2))
+        merged = machine.apply(held, event("merged", "github", held.updated_at + 1, "u1", head=HEAD_2, sha=MERGE_SHA), SETTINGS)
+        self.assertEqual((merged.unit("u1").state, merged.unit("u1").pr.merged_sha), ("merged", MERGE_SHA))
+        with self.assertRaises(machine.IllegalTransition):  # the head before the merge is not merged either
+            machine.apply(held, event("merged", "github", held.updated_at + 1, "u1", head=HEAD_1, sha=MERGE_SHA), SETTINGS)
+        # Or a reviewer reads the new head, as any other.
+        reviewed = machine.apply(green, event("review_ready", "role:ahk-architecture-reviewer", green.updated_at + 1, "u1", head=HEAD_2), SETTINGS)
+        self.assertEqual(reviewed.unit("u1").state, "merging")
+        for where in (reviewed, request, self.request):  # a review holds in `reviewing` alone
+            with self.assertRaises(machine.IllegalTransition):
+                machine.apply(where, event("review_holds", "factory", where.updated_at + 1, "u1", head=where.unit("u1").pr.head), SETTINGS)
+
+    def test_caught_up_is_the_factorys_and_names_the_reviewed_head_and_the_new_one(self):
+        merging = self.to_merging(self.request, HEAD_1)
+        for name, who, data in (
+            ("from GitHub", "github", {"head": HEAD_2, "reviewed": HEAD_1}),
+            ("from the role that prepares the pull request", "role:ahk-pipeline-deploy", {"head": HEAD_2, "reviewed": HEAD_1}),
+            ("from a person", "person:page", {"head": HEAD_2, "reviewed": HEAD_1}),
+            ("on top of another head than the reviewed one", "factory", {"head": HEAD_2, "reviewed": HEAD_2}),
+            ("without the reviewed head", "factory", {"head": HEAD_2}),
+            ("without a new head", "factory", {"reviewed": HEAD_1}),
+            ("with the head it had", "factory", {"head": HEAD_1, "reviewed": HEAD_1}),
+            ("with a branch name as the head", "factory", {"head": "main", "reviewed": HEAD_1}),
+            ("with a number as the head", "factory", {"head": 7, "reviewed": HEAD_1}),
+        ):
+            with self.subTest(name), self.assertRaises(machine.IllegalTransition):
+                machine.apply(merging, event("caught_up", who, merging.updated_at + 1, "u1", **data), SETTINGS)
+        self.assertEqual(merging.unit("u1").pr.head, HEAD_1)
+        for where in (self.request, machine.apply(self.request, event("ci_green", "github", self.t + 1, "u1", head=HEAD_1), SETTINGS)):  # in `merging` alone
+            with self.assertRaises(machine.IllegalTransition):
+                machine.apply(where, event("caught_up", "factory", where.updated_at + 1, "u1", head=HEAD_2, reviewed=HEAD_1), SETTINGS)
+
+    def test_the_factorys_merges_and_the_roles_count_together_toward_the_limit(self):
+        for first in ("factory", "role"):
+            with self.subTest(first=first):
+                request, heads = self.request, iter(f"{n:040x}" for n in range(4, 40))
+                for round_ in range(machine.MAX_BRANCH_BEHIND - 1):
+                    head = request.unit("u1").pr.head
+                    request = self.to_merging(request, head)
+                    if (round_ % 2 == 0) == (first == "factory"):
+                        request = self.caught_up(request, head, next(heads))
+                        self.assertEqual(request.unit("u1").state, "awaiting_ci", round_)
+                    else:
+                        request = self.behind(request)
+                        self.assertEqual(request.unit("u1").state, "preparing_pr", round_)
+                        request = machine.apply(request, event("pr_ready", "factory", request.updated_at + 1, "u1", number=101, url=f"https://github.com/{REPO}/pull/101", head=next(heads)), SETTINGS)
+                    self.assertEqual((request.state, request.unit("u1").merge_failed_count), ("building", 0), round_)
+                head, last = request.unit("u1").pr.head, next(heads)
+                stopped = self.caught_up(self.to_merging(request, head), head, last) if first == "factory" else self.behind(self.to_merging(request, head))
+                self.assertEqual((stopped.state, stopped.attention.reason, stopped.attention.unit_id), ("needs_attention", "branch_behind_repeatedly", "u1"))
+                self.assertEqual((stopped.unit("u1").state, stopped.unit("u1").resume_to), ("failed", "preparing_pr"))
+                self.assertEqual(stopped.unit("u1").pr.head, last if first == "factory" else head)  # what the factory pushed is the pull request's head
+                resumed = machine.apply(stopped, event("resumed", "person:page", stopped.updated_at + 1), SETTINGS)
+                self.assertEqual((resumed.state, resumed.unit("u1").state), ("building", "preparing_pr"))
+                again = machine.apply(resumed, event("pr_ready", "factory", resumed.updated_at + 1, "u1", number=101, url=f"https://github.com/{REPO}/pull/101", head=next(heads)), SETTINGS)
+                head = again.unit("u1").pr.head
+                self.assertEqual(self.caught_up(self.to_merging(again, head), head, next(heads)).unit("u1").state, "awaiting_ci")  # it counts from the start
+
     def test_a_pull_request_a_person_closed_stops_the_unit_wherever_it_is(self):
         walked = [(None, None, None), ("ci_green", "github", "reviewing"), ("review_ready", "role:ahk-architecture-reviewer", "merging")]
         request, seen = self.request, []
@@ -578,6 +653,16 @@ class CancelStoppedTest(unittest.TestCase):
                     request = machine.apply(request, event("branch_behind", "github", request.updated_at + 1, unit_id), self.ONCE)
                 request = machine.apply(request, event(kind, who, request.updated_at + 1, unit_id, **data), self.ONCE)
             yield f"{stop[0]} {'of a unit' if unit_id else 'of the request'}", request
+        caught = sample.to_building(sample.issue_request())
+        for kind, who, data in in_unit:
+            caught = machine.apply(caught, event(kind, who, caught.updated_at + 1, "u1", **data), self.ONCE)
+        heads = [HEAD_1, *(f"{n:040x}" for n in range(4, 4 + machine.MAX_BRANCH_BEHIND))]
+        for before, after in zip(heads, heads[1:]):  # the factory took the default branch in each time, and the review held
+            if caught.unit("u1").state == "awaiting_ci":
+                caught = machine.apply(caught, event("ci_green", "github", caught.updated_at + 1, "u1", head=before), self.ONCE)
+                caught = machine.apply(caught, event("review_holds", "factory", caught.updated_at + 1, "u1", head=before), self.ONCE)
+            caught = machine.apply(caught, event("caught_up", "factory", caught.updated_at + 1, "u1", head=after, reviewed=before), self.ONCE)
+        yield "caught_up of a unit", caught
         building = machine.apply(sample.to_building(sample.issue_request()), event("unit_started", "factory", sample.T0 + 9000, "u1"), SETTINGS)
         yield "cost_ceiling_reached while a unit works", machine.apply(building, event("cost_ceiling_reached", "factory", sample.T0 + 9001, cost=20.1), SETTINGS)
 
