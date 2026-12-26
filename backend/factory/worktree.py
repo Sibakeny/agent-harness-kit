@@ -54,6 +54,7 @@ _OLD_GIT_FILE = re.compile(r"gitdir: .*/\.git/worktrees/([A-Za-z0-9]{1,20})\n?\Z
 _BASE = "refs/factory/base"  # the default branch, in the factory's copy; it is the one name there
 RECIPE_PATH = ".factory/qa.md"  # the QA recipe, read from the default branch alone (`recipe`)
 MAX_RECIPE_BYTES = 64 * 1024
+MAX_DIFF_BYTES = 8 * 1024 * 1024  # of a `diff.patch`, a unit's or a QA run's: what is past it is cut at a line, and the last line says how much
 QA_FOLDER = "qa"  # under `worktrees`: no request id looks like it
 # A submodule has settings of its own, so no git goes into one. The commit graph is a copy of what the commits say, and a changed
 # copy would hide a commit. The lists of ignored files and of attributes are said to be empty, or git opens the ones in their usual
@@ -340,8 +341,7 @@ class Worktrees:
             head = self._bring(path, branch)
         elif self._try("cat-file", "-e", f"{head}^{{commit}}") is None:
             self._fetch(self._copy, head)  # a commit the copy has under this name is this commit: git names each one by what is in it
-        whole = ("--no-color", "--no-ext-diff", "--no-textconv", "--text", "--ignore-submodules=none", "--submodule=short")
-        return self._git("diff", *whole, f"{_BASE}...{head}", "--", failed="the change could not be read", strip=False)
+        return self._diff(f"{_BASE}...{head}")
 
     def remove(self, request_id: str, unit_id: str) -> bool:
         """Take the unit's worktree away; True when there was one. What of it cannot be deleted is said, and stops nothing."""
@@ -477,8 +477,16 @@ class Worktrees:
         for commit in (base, head):
             if not _SHA.match(commit):
                 raise WorktreeError("the base or the head is not a commit")
+        return self._diff(f"{base}...{head}")
+
+    def _diff(self, between: str) -> str:
+        """`git diff` of `between`, every changed line in it, cut at `MAX_DIFF_BYTES` (`cut_diff`). git writes into a file, so that a
+        change of any size takes that much memory and no more."""
         whole = ("--no-color", "--no-ext-diff", "--no-textconv", "--text", "--ignore-submodules=none", "--submodule=short")
-        return self._git("diff", *whole, f"{base}...{head}", "--", failed="the change could not be read", strip=False)
+        with tempfile.TemporaryFile() as out:
+            self._git("diff", *whole, between, "--", failed="the change could not be read", strip=False, into=out)
+            out.seek(0)
+            return cut_diff(out.read(MAX_DIFF_BYTES + 1), os.fstat(out.fileno()).st_size)
 
     def qa_commits(self, base: str, head: str) -> str:
         """The commits after `base` up to `head`, one a line: the name and the first line of the message. What roles and people wrote:
@@ -799,6 +807,17 @@ class Worktrees:
             if git.poll() is None:  # out of time, or `beat` could not write: git and what it started end here
                 os.killpg(git.pid, signal.SIGKILL)
                 git.communicate()
+
+
+def cut_diff(content: bytes, size: int) -> str:
+    """The text of a diff of `size` bytes, of which `content` is the beginning: whole when it is within `MAX_DIFF_BYTES`, else the
+    whole lines within them and a last line `(Cut here: <n> bytes more)`. Bytes that are no UTF-8 are read as git prints them."""
+    if size <= MAX_DIFF_BYTES and len(content) <= MAX_DIFF_BYTES:
+        return content.decode("utf-8", "replace")
+    kept = content[:MAX_DIFF_BYTES]
+    end = kept.rfind(b"\n")
+    kept = kept[:end + 1] if end >= 0 else kept
+    return kept.decode("utf-8", "replace") + f"(Cut here: {size - len(kept)} bytes more)\n"
 
 
 def _plain_file(path: Path, most: int = MAX_SETTINGS_BYTES) -> bytes | None:

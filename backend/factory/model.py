@@ -130,6 +130,14 @@ STAGES: dict[str, dict[str, Any]] = {
     "qa_acceptance": {"role": "ahk-product-lead", "state": "judging", "unit": False, "qa": True},
 }
 QA_STAGES = tuple(name for name, stage in STAGES.items() if stage["qa"])
+# The plain name of each QA stage, as the report names it before the id and the role: `Does it work (qa_function, ahk-quality)`.
+QA_STAGE_NAMES = {
+    "qa_function": "Does it work",
+    "qa_security": "Safety",
+    "qa_release": "Shape of a release",
+    "qa_experience": "The user's eye",
+    "qa_acceptance": "The promise",
+}
 # The stages a state runs, in order. A state not here runs no role: code or a person moves it.
 STAGES_OF_STATE: dict[str, tuple[str, ...]] = {}
 for _name, _stage in STAGES.items():
@@ -312,12 +320,12 @@ def _time(value: float, name: str) -> None:
 
 
 def check_qa_target(target: Any) -> str:
-    """The page's `target` as it may be asked of GitHub, or `Malformed`: the characters above, no `..` between separators, no `/`
-    at either end, no `@` (a revision expression) and no leading `-` (an option)."""
+    """The page's `target` as it may be asked of GitHub, or `Malformed`: the characters above (so no `@`, which would make a revision
+    expression), no `..` anywhere, no `/` at either end and no leading `-` (an option)."""
     if not isinstance(target, str) or not _QA_TARGET.match(target):
         raise Malformed(f"target is letters, digits and # . _ / - only, {MAX_QA_TARGET} characters at most")
-    if target.startswith(("/", "-")) or target.endswith("/") or ".." in target or "@" in target:
-        raise Malformed("target does not begin with / or -, end with /, or hold .. or @")
+    if target.startswith(("/", "-")) or target.endswith("/") or ".." in target:
+        raise Malformed("target does not begin with / or -, end with /, or hold ..")
     return target
 
 

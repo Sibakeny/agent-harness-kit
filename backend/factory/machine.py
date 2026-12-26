@@ -76,6 +76,9 @@ class Tracked(Protocol):
     def state_since(self) -> float: ...
 
     @property
+    def updated_at(self) -> float: ...
+
+    @property
     def runs(self) -> tuple[StageRun, ...]: ...
 
     @property

@@ -82,6 +82,7 @@ from .cost import unknown_of
 from .model import (
     LAUNCHERS,
     QA_LABEL_WORDS,
+    QA_STAGE_NAMES,
     QA_STAGES,
     STAGES,
     START_WAYS,
@@ -112,7 +113,7 @@ from .ports import CheckResult, CostOf, GitHubApi, GitHubError, IssueInput, Labe
 from .redact import Redactor, block, literal, seen
 from .runner import Busy, Launcher, NotInForm, NotStarted, Unsure
 from .store import RECORD, StaleState, Store
-from .texts import PLAN_FILES, plan_hash
+from .texts import MAX_BYTES, PLAN_FILES, plan_hash
 from .worktree import RECIPE_PATH, NotPlaced, Worktrees, WorktreeError, git_problem, in_place
 
 try:
@@ -149,6 +150,8 @@ QA_KEPT = runner.QA_KEPT
 QA_DAY = 86400  # a pull request opened for review longer ago starts no QA run: what piled up while the factory stood still does not run at once
 QA_TAG_CANDIDATES = 50  # the newest tags, by name, among which the base of a tag's QA run is looked for
 GITHUB_COMMENT_LIMIT = 65536  # characters of one comment; a QA report that is longer is cut, the longest part first
+PAGE_REPORT_LIMIT = MAX_BYTES  # bytes of `report.md`, what the page can read at once (`texts.MAX_BYTES`): a longer one is cut the same way
+QA_REPORT_ATTEMPTS = 3  # times the report of a tag's run is sent to its commit when GitHub answers with an error; then it is given up
 NEVER_LIMIT = 2048  # characters of the recipe's `## Never` section a QA task carries
 QA_SAID_KEPT = 200  # the newest openings said to start no QA run: each is said once, however often its pull request is touched after
 RECIPE_HEADINGS = ("## Start", "## Flows", "## Release", "## Never")  # the fixed form of the recipe; one without a heading counts as none
@@ -170,6 +173,19 @@ BEFORE_RESUMING = {
     "branch_behind_repeatedly": "The default branch moved on each time before this pull request could go in. Wait until the other merges are done.",
     "pr_closed_by_person": "Somebody closed the pull request, so the factory left it. When you resume, it goes on with the same work and opens a new one.",
     "model_unavailable": "Run Kiro Crew with the Claude harness, or write the full name of a model your Kiro Crew offers for this role under `role_models` in the factory's settings.",
+}
+# The same for a QA run, whose cost ceiling is its own setting.
+BEFORE_RESUMING_QA = {
+    **BEFORE_RESUMING,
+    "cost_ceiling": "Raise `qa_cost_ceiling_usd` in the factory's settings: the run goes on by itself in the next round, without a resume. Or cancel it.",
+}
+# What stopped a QA run, in plain words, for the comment on its pull request: one for every reason a QA run can stop with.
+QA_STOPPED = {
+    "run_failed_repeatedly": "a role failed again and again",
+    "awaiting_tool_approval": "a role was not allowed to start",
+    "unattended_not_possible": "this machine asks a person before a role uses a tool, so the roles cannot run alone on it",
+    "cost_ceiling": "this QA run reached its cost ceiling",
+    "model_unavailable": "Kiro Crew does not take the model a role was to run with",
 }
 
 
@@ -309,7 +325,7 @@ class Resident:
         if self.github is not None:
             self._guard("the default branch", self._compare_bases)
             self._guard("the trigger label", self._triggers)
-            self._guard("the QA triggers", self._qa_triggers)
+            self._qa_triggers()  # each of its three sources in a guard of its own
             self._each(self._listen)
             self._each(self._see_closed)
             self._each_qa(self._see_closed_qa)
@@ -860,7 +876,7 @@ class Resident:
     def _label(self, request: Tracked, run: StageRun) -> str:
         return runner.label(request.id, run.unit_id, run.stage, run.attempt)
 
-    def _look(self, request: Request, run: StageRun) -> runner.Look:
+    def _look(self, request: Tracked, run: StageRun) -> runner.Look:
         run_id = run.ref.id if run.ref is not None else self._board.find(self._label(request, run))
         if run_id is None:
             look = runner.Look(runner.GONE if self._board.complete else runner.UNKNOWN)
@@ -873,15 +889,15 @@ class Resident:
             self._inherited.discard((request.id, run.id))
         return look
 
-    def _unknown_for(self, request: Request, run: StageRun) -> float:
+    def _unknown_for(self, request: Tracked, run: StageRun) -> float:
         """Seconds since anything was known of a run, counted from this process's own first tick at the earliest."""
         return self.now - max(self._known.get((request.id, run.id), 0.0), self._began, run.started_at)
 
     @staticmethod
-    def _since(request: Request, unit_id: str | None) -> float:
-        return request.state_since if unit_id is None else request.unit(unit_id).state_since
+    def _since(request: Tracked, unit_id: str | None) -> float:
+        return request.state_since if unit_id is None else request.unit(unit_id).state_since  # a run with a unit is a request's
 
-    def _counts(self, request: Request, run: StageRun) -> bool:
+    def _counts(self, request: Tracked, run: StageRun) -> bool:
         """Whether the run works on the step the request is at: its answer moves the request, its failure counts."""
         return (run.stage, run.unit_id) in machine.stages_of(request) and run.started_at >= self._since(request, run.unit_id)
 
@@ -946,7 +962,7 @@ class Resident:
         """Whether a run that is not on the board may only not be there yet: nobody saw it, and its start is a moment ago."""
         return run.ref is None and self.now - run.started_at < START_GRACE
 
-    def _watching(self, request: Request, *runs: StageRun) -> list[list[str]]:
+    def _watching(self, request: Tracked, *runs: StageRun) -> list[list[str]]:
         """The runs that are watched, with these."""
         known = self.state.cursor.get("watch", [])
         return [*known, *(one for one in ([request.id, run.id] for run in runs) if one not in known)]
@@ -1078,11 +1094,11 @@ class Resident:
             self._alone = False  # from the first sight of it: a start that is refused never comes to the place that says so
             self._save(self._with(request, run, note=_still_found(run, WAITS)))
 
-    def _with(self, request: Request, run: StageRun, **changes) -> Request:
+    def _with(self, request: Tracked, run: StageRun, **changes) -> Any:
         run = dataclasses.replace(run, **changes)
         return dataclasses.replace(request, runs=tuple(run if one.id == run.id else one for one in request.runs))
 
-    def _ended(self, request: Request, run: StageRun, look: runner.Look) -> None:
+    def _ended(self, request: Tracked, run: StageRun, look: runner.Look) -> None:
         note = self.redact.line(look.note)
         if look.state == runner.ENDED and look.ending != runner.COMPLETED:
             if look.ending == runner.NOT_APPROVED:
@@ -1130,7 +1146,7 @@ class Resident:
                 runner.mark_as_data(self._folder(request) / name, self._write)
         self._save(self._with(request, run, status="finished", ended_at=self.now, outputs=outputs, note=note or "ended with its outputs in form"))
 
-    def _keep_answer(self, request: Request, run: StageRun) -> None:
+    def _keep_answer(self, request: Tracked, run: StageRun) -> None:
         """What a role without a pen answered, as the file its stage leaves."""
         if self._role(run.role)[1]:
             return
@@ -1143,15 +1159,16 @@ class Resident:
         except NotInForm:
             return  # said when the form is checked
 
-    def _in_form(self, request: Request, run: StageRun) -> bool:
+    def _in_form(self, request: Tracked, run: StageRun) -> bool:
         try:
             self._check(request, run)
         except (NotInForm, WorktreeError):
             return False
         return True
 
-    def _check(self, request: Request, run: StageRun) -> None:
-        """Raises `NotInForm` unless the run left what its stage asks for: the files, and the work they speak of."""
+    def _check(self, request: Tracked, run: StageRun) -> None:
+        """Raises `NotInForm` unless the run left what its stage asks for: the files, and the work they speak of. A run with a unit is a
+        request's, and only then is the request asked for it."""
         folder, unit_id = self._folder(request), run.unit_id
         self._form(request, run)
         if unit_id is None:
@@ -1166,8 +1183,8 @@ class Resident:
             if named["branch"] != unit.branch or trees.pushed_head(unit.branch) != named["head"]:
                 raise NotInForm("pr.json does not name the commit the pushed branch points at")
 
-    def _form(self, request: Request, run: StageRun) -> None:
-        """The part of `_check` that needs the files alone."""
+    def _form(self, request: Tracked, run: StageRun) -> None:
+        """The part of `_check` that needs the files alone. The unit it reads for a review is a request's."""
         folder = self._left_in(request, run.stage)
         runner.check_form(run.stage, folder, run.unit_id)
         if run.stage == "review" and runner.reviewed_head(folder, run.unit_id) != request.unit(run.unit_id).pr.head:
@@ -1178,7 +1195,7 @@ class Resident:
         ended = self._with(request, run, status=status, ended_at=self.now, note=(note or why) + ("" if counted else f"; {NOT_COUNTED}"))
         self._save(self._without_result(ended, run.unit_id, run, why, kind, counted=counted))
 
-    def _without_result(self, request: Request, unit_id: str | None, run: StageRun, why: str, kind: str = "run_failed", who: str = "factory", counted: bool = True) -> Request:
+    def _without_result(self, request: Tracked, unit_id: str | None, run: StageRun, why: str, kind: str = "run_failed", who: str = "factory", counted: bool = True) -> Any:
         """What a run that ended without a result does to its request. Not `counted` is one that ended through no fault of its role:
         the factory did not run when it was lost, or Kiro Crew did not start it. Never go by a word or a file of a role for that."""
         data: dict = {"run": run.id}
@@ -1740,7 +1757,7 @@ class Resident:
                     count += self._look(request, run).state in (runner.QUEUED, runner.RUNNING, runner.UNKNOWN)
         return count
 
-    def _blocked(self, request: Request, unit_id: str | None) -> bool:
+    def _blocked(self, request: Tracked, unit_id: str | None) -> bool:
         """Whether a run that no longer counts still lives in this request, or may be about to. Nothing starts beside it: it
         could write where the new one writes. When it stays, every stage timeout that passes counts as one more run without
         an answer; while none of them is known to be at work, as one that is no failure."""
@@ -1766,10 +1783,10 @@ class Resident:
     def _qa_triggers(self) -> None:
         """New QA runs from GitHub: a pull request opened for review by someone with write permission, the QA label a maintainer set,
         and a new tag. Each source keeps its own cursor, as `_triggers` does, and what was seen and did not run is remembered, so it is
-        said once."""
-        self._qa_openings()
-        self._qa_labels()
-        self._qa_tags()
+        said once. Each is guarded by itself: GitHub failing the openings does not keep a label or a tag of this tick from running."""
+        self._guard("the QA openings", self._qa_openings)
+        self._guard("the QA labels", self._qa_labels)
+        self._guard("the QA tags", self._qa_tags)
 
     def _qa_openings(self) -> None:
         """A run for every pull request opened for review since the last look, when its author may run code here. The first look only
@@ -2005,34 +2022,38 @@ class Resident:
         """The report whole for the page, as plain Markdown; and for GitHub, with its escaping, cut to what one comment may hold once
         `upsert_qa_comment` has put the run's mark and a line break before it."""
         kept = self._kept(run)
-        self._write(kept / "report.md", self._qa_report(run))
+        self._write(kept / "report.md", self._qa_report(run, PAGE_REPORT_LIMIT, measure=_bytes))
         self._write(kept / "report-github.md", self._qa_report(run, GITHUB_COMMENT_LIMIT - len(qa_comment_mark(run.id)) - 1, for_github=True))
 
-    def _qa_report(self, run: QaRun, limit: int | None = None, for_github: bool = False) -> str:
-        """The report of a QA run: what it is of, the whole run's verdict, the table of the five stages, and every report whole in a
-        block of code, redacted and with its hidden characters marked. With `limit`, cut to that many characters, the longest first.
-        For the page it is plain Markdown: the cells as they are, a heading per stage. For GitHub (`for_github`) it has the escaping a
-        comment needs: every sign of a cell an entity inside `<code>`, each report folded in `<details>`."""
-        lines = [_origin(run.id, "report", 1).rstrip("\n"), "", f"QA of {run.head} {self._qa_target(run)}.", f"Verdict: {run.verdict or 'NOT-READY'}"]
+    def _qa_report(self, run: QaRun, limit: int | None = None, for_github: bool = False, measure: Callable[[str], int] = len) -> str:
+        """The report of a QA run: what it is of, the whole run's verdict and what it means, the table of the five stages, and every
+        report whole in a block of code, redacted and with its hidden characters marked. With `limit`, cut to that many as `measure`
+        counts them (characters for GitHub, bytes for the page), the longest first; a cut block says where the whole is. For the page
+        it is plain Markdown: the cells as they are, a heading per stage. For GitHub (`for_github`) it has the escaping a comment
+        needs: every sign of a cell an entity inside `<code>`, each report folded in `<details>`. A stage is named by its plain name
+        first (`QA_STAGE_NAMES`), its id and its role after."""
+        lines = [_origin(run.id, "report", 1).rstrip("\n"), "", f"QA of {run.head} {self._qa_target(run)}.", f"Verdict: {run.verdict or 'NOT-READY'}", "", self._verdict_means(run)]
         if run.recipe is False:
-            lines.append(self._no_recipe_line(run))
-        lines += ["", "| Stage | Role | Verdict | Summary |", "|---|---|---|---|"]
+            lines += ["", self._no_recipe_line(run)]
+        lines += ["", "| Stage | Verdict | Summary |", "|---|---|---|"]
         for stage in QA_STAGES:
             got = run.verdict_of(stage)
             cell = (self._cell if for_github else self._plain_cell)(got.summary) if got else ""
-            lines.append(f"| {stage} | {STAGES[stage]['role']} | {got.verdict if got else ''} | {cell} |")
+            lines.append(f"| {_qa_stage_title(stage)} | {got.verdict if got else ''} | {cell} |")
         texts = []
         for stage in QA_STAGES:
+            name = runner.outputs_of(stage, None)[0]
             try:
-                text = runner.handed_text(self._left_in(run, stage) / runner.outputs_of(stage, None)[0]).removeprefix(runner.as_data(""))
+                text = runner.handed_text(self._left_in(run, stage) / name).removeprefix(runner.as_data(""))
             except NotInForm:
                 text = "(The report of this stage cannot be read.)"
-            texts.append((stage, *self._shown(text)))
+            where = f"{_in_record(run) if stage in QA_KEPT else run.folder}/{name}"  # seen from the factory's folder, as `StageRun.outputs` names it
+            texts.append((stage, *self._shown(text), where))
 
         def whole(room: int | None) -> str:
             made = list(lines)
-            for stage, shown, hidden in texts:
-                title = f"{stage} ({STAGES[stage]['role']})"
+            for stage, shown, hidden, where in texts:
+                title = _qa_stage_title(stage)
                 made += ["", f"<details><summary>{title}</summary>", ""] if for_github else ["", f"### {title}", ""]
                 if hidden:
                     made.append(f"Characters drawn as nothing or turning the text, and long runs of blanks: {hidden}, each shown as a mark such as `[U+202E]`.")
@@ -2040,16 +2061,16 @@ class Resident:
                 code, cut = block(shown, room)
                 made.append(code)
                 if cut:
-                    made.append("(Cut here: the rest is on the factory's page.)")
+                    made.append("(Cut here: the rest is on the factory's page.)" if for_github else f"(Cut here: the whole report of this stage is in the factory's folder, `{where}`.)")
                 if for_github:
                     made += ["", "</details>"]
             return "\n".join(made) + "\n"
 
         report = whole(None)
-        if limit is None or len(report) <= limit:
+        if limit is None or measure(report) <= limit:
             return report
-        sizes = [len(shown) for _stage, shown, _hidden in texts]
-        frame = len(report) - sum(sizes)
+        sizes = [measure(shown) for _stage, shown, _hidden, _where in texts]
+        frame = measure(report) - sum(sizes)
         low, high = 0, max(sizes)
         while low < high:  # the largest size every report may keep, so that the whole fits
             middle = (low + high + 1) // 2
@@ -2060,9 +2081,20 @@ class Resident:
         room = low
         while True:
             report = whole(room)
-            if len(report) <= limit or room == 0:
+            if measure(report) <= limit or room == 0:
                 return report
             room = room * 9 // 10  # the blocks break long lines, which `block` counts another way
+
+    def _verdict_means(self, run: QaRun) -> str:
+        """The paragraph under the verdict: what the two words mean, how to have a fix checked, and what the report is not."""
+        if run.source.pr_number is not None:
+            again = f"After a fix, set the label `{self.settings.labels.qa_trigger}` on the pull request again (take it off first when it is still on) to check the new commit."
+        elif run.source.tag is not None:
+            again = "After a fix, the next tag that fits the factory's pattern is checked by itself; or run QA on a commit from the factory's page."
+        else:
+            again = "After a fix, run QA on the new commit from the factory's page."
+        return ("READY: all five roles found this commit fit to release. NOT-READY: at least one did not; its findings are in its section below. "
+                f"{again} This is a report, not a review or an approval.")
 
     def _qa_target(self, run: QaRun) -> str:
         source = run.source
@@ -2155,10 +2187,12 @@ class Resident:
             text = runner.handed_text(path).removeprefix(runner.as_data(""))
         except NotInForm:
             return ""
-        kept, inside = [], False
+        kept, inside, fenced = [], False, False
         for line in text.splitlines():
-            if _HEADING.match(line):
-                inside = line.strip() == "## Never"
+            if line.startswith("```"):
+                fenced = not fenced  # a `# comment` in a block of code is no heading
+            elif not fenced and _SECTION.match(line):
+                inside = line.strip() == "## Never"  # the next section ends it; a `###` below it is part of it
                 continue
             if inside:
                 kept.append(line)
@@ -2211,11 +2245,23 @@ class Resident:
             path = folder / "report-github.md"
             if not path.is_file():
                 self._write_reports(run)
+            attempts = int(ledger.get("report_attempts") or 0) + 1
             note(report="sending")
             try:
                 self.github.comment_on_commit(run.head, str(path))
             except WriteDeferred:
                 note(report=None)  # this one was surely not made
+                raise
+            except GitHubError as error:
+                # Not made, as far as GitHub says; nothing could find it on the commit if it was. Sent again next tick, up to
+                # `QA_REPORT_ATTEMPTS` times in all; then the record says so, once, and the report stays on the factory's page.
+                said = self.redact.line(str(error))
+                if attempts >= QA_REPORT_ATTEMPTS:
+                    note(report="failed", report_attempts=attempts, report_error=said)
+                    self._warnings.add("github_unreachable")
+                    self._say(f"{run.id}: the report was not put on the commit of tag {source.tag} in {attempts} attempts, and is not sent again: {said}")
+                    return
+                note(report=None, report_attempts=attempts)
                 raise
             note(report="sent")
 
@@ -2234,8 +2280,10 @@ class Resident:
         if run.state == "cancelled":
             lines.append(f"QA of {run.head} was cancelled.")
         elif run.state == "needs_attention" and run.attention is not None:
-            lines.append(f"QA stopped and waits for a person on the factory's page. Why: `{run.attention.reason}`. {self._public(run.attention.detail)}")
-            lines.append(BEFORE_RESUMING[run.attention.reason])
+            reason, label = run.attention.reason, self.settings.labels.of_qa("checking")
+            lines.append(f"QA of {run.head} stopped: {QA_STOPPED[reason]}. {self._public(run.attention.detail)}")
+            lines.append(f"The person who runs the factory sees this on its QA page and resumes or cancels the check there; the label `{label}` stays on until then.")
+            lines.append(BEFORE_RESUMING_QA[reason])
         else:
             lines.append(f"QA is checking {run.head}.")
         return "\n".join(lines) + "\n"
@@ -2515,7 +2563,7 @@ def _of_before(request: Tracked) -> bool:
 
 
 _INPUT_STARTS = runner.as_data("\nTitle: ")
-_HEADING = re.compile(r"#{1,6}\s")  # a Markdown heading, as the QA recipe's sections begin
+_SECTION = re.compile(r"##?\s")  # a Markdown heading of the first or second level: where a section of the QA recipe begins and the one before ends
 
 
 def _source_to_read(request: Request) -> str:
@@ -2538,6 +2586,16 @@ def _is_the_text(content: bytes, taken: FrozenInput) -> bool:
 def redactor(root: Path, repo: str) -> Redactor:
     """What takes the secrets, the folders and the account of this machine out of all the factory says."""
     return Redactor(os.environ, ((str(root), "<factory>"), (str(Path.home()), "~")), keep=repo)
+
+
+def _qa_stage_title(stage: str) -> str:
+    """How the report names a QA stage: its plain name, then its id and its role, `Does it work (qa_function, ahk-quality)`."""
+    return f"{QA_STAGE_NAMES[stage]} ({stage}, {STAGES[stage]['role']})"
+
+
+def _bytes(text: str) -> int:
+    """How many bytes a text is on disk: what the page's limit counts (`texts.MAX_BYTES`)."""
+    return len(text.encode("utf-8"))
 
 
 def _origin(request_id: str, stage: str, attempt: int) -> str:
