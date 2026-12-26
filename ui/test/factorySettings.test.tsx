@@ -87,7 +87,7 @@ describe('FactorySettings', () => {
     expect(calls.find((call) => call.name === 'saveSettings')?.args).toEqual([
       {
         merge_method: 'squash',
-        labels: { trigger: 'factory', approve: 'factory:go', stop: 'factory:stop', state_prefix: 'factory:' },
+        labels: { trigger: 'factory', approve: 'factory:go', stop: 'factory:stop', state_prefix: 'factory:', qa_trigger: 'factory:qa', qa_prefix: 'qa:' },
         cost_ceiling_usd: 30,
         role_models: { 'ahk-developer': 'opus' },
         role_efforts: { 'ahk-developer': 'xhigh' },
@@ -127,7 +127,7 @@ describe('FactorySettings', () => {
     expect(screen.queryByTestId('factory-settings-form')).toBeNull()
     // Taken; for a moment the inbox still holds it too, and it is not waited for again.
     settings.cost_ceiling_usd = 50
-    actions = { pending: [saved], settled: [{ action_id: saved.id, at: saved.at + 60, ok: true, request_id: null, code: 'taken' }] }
+    actions = { pending: [saved], settled: [{ action_id: saved.id, at: saved.at + 60, ok: true, request_id: null, code: 'taken', qa_run_id: null }] }
     await act(async () => {
       await vi.advanceTimersByTimeAsync(5000)
     })

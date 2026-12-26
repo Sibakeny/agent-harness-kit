@@ -8,7 +8,11 @@ export type RequestState = (typeof REQUEST_STATES)[number]
 export const UNIT_STATES = ['queued', 'designing', 'implementing', 'verifying', 'fixing', 'preparing_pr', 'awaiting_ci', 'reviewing', 'merging', 'merged', 'failed'] as const
 export type UnitState = (typeof UNIT_STATES)[number]
 
-export const STAGES = ['intake', 'design_plan', 'split', 'plan_check_product', 'plan_check_architecture', 'design', 'implement', 'fix', 'verify', 'security', 'prepare_pr', 'review'] as const
+/** The twelve stages of a request, then the five of a QA run (docs/factory.md, section 17.2). */
+export const STAGES = [
+  'intake', 'design_plan', 'split', 'plan_check_product', 'plan_check_architecture', 'design', 'implement', 'fix', 'verify', 'security', 'prepare_pr', 'review',
+  'qa_function', 'qa_security', 'qa_release', 'qa_experience', 'qa_acceptance',
+] as const
 export type Stage = (typeof STAGES)[number]
 
 export const ROLES = ['ahk-product', 'ahk-design', 'ahk-delivery', 'ahk-architect', 'ahk-devsecops', 'ahk-developer', 'ahk-quality', 'ahk-pipeline-deploy', 'ahk-product-lead', 'ahk-architecture-reviewer', 'ahk-crew'] as const
@@ -37,6 +41,7 @@ export const EVENT_KINDS = [
   'run_failed', 'run_timed_out', 'run_blocked_on_approval', 'unattended_not_possible', 'model_unavailable',
   'unit_started', 'design_done', 'implement_done', 'fix_done', 'verify_passed', 'verify_failed', 'pr_ready', 'ci_green', 'ci_red', 'review_ready', 'review_not_ready', 'merged', 'merge_failed',
   'branch_behind', 'caught_up', 'review_holds', 'pr_closed_by_person',
+  'qa_started', 'checking_done', 'judging_done', 'qa_cancelled',
 ] as const
 export type EventKind = (typeof EVENT_KINDS)[number]
 
@@ -52,7 +57,7 @@ export type RunStatus = (typeof RUN_STATUSES)[number]
 export const UNIT_KINDS = ['code', 'ui', 'docs'] as const
 export type UnitKind = (typeof UNIT_KINDS)[number]
 
-export const ACTION_KINDS = ['create', 'approve', 'resume', 'cancel', 'settings'] as const
+export const ACTION_KINDS = ['create', 'approve', 'resume', 'cancel', 'settings', 'qa_create', 'qa_cancel', 'qa_resume'] as const
 export type ActionKind = (typeof ACTION_KINDS)[number]
 
 export const TOKEN_SOURCES = ['env', 'gh', 'none'] as const
@@ -74,7 +79,10 @@ export const WARNINGS = ['token_is_owner_login', 'default_branch_unprotected', '
 export type Warning = (typeof WARNINGS)[number]
 
 /** The short names `Outcome.code` carries: `taken` when the action was done, the others when it was refused. */
-export const OUTCOME_CODES = ['taken', 'unknown_request', 'terminal', 'not_awaiting_approval', 'not_needs_attention', 'plan_changed', 'plan_files_changed', 'not_the_text_that_was_planned', 'duplicate', 'other_repo', 'not_valid'] as const
+export const OUTCOME_CODES = [
+  'taken', 'unknown_request', 'terminal', 'not_awaiting_approval', 'not_needs_attention', 'plan_changed', 'plan_files_changed', 'not_the_text_that_was_planned', 'duplicate', 'other_repo', 'not_valid',
+  'unknown_qa_run', 'qa_target_not_found', 'qa_running',
+] as const
 export type OutcomeCode = (typeof OUTCOME_CODES)[number]
 /** What a `RequestText` can be of. */
 export const TEXTS = ['plan', 'input'] as const
@@ -82,6 +90,21 @@ export type TextOf = (typeof TEXTS)[number]
 /** `recorded` is the only one that comes with a text: what is on disk was checked against the recorded hash. */
 export const TEXT_STATUSES = ['recorded', 'changed', 'unreadable', 'none'] as const
 export type TextStatus = (typeof TEXT_STATUSES)[number]
+
+// --- the QA mode (docs/factory.md, section 17): one commit, checked by five roles in two phases, then reported ---
+
+/** The states of a QA run. `checking` is the first phase (three roles side by side), `judging` the second (two roles read what the first wrote). */
+export const QA_STATES = ['received', 'checking', 'judging', 'reported', 'needs_attention', 'cancelled'] as const
+export type QaState = (typeof QA_STATES)[number]
+/** Where a QA run comes from: a pull request opened for review, the QA label set on one, a new tag, or the page's form. */
+export const QA_SOURCE_KINDS = ['pull_request', 'label', 'tag', 'page'] as const
+export type QaSourceKind = (typeof QA_SOURCE_KINDS)[number]
+/** The two words a QA report begins and ends with, and the whole run's verdict: READY only when all five stages say so. */
+export const QA_VERDICTS = ['READY', 'NOT-READY'] as const
+export type QaVerdictWord = (typeof QA_VERDICTS)[number]
+/** What a `QaText` can be of: the composed report, or the text of the pull request (a tag's message) the run is of. */
+export const QA_TEXTS = ['report', 'pr'] as const
+export type QaTextOf = (typeof QA_TEXTS)[number]
 
 /** Epoch seconds, as the state file keeps every time. `now` in an answer is ISO 8601 UTC like the other routes. */
 export type Epoch = number
@@ -91,6 +114,10 @@ export interface Labels {
   approve: string
   stop: string
   state_prefix: string
+  /** Set by a maintainer on a pull request: run QA on its head as it is now. */
+  qa_trigger: string
+  /** The factory mirrors a QA run on its pull request as `<prefix>checking`, `<prefix>ready`, `<prefix>not-ready`. */
+  qa_prefix: string
 }
 
 export interface Settings {
@@ -115,6 +142,16 @@ export interface Settings {
   role_models: Record<string, string>
   /** A role's reasoning effort when not the kit's default; a role left out runs at `ROLE_EFFORTS[role]`. */
   role_efforts: Record<string, string>
+  /** Whether a pull request opened for review by a maintainer starts a QA run. */
+  qa_on_pull_requests: boolean
+  /** Whether the factory's own pull requests (branches `factory/...`) do too. */
+  qa_factory_prs: boolean
+  /** The glob a new tag's name has to match to start a QA run; empty reads no tags. */
+  qa_tag_pattern: string
+  /** Per QA stage run; apart from `stage_timeout_seconds`, because `qa_function` starts the product and drives its screens. */
+  qa_stage_timeout_seconds: number
+  /** Per QA run, over its five stages. */
+  qa_cost_ceiling_usd: number
 }
 
 export interface Source {
@@ -205,8 +242,10 @@ export interface Attention {
   reason: AttentionReason
   detail: string
   since: Epoch
+  /** Never set on a QA run's. */
   unit_id: string | null
-  resume_to: RequestState
+  /** The state `resume` returns to: a request's on a request, a QA run's on a QA run. */
+  resume_to: RequestState | QaState
   actions: AttentionAction[]
 }
 
@@ -251,6 +290,8 @@ export interface Action {
   by: string
   request_id: string | null
   data: Record<string, unknown>
+  /** For `qa_cancel` and `qa_resume`; never together with `request_id`. */
+  qa_run_id: string | null
 }
 
 export interface Outcome {
@@ -259,6 +300,8 @@ export interface Outcome {
   ok: boolean
   request_id: string | null
   code: string
+  /** The QA run the action was of, or that `qa_create` made; never together with `request_id`. */
+  qa_run_id: string | null
 }
 
 export interface FactoryStatus {
@@ -341,6 +384,106 @@ export interface RequestText {
   parts: Record<string, string>
 }
 
+// --- the QA mode's answers and bodies (docs/factory.md, section 17.10) ---
+
+/** What a QA run is of and what started it. Exactly one of `pr_number`, `tag` and `ref` names the target. */
+export interface QaSource {
+  kind: QaSourceKind
+  repo: string
+  /** The pull request, for `pull_request` and `label`, and for a page target that named one. */
+  pr_number: number | null
+  /** The tag's name, for `tag` and for a page target that named one. */
+  tag: string | null
+  /** The branch or commit a page target named, as given. */
+  ref: string | null
+  /** The pull request's, or the commit's on GitHub. */
+  url: string
+  /** The author (`pull_request`), the maintainer who set the label (`label`), `github` for a tag, `page` for the form. */
+  created_by: string
+  trigger_event_id: number | null
+  /** `qa:<repo>:pull:<n>:<event id or open>`, `qa:<repo>:label:<n>:<event id>`, `qa:<repo>:tag:<name>` or `qa:<repo>:page:<action id>`. */
+  origin: string
+}
+
+/** What one stage's report said: its verdict and its second line, cut to 200 characters. */
+export interface QaVerdict {
+  stage: Stage
+  verdict: QaVerdictWord
+  summary: string
+}
+
+/** One QA run: one target, one head, five stage runs in two phases, and a report. Pinned to `head`: a push after it changes nothing here. */
+export interface QaRun {
+  /** `qa-<12 hex>`. */
+  id: string
+  source: QaSource
+  /** The commit that is checked. */
+  head: string
+  /** What the diff is against: the merge base with the default branch, or the nearest earlier tag; null without one. */
+  base: string | null
+  /** One line for the list: the pull request's title, the tag's name, or the page's target. */
+  title: string
+  state: QaState
+  created_at: Epoch
+  updated_at: Epoch
+  /** `qa/<run id>`, relative to the factory's data folder; the factory's own files are under `record/qa/<run id>/`. */
+  folder: string
+  /** Whether the default branch had `.factory/qa.md` when the worktree was made; null before that. */
+  recipe: boolean | null
+  runs: StageRun[]
+  events: Event[]
+  /** One per stage whose report met its form, in board order. */
+  verdicts: QaVerdict[]
+  /** The whole run's: READY only when all five are; set when the run is reported. */
+  verdict: QaVerdictWord | null
+  attention: Attention | null
+  stage_failures: number
+  resume_to: QaState | null
+  state_since: Epoch
+}
+
+/** One line of the QA list: the run, what it cost, and the stages its state runs now. */
+export interface QaRow {
+  run: QaRun
+  cost: Cost
+  stages: Stage[]
+}
+
+/** GET /api/factory/qa: the runs that need a person first, then the newest first. */
+export interface QaList {
+  now: string
+  runs: QaRow[]
+}
+
+/** GET /api/factory/qa/detail?id= */
+export interface QaDetail {
+  now: string
+  run: QaRun
+  /** Where `run.folder` is on this machine. */
+  folder_path: string
+  cost: Cost
+  stages: Stage[]
+  /** The composed report is on disk: `GET /api/factory/qa/text?of=report` has it. */
+  has_report: boolean
+  /** The outcomes of the person's actions on this run, newest first. */
+  outcomes: Outcome[]
+}
+
+/** GET /api/factory/qa/text?id=&of=: the whole report, or the text of the pull request or tag the run is of, hidden characters marked. */
+export interface QaText {
+  id: string
+  of: QaTextOf
+  /** `recorded`, `unreadable` or `none`, never `changed`: these are the factory's own copies. */
+  status: Exclude<TextStatus, 'changed'>
+  /** A report: `report`. A pull request: `title` and `body`. A tag: `message`. Empty unless `recorded`. */
+  parts: Record<string, string>
+}
+
+/** POST /api/factory/qa (qa_create): the body. `#12` or `12` for a pull request, a tag's name, a branch's name or a commit. */
+export interface QaBody {
+  target: string
+}
+
 /** POST /api/factory/requests (create): the body. */
 export interface CreateBody {
   title: string
@@ -354,7 +497,7 @@ export interface ApproveBody {
   plan_hash: string
 }
 
-/** POST /api/factory/requests/resume, /cancel: the body. */
+/** POST /api/factory/requests/resume, /cancel: the body. Also the body of /api/factory/qa/cancel and /qa/resume, with a QA run's id. */
 export interface RequestBody {
   id: string
 }

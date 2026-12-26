@@ -9,7 +9,7 @@ of the wrong form, or a request that does not exist.
 Every refusal is `Refused`, with the status, the short code and the message of a `FactoryError`:
 
     400 bad_request       the body is not of the form the design gives it
-    404 not_found         no request has this id
+    404 not_found         no request, or no QA run, has this id
     409 inbox_full        too many actions wait; the resident process is most likely not running
     500 state_unreadable  the state file is there and cannot be read
 
@@ -36,6 +36,7 @@ from .model import (
     _LABEL,
     _SHA256,
     ACTION_KINDS,
+    QA_LABEL_WORDS,
     REQUEST_STATES,
     Action,
     ActionAccepted,
@@ -45,6 +46,10 @@ from .model import (
     FactoryState,
     FactoryStatus,
     Malformed,
+    QaDetail,
+    QaList,
+    QaRow,
+    QaRun,
     Request,
     RequestDetail,
     RequestList,
@@ -55,7 +60,7 @@ from .model import (
     to_json,
 )
 from .ports import CostOf
-from .store import Store
+from .store import RECORD, Store
 
 MAX_WAITING = 200
 # The keys of each body: the ones it needs, and the ones it may have. `settings` carries the fields that change.
@@ -64,6 +69,9 @@ BODIES: dict[str, tuple[frozenset[str], frozenset[str]]] = {
     "approve": (frozenset({"id", "plan_hash"}), frozenset()),
     "resume": (frozenset({"id"}), frozenset()),
     "cancel": (frozenset({"id"}), frozenset()),
+    "qa_create": (frozenset({"target"}), frozenset()),
+    "qa_cancel": (frozenset({"id"}), frozenset()),
+    "qa_resume": (frozenset({"id"}), frozenset()),
 }
 # A resident process that has not ticked for this long, or for three rounds of a slower poll, is taken for dead.
 SILENT_SECONDS = 180
@@ -102,6 +110,23 @@ def detail(store: Store, folder: Path, request_id: str, cost_of: CostOf, now: fl
     # Without an outcome that cannot be read just now: the buttons are on this page, and it may be another request's.
     outcomes = tuple(outcome for outcome in store.outcomes(skip_unreadable=True) if outcome.request_id == request.id)
     return RequestDetail(activity.iso(now), request, str(folder.absolute() / request.folder), cost_of(request, now), _current(request, state.settings), outcomes)
+
+
+def list_qa(store: Store, cost_of: CostOf, now: float) -> QaList:
+    """Every QA run with its cost and the stages its state runs: the ones that need a person first, then the newest first."""
+    state = _load(store)
+    runs = sorted(state.qa_runs, key=lambda run: (run.state != "needs_attention", -run.created_at, run.id))
+    return QaList(activity.iso(now), tuple(QaRow(run, cost_of(run, now), _stages(run)) for run in runs))
+
+
+def qa_detail(store: Store, folder: Path, run_id: str, cost_of: CostOf, now: float) -> QaDetail:
+    """One QA run whole. `folder` is the factory's own, which `run.folder` is relative to; the report is on disk once the
+    resident process composed it (`record/qa/<id>/report.md`), which `GET /api/factory/qa/text?of=report` shows."""
+    state = _load(store)
+    run = _qa_run(state, run_id)
+    outcomes = tuple(outcome for outcome in store.outcomes(skip_unreadable=True) if outcome.qa_run_id == run.id)
+    has_report = (folder.absolute() / RECORD / "qa" / run.id / "report.md").is_file()
+    return QaDetail(activity.iso(now), run, str(folder.absolute() / run.folder), cost_of(run, now), _stages(run), has_report, outcomes)
 
 
 def settings(store: Store) -> Settings:
@@ -147,26 +172,26 @@ def post_action(store: Store, kind: str, by: str, body: Any) -> ActionAccepted:
     if not isinstance(by, str) or not by:
         raise Refused(400, "bad_request", "an action names the signed-in person")
     try:
-        request_id, data = _read_body(store, kind, body)
+        request_id, qa_run_id, data = _read_body(store, kind, body)
         with _POSTING:
             waiting = store.inbox()
             for known in waiting if kind != "settings" else ():
-                if (known.kind, known.by, known.request_id, known.data) == (kind, by, request_id, data):
+                if (known.kind, known.by, known.request_id, known.qa_run_id, known.data) == (kind, by, request_id, qa_run_id, data):
                     return ActionAccepted(known)
             if len(waiting) >= MAX_WAITING:
                 raise Refused(409, "inbox_full", "too many actions wait for the factory")
             at = max([time.time()] + [math.nextafter(known.at, math.inf) for known in waiting])
             if kind == "approve":
                 at = max(at, _request(_load(store), request_id).state_since)
-            action = Action(f"act-{secrets.token_hex(6)}", kind, at, by, request_id, data)
+            action = Action(f"act-{secrets.token_hex(6)}", kind, at, by, request_id, data, qa_run_id=qa_run_id)
             store.post(action)
     except Malformed as error:
         raise Refused(400, "bad_request", str(error)) from None
     return ActionAccepted(action)
 
 
-def _read_body(store: Store, kind: str, body: Any) -> tuple[str | None, dict[str, Any]]:
-    """The request a body names, and the action's data; `Malformed` when it has not the form of its kind."""
+def _read_body(store: Store, kind: str, body: Any) -> tuple[str | None, str | None, dict[str, Any]]:
+    """The request, or the QA run, a body names, and the action's data; `Malformed` when it has not the form of its kind."""
     if kind not in ACTION_KINDS:
         raise Malformed(f"an action is one of {', '.join(ACTION_KINDS)}")
     if not isinstance(body, dict):
@@ -177,19 +202,23 @@ def _read_body(store: Store, kind: str, body: Any) -> tuple[str | None, dict[str
         raise Malformed("the body holds text that has no UTF-8 form") from None
     if kind == "settings":
         _check_settings(_load(store).settings, body)
-        return None, body
+        return None, None, body
     needed, allowed = BODIES[kind]
     if not needed <= set(body) <= needed | allowed:
         raise Malformed(f"the body of {kind} has {', '.join(sorted(needed))}" + (f", and may have {', '.join(sorted(allowed))}" if allowed else ""))
     if kind == "create":
         _check_title(body["title"])
-        return None, body
+        return None, None, body
+    if kind == "qa_create":
+        return None, None, body  # `Action` checks the target
     data = {key: value for key, value in body.items() if key != "id"}
+    if kind in ("qa_cancel", "qa_resume"):
+        return None, _qa_run(_load(store), body["id"]).id, data
     if kind == "approve":
         # The plan the page showed. It is passed on as it came and never filled in from the state: the resident process
         # compares it with the plan the request holds by then, and an approval of another plan does not count.
         _matches(data["plan_hash"], _SHA256, "approve.plan_hash")
-    return _request(_load(store), body["id"]).id, data
+    return _request(_load(store), body["id"]).id, None, data
 
 
 def _check_title(title: Any) -> None:
@@ -214,6 +243,8 @@ def _check_settings(current: Settings, changes: dict[str, Any]) -> None:
     after = from_json(Settings, {**to_json(current), **changes}, "settings")
     for state in REQUEST_STATES:  # a longer prefix makes a label neither GitHub nor `Current` takes
         _matches(after.labels.of_state(state), _LABEL, "labels.state_prefix with a state's name")
+    for word in QA_LABEL_WORDS:
+        _matches(after.labels.of_qa(word), _LABEL, "labels.qa_prefix with a QA word")
 
 
 def _load(store: Store) -> FactoryState:
@@ -228,6 +259,17 @@ def _request(state: FactoryState, request_id: Any) -> Request:
         if request.id == request_id:
             return request
     raise Refused(404, "not_found", "no request has this id")
+
+
+def _qa_run(state: FactoryState, run_id: Any) -> QaRun:
+    for run in state.qa_runs:
+        if run.id == run_id:
+            return run
+    raise Refused(404, "not_found", "no QA run has this id")
+
+
+def _stages(run: QaRun) -> tuple[str, ...]:
+    return tuple(stage for stage, _unit in machine.stages_of(run))
 
 
 def _current(request: Request, of: Settings) -> Current:

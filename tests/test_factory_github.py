@@ -46,6 +46,7 @@ class Gh:
         self.accounts = {}  # login -> (type, permission, role name)
         self.repo_labels = []
         self.pulls, self.runs, self.statuses, self.suites = {}, {}, {}, {}
+        self.tags, self.commits, self.branches, self.commit_comments = {}, {}, {}, {}  # for the QA reads and the comment on a tag's commit
         self.rules, self.protection = [], Refusal(404, "Branch not protected")
         self.may_administer = True  # or what GitHub says to a token that may not read the protection
         self.merge_queue = False
@@ -77,19 +78,53 @@ class Gh:
         self.timelines.setdefault(issue, []).append(entry)
         on = self.labels_on.setdefault(issue, set())
         on.add(name) if event == "labeled" else on.discard(name)
-        if issue in self.issues:
-            self.issues[issue]["updated_at"] = stamp(at)
+        self.touch(issue, at)
         return entry["id"]
+
+    def touch(self, number, at):
+        """Setting a label or a timeline entry updates the issue, and the pull request it may be."""
+        for found in (self.issues, self.pulls):
+            if number in found:
+                found[number]["updated_at"] = max(found[number]["updated_at"], stamp(at))
+
+    def entry(self, number, event, at, **fields):
+        """A timeline entry of a pull request that is no label: `ready_for_review`, `reopened`, `head_ref_force_pushed`, or a
+        `committed` one, which GitHub gives without an id or a `created_at` of its own."""
+        if event == "committed":
+            entry = {"event": "committed", "sha": fields.get("sha", HEAD_2), "author": {"date": stamp(at)}}
+        else:
+            entry = {"id": self.new_id(), "event": event, "created_at": stamp(at), "actor": {"login": "author", "type": "User"}, **fields}
+        self.timelines.setdefault(number, []).append(entry)
+        self.touch(number, at)
+        return entry.get("id")
 
     def unlabel(self, issue, name, actor, at):
         self.label(issue, name, actor, at, event="unlabeled")
 
-    def add_pull(self, number, branch=BRANCH, head=HEAD_1, repo=None, state="open", draft=False, base=None):
+    def add_pull(self, number, branch=BRANCH, head=HEAD_1, repo=None, state="open", draft=False, base=None, title="A change", body="What changes.",
+                 author="author", author_type="User", permission="write", at=0):
+        """A pull request; GitHub lists it as an issue too, with a `pull_request` key."""
         self.pulls[number] = {
             "number": number, "html_url": f"https://github.com/{self.repo}/pull/{number}", "state": state, "draft": draft, "merged_at": None,
             "merge_commit_sha": "e" * 40, "head": {"ref": branch, "sha": head, "repo": {"full_name": repo or self.repo}},
-            "base": {"ref": base or self.default_branch},
+            "base": {"ref": base or self.default_branch}, "title": title, "body": body, "user": {"login": author, "type": author_type},
+            "created_at": stamp(at), "updated_at": stamp(at),
         }
+        self.accounts.setdefault(author, (author_type, {"maintain": "write", "triage": "read"}.get(permission, permission), permission))
+        self.issues[number] = {
+            "number": number, "title": title, "body": body, "state": state, "html_url": self.pulls[number]["html_url"],
+            "repository_url": f"https://api.github.com/repos/{self.repo}", "updated_at": stamp(at),
+            "pull_request": {"url": f"https://api.github.com/repos/{self.repo}/pulls/{number}"},
+        }
+        self.timelines.setdefault(number, [])
+
+    def add_tag(self, name, sha, message=""):
+        """A tag: annotated when it has a message (a tag object before the commit), lightweight else."""
+        self.tags[name] = (sha, message)
+        self.commits.setdefault(sha, f"commit {sha[:7]}")
+
+    def add_commit(self, sha, message=""):
+        self.commits[sha] = message or f"commit {sha[:7]}"
 
     def add_run(self, head, name, conclusion="success", suite=1, app="github-actions"):
         """A check run in a suite; `conclusion` None is one that has not finished."""
@@ -151,7 +186,8 @@ class Gh:
             pages = [items[start:start + size] for start in range(0, len(items), size)] or [[]]
             pages = pages if key is None else [{"total_count": len(items), **found, key: page} for page in pages]
             assert ("--slurp" in args) <= ("--paginate" in args), "gh takes --slurp only with --paginate"
-            found = pages if "--slurp" in args else pages[0]
+            page = int(query.get("page", 1))  # one page asked for by number, as the QA read of the pull requests does
+            found = pages if "--slurp" in args else (pages[page - 1] if page <= len(pages) else [])
         return 0, re.sub("[\ud800-\udfff]", lambda half: f"\\u{ord(half[0]):04x}", json.dumps(found, ensure_ascii=False)).encode("utf-8"), b""
 
     def pr_command(self, args):
@@ -197,6 +233,10 @@ class Gh:
             ("GET", r"commits/(\w+)/check-runs", lambda sha: {"check_runs": self.latest(sha) if query["filter"] == "latest" else self.runs.get(sha, [])}),
             ("GET", r"commits/(\w+)/status", lambda sha: {"state": "pending", "statuses": self.statuses.get(sha, [])}),
             ("GET", r"commits/(\w+)/check-suites", lambda sha: {"check_suites": list(self.suites.get(sha, {}).values())}),
+            ("POST", r"commits/(\w+)/comments", lambda sha: self.comment_on_commit(sha, sent["body"])),
+            ("GET", r"commits/([^?]+)", self.commit),
+            ("GET", r"git/ref/tags/(.+)", self.tag_ref),
+            ("GET", r"git/tags/(\w+)", self.tag_object),
             ("GET", r"pulls", lambda: self.list_pulls(query)),
             ("GET", r"pulls/(\d+)", lambda n: self.known(self.pulls, n)),
             ("POST", r"pulls", lambda: self.open_pull(sent)),
@@ -234,9 +274,42 @@ class Gh:
         return [issue for issue in found if issue["state"] == query["state"] and issue["updated_at"] >= query.get("since", "")]
 
     def list_pulls(self, query):
+        if "head" not in query:  # the QA read: every open one, the last updated first
+            assert (query["state"], query["sort"], query["direction"]) == ("open", "updated", "desc"), query
+            return sorted((pull for pull in self.pulls.values() if pull["state"] == "open"), key=lambda pull: pull["updated_at"], reverse=True)
         owner, _, branch = query["head"].partition(":")
         assert owner == self.repo.partition("/")[0]
         return [pull for pull in reversed(self.pulls.values()) if query["state"] in (pull["state"], "all") and pull["head"]["ref"] == branch]
+
+    def commit(self, ref):
+        """`commits/<ref>`: a branch, a tag or a sha; GitHub says 422 to a name it knows no commit for."""
+        ref = unquote(ref)
+        sha = self.branches.get(ref, self.tags.get(ref, (None,))[0] if ref in self.tags else ref)
+        if sha not in self.commits:
+            raise Refusal(422, f"No commit found for SHA: {ref}")
+        return {"sha": sha, "html_url": f"https://github.com/{self.repo}/commit/{sha}", "commit": {"message": self.commits[sha]}}
+
+    def tag_ref(self, name):
+        if unquote(name) not in self.tags:
+            raise Refusal(404, "Not Found")
+        sha, message = self.tags[unquote(name)]
+        kind, pointed = ("tag", self.tag_sha(unquote(name))) if message else ("commit", sha)
+        return {"ref": f"refs/tags/{unquote(name)}", "object": {"type": kind, "sha": pointed}}
+
+    def tag_sha(self, name):
+        """The sha of the tag object of an annotated tag: any forty hex digits that are not the commit's."""
+        return f"{sum(map(ord, name)):040x}"
+
+    def tag_object(self, tag_sha):
+        for name, (sha, message) in self.tags.items():
+            if message and self.tag_sha(name) == tag_sha:
+                return {"sha": tag_sha, "tag": name, "message": message, "object": {"type": "commit", "sha": sha}}
+        raise Refusal(404, "Not Found")
+
+    def comment_on_commit(self, sha, body):
+        comment = {"id": self.new_id(), "user": {"login": self.login}, "body": body}
+        self.commit_comments.setdefault(sha, []).append(comment)
+        return comment
 
     def open_pull(self, sent):
         assert sent["base"] == self.default_branch
@@ -257,7 +330,7 @@ class Gh:
             raise Refusal(404, "Label does not exist")
         self.labels_on[int(number)].discard(unquote(name))
         entries = self.timelines.setdefault(int(number), [])  # its entry is of the same second as the last one: the hardest order to read
-        entries.append({"id": self.new_id(), "event": "unlabeled", "created_at": max((one["created_at"] for one in entries), default=stamp(0)),
+        entries.append({"id": self.new_id(), "event": "unlabeled", "created_at": max((one.get("created_at", stamp(0)) for one in entries), default=stamp(0)),
                         "label": {"name": unquote(name)}, "actor": {"login": self.login, "type": "User"}})
         return [{"name": one} for one in self.labels_on[int(number)]]
 
@@ -347,9 +420,44 @@ class GitHubOnGh(GitHub):
 
     def push(self, number, head):
         self.gh.pulls[number]["head"]["sha"] = head
+        self.gh.entry(number, "committed", self.now, sha=head)
 
     def close(self, number):
         self.gh.pulls[number]["state"] = "closed"
+        if number in self.gh.issues:
+            self.gh.issues[number]["state"] = "closed"
+
+    def add_pull_request(self, number, title="A change", body="What changes.", author="author", author_type="User", permission="write",
+                         branch="feature", head=HEAD_1, draft=False, at=None, base="main"):
+        self.gh.add_pull(number, branch, head, draft=draft, base=base, title=title, body=body, author=author, author_type=author_type,
+                         permission=permission, at=self.now if at is None else at)
+        return self.pr(number)
+
+    def ready(self, number, at=None):
+        self.gh.pulls[number]["draft"] = False
+        return self.gh.entry(number, "ready_for_review", self.now if at is None else at)
+
+    def reopen(self, number, at=None):
+        self.gh.pulls[number]["state"] = self.gh.issues[number]["state"] = "open"
+        return self.gh.entry(number, "reopened", self.now if at is None else at)
+
+    def force_push(self, number, head):
+        self.gh.pulls[number]["head"]["sha"] = head
+        self.gh.entry(number, "head_ref_force_pushed", self.now)
+
+    def add_tag(self, name, sha, message=""):
+        self.gh.add_tag(name, sha, message)
+
+    def add_branch(self, name, sha):
+        self.gh.branches[name] = sha
+        self.gh.commits.setdefault(sha, f"commit {sha[:7]}")
+
+    def add_commit(self, sha, message=""):
+        self.gh.add_commit(sha, message)
+
+    @property
+    def commit_comments(self):
+        return {sha: [comment["id"] for comment in found] for sha, found in self.gh.commit_comments.items()}
 
     def add_comment(self, issue, author, text):
         return self.gh.add_comment(issue, author, text)["id"]
@@ -1336,11 +1444,15 @@ class BudgetTest(Case):
             "ensure_labels": lambda: self.api.ensure_labels(Labels()),
             "upsert_status_comment": lambda: self.api.upsert_status_comment(42, path, None),
             "final_report": lambda: self.api.final_report(42, path),
+            "comment_on_commit": lambda: self.api.comment_on_commit(HEAD_1, path),
+            "upsert_qa_comment": lambda: self.api.upsert_qa_comment(7, "qa-0123456789ab", path, None),
+            "set_qa_label": lambda: self.api.set_qa_label(7, "qa:checking"),
         }.items():
             with self.subTest(name), self.assertRaises(ports.WriteDeferred):
                 write()
         self.assertEqual(self.gh.written(), sent)
-        self.assertEqual(set(ports.STATE_MOVING_WRITES + ports.MIRROR_WRITES), {"create_pr", "edit_pr", "mark_ready", "merge", "set_state_label", "remove_label", "ensure_labels", "upsert_status_comment", "final_report"})
+        self.assertEqual(set(ports.STATE_MOVING_WRITES + ports.MIRROR_WRITES), {"create_pr", "edit_pr", "mark_ready", "merge", "set_state_label", "remove_label", "ensure_labels", "upsert_status_comment", "final_report",
+                                                                                "comment_on_commit", "upsert_qa_comment", "set_qa_label"})
         self.assertEqual(self.api.checks(HEAD_1).result, "pending")  # reads go on
         self.now += 3601
         self.assertEqual(self.api.merge(7, HEAD_1, "merge").result, "merged")
@@ -1372,7 +1484,8 @@ class BudgetTest(Case):
                 break
             except ports.WriteDeferred:
                 self.assertEqual(len(self.gh.repo_labels), hours * 2)
-        self.assertEqual(len(self.gh.repo_labels), 12)
+        self.assertEqual(len(self.gh.repo_labels), 16)  # three a person sets, nine states, the QA trigger and its three words
+        self.assertEqual({label["name"] for label in self.gh.repo_labels} & {"factory:qa", "qa:checking", "qa:ready", "qa:not-ready"}, {"factory:qa", "qa:checking", "qa:ready", "qa:not-ready"})
 
 
 # --- branch rules ----------------------------------------------------------------------------------------------------
@@ -1470,6 +1583,16 @@ class NoTextInArgumentsTest(Case):
         self.api.edit_pr(7, self.file(NASTY, "title"), self.file(NASTY))
         self.api.upsert_status_comment(42, self.file(NASTY), None)
         self.api.final_report(42, self.file(NASTY))
+        self.gh.pulls[7].update(title=NASTY, body=NASTY)  # what the author of a pull request wrote
+        self.gh.add_tag("v1.0.0", HEAD_1, NASTY)
+        self.gh.add_commit(HEAD_2, NASTY)
+        self.api.pull_request_text(7)
+        self.api.pull_request_openings(0.0)
+        self.api.tag_text("v1.0.0")
+        self.api.resolve("7", {})
+        self.api.resolve(HEAD_2, {})
+        self.api.upsert_qa_comment(7, "qa-0123456789ab", self.file(NASTY), None)
+        self.api.comment_on_commit(HEAD_1, self.file(NASTY))
         options = {"--method", "--header", "--paginate", "--slurp", "--input"}
         for args, _, _ in self.gh.calls:
             self.assertFalse([one for one in args if "touch" in one or "quoted" in one or "日本語" in one], args)

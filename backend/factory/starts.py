@@ -77,7 +77,7 @@ UNSURE = "unsure"  # it may have begun
 STOPPED = ("stopped", "gone")
 STOP_PASSES = ("busy", "no_answer", "no_token", "no_address", UNSURE)
 
-_LABEL = re.compile(r"Factory run: (req-[0-9a-f]{12})/(-|u[1-9][0-9]?)/([a-z_]{1,40})/([1-9][0-9]?)\Z")
+_LABEL = re.compile(r"Factory run: ((?:req|qa)-[0-9a-f]{12})/(-|u[1-9][0-9]?)/([a-z_]{1,40})/([1-9][0-9]?)\Z")
 _RUN_ID = re.compile(r"[0-9a-f]{16}\Z")
 
 

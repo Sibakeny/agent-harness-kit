@@ -9,6 +9,7 @@ import backend_path  # noqa: F401
 import factory_sample as sample
 
 from factory import machine, model
+from factory.redact import literal, seen
 
 ROOT = Path(__file__).resolve().parent.parent
 EXAMPLES = ROOT / "tests" / "fixtures" / "factory" / "api"
@@ -169,6 +170,12 @@ class ExamplesTest(unittest.TestCase):
         "approve.body.json": None,  # {id, plan_hash}: checked with the other buttons' bodies
         "resume.body.json": None,
         "cancel.body.json": None,
+        "qa-list.json": model.QaList,
+        "qa-detail.json": model.QaDetail,
+        "qa-text.json": model.QaText,
+        "qa-create.body.json": None,  # {target}: checked with the other buttons' bodies
+        "qa-cancel.body.json": None,
+        "qa-resume.body.json": None,
         "action-accepted.json": model.ActionAccepted,
         "error.json": model.FactoryError,
     }
@@ -220,6 +227,38 @@ class ExamplesTest(unittest.TestCase):
         self.check_current(answer.request, answer.current)
         self.assertTrue(answer.outcomes)
 
+    def test_the_qa_list_and_detail_are_runs_with_their_cost_stages_and_report(self):
+        listed = model.from_json(model.QaList, self.read("qa-list.json"))
+        self.assertRegex(listed.now, r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+        self.assertEqual({row.run.state for row in listed.runs}, {"reported", "checking", "needs_attention"})
+        self.assertEqual({row.run.source.kind for row in listed.runs}, {"pull_request", "tag", "page"})
+        for row in listed.runs:
+            self.assertEqual(row.stages, tuple(stage for stage, _unit in machine.stages_of(row.run)))
+            self.assertEqual(row.run.id, sample.qa_id(row.run.source.origin))
+        self.assertEqual(listed.runs[0].run.state, "needs_attention")  # the ones that need a person first, then the newest first
+        self.assertEqual([row.run.created_at for row in listed.runs[1:]], sorted((row.run.created_at for row in listed.runs[1:]), reverse=True))
+        detail = model.from_json(model.QaDetail, self.read("qa-detail.json"))
+        self.assertEqual((detail.run.state, detail.run.verdict, detail.has_report, detail.stages), ("reported", "READY", True, ()))
+        self.assertEqual([one.stage for one in detail.run.verdicts], list(model.QA_STAGES))
+        self.assertEqual([one.status for one in detail.run.runs], ["finished"] * 5)
+        self.assertTrue(detail.folder_path.endswith(detail.run.folder))
+        self.assertTrue(detail.outcomes)
+        self.assertEqual({outcome.qa_run_id for outcome in detail.outcomes}, {detail.run.id})
+        text = model.from_json(model.QaText, self.read("qa-text.json"))
+        self.assertEqual((text.id, text.of, text.status, set(text.parts)), (detail.run.id, "report", "recorded", {"report"}))
+        report = text.parts["report"]
+        self.assertTrue(report.startswith(f"Written by the Agent Harness Kit software factory.\nRun: {detail.run.id}/report/1\n\nQA of {detail.run.head} on pull request #7.\nVerdict: READY\n"))
+        for one in detail.run.verdicts:  # the table of the report is the record
+            self.assertIn(f"| {one.stage} | {model.STAGES[one.stage]['role']} | {one.verdict} | {literal(seen(one.summary)[0])} |", report)
+        self.assertEqual(report.count("<details><summary>"), 5)
+        for status in ("unreadable", "none"):
+            model.from_json(model.QaText, {**self.read("qa-text.json"), "status": status, "parts": {}})
+            with self.subTest(status=status), self.assertRaises(model.Malformed):
+                model.from_json(model.QaText, {**self.read("qa-text.json"), "status": status})
+        for change in ({"status": "changed", "parts": {}}, {"of": "plan"}, {"id": "req-0123456789ab"}, {"parts": {}}, {"parts": {"report": 1}}):
+            with self.subTest(change=change), self.assertRaises(model.Malformed):
+                model.from_json(model.QaText, {**self.read("qa-text.json"), **change})
+
     def test_a_text_is_given_with_the_hash_its_approval_carries_and_only_when_it_is_the_recorded_one(self):
         data = self.read("request-text.json")
         approve = self.read("approve.body.json")
@@ -261,6 +300,13 @@ class ExamplesTest(unittest.TestCase):
         for name in ("resume.body.json", "cancel.body.json"):
             self.assertEqual(set(self.read(name)), {"id"}, name)
             model.Action("act-0000000000ff", name.split(".")[0], sample.T0, "owner-1", self.read(name)["id"], {})
+        target = self.read("qa-create.body.json")
+        self.assertEqual(set(target), {"target"})
+        model.QaBody(**target)
+        model.Action("act-0000000000ff", "qa_create", sample.T0, "owner-1", None, target)
+        for name in ("qa-cancel.body.json", "qa-resume.body.json"):
+            self.assertEqual(set(self.read(name)), {"id"}, name)
+            model.Action("act-0000000000ff", name.split(".")[0].replace("-", "_"), sample.T0, "owner-1", None, {}, qa_run_id=self.read(name)["id"])
         accepted = model.from_json(model.ActionAccepted, self.read("action-accepted.json"))
         self.assertEqual(accepted.action.kind, "approve")
         error = model.from_json(model.FactoryError, self.read("error.json"))
@@ -309,6 +355,10 @@ class TypeScriptTest(unittest.TestCase):
         self.assertEqual(consts["TEXTS"], list(model.TEXTS))
         self.assertEqual(consts["TEXT_STATUSES"], list(model.TEXT_STATUSES))
         self.assertEqual(consts["EFFORTS"], list(model.EFFORTS))
+        self.assertEqual(consts["QA_STATES"], list(model.QA_STATES))
+        self.assertEqual(consts["QA_SOURCE_KINDS"], list(model.QA_SOURCE_KINDS))
+        self.assertEqual(consts["QA_VERDICTS"], list(model.QA_VERDICTS))
+        self.assertEqual(consts["QA_TEXTS"], list(model.QA_TEXTS))
 
     def test_the_default_effort_of_every_role_is_the_same_in_the_typescript_file(self):
         text = TYPESCRIPT.read_text(encoding="utf-8")
@@ -322,6 +372,7 @@ class TypeScriptTest(unittest.TestCase):
             model.Settings, model.Labels, model.Source, model.FrozenInput, model.Approval, model.RunRef, model.StageRun, model.UnitSpec, model.PullRequest, model.Unit,
             model.Attention, model.Event, model.Request, model.Action, model.Outcome, model.FactoryStatus, model.Cost,
             model.Current, model.RequestRow, model.RequestList, model.RequestDetail, model.RequestText, model.ActionAccepted, model.ActionList, model.FactoryError,
+            model.QaSource, model.QaVerdict, model.QaRun, model.QaRow, model.QaList, model.QaDetail, model.QaText,
         ):
             block = re.search(rf"export interface {kind.__name__} \{{(.*?)\n\}}", text, re.S)
             self.assertIsNotNone(block, kind.__name__)
@@ -330,7 +381,7 @@ class TypeScriptTest(unittest.TestCase):
 
     def test_the_bodies_of_the_buttons_have_their_fields_in_the_typescript_file(self):
         text = TYPESCRIPT.read_text(encoding="utf-8")
-        for name, expected in (("ApproveBody", {"id", "plan_hash"}), ("RequestBody", {"id"})):
+        for name, expected in (("ApproveBody", {"id", "plan_hash"}), ("RequestBody", {"id"}), ("QaBody", {"target"})):
             block = re.search(rf"export interface {name} \{{(.*?)\n\}}", text, re.S)
             self.assertIsNotNone(block, name)
             self.assertEqual(set(re.findall(r"^\s+(\w+)\??:", block.group(1), re.M)), expected, name)
@@ -341,11 +392,11 @@ class DesignDocumentTest(unittest.TestCase):
 
     def test_every_name_in_the_code_is_in_the_document(self):
         text = DESIGN.read_text(encoding="utf-8")
-        for group in (model.REQUEST_STATES, model.UNIT_STATES, tuple(model.STAGES), model.EVENT_KINDS, model.ATTENTION_REASONS, model.ROLES, model.WARNINGS, model.OUTCOME_CODES):
+        for group in (model.REQUEST_STATES, model.UNIT_STATES, tuple(model.STAGES), model.EVENT_KINDS, model.ATTENTION_REASONS, model.ROLES, model.WARNINGS, model.OUTCOME_CODES, model.QA_STATES, model.QA_SOURCE_KINDS):
             for name in group:
                 self.assertIn(f"`{name}`", text, name)
         labels = model.Labels()
-        for label in (labels.trigger, labels.approve, labels.stop):
+        for label in (labels.trigger, labels.approve, labels.stop, labels.qa_trigger):
             self.assertIn(f"`{label}`", text, label)
         self.assertIn("593e65e42ef515b439b1bab525af6ae4f058f38e", text)  # the Manual's commit
 
@@ -358,7 +409,7 @@ class DesignDocumentTest(unittest.TestCase):
 
     def test_every_transition_row_is_in_the_document(self):
         text = DESIGN.read_text(encoding="utf-8")
-        for row in (*machine.REQUEST_TRANSITIONS, *machine.UNIT_TRANSITIONS):
+        for row in (*machine.REQUEST_TRANSITIONS, *machine.UNIT_TRANSITIONS, *machine.QA_TRANSITIONS):
             to = {machine.SAME: "（同じ）", machine.RESUME: "（戻る）"}.get(row.to, f"`{row.to}`")
             line = f"| `{row.state}` | `{row.event}` | {to} |"
             self.assertIn(line, text, line)

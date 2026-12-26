@@ -5,6 +5,7 @@
     <data>/factory/record/git/made/<request>-<unit>  a mark for each unit's folder the factory handed out
     <data>/factory/checkouts/<owner>__<name>/        the default branch, for the roles that read
     <data>/factory/worktrees/<request id>/<unit id>/ one unit's worktree, on `factory/<request>-<unit>-<slug>`
+    <data>/factory/worktrees/qa/<run id>/            one QA run's worktree: HEAD detached at the commit it checks, no branch
     <data>/factory/gone/                             folders of roles that are taken away
 
 One rule holds it together: the factory's git works on a repository in the
@@ -44,13 +45,16 @@ from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 from typing import IO
 
-from .model import _REPO, _REQUEST_ID, _SHA, _UNIT_ID
+from .model import _QA_RUN_ID, _REPO, _REQUEST_ID, _SHA, _UNIT_ID, Malformed, check_qa_target
 from .store import RECORD
 
 _BRANCH = re.compile(r"factory/req-[0-9a-f]{12}-u[1-9][0-9]?-[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?\Z")
 _DEFAULT_BRANCH = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,99}\Z")
 _OLD_GIT_FILE = re.compile(r"gitdir: .*/\.git/worktrees/([A-Za-z0-9]{1,20})\n?\Z")  # what `git worktree add` of earlier versions wrote
 _BASE = "refs/factory/base"  # the default branch, in the factory's copy; it is the one name there
+RECIPE_PATH = ".factory/qa.md"  # the QA recipe, read from the default branch alone (`recipe`)
+MAX_RECIPE_BYTES = 64 * 1024
+QA_FOLDER = "qa"  # under `worktrees`: no request id looks like it
 # A submodule has settings of its own, so no git goes into one. The commit graph is a copy of what the commits say, and a changed
 # copy would hide a commit. The lists of ignored files and of attributes are said to be empty, or git opens the ones in their usual
 # places. A login comes from `gh` alone: the empty helper takes away every one named before it. `gh` gets the owner's home back.
@@ -366,6 +370,147 @@ class Worktrees:
             for request in _folders(self.folder) if _REQUEST_ID.match(request.name)
             for unit in _folders(request) if _UNIT_ID.match(unit.name)
         )
+
+    # --- QA: a folder on one commit, with no branch
+
+    def qa_path(self, run_id: str) -> Path:
+        if not _QA_RUN_ID.match(run_id):
+            raise WorktreeError("a QA run id has a wrong form")
+        return self.folder / QA_FOLDER / run_id
+
+    def fresh_qa(self, run_id: str, head: str, pr_number: int | None = None) -> Path:
+        """A worktree for one QA run, HEAD detached at `head`, on no branch: a plain `git push` in it has nowhere to go. The commit is
+        taken by its name; the head of a pull request, also a fork's, by GitHub's `refs/pull/<n>/head` when the name alone does not
+        give it. Made like a unit's folder: whole in the closed folder, out in one move. What an earlier try left is replaced."""
+        path = self.qa_path(run_id)
+        if not _SHA.match(head):
+            raise WorktreeError("the head is not a commit")
+        self._newest()
+        self.remove_qa(run_id)
+        self._hold(head, pr_number)
+        try:
+            self._mark(path).touch()
+        except OSError as error:
+            raise WorktreeError("the worktree could not be made", str(error)) from None
+        self._hand_out(path, "", head)
+        return path
+
+    def remove_qa(self, run_id: str) -> bool:
+        """Take a QA run's worktree away; True when there was one. Like `remove`."""
+        path = self.qa_path(run_id)
+        if not in_place(path):
+            raise WorktreeError("a link stands in the place of the QA run's worktree")
+        there = os.path.lexists(path)
+        if there and not self._ours(path):
+            raise WorktreeError("a folder in the place of a worktree is not one the factory made")
+        try:
+            if there:
+                with _opened(self.root, self.folder.name, QA_FOLDER) as parent:
+                    aside = self._put_aside(run_id, parent)
+                self._take_away(aside)
+            self._mark(path).unlink(missing_ok=True)
+        except OSError as error:
+            raise WorktreeError("the worktree could not be removed", str(error)) from None
+        return there
+
+    def left_qa(self) -> list[str]:
+        """The ids of the QA runs that have a folder here."""
+        return sorted(run.name for run in _folders(self.folder / QA_FOLDER) if _QA_RUN_ID.match(run.name))
+
+    def merge_base(self, head: str) -> str | None:
+        """Where `head` left the default branch as GitHub has it now, in the factory's copy; None when the two share no history."""
+        if not _SHA.match(head):
+            raise WorktreeError("the head is not a commit")
+        self._newest()
+        self._hold(head)
+        found = self._try("merge-base", _BASE, head)
+        return found if found is not None and _SHA.match(found) else None
+
+    def tags(self) -> dict[str, str]:
+        """Every tag GitHub has, with the commit it points at: the peeled `^{}` line of an annotated tag, else the line's own. Read of
+        GitHub each time; the copy itself takes no tag names (`--no-tags`). A name that could not be a QA target is left out."""
+        answer = self._git("ls-remote", "--tags", "--", self._remote, failed="the tags could not be read", git_dir=self._closed / "none", transport=self._transport)
+        found: dict[str, str] = {}
+        for line in answer.splitlines():
+            sha, _, ref = line.partition("	")
+            if not ref.startswith("refs/tags/") or not _SHA.match(sha):
+                continue
+            name, peeled = ref.removeprefix("refs/tags/"), ref.endswith("^{}")
+            name = name[:-3] if peeled else name
+            try:
+                check_qa_target(name)
+            except Malformed:
+                continue
+            if peeled:
+                found[name] = sha
+            else:
+                found.setdefault(name, sha)
+        return found
+
+    def tag_base(self, head: str, candidates: Mapping[str, str]) -> tuple[str, str] | None:
+        """Of `candidates` (tag name to commit), the one nearest to `head` among those that are its ancestors: (name, commit), or None.
+        A tag at `head` itself is no base. Their commits are fetched first, so none is missed for want of its history in the copy;
+        one GitHub does not give is passed over."""
+        if not _SHA.match(head):
+            raise WorktreeError("the head is not a commit")
+        self._newest()
+        self._hold(head)
+        best: tuple[int, str, str] | None = None
+        for name, sha in sorted(candidates.items()):
+            if sha == head or not _SHA.match(sha):
+                continue
+            try:
+                self._hold(sha)
+            except WorktreeError:
+                continue
+            if self._try("merge-base", "--is-ancestor", sha, head) is None:
+                continue
+            count = self._try("rev-list", "--count", f"{sha}..{head}")
+            if count is None or not count.isdigit():
+                continue
+            if best is None or int(count) < best[0]:
+                best = (int(count), name, sha)
+        return None if best is None else (best[1], best[2])
+
+    def qa_diff(self, base: str, head: str) -> str:
+        """The change from `base` to `head`, whole, as `diff` reads a unit's."""
+        for commit in (base, head):
+            if not _SHA.match(commit):
+                raise WorktreeError("the base or the head is not a commit")
+        whole = ("--no-color", "--no-ext-diff", "--no-textconv", "--text", "--ignore-submodules=none", "--submodule=short")
+        return self._git("diff", *whole, f"{base}...{head}", "--", failed="the change could not be read", strip=False)
+
+    def qa_commits(self, base: str, head: str) -> str:
+        """The commits after `base` up to `head`, one a line: the name and the first line of the message. What roles and people wrote:
+        the caller marks it as data."""
+        for commit in (base, head):
+            if not _SHA.match(commit):
+                raise WorktreeError("the base or the head is not a commit")
+        return self._git("log", "--format=%H %s", "--no-decorate", f"{base}..{head}", "--", failed="the commits could not be read", strip=False)
+
+    def recipe(self) -> str | None:
+        """The default branch's `.factory/qa.md`, as the factory's copy has it now, or None when there is none. Never the checked
+        head's: a pull request from outside cannot change what the roles run. WorktreeError when it is larger than 64 KB."""
+        self._newest()
+        size = self._try("cat-file", "-s", f"{_BASE}:{RECIPE_PATH}")
+        if size is None:
+            return None
+        if not size.isdigit() or int(size) > MAX_RECIPE_BYTES:
+            raise WorktreeError(f"the QA recipe `{RECIPE_PATH}` is larger than {MAX_RECIPE_BYTES // 1024} KB")
+        return self._git("cat-file", "blob", f"{_BASE}:{RECIPE_PATH}", failed="the QA recipe could not be read", strip=False)
+
+    def _hold(self, commit: str, pr_number: int | None = None) -> None:
+        """`commit` in the factory's copy: as it is, else fetched by its name, else by the pull request's ref."""
+        if self._try("cat-file", "-e", f"{commit}^{{commit}}") is not None:
+            return
+        try:
+            self._fetch(self._copy, commit)
+        except WorktreeError:
+            if pr_number is None or not isinstance(pr_number, int) or isinstance(pr_number, bool) or pr_number <= 0:
+                raise
+            self._fetch(self._copy, f"refs/pull/{pr_number}/head")
+        if self._try("cat-file", "-e", f"{commit}^{{commit}}") is None:
+            raise WorktreeError("GitHub did not give the commit")
 
     # --- the factory's copy
 

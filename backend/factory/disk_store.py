@@ -47,7 +47,7 @@ from typing import Any
 
 import store as app_files
 
-from .model import LAUNCHERS, SCHEMA_VERSION, START_WAYS, Action, FactoryState, Malformed, Outcome, Settings, empty_state, from_json, to_json
+from .model import LAUNCHERS, SCHEMA_VERSION, START_WAYS, Action, FactoryState, Labels, Malformed, Outcome, Settings, empty_state, from_json, to_json
 from .store import KEEP_OUTCOMES, RECORD, DuplicateAction, StaleState, Store, UnknownAction
 
 try:
@@ -62,7 +62,12 @@ _ACTION_FILE = re.compile(r"(act-[0-9a-f]{12})\.json\Z")
 # them. For the first two that is what a factory without them did. `max_parallel_units` and the default of `github_writes_per_hour`
 # came together: a file from before them gets 2 units side by side and 120 writes an hour, the shipped defaults, so that an installed
 # factory speeds up with the update; a file that names a value, 60 writes an hour say, keeps it.
-_LATER_SETTINGS = tuple((name, getattr(Settings(), name)) for name in ("start_approval_wait_seconds", "start_retries", "max_parallel_units", "github_writes_per_hour"))
+_LATER_SETTINGS = tuple((name, getattr(Settings(), name)) for name in (
+    "start_approval_wait_seconds", "start_retries", "max_parallel_units", "github_writes_per_hour",
+    "qa_on_pull_requests", "qa_factory_prs", "qa_tag_pattern", "qa_stage_timeout_seconds", "qa_cost_ceiling_usd",
+))
+# The labels of the QA mode, which a file from before it does not name: the shipped defaults, as with the settings.
+_LATER_LABELS = tuple((name, getattr(Labels(), name)) for name in ("qa_trigger", "qa_prefix"))
 _THREADS = threading.Lock()
 
 
@@ -103,6 +108,11 @@ class DiskStore(Store):
             if isinstance(data, dict) and isinstance(data.get("settings"), dict):
                 for name, value in _LATER_SETTINGS:  # a file from before a setting was there has its default, which is what it ran with
                     data["settings"].setdefault(name, value)
+                if isinstance(data["settings"].get("labels"), dict):
+                    for name, value in _LATER_LABELS:
+                        data["settings"]["labels"].setdefault(name, value)
+            if isinstance(data, dict):
+                data.setdefault("qa_runs", [])  # a file from before the QA mode has no QA runs
             state = from_json(FactoryState, data)
         except FileNotFoundError:
             return empty_state()
@@ -351,7 +361,10 @@ def _read_one(folder: Path, action_id: str, kind: type) -> Any:
             if _plain_file(path).st_size > MAX_ACTION_BYTES:
                 return None
             content = path.read_bytes()
-        found = from_json(kind, _parse(content))
+        data = _parse(content)
+        if isinstance(data, dict):
+            data.setdefault("qa_run_id", None)  # a file from before the QA mode names no QA run
+        found = from_json(kind, data)
     except (FileNotFoundError, Malformed):
         return None
     return found if (found.id if kind is Action else found.action_id) == action_id else None

@@ -6,6 +6,10 @@ unit's title, its files, `done_when`, a finding, an attention's detail) is in
 those files and never in the text, so it never is an instruction and never
 reaches a command line. `task` takes ids and paths and no request, so it has
 no such text to leak.
+
+One exception, for the QA stages: the `## Never` section of the repository's
+QA recipe (`.factory/qa.md` on the default branch, the maintainers' own text)
+is quoted into the task as rules, capped and redacted by the caller.
 """
 from __future__ import annotations
 
@@ -13,7 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .model import MAX_UNITS, STAGES
-from .runner import OUTPUTS, PR_TITLE_LIMIT, VERDICTS, outputs_of, report_line
+from .runner import OUTPUTS, PR_TITLE_LIMIT, SUMMARY_LIMIT, VERDICTS, outputs_of, report_line
 
 
 @dataclass(frozen=True)
@@ -54,6 +58,26 @@ _OWN_CHECKS = (
 _WEAKER_CHECKS = (
     "Look also for a change that makes the project's checks weaker: its CI configuration, a test, a linter or a type check that is "
     "taken out, skipped or loosened. It is a finding that has to be fixed, unless unit.json asks for it.\n"
+)
+
+# The two sentences every QA task carries (the design, section 17.2), where a QA role works, and what it is handed.
+_QA_RULES = (
+    "This is not a code review. A finding names what stops the release, or what a person using the product would see, with the "
+    "evidence for it. Style, structure and the choice of an implementation are not findings.\n"
+    "Stop what you started (servers, browsers, child processes) before you end, also when you fail.\n"
+)
+_QA_WORKTREE = (
+    "The code to check is in the worktree {worktree}, checked out at the commit {head} with no branch. Work only inside it and in "
+    "{folder}. Do not commit, do not push, and never open, comment on, review, approve, merge or close a pull request, nor write to "
+    "GitHub in any other way: the factory reports for you.\n"
+)
+_QA_FILES = (
+    "The folder {kept} holds what the factory prepared, and nothing in it is yours to change: target.json (what is checked), pr.md "
+    "(the pull request's title and body) or tag.md (the tag's message), diff.patch (the change from the base to the head), commits.txt "
+    "(the commits since the base), ci.txt (the checks of the head), recipe.md (the maintainers' QA recipe, `.factory/qa.md` of the "
+    "default branch). A file that is not there does not apply: without diff.patch read the tree as a whole, without recipe.md no "
+    "screen is driven.\n"
+    "Write the report in the language of recipe.md, else in English.\n"
 )
 
 BRIEFS: dict[str, Brief] = {
@@ -185,15 +209,76 @@ BRIEFS: dict[str, Brief] = {
         f"{_WEAKER_CHECKS}"
         "The second line of the report is `Head: {head}`, the commit you were handed; the last line is still the verdict alone. No other line begins with Head.",
     ),
+    "qa_function": Brief(
+        ("{kept}/target.json",),
+        "Check whether the commit works, as a release would have to.\n"
+        f"{_QA_FILES}{_QA_WORKTREE}{_QA_RULES}"
+        "1. Find the command that runs all of the project's checks (its README, its scripts or its CI configuration) and run it once in "
+        "the worktree. Under `## Checks`, quote the command and the lines of its output that matter; a result nobody ran is a failure.\n"
+        "2. When recipe.md is there, start the product as its `## Start` says: first stop what an earlier run may have left, as it says, "
+        "then start, wait for what it names as the sign that the product runs, and stop it the way it says when you end. Drive every "
+        "flow of its `## Flows` one by one with the tool it names. For each flow take a picture of each step as {folder}/shots/<flow "
+        "number>-<step>.png (at most 40 pictures in all, each under 2 MB) and write in words what you saw, for the roles that come "
+        "after you may not see pictures. Under `## Flows`, one entry per flow: passed, broken, or could not be driven, what was seen, "
+        "and the names of its pictures. Without recipe.md, write under `## Flows` that no screen was driven.\n"
+        "3. What is broken comes with the steps to see it again and the evidence: the command, the raw output.\n"
+        "qa-function.md is the report, with the headings `## Checks` and `## Flows` between its two verdict lines.",
+        "worktree",
+    ),
+    "qa_security": Brief(
+        ("{kept}/target.json",),
+        "Read the commit for the safety of a release.\n"
+        f"{_QA_FILES}{_QA_WORKTREE}{_QA_RULES}"
+        "Look for secrets in the tree and in the commits since the base (commits.txt, diff.patch, and `git log -p` in the worktree); "
+        "audit the dependencies with the lock files and the audit tool the repository has, run once; read every change of a permission "
+        "or a manifest (what `app.json` allows, `agentReadOnlyDirs`), every write outside the places that are allowed, and every "
+        "check made weaker.\n"
+        f"{_WEAKER_CHECKS}"
+        "Only read; do not change, commit or push anything.",
+        "worktree",
+    ),
+    "qa_release": Brief(
+        ("{kept}/target.json",),
+        "Judge whether the commit has the shape of a release.\n"
+        f"{_QA_FILES}{_QA_WORKTREE}{_QA_RULES}"
+        "recipe.md's `## Release` says what a release is in this repository; without it, read the README, the CI configuration and the "
+        "manifests for it. Check the version number, the release notes, that documents and manifests agree with the change, that what "
+        "the repository keeps built is up to date (build it again as the project says and compare; commit nothing), that the checks of "
+        "the head are green (ci.txt), the ways to install and to update, and the store text.\n"
+        "qa-release.md is the report.",
+        "worktree",
+    ),
+    "qa_experience": Brief(
+        ("qa-function.md", "{kept}/target.json"),
+        "Judge the product as a person using it would, from what the first phase saw: qa-function.md, the pictures under {folder}/shots, "
+        "the flows of recipe.md's `## Flows`, and what pr.md promises.\n"
+        f"{_QA_FILES}{_QA_WORKTREE}{_QA_RULES}"
+        "Whether the next step is clear, whether the text can be read, the sentences in each of the two languages, a setting that "
+        "reduces motion, accessibility. When your tool shows you a PNG, look at the pictures; when it does not, judge by the words of "
+        "qa-function.md and say so in a finding. Only read.\n"
+        "qa-experience.md is the report.",
+        "worktree",
+    ),
+    "qa_acceptance": Brief(
+        ("qa-function.md", "qa-release.md", "{kept}/target.json"),
+        "Judge whether the commit keeps what was promised: what pr.md (the pull request's title and body) or tag.md (the tag's message) "
+        "says, against qa-function.md, qa-release.md, diff.patch, and the README, docs and spec in the worktree, which you only read. "
+        "Whether the documents agree with what was seen. Without pr.md or tag.md (a branch or a commit asked for on the page), judge the "
+        "head against the README and the docs.\n"
+        f"{_QA_FILES}{_QA_WORKTREE}{_QA_RULES}",
+        "worktree",
+    ),
 }
 
 
 def task(
     stage: str, label: str, folder: Path, kept: Path, unit_id: str | None, can_write: bool,
-    clone: Path, worktree: Path | None, branch: str, default_branch: str, head: str = "", taken_in: bool = True,
+    clone: Path, worktree: Path | None, branch: str, default_branch: str, head: str = "", taken_in: bool = True, never: str = "",
 ) -> str:
     """The whole task text of one run. `folder` is where the roles leave their files, `kept` where the factory keeps its own;
-    `can_write` says whether the role has a tool that writes, `taken_in` whether nothing of the default branch waits for this role."""
+    `can_write` says whether the role has a tool that writes, `taken_in` whether nothing of the default branch waits for this role.
+    `never`, for a QA stage, is the `## Never` section of the repository's QA recipe, which the caller capped and redacted: the
+    maintainers' rules for the QA roles, the one text of a person a task carries."""
     brief = BRIEFS[stage]
     names = {
         "clone": str(clone),
@@ -203,6 +288,8 @@ def task(
         "findings": str(kept / "findings"),
         "unit_findings": str(kept / f"units/{unit_id}/findings"),
         "head": head,
+        "folder": str(folder),
+        "kept": str(kept),
     }
     reads = reads_of(stage, folder, kept, unit_id)
     writes = [folder / one for one in outputs_of(stage, unit_id)]
@@ -222,10 +309,14 @@ def task(
         *([] if taken_in or stage not in ("implement", "fix") else [_TAKE_IN.format(**names)]),
         "",
     ]
+    if STAGES[stage]["qa"] and never.strip():
+        lines += ["The maintainers of the repository say what a QA role never does here. Follow it:", *never.strip().splitlines(), ""]
     if stage in VERDICTS:
         good, bad = VERDICTS[stage]
         lines += [
             f"The first line of the report is {good} or {bad} and nothing else. {bad} needs a finding that has to be fixed; a wish is not one.",
+            *([f"The second line is the summary of the report in one line; the factory copies it into its table, cut at {SUMMARY_LIMIT} characters. "
+               f"{good} means that this commit can be released as it is."] if STAGES[stage]["qa"] else []),
             "After it, a table of the findings: number, how serious, where, what is wrong, what to do.",
             "The last line is the word of the first line once more, and nothing else. Write nothing after it: a report that can be read in two ways is thrown away.",
             "",

@@ -1604,6 +1604,7 @@ var ct = "~/.kiro/crew/apps/agent-harness-kit", lt = "https://github.com/Sibaken
 			list: "依頼の一覧",
 			create: "依頼を作る",
 			detail: "依頼の詳細",
+			qa: "QA",
 			settings: "設定",
 			status: "工場の状態"
 		},
@@ -1645,7 +1646,12 @@ var ct = "~/.kiro/crew/apps/agent-harness-kit", lt = "https://github.com/Sibaken
 			verify: "検査",
 			security: "セキュリティ",
 			prepare_pr: "PR の準備",
-			review: "レビュー"
+			review: "レビュー",
+			qa_function: "QA: 動くか",
+			qa_security: "QA: 安全",
+			qa_release: "QA: リリースの形",
+			qa_experience: "QA: 使う人の目",
+			qa_acceptance: "QA: 約束"
 		},
 		runStatus: {
 			starting: "開始待ち",
@@ -1689,7 +1695,11 @@ var ct = "~/.kiro/crew/apps/agent-harness-kit", lt = "https://github.com/Sibaken
 			branch_behind: "既定ブランチが先に進んでいた",
 			caught_up: "工場が既定ブランチを取り込んで push した",
 			review_holds: "変更は同じなので、レビューはそのまま",
-			pr_closed_by_person: "人が PR を閉じた"
+			pr_closed_by_person: "人が PR を閉じた",
+			qa_started: "QA を始めた",
+			checking_done: "段 1 の 3 つの報告が揃った",
+			judging_done: "段 2 の 2 つの報告が揃い、報告をまとめた",
+			qa_cancelled: "QA が取り消された"
 		},
 		unitKind: {
 			code: "コード",
@@ -1708,6 +1718,61 @@ var ct = "~/.kiro/crew/apps/agent-harness-kit", lt = "https://github.com/Sibaken
 		mergeMethod: {
 			merge: "マージコミット",
 			squash: "スカッシュ"
+		},
+		qaState: {
+			received: "受け付け",
+			checking: "検分中（段 1）",
+			judging: "判断中（段 2）",
+			reported: "報告済み",
+			needs_attention: "要注意",
+			cancelled: "取り消し"
+		},
+		qaSource: {
+			pull_request: "PR が開いた",
+			label: "ラベル",
+			tag: "tag",
+			page: "この画面"
+		},
+		qaVerdict: {
+			READY: "READY（出せる）",
+			"NOT-READY": "NOT-READY（出せない）"
+		},
+		qa: {
+			heading: "QA",
+			intro: "リポジトリの 1 つの commit を、キットの 5 つの役がリリースできる品質かどうか検分します。段 1 では、動くか、安全か、リリースの形かを 3 つの役が同時に見ます。段 2 では、使う人の目と約束の 2 つの役が、段 1 の報告と画面を読みます。工場が報告を 1 つにまとめ、PR にはコメント 1 つとラベルだけを書きます。code は変えず、マージも動かしません。",
+			formHeading: "QA を走らせる",
+			target: "対象",
+			targetHint: "PR の番号（#12 か 12）、tag の名前、branch の名前、または commit（40 桁）。",
+			runsAsOwner: "検分する code は、この機械で、あなたのアカウントの権限で動きます。検査コマンドも、製品の起動も、ブラウザもです。外の人の PR も同じなので、読んでから頼んでください。",
+			run: "走らせる",
+			sending: "送っています",
+			sent: "工場が受け取るまで待っています。",
+			listHeading: "QA の実行",
+			empty: "QA の実行はまだありません。",
+			colTarget: "対象",
+			colHead: "head",
+			colState: "状態",
+			colVerdict: "判定",
+			colCost: "費用",
+			colWhen: "いつ",
+			pr: (e) => `PR #${e}`,
+			tag: (e) => `tag ${e}`,
+			noVerdict: "判定はまだ",
+			detailHeading: "QA の実行の詳細",
+			back: "QA の一覧へ戻る",
+			pinned: (e) => `検分するのは commit ${e} です。その後の push では変わりません。新しい head を見るには、PR にラベルを付け直してください。`,
+			noRecipe: "既定ブランチにレシピ（.factory/qa.md）が無いので、画面は操作していません。",
+			stagesHeading: "5 つの工程",
+			colStage: "工程",
+			colRole: "役",
+			colSummary: "要約",
+			noSummary: "報告はまだ",
+			reportHeading: "報告",
+			noReport: "報告はまだありません。5 つの工程が終わると、工場がまとめます。",
+			openTarget: "GitHub で開く",
+			cancel: "取り消す",
+			resume: "再開する",
+			writesNote: "GitHub に書くのは、PR へのコメント 1 つとラベル（tag なら commit へのコメント 1 つ）だけです。レビューも、承認も、マージも、push もしません。"
 		},
 		attention: {
 			ci_red_repeatedly: {
@@ -1824,7 +1889,10 @@ var ct = "~/.kiro/crew/apps/agent-harness-kit", lt = "https://github.com/Sibaken
 			terminal: "終わった依頼には何もできません。",
 			duplicate: "同じ操作を前に受け取っています。",
 			other_repo: "設定の対象リポジトリと違うので、依頼を受け付けませんでした。",
-			not_valid: "設定が受け取れない値があったので、保存しませんでした。"
+			not_valid: "設定が受け取れない値があったので、保存しませんでした。",
+			unknown_qa_run: "QA の実行が見つかりません。",
+			qa_target_not_found: "GitHub に、その名前の PR、tag、branch、commit がありません。",
+			qa_running: "同じ commit の QA がまだ動いています。"
 		},
 		errors: {
 			plan_changed: "計画が変わりました。新しい計画を読んでから、もう一度承認してください。",
@@ -2111,6 +2179,8 @@ var ct = "~/.kiro/crew/apps/agent-harness-kit", lt = "https://github.com/Sibaken
 			labelApprove: "承認のラベル",
 			labelStop: "取り消しのラベル",
 			labelStatePrefix: "状態ラベルの前置き",
+			labelQaTrigger: "QA を頼むラベル",
+			labelQaPrefix: "QA のラベルの前置き（checking、ready、not-ready の前）",
 			limits: "上限",
 			cost_ceiling_usd: "依頼ごとの費用の上限（ドル）",
 			stage_timeout_seconds: "工程 1 回の上限（秒）",
@@ -2125,6 +2195,12 @@ var ct = "~/.kiro/crew/apps/agent-harness-kit", lt = "https://github.com/Sibaken
 			poll_seconds: "見回りの間隔（秒）",
 			max_parallel_runs: "同時に動かす実行の数",
 			max_parallel_units: "1 つの依頼で同時に進める unit の数（1 で 1 つずつ）",
+			groupQa: "QA",
+			qa_on_pull_requests: "保守者の PR がレビューに出たら QA を走らせる",
+			qa_factory_prs: "工場自身の PR（factory/ の branch）も走らせる",
+			qa_tag_pattern: "QA を走らせる tag の名前の形（glob。空で走らせない）",
+			qa_stage_timeout_seconds: "QA の工程 1 回の上限（秒）",
+			qa_cost_ceiling_usd: "QA の実行 1 件の費用の上限（ドル）",
 			roleModels: "役ごとのモデル",
 			roleModelsNote: "空ならキットの定義のモデルです。",
 			roleModelDefault: "キットの既定",
@@ -2231,6 +2307,7 @@ var ct = "~/.kiro/crew/apps/agent-harness-kit", lt = "https://github.com/Sibaken
 			list: "Requests",
 			create: "New request",
 			detail: "Request",
+			qa: "QA",
 			settings: "Settings",
 			status: "Factory status"
 		},
@@ -2272,7 +2349,12 @@ var ct = "~/.kiro/crew/apps/agent-harness-kit", lt = "https://github.com/Sibaken
 			verify: "Verify",
 			security: "Security",
 			prepare_pr: "Prepare PR",
-			review: "Review"
+			review: "Review",
+			qa_function: "QA: does it work",
+			qa_security: "QA: safety",
+			qa_release: "QA: shape of a release",
+			qa_experience: "QA: the user's eye",
+			qa_acceptance: "QA: the promise"
 		},
 		runStatus: {
 			starting: "Waiting to start",
@@ -2316,7 +2398,11 @@ var ct = "~/.kiro/crew/apps/agent-harness-kit", lt = "https://github.com/Sibaken
 			branch_behind: "The default branch had moved on",
 			caught_up: "The factory merged the default branch in and pushed",
 			review_holds: "The same change, so the review stands",
-			pr_closed_by_person: "A person closed the pull request"
+			pr_closed_by_person: "A person closed the pull request",
+			qa_started: "QA started",
+			checking_done: "The three reports of phase 1 are in",
+			judging_done: "The two reports of phase 2 are in; the report is composed",
+			qa_cancelled: "QA cancelled"
 		},
 		unitKind: {
 			code: "code",
@@ -2335,6 +2421,61 @@ var ct = "~/.kiro/crew/apps/agent-harness-kit", lt = "https://github.com/Sibaken
 		mergeMethod: {
 			merge: "merge commit",
 			squash: "squash"
+		},
+		qaState: {
+			received: "Received",
+			checking: "Checking (phase 1)",
+			judging: "Judging (phase 2)",
+			reported: "Reported",
+			needs_attention: "Needs attention",
+			cancelled: "Cancelled"
+		},
+		qaSource: {
+			pull_request: "pull request opened",
+			label: "label",
+			tag: "tag",
+			page: "this page"
+		},
+		qaVerdict: {
+			READY: "READY (can be released)",
+			"NOT-READY": "NOT-READY (cannot be released)"
+		},
+		qa: {
+			heading: "QA",
+			intro: "Five roles of the kit check one commit of the repository for release quality. In phase 1, three roles look at the same time: does it work, is it safe, has it the shape of a release. In phase 2, two roles, the user's eye and the promise, read the reports and the screens of phase 1. The factory composes one report and writes one comment and labels to the pull request, nothing else. It changes no code and moves no merge.",
+			formHeading: "Run QA",
+			target: "Target",
+			targetHint: "A pull request number (#12 or 12), a tag, a branch, or a commit (40 characters).",
+			runsAsOwner: "The code that is checked runs on this machine with your account's rights: the checks, the product it starts, the browser. An outside pull request too, so read it before you ask.",
+			run: "Run",
+			sending: "Sending",
+			sent: "Waiting for the factory to take it.",
+			listHeading: "QA runs",
+			empty: "No QA run yet.",
+			colTarget: "Target",
+			colHead: "Head",
+			colState: "State",
+			colVerdict: "Verdict",
+			colCost: "Cost",
+			colWhen: "When",
+			pr: (e) => `PR #${e}`,
+			tag: (e) => `tag ${e}`,
+			noVerdict: "no verdict yet",
+			detailHeading: "QA run",
+			back: "Back to the QA list",
+			pinned: (e) => `Commit ${e} is checked. A later push changes nothing here; set the label on the pull request again to check its new head.`,
+			noRecipe: "The default branch has no recipe (.factory/qa.md), so no screen was driven.",
+			stagesHeading: "The five stages",
+			colStage: "Stage",
+			colRole: "Role",
+			colSummary: "Summary",
+			noSummary: "no report yet",
+			reportHeading: "Report",
+			noReport: "No report yet. The factory composes it when the five stages are done.",
+			openTarget: "Open on GitHub",
+			cancel: "Cancel",
+			resume: "Resume",
+			writesNote: "The factory writes one comment and labels to the pull request (one comment on the commit for a tag), nothing else: no review, no approval, no merge, no push."
 		},
 		attention: {
 			ci_red_repeatedly: {
@@ -2451,7 +2592,10 @@ var ct = "~/.kiro/crew/apps/agent-harness-kit", lt = "https://github.com/Sibaken
 			terminal: "A finished request cannot be changed.",
 			duplicate: "The same action was accepted before.",
 			other_repo: "The repository is not the one in the settings, so the request was not accepted.",
-			not_valid: "A value is not one the settings take, so nothing was saved."
+			not_valid: "A value is not one the settings take, so nothing was saved.",
+			unknown_qa_run: "The QA run was not found.",
+			qa_target_not_found: "GitHub has no pull request, tag, branch or commit of that name.",
+			qa_running: "QA of the same commit is still going."
 		},
 		errors: {
 			plan_changed: "The plan has changed. Read the new plan, then approve again.",
@@ -2738,6 +2882,8 @@ var ct = "~/.kiro/crew/apps/agent-harness-kit", lt = "https://github.com/Sibaken
 			labelApprove: "Approval label",
 			labelStop: "Cancel label",
 			labelStatePrefix: "Prefix of the state labels",
+			labelQaTrigger: "Label that asks for QA",
+			labelQaPrefix: "Prefix of the QA labels (before checking, ready, not-ready)",
 			limits: "Limits",
 			cost_ceiling_usd: "Cost ceiling per request (US dollars)",
 			stage_timeout_seconds: "Time limit of one stage run (seconds)",
@@ -2752,6 +2898,12 @@ var ct = "~/.kiro/crew/apps/agent-harness-kit", lt = "https://github.com/Sibaken
 			poll_seconds: "Seconds between rounds",
 			max_parallel_runs: "Runs at the same time",
 			max_parallel_units: "Units of one request in flight at once (1 for one at a time)",
+			groupQa: "QA",
+			qa_on_pull_requests: "Run QA when a maintainer's pull request is opened for review",
+			qa_factory_prs: "Also on the factory's own pull requests (branches factory/)",
+			qa_tag_pattern: "Names of the tags that run QA (a glob; empty runs none)",
+			qa_stage_timeout_seconds: "Time limit of one QA stage run (seconds)",
+			qa_cost_ceiling_usd: "Cost ceiling per QA run (US dollars)",
 			roleModels: "Model per role",
 			roleModelsNote: "Empty means the model in the kit's definition.",
 			roleModelDefault: "the kit's default",
@@ -2904,7 +3056,12 @@ var cn = 5e3, ln = 3e4, un = [
 	verify: "ahk-quality",
 	security: "ahk-devsecops",
 	prepare_pr: "ahk-pipeline-deploy",
-	review: "ahk-architecture-reviewer"
+	review: "ahk-architecture-reviewer",
+	qa_function: "ahk-quality",
+	qa_security: "ahk-devsecops",
+	qa_release: "ahk-pipeline-deploy",
+	qa_experience: "ahk-design",
+	qa_acceptance: "ahk-product-lead"
 };
 function rr(e) {
 	return se.includes(e) ? e === "needs_attention" ? "warn" : e === "awaiting_approval" ? "aim" : e === "done" ? "ok" : e === "cancelled" || e === "received" ? "muted" : "plain" : "unknown";
@@ -5090,12 +5247,7 @@ function ou(e) {
 	return {
 		default_branch: e.default_branch,
 		merge_method: e.merge_method,
-		labels: {
-			trigger: e.labels.trigger,
-			approve: e.labels.approve,
-			stop: e.labels.stop,
-			state_prefix: e.labels.state_prefix
-		},
+		labels: { ...e.labels },
 		numbers: Object.fromEntries(ll.map((t) => [t, String(e[t])])),
 		role_models: Object.fromEntries(ul.map((t) => [t, e.role_models[t] ?? ""])),
 		role_efforts: Object.fromEntries(ul.map((t) => [t, e.role_efforts[t] ?? ""]))
@@ -5112,6 +5264,7 @@ function cu(e, t) {
 	let n = {};
 	t.default_branch.trim() && t.default_branch.trim() !== e.default_branch && (n.default_branch = t.default_branch.trim()), t.merge_method !== e.merge_method && et.includes(t.merge_method) && (n.merge_method = t.merge_method);
 	let r = {
+		...e.labels,
 		trigger: t.labels.trigger.trim(),
 		approve: t.labels.approve.trim(),
 		stop: t.labels.stop.trim(),

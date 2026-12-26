@@ -31,6 +31,12 @@ gateway forwards it here as `/api/<path>`, signed.
     POST /api/factory/settings          the fields that change
     GET  /api/factory/status            whether the resident process runs, and what it warns of
     GET  /api/factory/actions           the person's presses: waiting, and settled
+    GET  /api/factory/qa                every QA run, with its cost and the stages at work (section 17)
+    POST /api/factory/qa                {target}: run QA on a pull request, a tag, a branch or a commit
+    GET  /api/factory/qa/detail         ?id=<run>: one QA run, whole
+    GET  /api/factory/qa/text           ?id=<run>&of=<report|pr>: the report, or the pull request's or tag's text
+    POST /api/factory/qa/cancel         {id}
+    POST /api/factory/qa/resume         {id}
 
 Every `/api/` request must carry the gateway's signature. Every route but
 `/api/status` also needs the person's own dashboard session, to read as much
@@ -104,6 +110,11 @@ ROUTES = {
     "/api/factory/settings": ("GET", "POST"),
     "/api/factory/status": "GET",
     "/api/factory/actions": "GET",
+    "/api/factory/qa": ("GET", "POST"),
+    "/api/factory/qa/detail": "GET",
+    "/api/factory/qa/text": "GET",
+    "/api/factory/qa/cancel": "POST",
+    "/api/factory/qa/resume": "POST",
 }
 FACTORY = "/api/factory/"
 # What any caller Kiro Crew lets in may ask. Every other route is for the person at the dashboard
@@ -284,7 +295,7 @@ class Factory:
         kept = self._store
         try:
             if method == "POST":
-                kind = {"requests": "create"}.get(route, route.rpartition("/")[2])  # approve, resume, cancel, settings
+                kind = {"requests": "create", "qa": "qa_create", "qa/cancel": "qa_cancel", "qa/resume": "qa_resume"}.get(route, route.rpartition("/")[2])  # approve, resume, cancel, settings
                 answer = api.post_action(kept, kind, person, _object(body))
             elif route == "requests":
                 answer = api.list_requests(kept, cost_of, now)
@@ -292,6 +303,12 @@ class Factory:
                 answer = api.detail(kept, folder, _one(query, "id"), cost_of, now)
             elif route == "requests/text":
                 answer = texts.request_text(kept, folder, _one(query, "id"), _one(query, "of"))
+            elif route == "qa":
+                answer = api.list_qa(kept, cost_of, now)
+            elif route == "qa/detail":
+                answer = api.qa_detail(kept, folder, _one(query, "id"), cost_of, now)
+            elif route == "qa/text":
+                answer = texts.qa_text(kept, folder, _one(query, "id"), _one(query, "of"))
             elif route == "settings":
                 answer = api.settings(kept)
             elif route == "status":

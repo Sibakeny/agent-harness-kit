@@ -78,7 +78,7 @@ function draftOf(settings: Settings): Draft {
   return {
     default_branch: settings.default_branch,
     merge_method: settings.merge_method,
-    labels: { trigger: settings.labels.trigger, approve: settings.labels.approve, stop: settings.labels.stop, state_prefix: settings.labels.state_prefix },
+    labels: { ...settings.labels },
     numbers: Object.fromEntries(NUMBERS.map((key) => [key, String(settings[key])])) as Record<NumberField, string>,
     role_models: Object.fromEntries(RUN_ROLES.map((role) => [role, settings.role_models[role] ?? ''])),
     role_efforts: Object.fromEntries(RUN_ROLES.map((role) => [role, settings.role_efforts[role] ?? ''])),
@@ -97,8 +97,8 @@ export function changes(settings: Settings, draft: Draft): { body: SettingsBody;
   const body: SettingsBody = {}
   if (draft.default_branch.trim() && draft.default_branch.trim() !== settings.default_branch) body.default_branch = draft.default_branch.trim()
   if (draft.merge_method !== settings.merge_method && (MERGE_METHODS as readonly string[]).includes(draft.merge_method)) body.merge_method = draft.merge_method as Settings['merge_method']
-  const labels: Labels = { trigger: draft.labels.trigger.trim(), approve: draft.labels.approve.trim(), stop: draft.labels.stop.trim(), state_prefix: draft.labels.state_prefix.trim() }
-  // A label left blank keeps its old value: every one of the four is always sent.
+  const labels: Labels = { ...settings.labels, trigger: draft.labels.trigger.trim(), approve: draft.labels.approve.trim(), stop: draft.labels.stop.trim(), state_prefix: draft.labels.state_prefix.trim() }
+  // A label left blank keeps its old value: every label is always sent, the two of the QA mode as they were (the QA page's work).
   if (LABEL_KEYS.some(({ key }) => labels[key] && labels[key] !== settings.labels[key])) body.labels = { ...settings.labels, ...Object.fromEntries(Object.entries(labels).filter(([, value]) => value)) }
   for (const key of NUMBERS) {
     const text = draft.numbers[key].trim()

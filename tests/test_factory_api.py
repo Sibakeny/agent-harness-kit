@@ -45,8 +45,8 @@ def unreadable(part: str):
     return mock.patch.object(Path, "read_bytes", fail)
 
 
-def store_with(*requests: model.Request, settings: model.Settings = sample.SETTINGS) -> factory_store.MemoryStore:
-    return factory_store.MemoryStore(dataclasses.replace(model.empty_state(settings), revision=1, requests=requests))
+def store_with(*requests: model.Request, settings: model.Settings = sample.SETTINGS, qa_runs: tuple[model.QaRun, ...] = ()) -> factory_store.MemoryStore:
+    return factory_store.MemoryStore(dataclasses.replace(model.empty_state(settings), revision=1, requests=requests, qa_runs=qa_runs))
 
 
 class Refusals(unittest.TestCase):
@@ -90,6 +90,28 @@ class ReadingTest(Refusals):
             store.settle(outcome)
         self.assertEqual(to_json(api.detail(store, FOLDER, expected["request"]["id"], lambda request, now: from_json(model.Cost, expected["cost"]), NOW)), expected)
 
+    def test_the_example_qa_list_and_detail_come_out_of_a_store_as_they_are(self):
+        expected = example("qa-detail.json")
+        store = store_with(qa_runs=sample.sample_qa_runs())
+        for outcome in reversed(sample.sample_actions()[1]):
+            store.post(sample.action_for(outcome))
+            store.settle(outcome)
+        detail = api.qa_detail(store, FOLDER, sample.QA_ID, lambda run, now: from_json(model.Cost, expected["cost"]), NOW)
+        self.assertFalse(detail.has_report)  # nothing under FOLDER
+        self.assertEqual(to_json(dataclasses.replace(detail, has_report=True)), expected)
+        made = tempfile.TemporaryDirectory(prefix="ahk-test-")
+        self.addCleanup(made.cleanup)
+        folder = Path(made.name) / "factory"
+        (folder / factory_store.RECORD / "qa" / sample.QA_ID).mkdir(parents=True)
+        (folder / factory_store.RECORD / "qa" / sample.QA_ID / "report.md").write_text("READY\n", encoding="utf-8")
+        self.assertTrue(api.qa_detail(store, folder, sample.QA_ID, zero_cost, NOW).has_report)
+        self.assertEqual(api.qa_detail(store, folder, sample.QA_ID, zero_cost, NOW).folder_path, str(folder.absolute() / "qa" / sample.QA_ID))
+        listed = api.list_qa(store, zero_cost, NOW)
+        self.assertEqual([to_json(dataclasses.replace(row, cost=None)) for row in listed.runs], [{**row, "cost": None} for row in example("qa-list.json")["runs"]])
+        for run_id in ("qa-ffffffffffff", sample.issue_request().id, "../x", None, [], 5):
+            with self.subTest(run_id=run_id):
+                self.refused(404, "not_found", api.qa_detail, store, FOLDER, run_id, zero_cost, NOW)
+
     def test_the_detail_names_the_folder_of_the_request_as_a_whole_path(self):
         request = sample.issue_request()
         for given in (FOLDER, Path("factory")):  # a relative one is made whole too
@@ -105,8 +127,8 @@ class ReadingTest(Refusals):
     def test_settings_status_and_actions_are_the_examples(self):
         store = factory_store.MemoryStore(sample.sample_state())
         pending, settled = sample.sample_actions()
-        for outcome in settled:
-            store.post(model.Action(outcome.action_id, "cancel", outcome.at, "owner-1", outcome.request_id, {}))
+        for outcome in reversed(settled):
+            store.post(sample.action_for(outcome))
             store.settle(outcome)
         for action in pending:
             store.post(from_json(model.Action, to_json(action)))
@@ -223,7 +245,7 @@ class NoFactoryTest(Refusals):
 class PostingTest(Refusals):
     def setUp(self):
         self.request = sample.to_approval(sample.issue_request())
-        self.store = store_with(self.request, sample.page_request())
+        self.store = store_with(self.request, sample.page_request(), qa_runs=sample.sample_qa_runs())
 
     def post(self, kind: str, body, by: str = "owner-1") -> model.Action:
         answer = api.post_action(self.store, kind, by, body)
@@ -232,17 +254,20 @@ class PostingTest(Refusals):
 
     def test_each_button_puts_its_action_in_the_inbox_with_who_pressed_it_and_when(self):
         approve = {**example("approve.body.json"), "plan_hash": sample.PLAN_HASH}
-        for kind, body, request_id, data in (
-            ("create", example("create.body.json"), None, example("create.body.json")),
-            ("approve", approve, self.request.id, {"plan_hash": sample.PLAN_HASH}),
-            ("resume", example("resume.body.json"), self.request.id, {}),
-            ("cancel", example("cancel.body.json"), self.request.id, {}),
-            ("settings", example("settings.body.json"), None, example("settings.body.json")),
+        for kind, body, request_id, qa_run_id, data in (
+            ("create", example("create.body.json"), None, None, example("create.body.json")),
+            ("approve", approve, self.request.id, None, {"plan_hash": sample.PLAN_HASH}),
+            ("resume", example("resume.body.json"), self.request.id, None, {}),
+            ("cancel", example("cancel.body.json"), self.request.id, None, {}),
+            ("settings", example("settings.body.json"), None, None, example("settings.body.json")),
+            ("qa_create", example("qa-create.body.json"), None, None, example("qa-create.body.json")),
+            ("qa_cancel", example("qa-cancel.body.json"), None, sample.QA_ID, {}),
+            ("qa_resume", example("qa-resume.body.json"), None, sample.QA_PAGE_ID, {}),
         ):
             with self.subTest(kind):
                 with mock.patch.object(api.time, "time", return_value=NOW):
                     action = self.post(kind, body, "owner-7")
-                self.assertEqual((action.kind, action.by, action.request_id, action.data), (kind, "owner-7", request_id, data))
+                self.assertEqual((action.kind, action.by, action.request_id, action.qa_run_id, action.data), (kind, "owner-7", request_id, qa_run_id, data))
                 self.assertAlmostEqual(action.at, NOW, places=3)
                 self.assertIn(action, self.store.inbox())
         self.assertEqual(set(to_json(api.ActionAccepted(action))["action"]), set(example("action-accepted.json")["action"]))
@@ -318,6 +343,8 @@ class PostingTest(Refusals):
             ("settings", {"role_efforts": {"ahk-developer": "huge"}}), ("settings", {"role_efforts": {"nobody": "high"}}), ("settings", {"role_efforts": {"ahk-developer": ""}}),
             ("settings", {"max_parallel_units": 0}), ("settings", {"max_parallel_units": -1}), ("settings", {"max_parallel_units": "2"}), ("settings", {"max_parallel_units": 2.5}), ("settings", {"max_parallel_units": 13}),
             ("merge", {"id": self.request.id}), ("", {}), (None, {}),
+            ("qa_create", {}), ("qa_create", {"target": "a b"}), ("qa_create", {"target": "-x"}), ("qa_create", {"target": "a/../b"}), ("qa_create", {"target": "v1@{1}"}), ("qa_create", {"target": "#12", "id": sample.QA_ID}),
+            ("qa_create", {"target": 12}), ("qa_create", {"target": "t" * 201}), ("qa_cancel", {}), ("qa_cancel", {"id": sample.QA_ID, "plan_hash": sample.PLAN_HASH}), ("qa_resume", {"target": "#12"}),
         ):
             with self.subTest(kind=kind, body=str(body)[:60]):
                 self.refused(400, "bad_request", api.post_action, self.store, kind, "owner-1", body)
@@ -325,6 +352,14 @@ class PostingTest(Refusals):
             with self.subTest(by=str(by)[:5]):
                 self.refused(400, "bad_request", api.post_action, self.store, "cancel", by, {"id": self.request.id})
         self.assertEqual(self.store.inbox(), [])
+
+    def test_a_qa_run_that_does_not_exist_is_refused(self):
+        for run_id in ("qa-ffffffffffff", self.request.id, "../x", None, [], 5, sample.QA_ID.upper()):
+            for kind in ("qa_cancel", "qa_resume"):
+                with self.subTest(kind=kind, run_id=run_id):
+                    self.refused(404, "not_found", api.post_action, self.store, kind, "owner-1", {"id": run_id})
+        self.assertEqual(self.store.inbox(), [])
+        self.assertEqual(self.post("qa_cancel", {"id": sample.QA_ID}).qa_run_id, sample.QA_ID)
 
     def test_a_request_that_does_not_exist_is_refused(self):
         for request_id in ("req-ffffffffffff", "../x", None, [], 5):

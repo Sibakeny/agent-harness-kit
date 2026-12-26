@@ -53,6 +53,11 @@ export const STAGE_ROLE: Record<Stage, string> = {
   security: 'ahk-devsecops',
   prepare_pr: 'ahk-pipeline-deploy',
   review: 'ahk-architecture-reviewer',
+  qa_function: 'ahk-quality',
+  qa_security: 'ahk-devsecops',
+  qa_release: 'ahk-pipeline-deploy',
+  qa_experience: 'ahk-design',
+  qa_acceptance: 'ahk-product-lead',
 }
 
 export function requestTone(state: string): Tone {
@@ -144,7 +149,8 @@ export function RequestSteps({ request, words, size, showNames, testId }: { requ
   const stopped = state === 'needs_attention'
   const cancelled = state === 'cancelled'
   // A plan that failed its check goes back to planning, but the check is where it stopped.
-  const place = cancelled ? placeLeft(request) : !stopped ? state : attention?.reason === 'plan_not_ready_twice' ? 'plan_check' : (attention?.resume_to ?? request.resume_to ?? 'building')
+  // A request's attention names a request state to go back to (a QA run's names a QA state, on its own page).
+  const place = cancelled ? placeLeft(request) : !stopped ? state : attention?.reason === 'plan_not_ready_twice' ? 'plan_check' : ((attention?.resume_to ?? request.resume_to ?? 'building') as RequestState)
   const at = REQUEST_PATH.indexOf(place)
   // A state this page does not know is drawn as a muted dot on no step, and named in the badge beside it.
   return <Steps path={REQUEST_PATH} names={words.requestState} at={at} failed={stopped} off={cancelled || at < 0} moving={request.runs.some(isRunning)} size={size} label={words.steps.label} words={words} showNames={showNames} testId={testId} />

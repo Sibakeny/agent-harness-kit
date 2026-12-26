@@ -5,6 +5,8 @@ The roles keep the plan, and the resident process the rest, as files (`docs/fact
     requests/<id>/<PLAN_FILES>             the plan; its hash is `Request.plan_hash`
     record/requests/<id>/input/input.md    the title and body as they were read; their hash is `Request.input.hash`
     record/requests/<id>/frozen/...        the copies taken at the approval
+    record/qa/<id>/report.md               a QA run's composed report (`qa_text`)
+    record/qa/<id>/pr.md or tag.md         the text of the pull request, or of the tag, the run is of
 
 A text is given out only when it is the one the request records. The files are read, hashed the way the resident
 process hashes them, and compared with the hash in the state; a plan that is being written again, or was changed by
@@ -25,9 +27,11 @@ from pathlib import Path
 
 import paths
 
-from .api import Refused, _load, _request
-from .model import TEXTS, Request, RequestText
+from .api import Refused, _load, _qa_run, _request
+from .model import QA_TEXTS, TEXTS, QaText, Request, RequestText
 from .ports import input_hash
+from .redact import seen
+from .runner import as_data
 from .store import RECORD, Store
 
 # Everything an approval is of, in the order the hash takes it. The resident process hashes a plan with `plan_hash` too.
@@ -61,6 +65,33 @@ def request_text(store: Store, root: Path, request_id: str, of: str) -> RequestT
         if found is not None and found[0] == recorded:
             return RequestText(request.id, of, "recorded", *found)
     return RequestText(request.id, of, status, None, {})
+
+
+def qa_text(store: Store, root: Path, run_id: str, of: str) -> QaText:
+    """The report of a QA run, or the text of the pull request or tag it is of, as the resident process kept it under `root`,
+    with the characters a person would not see marked (`redact.seen`). These are the factory's own copies: `recorded`, `none`
+    while there is no such file, `unreadable` when it is there and cannot be shown."""
+    if of not in QA_TEXTS:
+        raise Refused(400, "bad_request", f"of is {' or '.join(QA_TEXTS)}")
+    run = _qa_run(_load(store), run_id)
+    kept = Path(RECORD, "qa", run.id)
+    try:
+        if of == "report":
+            content = _file(root, kept / "report.md", MAX_BYTES)
+            return QaText(run.id, of, "none", {}) if content is None else QaText(run.id, of, "recorded", {"report": seen(_text(content))[0]})
+        for name, head in (("pr.md", "\nTitle: "), ("tag.md", "\nTag: ")):
+            content = _file(root, kept / name, MAX_BYTES)
+            if content is None:
+                continue
+            _mark, _, rest = _text(content).removeprefix(as_data("")).partition(head)
+            first, _, body = rest.partition("\n\n")
+            body = body.removesuffix("\n")
+            if name == "pr.md":
+                return QaText(run.id, of, "recorded", {"title": seen(first)[0], "body": seen(body)[0]})
+            return QaText(run.id, of, "recorded", {"message": seen(body)[0]})
+    except _Unreadable:
+        return QaText(run.id, of, "unreadable", {})
+    return QaText(run.id, of, "none", {})
 
 
 def plan_hash(files: Mapping[str, bytes]) -> str:

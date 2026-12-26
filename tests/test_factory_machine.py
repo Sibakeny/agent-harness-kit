@@ -16,12 +16,13 @@ class TablesTest(unittest.TestCase):
 
     def test_every_state_that_runs_a_role_has_a_way_out_and_every_stop_has_a_reason(self):
         for state, stages in model.STAGES_OF_STATE.items():
-            table = machine.UNIT_TRANSITIONS if model.STAGES[stages[0]]["unit"] else machine.REQUEST_TRANSITIONS
+            first = model.STAGES[stages[0]]
+            table = machine.QA_TRANSITIONS if first["qa"] else machine.UNIT_TRANSITIONS if first["unit"] else machine.REQUEST_TRANSITIONS
             events = {row.event for row in table if row.state == state}
             self.assertTrue(events, state)
             self.assertIn("run_failed", events, state)
             self.assertIn("run_blocked_on_approval", events, state)
-        for row in (*machine.REQUEST_TRANSITIONS, *machine.UNIT_TRANSITIONS):
+        for row in (*machine.REQUEST_TRANSITIONS, *machine.UNIT_TRANSITIONS, *machine.QA_TRANSITIONS):
             if row.to in ("needs_attention", "failed"):
                 self.assertIn(row.reason, model.ATTENTION_REASONS, row)
 
@@ -1265,3 +1266,122 @@ class ApprovalSecondsTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class QaRunTest(unittest.TestCase):
+    """A QA run: one head, five stage runs in two phases, one report. No unit, no approval, no merge."""
+
+    def test_a_pull_request_run_goes_from_received_to_reported_through_two_phases(self):
+        run = sample.qa_run()
+        self.assertEqual((run.state, machine.stages_of(run), machine.stages_due(run)), ("received", (), ()))
+        run = machine.apply_qa(run, event("qa_started", "factory", run.created_at + 1), SETTINGS)
+        self.assertEqual((run.state, run.state_since), ("checking", run.created_at + 1))
+        self.assertEqual(machine.stages_of(run), (("qa_function", None), ("qa_security", None), ("qa_release", None)))
+        self.assertEqual(machine.stages_due(run), machine.stages_of(run))  # the three side by side, nothing started yet
+        checking = sample.qa_to_checking(sample.qa_run())
+        self.assertEqual(machine.stages_due(checking), ())  # a live run of each
+        self.assertEqual([one.unit_id for one in checking.runs], [None] * 3)
+        run = sample.qa_to_reported(sample.qa_run())
+        self.assertEqual((run.state, run.verdict, run.state_since, run.attention, run.resume_to), ("reported", "READY", run.updated_at, None, None))
+        self.assertEqual([one.stage for one in run.verdicts], list(model.QA_STAGES))
+        self.assertEqual([one.kind for one in run.events], ["created", "qa_started", "checking_done", "judging_done"])
+        self.assertEqual(machine.stages_of(run), ())
+        self.assertEqual(len(run.runs), 5)
+        with self.assertRaises(machine.IllegalTransition):  # a unit's event is no QA run's
+            machine.apply_qa(sample.qa_run(), event("qa_started", "factory", run.created_at + 1, "u1"), SETTINGS)
+        with self.assertRaises(machine.IllegalTransition):
+            machine.apply_qa(sample.qa_run(), event("unit_started", "factory", run.created_at + 1), SETTINGS)
+
+    def test_the_whole_verdict_is_ready_only_when_all_five_are(self):
+        self.assertEqual(sample.qa_to_reported(sample.qa_run()).verdict, "READY")
+        for stage in model.QA_STAGES:
+            with self.subTest(stage):
+                run = sample.qa_to_reported(sample.qa_run(), not_ready=(stage,))
+                self.assertEqual(run.verdict, "NOT-READY")
+                self.assertEqual([one.verdict for one in run.verdicts if one.stage == stage], ["NOT-READY"])
+                self.assertEqual([one.verdict for one in run.verdicts if one.stage != stage], ["READY"] * 4)
+        self.assertEqual(sample.qa_to_reported(sample.qa_run(), not_ready=model.QA_STAGES).verdict, "NOT-READY")
+        self.assertIsNone(sample.qa_to_checking(sample.qa_run()).verdict)  # none before the report
+
+    def test_a_phase_ends_with_the_verdicts_of_its_own_stages_from_runs_of_this_visit_and_in_no_other_way(self):
+        run = sample.qa_to_checking(sample.qa_run())
+        t = run.state_since
+        first = sample.qa_verdicts(model.QA_STAGES[:3])
+
+        def done(kind, verdicts, who="factory", of=run):
+            return machine.apply_qa(of, event(kind, who, t + 10, verdicts=verdicts), SETTINGS)
+
+        judging = done("checking_done", first)
+        self.assertEqual((judging.state, [one.stage for one in judging.verdicts]), ("judging", list(model.QA_STAGES[:3])))
+        for bad in (
+            first[:2], sample.qa_verdicts(model.QA_STAGES), sample.qa_verdicts(model.QA_STAGES[3:]), [{**first[0], "verdict": "APPROVE"}, *first[1:]],
+            [{**first[0], "summary": "x" * 201}, *first[1:]], [{**first[0], "stage": "review"}, *first[1:]], [first[0], first[0], first[2]], [{**first[0], "extra": 1}, *first[1:]], None, "READY", [],
+        ):
+            with self.subTest(bad=str(bad)[:60]), self.assertRaises(machine.IllegalTransition):
+                done("checking_done", bad)
+        with self.assertRaises(machine.IllegalTransition):  # the factory reads the reports; no role says so
+            done("checking_done", first, who="role:ahk-quality")
+        with self.assertRaises(machine.IllegalTransition):  # not in judging
+            done("judging_done", sample.qa_verdicts(model.QA_STAGES[3:]))
+        early = dataclasses.replace(run, runs=(sample.qa_stage_run(run, "qa_function", t - 5, "finished"), *run.runs[1:]))
+        with self.assertRaises(machine.IllegalTransition):  # a run of the phase that started before this visit of the state
+            done("checking_done", first, of=early)
+        with self.assertRaises(machine.IllegalTransition):  # the second phase carries its own two verdicts only
+            done("judging_done", sample.qa_verdicts(model.QA_STAGES), of=judging)
+        kept = dataclasses.replace(judging, verdicts=judging.verdicts[:2])
+        with self.assertRaises(machine.IllegalTransition):  # the whole needs all five
+            done("judging_done", sample.qa_verdicts(model.QA_STAGES[3:]), of=kept)
+        reported = done("judging_done", sample.qa_verdicts(model.QA_STAGES[3:], not_ready=("qa_acceptance",)), of=judging)
+        self.assertEqual((reported.state, reported.verdict), ("reported", "NOT-READY"))
+
+    def test_a_person_cancels_a_run_from_every_state_but_the_terminal_ones_and_github_when_the_pull_request_closed_unmerged(self):
+        by_person = {row.state for row in machine.QA_TRANSITIONS if row.event == "qa_cancelled" and row.who == machine.WHO_PERSON}
+        self.assertEqual(by_person, set(model.QA_STATES) - set(model.TERMINAL_QA_STATES))
+        self.assertEqual(by_person, {row.state for row in machine.QA_TRANSITIONS if row.event == "qa_cancelled" and row.who == machine.WHO_GITHUB})
+        for make in (sample.qa_run, lambda: sample.qa_to_checking(sample.qa_run()), lambda: sample.qa_stopped_for_cost(sample.qa_run())):
+            run = make()
+            t = run.updated_at
+            cancelled = machine.apply_qa(run, event("qa_cancelled", "person:page", t + 1), SETTINGS)
+            self.assertEqual((cancelled.state, cancelled.attention, cancelled.resume_to, cancelled.state_since), ("cancelled", None, None, t + 1))
+            self.assertEqual(machine.apply_qa(run, event("qa_cancelled", "github", t + 1, merged=False, number=7), SETTINGS).state, "cancelled")
+            with self.assertRaises(machine.IllegalTransition):  # a merged pull request goes on to its report
+                machine.apply_qa(run, event("qa_cancelled", "github", t + 1, merged=True, number=7), SETTINGS)
+            with self.assertRaises(machine.IllegalTransition):
+                machine.apply_qa(run, event("qa_cancelled", "github", t + 1, number=7), SETTINGS)
+            with self.assertRaises(machine.IllegalTransition):
+                machine.apply_qa(run, event("qa_cancelled", "role:ahk-quality", t + 1), SETTINGS)
+        for run in (sample.qa_to_checking(sample.qa_tag_run()), sample.qa_stopped_for_cost(sample.qa_page_run())):  # no pull request to close
+            with self.assertRaises(machine.IllegalTransition):
+                machine.apply_qa(run, event("qa_cancelled", "github", run.updated_at + 1, merged=False), SETTINGS)
+            self.assertEqual(machine.apply_qa(run, event("qa_cancelled", "person:owner", run.updated_at + 1), SETTINGS).state, "cancelled")
+        for run in (sample.qa_to_reported(sample.qa_run()), cancelled):
+            with self.assertRaises(machine.IllegalTransition):
+                machine.apply_qa(run, event("qa_cancelled", "person:page", run.updated_at + 1), SETTINGS)
+
+    def test_a_failed_run_is_retried_up_to_the_limit_then_the_run_stops_and_resume_returns_with_a_fresh_count(self):
+        run = sample.qa_to_checking(sample.qa_run())
+        t = run.state_since
+        for n in range(1, SETTINGS.stage_retries + 1):
+            run = machine.apply_qa(run, event("run_failed", "factory", t + n, run=f"-:qa_function:{n}"), SETTINGS)
+            self.assertEqual((run.state, run.stage_failures, run.state_since), ("checking", n, t))
+        stopped = machine.apply_qa(run, event("run_timed_out", "clock", t + 10, run="-:qa_function:3", detail="qa_function timed out"), SETTINGS)
+        self.assertEqual((stopped.state, stopped.attention.reason, stopped.attention.detail), ("needs_attention", "run_failed_repeatedly", "qa_function timed out"))
+        self.assertEqual((stopped.resume_to, stopped.attention.resume_to, stopped.attention.unit_id, stopped.attention.actions), ("checking", "checking", None, ("resume", "cancel")))
+        self.assertEqual(stopped.state_since, t)  # a stop that resumes to the same state keeps the time
+        with self.assertRaises(machine.IllegalTransition):  # a result while it waits for a person
+            machine.apply_qa(stopped, event("checking_done", "factory", t + 11, verdicts=sample.qa_verdicts(model.QA_STAGES[:3])), SETTINGS)
+        with self.assertRaises(machine.IllegalTransition):  # the factory resumes only a stop for cost
+            machine.apply_qa(stopped, event("resumed", "factory", t + 20), SETTINGS)
+        back = machine.apply_qa(stopped, event("resumed", "person:page", t + 20), SETTINGS)
+        self.assertEqual((back.state, back.stage_failures, back.attention, back.resume_to), ("checking", 0, None, None))
+        uncounted = machine.apply_qa(back, event("run_failed", "factory", t + 21, run="-:qa_release:2", counted=False), SETTINGS)
+        self.assertEqual((uncounted.state, uncounted.stage_failures), ("checking", 0))  # an end through no fault of the role
+
+    def test_the_cost_ceiling_stops_the_run_and_a_raised_ceiling_lets_the_factory_resume_it(self):
+        run = sample.qa_stopped_for_cost(sample.qa_page_run())
+        self.assertEqual((run.state, run.attention.reason, run.resume_to, run.events[-1].data["ceiling"]), ("needs_attention", "cost_ceiling", "checking", 10.0))
+        self.assertEqual(run.attention.detail, "10.42 of 10.00 US dollars are spent")
+        self.assertEqual(machine.apply_qa(run, event("resumed", "factory", run.updated_at + 1, detail="the cost ceiling was raised"), SETTINGS).state, "checking")
+        self.assertEqual(machine.apply_qa(run, event("resumed", "person:page", run.updated_at + 1), SETTINGS).state, "checking")
+        with self.assertRaises(machine.IllegalTransition):
+            machine.apply_qa(sample.qa_run(), event("cost_ceiling_reached", "factory", run.updated_at + 1), SETTINGS)  # nothing runs in `received`
