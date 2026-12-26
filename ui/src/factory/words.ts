@@ -117,6 +117,9 @@ export interface FactoryWords {
     eventCreated: string
     /** Under the cost: which setting the ceiling of a QA run is, by its name in Settings. */
     ceilingSetting: string
+    /** Over the report of a tag's or a pull request's run: it is on its way to GitHub, or GitHub refused it three times and it is here alone. */
+    reportSending: string
+    reportFailed: (error: string | null) => string
     /** The head of a run that is not of a pull request: pinned, with no label to set again. */
     checked: (head: string) => string
     /** The facts of a run. */
@@ -731,9 +734,11 @@ const JA: FactoryWords = {
         ? 'この QA の実行を取り消しますか。工場はこの実行に何もしなくなります。GitHub には何も書きません。動いている役は、止められる始め方なら工場が止めます。'
         : kind === 'tag'
           ? 'この QA の実行を取り消しますか。工場はこの実行に何もしなくなります。GitHub には何も書きません（tag の commit へのコメントは、報告ができた時にだけ書きます）。動いている役は、止められる始め方なら工場が止めます。'
-          : 'この QA の実行を取り消しますか。工場はこの実行に何もしなくなり、PR の進み具合のコメントは「取り消し」に変わり、QA のラベルは外れます。動いている役は、止められる始め方なら工場が止めます。',
+          : 'この QA の実行を取り消しますか。工場はこの実行に何もしなくなり、PR の進み具合のコメントは「取り消し」に変わり、QA のラベルは外れます（その PR にもっと新しい実行があれば、ラベルはそちらの物なので残ります）。動いている役は、止められる始め方なら工場が止めます。',
     eventCreated: 'QA の実行を記録した',
     ceilingSetting: 'この実行の上限は、「設定」の「QA の実行 1 件の費用の上限（ドル）」です。',
+    reportSending: '報告を GitHub に送っています。',
+    reportFailed: (error) => `報告は 3 回試しても GitHub に書けませんでした${error ? `: ${error}` : ''}。報告はこのページに在ります。`,
     checked: (head) => `検分するのは commit ${head} です。`,
     base: '差分の比べ先',
     startedBy: '始めたのは',
@@ -1409,9 +1414,11 @@ const EN: FactoryWords = {
         ? 'Cancel this QA run? The factory does nothing more for it. Nothing is written to GitHub. A role that is running is stopped by the factory where the way it was started allows that.'
         : kind === 'tag'
           ? 'Cancel this QA run? The factory does nothing more for it. Nothing is written to GitHub: a tag run gets its one comment on the commit only when its report is sent. A role that is running is stopped by the factory where the way it was started allows that.'
-          : 'Cancel this QA run? The factory does nothing more for it; the progress comment on the pull request says so, and the QA label is taken off. A role that is running is stopped by the factory where the way it was started allows that.',
+          : 'Cancel this QA run? The factory does nothing more for it; the progress comment on the pull request says so, and the QA label is taken off unless a newer run of the pull request owns it. A role that is running is stopped by the factory where the way it was started allows that.',
     eventCreated: 'QA run recorded',
     ceilingSetting: 'The ceiling of this run is "Cost ceiling per QA run (US dollars)" in Settings.',
+    reportSending: 'Posting the report to GitHub.',
+    reportFailed: (error) => `The report could not be posted to GitHub after three tries${error ? `: ${error}` : ''}. It is on this page.`,
     checked: (head) => `Commit ${head} is checked.`,
     base: 'Diff against',
     startedBy: 'Started by',

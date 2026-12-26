@@ -157,8 +157,13 @@ class PreviewServerTest(unittest.TestCase):
         self.assertEqual((status, report["status"]), (200, "recorded"), body)
         self.assertIn("Verdict: READY", report["parts"]["report"])
         self.assertIn("qa_acceptance", report["parts"]["report"])
+        # In the form the resident process composes: the verdict's meaning, then a stage by its plain name, its id and its role.
+        self.assertIn("This is a report, not a review or an approval.\n\n| Stage | Verdict | Summary |\n", report["parts"]["report"])
+        self.assertIn("| Does it work (qa_function, ahk-quality) | READY |", report["parts"]["report"])
+        self.assertIn("\n### The promise (qa_acceptance, ahk-product-lead)\n", report["parts"]["report"])
         status, _kind, body = self.get(f"{API}/factory/qa/text?id={QA_NOT_READY}&of=report")
         self.assertIn("Verdict: NOT-READY", json.loads(body)["parts"]["report"])
+        self.assertIn("| Shape of a release (qa_release, ahk-pipeline-deploy) | NOT-READY | The release notes do not name the new setting. |", json.loads(body)["parts"]["report"])
         status, _kind, body = self.get(f"{API}/factory/qa/text?id={QA_READY}&of=pr")
         self.assertEqual((status, json.loads(body)["status"], json.loads(body)["parts"]["title"]), (200, "recorded", "Show the cost of each request on the list"), body)
         status, _kind, body = self.get(f"{API}/factory/qa/text?id={QA_NOT_READY}&of=pr")

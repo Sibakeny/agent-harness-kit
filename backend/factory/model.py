@@ -219,6 +219,8 @@ SOURCE_KINDS = ("issue", "page")
 QA_SOURCE_KINDS = ("pull_request", "label", "tag", "page")
 # The two words a QA report begins and ends with (`runner.VERDICTS`), and the whole run's verdict.
 QA_VERDICTS = ("READY", "NOT-READY")
+# How far the report of a tag's run got to GitHub (`mirror.json`, `report`): on its way, there, or given up after `QA_REPORT_ATTEMPTS`.
+QA_REPORT_STATES = ("sending", "sent", "failed")
 APPROVAL_WAYS = ("label", "page")
 ACTION_KINDS = ("create", "approve", "resume", "cancel", "settings", "qa_create", "qa_cancel", "qa_resume")
 MERGE_METHODS = ("merge", "squash")
@@ -1164,10 +1166,16 @@ class QaDetail:
     stages: tuple[str, ...]  # as in `QaRow`
     has_report: bool  # the composed report is on disk: `GET /api/factory/qa/text?of=report` has it
     outcomes: tuple[Outcome, ...]  # of the person's actions on this run, newest first
+    report: str | None  # `mirror.json`'s `report`: one of QA_REPORT_STATES while the report of a tag's run is sent, or null
+    report_error: str | None  # with `failed`: what GitHub answered the last time, redacted
 
     def __post_init__(self):
         for stage in self.stages:
             _one_of(stage, QA_STAGES, "detail.stages[]")
+        if self.report is not None:
+            _one_of(self.report, QA_REPORT_STATES, "detail.report")
+        if self.report_error is not None:
+            _text(self.report_error, "detail.report_error")
 
 
 QA_TEXTS = ("report", "pr")  # what a `QaText` can be of: the composed report, or the pull request's title and body (a tag's message)

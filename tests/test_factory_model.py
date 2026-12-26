@@ -239,6 +239,12 @@ class ExamplesTest(unittest.TestCase):
         self.assertEqual([row.run.created_at for row in listed.runs[1:]], sorted((row.run.created_at for row in listed.runs[1:]), reverse=True))
         detail = model.from_json(model.QaDetail, self.read("qa-detail.json"))
         self.assertEqual((detail.run.state, detail.run.verdict, detail.has_report, detail.stages), ("reported", "READY", True, ()))
+        self.assertEqual((detail.report, detail.report_error), (None, None))  # a pull request's report goes with its comment: nothing to say
+        for report, error in (("sending", None), ("sent", None), ("failed", "comment_on_commit: HTTP 502")):
+            model.from_json(model.QaDetail, {**self.read("qa-detail.json"), "report": report, "report_error": error})
+        for change in ({"report": "lost"}, {"report": ""}, {"report_error": 5}):
+            with self.subTest(change=change), self.assertRaises(model.Malformed):
+                model.from_json(model.QaDetail, {**self.read("qa-detail.json"), **change})
         self.assertEqual([one.stage for one in detail.run.verdicts], list(model.QA_STAGES))
         self.assertEqual([one.status for one in detail.run.runs], ["finished"] * 5)
         self.assertTrue(detail.folder_path.endswith(detail.run.folder))
@@ -247,9 +253,12 @@ class ExamplesTest(unittest.TestCase):
         text = model.from_json(model.QaText, self.read("qa-text.json"))
         self.assertEqual((text.id, text.of, text.status, set(text.parts)), (detail.run.id, "report", "recorded", {"report"}))
         report = text.parts["report"]
-        self.assertTrue(report.startswith(f"Written by the Agent Harness Kit software factory.\nRun: {detail.run.id}/report/1\n\nQA of {detail.run.head} on pull request #7.\nVerdict: READY\n"))
-        for one in detail.run.verdicts:  # the table of the report is the record, as plain Markdown for the page
-            self.assertIn(f"| {one.stage} | {model.STAGES[one.stage]['role']} | {one.verdict} | {seen(one.summary)[0]} |", report)
+        self.assertTrue(report.startswith(f"Written by the Agent Harness Kit software factory.\nRun: {detail.run.id}/report/1\n\nQA of {detail.run.head} on pull request #7.\nVerdict: READY\n\nREADY: all five roles found this commit fit to release. "))
+        self.assertIn(" This is a report, not a review or an approval.\n\n| Stage | Verdict | Summary |\n|---|---|---|\n", report)
+        for one in detail.run.verdicts:  # the table of the report is the record, as plain Markdown for the page; a stage by its plain name, then its id and role
+            title = f"{model.QA_STAGE_NAMES[one.stage]} ({one.stage}, {model.STAGES[one.stage]['role']})"
+            self.assertIn(f"| {title} | {one.verdict} | {seen(one.summary)[0]} |", report)
+            self.assertIn(f"\n### {title}\n", report)
         self.assertEqual(report.count("\n### "), 5)
         for sign in ("&#", "<code>", "<details>"):
             self.assertNotIn(sign, report)  # GitHub's escaping is in report-github.md alone
@@ -361,6 +370,7 @@ class TypeScriptTest(unittest.TestCase):
         self.assertEqual(consts["QA_SOURCE_KINDS"], list(model.QA_SOURCE_KINDS))
         self.assertEqual(consts["QA_VERDICTS"], list(model.QA_VERDICTS))
         self.assertEqual(consts["QA_TEXTS"], list(model.QA_TEXTS))
+        self.assertEqual(consts["QA_REPORT_STATES"], list(model.QA_REPORT_STATES))
 
     def test_the_default_effort_of_every_role_is_the_same_in_the_typescript_file(self):
         text = TYPESCRIPT.read_text(encoding="utf-8")

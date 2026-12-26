@@ -309,6 +309,17 @@ export function QaDetail({ client, approvals = null, words, base, id, shown, onB
 
       <div className="ahk-card">
         <h2>{words.qa.reportHeading}</h2>
+        {/* Where the report stands with GitHub, for a run that writes there: on its way, or given up and here alone. Sent, or nothing to send: no line. */}
+        {source.kind !== 'page' && detail.report === 'sending' ? (
+          <p className="ahk-note" data-testid="factory-qa-detail-report-sending">
+            {words.qa.reportSending}
+          </p>
+        ) : null}
+        {source.kind !== 'page' && detail.report === 'failed' ? (
+          <p className="ahk-notice" data-tone="warn" role="note" data-testid="factory-qa-detail-report-failed">
+            {words.qa.reportFailed(detail.report_error)}
+          </p>
+        ) : null}
         {detail.has_report ? (
           <QaWholeText of="report" read={report} words={words} base={base} />
         ) : (

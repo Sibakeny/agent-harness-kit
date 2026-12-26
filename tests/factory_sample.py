@@ -192,6 +192,14 @@ QA_SUMMARIES = {
     "qa_experience": "The new column reads well in both languages; the next step is clear on every screen.",
     "qa_acceptance": "The pull request keeps what it promises; the README and the docs agree with what was seen.",
 }
+# What a stage says when it is the one that stops the release: a role's free text, as its summary line reads.
+QA_NOT_READY_SUMMARIES = {
+    "qa_function": "The second flow of the recipe fails: the form does not take a title with a quote in it.",
+    "qa_security": "A token is in the tree.",
+    "qa_release": "The release notes do not name the new setting.",
+    "qa_experience": "The new column has no unit beside it, and the next step is not clear on the narrow screen.",
+    "qa_acceptance": "The pull request promises a cost on every row, and the done request shows none.",
+}
 
 
 def qa_run(at: float = T0 + 100) -> QaRun:
@@ -261,7 +269,7 @@ def qa_stage_run(run: QaRun, stage: str, started_at: float, status: str, attempt
 def qa_verdicts(stages: tuple[str, ...], not_ready: tuple[str, ...] = ()) -> list[dict]:
     """The `verdicts` a phase-done event carries, one per stage of the phase: READY but for the stages named `not_ready`."""
     return [
-        {"stage": stage, "verdict": "NOT-READY" if stage in not_ready else "READY", "summary": f"{stage} found what stops the release." if stage in not_ready else QA_SUMMARIES[stage]}
+        {"stage": stage, "verdict": "NOT-READY" if stage in not_ready else "READY", "summary": (QA_NOT_READY_SUMMARIES if stage in not_ready else QA_SUMMARIES)[stage]}
         for stage in stages
     ]
 

@@ -99,6 +99,7 @@ export const STYLES = `${SURFACES}
 .ahk-notice { border: 1px solid var(--ahk-line); border-radius: 10px; padding: 10px 12px; margin: 0 0 12px; font-size: 13px; background: var(--ahk-card); color: var(--text); }
 .ahk-card .ahk-notice { background: var(--ahk-inset); }
 .ahk-notice[data-tone="error"] { border-color: var(--danger); box-shadow: inset 3px 0 0 var(--danger); }
+.ahk-notice[data-tone="warn"] { border-color: var(--warn, var(--danger)); box-shadow: inset 3px 0 0 var(--warn, var(--danger)); }
 .ahk-failure { overflow-wrap: anywhere; }
 .ahk-card .ahk-failure { margin: 6px 0; }
 .ahk-notice[data-tone="ok"] { border-color: var(--ok, var(--border-strong, var(--border))); box-shadow: inset 3px 0 0 var(--ok, var(--border-strong, var(--border))); }

@@ -2089,7 +2089,8 @@ class Resident:
         """The paragraph under the verdict: what the two words mean, how to have a fix checked, and what the report is not."""
         if run.source.pr_number is not None:
             again = f"After a fix, set the label `{self.settings.labels.qa_trigger}` on the pull request again (take it off first when it is still on) to check the new commit."
-        elif run.source.tag is not None:
+        elif run.source.tag is not None and self.settings.qa_tag_pattern:
+            # Only while tags start runs: a tag checked from the page with `qa_tag_pattern` empty is checked again from there.
             again = "After a fix, the next tag that fits the factory's pattern is checked by itself; or run QA on a commit from the factory's page."
         else:
             again = "After a fix, run QA on the new commit from the factory's page."
@@ -2189,8 +2190,8 @@ class Resident:
             return ""
         kept, inside, fenced = [], False, False
         for line in text.splitlines():
-            if line.startswith("```"):
-                fenced = not fenced  # a `# comment` in a block of code is no heading
+            if line.startswith(("```", "~~~")):
+                fenced = not fenced  # a `# comment` in a block of code, fenced either way, is no heading
             elif not fenced and _SECTION.match(line):
                 inside = line.strip() == "## Never"  # the next section ends it; a `###` below it is part of it
                 continue

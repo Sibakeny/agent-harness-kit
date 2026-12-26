@@ -37,6 +37,7 @@ from .model import (
     _SHA256,
     ACTION_KINDS,
     QA_LABEL_WORDS,
+    QA_REPORT_STATES,
     REQUEST_STATES,
     Action,
     ActionAccepted,
@@ -125,8 +126,9 @@ def qa_detail(store: Store, folder: Path, run_id: str, cost_of: CostOf, now: flo
     state = _load(store)
     run = _qa_run(state, run_id)
     outcomes = tuple(outcome for outcome in store.outcomes(skip_unreadable=True) if outcome.qa_run_id == run.id)
-    has_report = (folder.absolute() / RECORD / "qa" / run.id / "report.md").is_file()
-    return QaDetail(activity.iso(now), run, str(folder.absolute() / run.folder), cost_of(run, now), _stages(run), has_report, outcomes)
+    kept = folder.absolute() / RECORD / "qa" / run.id
+    report, report_error = _report_state(kept / "mirror.json")
+    return QaDetail(activity.iso(now), run, str(folder.absolute() / run.folder), cost_of(run, now), _stages(run), (kept / "report.md").is_file(), outcomes, report, report_error)
 
 
 def settings(store: Store) -> Settings:
@@ -270,6 +272,20 @@ def _qa_run(state: FactoryState, run_id: Any) -> QaRun:
 
 def _stages(run: QaRun) -> tuple[str, ...]:
     return tuple(stage for stage, _unit in machine.stages_of(run))
+
+
+def _report_state(path: Path) -> tuple[str | None, str | None]:
+    """How far the report of a tag's run got to GitHub, from the resident process's `mirror.json`: its `report` when it is one of
+    `QA_REPORT_STATES`, and the redacted `report_error` with `failed`. Nothing when the file is missing, unreadable or says
+    something else: the page shows the report itself either way."""
+    try:
+        ledger = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None, None
+    if not isinstance(ledger, dict) or ledger.get("report") not in QA_REPORT_STATES:
+        return None, None
+    error = ledger.get("report_error")
+    return ledger["report"], error if ledger["report"] == "failed" and isinstance(error, str) and error else None
 
 
 def _current(request: Request, of: Settings) -> Current:
