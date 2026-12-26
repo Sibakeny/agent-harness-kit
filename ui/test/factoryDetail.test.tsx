@@ -1348,7 +1348,7 @@ describe('hidden characters in what comes from outside', () => {
       Object.assign(one.request.units[0], { branch: `factory/x${RLO}` })
       one.request.units[0].spec.title = `unit${RLO}`
       one.request.events[0].who = `person:me${RLO}`
-      one.outcomes = [{ action_id: 'act-1', at: 1, ok: false, request_id: BUILDING, code: `odd${RLO}` }]
+      one.outcomes = [{ action_id: 'act-1', at: 1, ok: false, request_id: BUILDING, code: `odd${RLO}`, qa_run_id: null }]
     }))
     expect(document.body.innerHTML).not.toContain(RLO)
     for (const said of ['failed', 'note', 'out', 'm', 'factory/x', 'unit', 'me', 'odd']) expect(document.body.textContent).toContain(`${said}[U+202E]`)

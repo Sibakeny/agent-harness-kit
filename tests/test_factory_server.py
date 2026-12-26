@@ -22,24 +22,32 @@ from signing import SECRET, gateway_headers
 from test_backend import NOT_THE_PERSON, BackendCase
 from test_spend import row
 
-from factory import api, disk_store, model, texts
+from factory import api, disk_store, model, runner, texts
 from factory.model import from_json, to_json
 from factory.ports import input_hash
+from factory.redact import seen
 from factory.store import RECORD
 
 EXAMPLES = backend_path.ROOT / "tests" / "fixtures" / "factory" / "api"
 NOW = sample.T0 + 7200  # the `now` of the examples
 BASE = "/api/factory/"
 ID = "req-0123456789ab"
+QA_ID, QA_PAGE_ID = sample.QA_ID, sample.QA_PAGE_ID  # the reported pull request run and the page run stopped for cost
 TITLE, BODY = "Show each request's cost  on the list", "What & why\r\n\r\nTitle: not the title\n\n費用を出す。\n"
 PLAN = {"requirements.md": "# Requirements\r\n", "design.md": "# Design\n", "design.json": '{"components": []}\n', "plan.md": "# Plan\n1. 置き場\n", "units.json": '{"units": []}\n'}
 PLAN_BYTES = {name: text.encode() for name, text in PLAN.items()}
-READS = ("requests", f"requests/detail?id={ID}", f"requests/text?id={ID}&of=plan", f"requests/text?id={ID}&of=input", "settings", "status", "actions")
+READS = (
+    "requests", f"requests/detail?id={ID}", f"requests/text?id={ID}&of=plan", f"requests/text?id={ID}&of=input", "settings", "status",
+    "qa", f"qa/detail?id={QA_ID}", f"qa/text?id={QA_ID}&of=report", f"qa/text?id={QA_ID}&of=pr", "actions",
+)
 WRITES = {
     "requests": {"title": "A", "body": "B"},
     "requests/approve": {"id": ID, "plan_hash": texts.plan_hash(PLAN_BYTES)},
     "requests/resume": {"id": ID},
     "requests/cancel": {"id": ID},
+    "qa": {"target": "#12"},
+    "qa/cancel": {"id": QA_ID},
+    "qa/resume": {"id": QA_PAGE_ID},
     "settings": {"cost_ceiling_usd": 30},
 }
 
@@ -78,8 +86,9 @@ class FactoryCase(BackendCase):
         return self.call(method, target, body if method == "POST" else None, sign=False, headers=gateway_headers(method, target, body, **{"now": NOW, **signed}))
 
     def keep(self, *requests, **changes) -> disk_store.DiskStore:
+        """A state with these requests, and the three sample QA runs unless `qa_runs` says otherwise."""
         store = disk_store.DiskStore(self.root)
-        store.save(dataclasses.replace(model.empty_state(sample.SETTINGS), revision=store.load().revision + 1, requests=requests, **changes))
+        store.save(dataclasses.replace(model.empty_state(sample.SETTINGS), revision=store.load().revision + 1, requests=requests, **{"qa_runs": sample.sample_qa_runs(), **changes}))
         return store
 
     def write_texts(self, plan=PLAN_BYTES, folder="", title=TITLE, body=BODY):
@@ -151,7 +160,7 @@ class PressTest(FactoryCase):
         first, second = (self.ask("POST", "requests/approve", body, owner_id="person-77") for _ in range(2))  # a double click
         self.assertEqual((first[0], first), (200, second))
         [written] = self.inbox()
-        self.assertEqual(written, {"id": written["id"], "kind": "approve", "at": written["at"], "by": "person-77", "request_id": ID, "data": {"plan_hash": texts.plan_hash(PLAN_BYTES)}})
+        self.assertEqual(written, {"id": written["id"], "kind": "approve", "at": written["at"], "by": "person-77", "request_id": ID, "data": {"plan_hash": texts.plan_hash(PLAN_BYTES)}, "qa_run_id": None})
         self.assertEqual(first[1], {"action": written})
         self.assertEqual([path.name for path in (self.record / "inbox").iterdir()], [written["id"] + ".json"])
 
@@ -172,10 +181,11 @@ class PressTest(FactoryCase):
             status, answer = self.ask("POST", route, body)
             self.assertEqual(status, 200, answer)
             from_json(model.ActionAccepted, answer)
-        found = {action["kind"]: (action["request_id"], action["data"], action["by"]) for action in self.inbox()}
+        found = {action["kind"]: (action["request_id"], action["qa_run_id"], action["data"], action["by"]) for action in self.inbox()}
         self.assertEqual(found, {
-            "create": (None, {"title": "A", "body": "B"}, "owner-1"), "approve": (ID, {"plan_hash": texts.plan_hash(PLAN_BYTES)}, "owner-1"),
-            "resume": (ID, {}, "owner-1"), "cancel": (ID, {}, "owner-1"), "settings": (None, {"cost_ceiling_usd": 30}, "owner-1"),
+            "create": (None, None, {"title": "A", "body": "B"}, "owner-1"), "approve": (ID, None, {"plan_hash": texts.plan_hash(PLAN_BYTES)}, "owner-1"),
+            "resume": (ID, None, {}, "owner-1"), "cancel": (ID, None, {}, "owner-1"), "settings": (None, None, {"cost_ceiling_usd": 30}, "owner-1"),
+            "qa_create": (None, None, {"target": "#12"}, "owner-1"), "qa_cancel": (None, QA_ID, {}, "owner-1"), "qa_resume": (None, QA_PAGE_ID, {}, "owner-1"),
         })
         listed = from_json(model.ActionList, self.ask("GET", "actions")[1])
         self.assertEqual(len(listed.pending), len(WRITES))
@@ -189,6 +199,10 @@ class PressTest(FactoryCase):
             ("requests/cancel", {"id": "req-ffffffffffff"}, (404, "not_found")),
             ("requests/cancel", {"id": ["x"]}, (404, "not_found")),
             ("settings", {"repo": "someone/else"}, (400, "bad_request")),
+            ("qa", {"target": "a b"}, (400, "bad_request")),
+            ("qa", {"target": "#12", "id": QA_ID}, (400, "bad_request")),
+            ("qa/cancel", {"id": "qa-ffffffffffff"}, (404, "not_found")),
+            ("qa/resume", {"id": ID}, (404, "not_found")),  # a request's id names no QA run
         ):
             with self.subTest(route=route, body=body):
                 status, answer = self.ask("POST", route, body)
@@ -207,7 +221,8 @@ class ReadingTest(FactoryCase):
         self.assertEqual((status.alive, status.last_tick, status.inbox_pending), (False, None, 0))
         self.assertEqual(from_json(model.Settings, self.ask("GET", "settings")[1]), model.Settings())
         self.assertEqual(self.ask("GET", "actions")[1], {"pending": [], "settled": []})
-        for route in (f"requests/detail?id={ID}", f"requests/text?id={ID}&of=plan"):
+        self.assertEqual(self.ask("GET", "qa")[1]["runs"], [])
+        for route in (f"requests/detail?id={ID}", f"requests/text?id={ID}&of=plan", f"qa/detail?id={QA_ID}", f"qa/text?id={QA_ID}&of=report"):
             self.assertEqual(self.ask("GET", route)[0], 404)
         self.assertEqual(list(self.data.iterdir()), [])
 
@@ -254,6 +269,37 @@ class ReadingTest(FactoryCase):
         self.keep(waiting_request())
         text = self.ask("GET", f"requests/text?id={ID}&of=plan")[1]
         self.assertEqual({**text, "hash": None, "parts": list(text["parts"])}, {**example("request-text.json"), "hash": None, "parts": list(example("request-text.json")["parts"])})
+
+    def test_the_qa_answers_have_the_form_of_the_examples(self):
+        detail = example("qa-detail.json")
+        store = self.keep(waiting_request())
+        for outcome in reversed(example("actions.json")["settled"]):
+            found = from_json(model.Outcome, outcome)
+            store.post(sample.action_for(found))
+            store.settle(found)
+        self.assertEqual(self.ask("GET", f"qa/detail?id={QA_ID}")[1]["has_report"], False)
+        kept = self.record / "qa" / QA_ID
+        kept.mkdir(parents=True)
+        (kept / "report.md").write_text(example("qa-text.json")["parts"]["report"], encoding="utf-8")
+        answer = self.ask("GET", f"qa/detail?id={QA_ID}")[1]
+        self.assertEqual(answer["folder_path"], str(self.root / detail["run"]["folder"]))
+        self.assertEqual({**answer, "cost": detail["cost"], "folder_path": detail["folder_path"]}, detail)
+        self.assertEqual(set(answer["cost"]), set(detail["cost"]))
+        listed = self.ask("GET", "qa")[1]
+        self.assertEqual(listed["now"], detail["now"])
+        self.assertEqual([{**row, "cost": None} for row in listed["runs"]], [{**row, "cost": None} for row in example("qa-list.json")["runs"]])
+        self.assertEqual(self.ask("GET", f"qa/text?id={QA_ID}&of=report")[1], example("qa-text.json"))
+        # The pull request's text as the resident process keeps it (a data mark, the title, the body), with its hidden characters marked.
+        self.assertEqual(self.ask("GET", f"qa/text?id={QA_ID}&of=pr")[1], {"id": QA_ID, "of": "pr", "status": "none", "parts": {}})
+        (kept / "pr.md").write_text(f"<!-- {runner.DATA_MARK} -->\n\nTitle: {TITLE}\n\n{BODY}\n", encoding="utf-8")
+        text = self.ask("GET", f"qa/text?id={QA_ID}&of=pr")[1]
+        self.assertEqual((text["status"], text["parts"]["title"], text["parts"]["body"]), ("recorded", TITLE, seen(BODY)[0]))
+        self.assertNotEqual(text["parts"]["body"], BODY)  # the carriage returns are marked
+        (kept / "pr.md").unlink()
+        (kept / "tag.md").write_text(f"<!-- {runner.DATA_MARK} -->\n\nTag: v0.3.0\n\nThe 0.3.0 release.\n\nNotes.\n", encoding="utf-8")
+        self.assertEqual(self.ask("GET", f"qa/text?id={QA_ID}&of=pr")[1]["parts"], {"message": "The 0.3.0 release.\n\nNotes."})
+        self.assertEqual(self.ask("GET", f"qa/text?id={QA_ID}&of=plan")[0], 400)
+        self.assertEqual(self.ask("GET", f"qa/text?id={QA_PAGE_ID}&of=report")[1]["status"], "none")
 
     def test_a_factory_silent_for_long_by_the_servers_clock_is_not_running(self):
         for silent, alive in ((5, True), (api.SILENT_SECONDS + 60, False)):

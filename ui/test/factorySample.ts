@@ -113,5 +113,5 @@ export function later<T>(): { promise: Promise<T>; resolve: (value: T) => void }
 export function settledAs(ok: boolean, code: string, request_id: string | null = 'req-ba9876543210'): ActionList {
   const list = example<ActionList>('actions.json')
   const [pending] = list.pending
-  return { pending: [], settled: [{ action_id: pending.id, at: pending.at + 60, ok, request_id, code }, ...list.settled] }
+  return { pending: [], settled: [{ action_id: pending.id, at: pending.at + 60, ok, request_id, code, qa_run_id: null }, ...list.settled] }
 }

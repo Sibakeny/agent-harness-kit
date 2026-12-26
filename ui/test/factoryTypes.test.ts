@@ -71,9 +71,10 @@ function checkRequest(request: Request): void {
 }
 
 describe('the factory examples', () => {
-  it('are the thirteen files the types describe', () => {
+  it('are the nineteen files the types describe', () => {
     expect(names).toEqual([
       'action-accepted.json', 'actions.json', 'approve.body.json', 'cancel.body.json', 'create.body.json', 'error.json',
+      'qa-cancel.body.json', 'qa-create.body.json', 'qa-detail.json', 'qa-list.json', 'qa-resume.body.json', 'qa-text.json',
       'request-detail.json', 'request-text.json', 'requests.json', 'resume.body.json', 'settings.body.json', 'settings.json', 'status.json',
     ])
   })

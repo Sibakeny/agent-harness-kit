@@ -9,7 +9,7 @@
 // Names the backend may send that this table has no word for (a state a newer
 // backend added, a reason, a warning) are shown as they are: `nameOf` below.
 
-import type { AttentionReason, EventKind, MergeMethod, RequestState, RunStatus, Stage, StartWay, TextOf, TextStatus, TokenSource, UnitKind, UnitState } from '../factoryTypes'
+import type { AttentionReason, EventKind, MergeMethod, QaSourceKind, QaState, QaVerdictWord, RequestState, RunStatus, Stage, StartWay, TextOf, TextStatus, TokenSource, UnitKind, UnitState } from '../factoryTypes'
 import { languageOf, type Language, type Words } from '../words'
 
 export interface Attention {
@@ -29,7 +29,7 @@ export interface FactoryWords {
   /** The box in the bar of a form that says what is wrong with it, for a screen reader. */
   formMessages: string
   intro: string
-  pages: { list: string; create: string; detail: string; settings: string; status: string }
+  pages: { list: string; create: string; detail: string; qa: string; settings: string; status: string }
   pagesLabel: string
   back: string
   requestState: Record<RequestState, string>
@@ -41,6 +41,55 @@ export interface FactoryWords {
   via: { label: string; page: string }
   tokenSource: Record<TokenSource, string>
   mergeMethod: Record<MergeMethod, string>
+  /** The QA mode (docs/factory.md, section 17): the words of its names. */
+  qaState: Record<QaState, string>
+  qaSource: Record<QaSourceKind, string>
+  qaVerdict: Record<QaVerdictWord, string>
+  /** The sentences of the QA page: the form, the list, the detail. */
+  qa: {
+    heading: string
+    intro: string
+    /** The form that runs QA on a target. */
+    formHeading: string
+    target: string
+    targetHint: string
+    /** The code that is checked runs under the owner's account, an outside pull request's too: said plainly beside the form. */
+    runsAsOwner: string
+    run: string
+    sending: string
+    sent: string
+    /** The list. */
+    listHeading: string
+    empty: string
+    colTarget: string
+    colHead: string
+    colState: string
+    colVerdict: string
+    colCost: string
+    colWhen: string
+    pr: (number: number) => string
+    tag: (name: string) => string
+    /** Before the report: the whole run has no verdict yet. */
+    noVerdict: string
+    /** The detail. */
+    detailHeading: string
+    back: string
+    pinned: (head: string) => string
+    noRecipe: string
+    stagesHeading: string
+    colStage: string
+    colRole: string
+    colSummary: string
+    /** A stage whose report has not come yet. */
+    noSummary: string
+    reportHeading: string
+    noReport: string
+    openTarget: string
+    cancel: string
+    resume: string
+    /** What the factory writes to GitHub, and what it never does. */
+    writesNote: string
+  }
   attention: Record<AttentionReason, Attention>
   /** For a reason this table has no words for: the backend's name is shown beside these. */
   attentionUnknown: Attention
@@ -335,6 +384,8 @@ export interface FactoryWords {
     labelApprove: string
     labelStop: string
     labelStatePrefix: string
+    labelQaTrigger: string
+    labelQaPrefix: string
     limits: string
     cost_ceiling_usd: string
     stage_timeout_seconds: string
@@ -349,6 +400,13 @@ export interface FactoryWords {
     poll_seconds: string
     max_parallel_runs: string
     max_parallel_units: string
+    /** Over the QA mode (docs/factory.md, section 17.8). */
+    groupQa: string
+    qa_on_pull_requests: string
+    qa_factory_prs: string
+    qa_tag_pattern: string
+    qa_stage_timeout_seconds: string
+    qa_cost_ceiling_usd: string
     roleModels: string
     roleModelsNote: string
     roleModelDefault: string
@@ -464,7 +522,7 @@ const JA: FactoryWords = {
   about: '工場のしくみ',
   formMessages: 'フォームの知らせ',
   intro: 'issue か、この画面から出した依頼を、10 の役が計画から作成、確認まで進めます。計画は、PR 1 本ぶんの仕事（unit）に分かれます。工場が聞く承認は、計画の 1 回だけです。これとは別に、Kiro Crew の初めの設定では、役が 1 回始まるたびに開始の許可を聞かれます。PR のマージに人の承認はありません。PR は、テストとレビューが通ると既定ブランチに入ります。',
-  pages: { list: '依頼の一覧', create: '依頼を作る', detail: '依頼の詳細', settings: '設定', status: '工場の状態' },
+  pages: { list: '依頼の一覧', create: '依頼を作る', detail: '依頼の詳細', qa: 'QA', settings: '設定', status: '工場の状態' },
   pagesLabel: '工場のページ',
   back: '一覧へ戻る',
   requestState: {
@@ -504,6 +562,11 @@ const JA: FactoryWords = {
     security: 'セキュリティ',
     prepare_pr: 'PR の準備',
     review: 'レビュー',
+    qa_function: 'QA: 動くか',
+    qa_security: 'QA: 安全',
+    qa_release: 'QA: リリースの形',
+    qa_experience: 'QA: 使う人の目',
+    qa_acceptance: 'QA: 約束',
   },
   runStatus: {
     starting: '開始待ち',
@@ -548,11 +611,67 @@ const JA: FactoryWords = {
     caught_up: '工場が既定ブランチを取り込んで push した',
     review_holds: '変更は同じなので、レビューはそのまま',
     pr_closed_by_person: '人が PR を閉じた',
+    qa_started: 'QA を始めた',
+    checking_done: '段 1 の 3 つの報告が揃った',
+    judging_done: '段 2 の 2 つの報告が揃い、報告をまとめた',
+    qa_cancelled: 'QA が取り消された',
   },
   unitKind: { code: 'コード', ui: '画面', docs: '文書' },
   via: { label: 'issue のラベル', page: 'この画面' },
   tokenSource: { env: '専用トークン（AHK_FACTORY_GITHUB_TOKEN）', gh: 'この機械の gh のログイン（持ち主の全権限）', none: '無し（GitHub に触れません）' },
   mergeMethod: { merge: 'マージコミット', squash: 'スカッシュ' },
+  qaState: {
+    received: '受け付け',
+    checking: '検分中（段 1）',
+    judging: '判断中（段 2）',
+    reported: '報告済み',
+    needs_attention: '要注意',
+    cancelled: '取り消し',
+  },
+  qaSource: {
+    pull_request: 'PR が開いた',
+    label: 'ラベル',
+    tag: 'tag',
+    page: 'この画面',
+  },
+  qaVerdict: { READY: 'READY（出せる）', 'NOT-READY': 'NOT-READY（出せない）' },
+  qa: {
+    heading: 'QA',
+    intro: 'リポジトリの 1 つの commit を、キットの 5 つの役がリリースできる品質かどうか検分します。段 1 では、動くか、安全か、リリースの形かを 3 つの役が同時に見ます。段 2 では、使う人の目と約束の 2 つの役が、段 1 の報告と画面を読みます。工場が報告を 1 つにまとめ、PR にはコメント 1 つとラベルだけを書きます。code は変えず、マージも動かしません。',
+    formHeading: 'QA を走らせる',
+    target: '対象',
+    targetHint: 'PR の番号（#12 か 12）、tag の名前、branch の名前、または commit（40 桁）。',
+    runsAsOwner: '検分する code は、この機械で、あなたのアカウントの権限で動きます。検査コマンドも、製品の起動も、ブラウザもです。外の人の PR も同じなので、読んでから頼んでください。',
+    run: '走らせる',
+    sending: '送っています',
+    sent: '工場が受け取るまで待っています。',
+    listHeading: 'QA の実行',
+    empty: 'QA の実行はまだありません。',
+    colTarget: '対象',
+    colHead: 'head',
+    colState: '状態',
+    colVerdict: '判定',
+    colCost: '費用',
+    colWhen: 'いつ',
+    pr: (number) => `PR #${number}`,
+    tag: (name) => `tag ${name}`,
+    noVerdict: '判定はまだ',
+    detailHeading: 'QA の実行の詳細',
+    back: 'QA の一覧へ戻る',
+    pinned: (head) => `検分するのは commit ${head} です。その後の push では変わりません。新しい head を見るには、PR にラベルを付け直してください。`,
+    noRecipe: '既定ブランチにレシピ（.factory/qa.md）が無いので、画面は操作していません。',
+    stagesHeading: '5 つの工程',
+    colStage: '工程',
+    colRole: '役',
+    colSummary: '要約',
+    noSummary: '報告はまだ',
+    reportHeading: '報告',
+    noReport: '報告はまだありません。5 つの工程が終わると、工場がまとめます。',
+    openTarget: 'GitHub で開く',
+    cancel: '取り消す',
+    resume: '再開する',
+    writesNote: 'GitHub に書くのは、PR へのコメント 1 つとラベル（tag なら commit へのコメント 1 つ）だけです。レビューも、承認も、マージも、push もしません。',
+  },
   attention: {
     ci_red_repeatedly: {
       what: '自動テストが何度も失敗しました。',
@@ -669,6 +788,9 @@ const JA: FactoryWords = {
     duplicate: '同じ操作を前に受け取っています。',
     other_repo: '設定の対象リポジトリと違うので、依頼を受け付けませんでした。',
     not_valid: '設定が受け取れない値があったので、保存しませんでした。',
+    unknown_qa_run: 'QA の実行が見つかりません。',
+    qa_target_not_found: 'GitHub に、その名前の PR、tag、branch、commit がありません。',
+    qa_running: '同じ commit の QA がまだ動いています。',
   },
   errors: {
     plan_changed: '計画が変わりました。新しい計画を読んでから、もう一度承認してください。',
@@ -934,6 +1056,8 @@ const JA: FactoryWords = {
     labelApprove: '承認のラベル',
     labelStop: '取り消しのラベル',
     labelStatePrefix: '状態ラベルの前置き',
+    labelQaTrigger: 'QA を頼むラベル',
+    labelQaPrefix: 'QA のラベルの前置き（checking、ready、not-ready の前）',
     limits: '上限',
     cost_ceiling_usd: '依頼ごとの費用の上限（ドル）',
     stage_timeout_seconds: '工程 1 回の上限（秒）',
@@ -948,6 +1072,12 @@ const JA: FactoryWords = {
     poll_seconds: '見回りの間隔（秒）',
     max_parallel_runs: '同時に動かす実行の数',
     max_parallel_units: '1 つの依頼で同時に進める unit の数（1 で 1 つずつ）',
+    groupQa: 'QA',
+    qa_on_pull_requests: '保守者の PR がレビューに出たら QA を走らせる',
+    qa_factory_prs: '工場自身の PR（factory/ の branch）も走らせる',
+    qa_tag_pattern: 'QA を走らせる tag の名前の形（glob。空で走らせない）',
+    qa_stage_timeout_seconds: 'QA の工程 1 回の上限（秒）',
+    qa_cost_ceiling_usd: 'QA の実行 1 件の費用の上限（ドル）',
     roleModels: '役ごとのモデル',
     roleModelsNote: '空ならキットの定義のモデルです。',
     roleModelDefault: 'キットの既定',
@@ -1038,7 +1168,7 @@ const EN: FactoryWords = {
   about: 'How the factory works',
   formMessages: 'Form messages',
   intro: 'Ten roles plan, build and check each request from an issue or from this page. The plan is split into units, each the work of one pull request. The factory asks for one approval, the plan. Separately, unless you changed it, Kiro Crew asks for your permission each time a role starts. Merging a pull request needs no approval. It is merged when CI is green and the review says READY.',
-  pages: { list: 'Requests', create: 'New request', detail: 'Request', settings: 'Settings', status: 'Factory status' },
+  pages: { list: 'Requests', create: 'New request', detail: 'Request', qa: 'QA', settings: 'Settings', status: 'Factory status' },
   pagesLabel: 'Factory pages',
   back: 'Back to the list',
   requestState: {
@@ -1078,6 +1208,11 @@ const EN: FactoryWords = {
     security: 'Security',
     prepare_pr: 'Prepare PR',
     review: 'Review',
+    qa_function: 'QA: does it work',
+    qa_security: 'QA: safety',
+    qa_release: 'QA: shape of a release',
+    qa_experience: 'QA: the user\'s eye',
+    qa_acceptance: 'QA: the promise',
   },
   runStatus: {
     starting: 'Waiting to start',
@@ -1122,11 +1257,67 @@ const EN: FactoryWords = {
     caught_up: 'The factory merged the default branch in and pushed',
     review_holds: 'The same change, so the review stands',
     pr_closed_by_person: 'A person closed the pull request',
+    qa_started: 'QA started',
+    checking_done: 'The three reports of phase 1 are in',
+    judging_done: 'The two reports of phase 2 are in; the report is composed',
+    qa_cancelled: 'QA cancelled',
   },
   unitKind: { code: 'code', ui: 'screen', docs: 'docs' },
   via: { label: 'the issue label', page: 'this page' },
   tokenSource: { env: 'dedicated token (AHK_FACTORY_GITHUB_TOKEN)', gh: "this machine's gh login (the owner's full rights)", none: 'none (GitHub is not touched)' },
   mergeMethod: { merge: 'merge commit', squash: 'squash' },
+  qaState: {
+    received: 'Received',
+    checking: 'Checking (phase 1)',
+    judging: 'Judging (phase 2)',
+    reported: 'Reported',
+    needs_attention: 'Needs attention',
+    cancelled: 'Cancelled',
+  },
+  qaSource: {
+    pull_request: 'pull request opened',
+    label: 'label',
+    tag: 'tag',
+    page: 'this page',
+  },
+  qaVerdict: { READY: 'READY (can be released)', 'NOT-READY': 'NOT-READY (cannot be released)' },
+  qa: {
+    heading: 'QA',
+    intro: "Five roles of the kit check one commit of the repository for release quality. In phase 1, three roles look at the same time: does it work, is it safe, has it the shape of a release. In phase 2, two roles, the user's eye and the promise, read the reports and the screens of phase 1. The factory composes one report and writes one comment and labels to the pull request, nothing else. It changes no code and moves no merge.",
+    formHeading: 'Run QA',
+    target: 'Target',
+    targetHint: 'A pull request number (#12 or 12), a tag, a branch, or a commit (40 characters).',
+    runsAsOwner: "The code that is checked runs on this machine with your account's rights: the checks, the product it starts, the browser. An outside pull request too, so read it before you ask.",
+    run: 'Run',
+    sending: 'Sending',
+    sent: 'Waiting for the factory to take it.',
+    listHeading: 'QA runs',
+    empty: 'No QA run yet.',
+    colTarget: 'Target',
+    colHead: 'Head',
+    colState: 'State',
+    colVerdict: 'Verdict',
+    colCost: 'Cost',
+    colWhen: 'When',
+    pr: (number) => `PR #${number}`,
+    tag: (name) => `tag ${name}`,
+    noVerdict: 'no verdict yet',
+    detailHeading: 'QA run',
+    back: 'Back to the QA list',
+    pinned: (head) => `Commit ${head} is checked. A later push changes nothing here; set the label on the pull request again to check its new head.`,
+    noRecipe: 'The default branch has no recipe (.factory/qa.md), so no screen was driven.',
+    stagesHeading: 'The five stages',
+    colStage: 'Stage',
+    colRole: 'Role',
+    colSummary: 'Summary',
+    noSummary: 'no report yet',
+    reportHeading: 'Report',
+    noReport: 'No report yet. The factory composes it when the five stages are done.',
+    openTarget: 'Open on GitHub',
+    cancel: 'Cancel',
+    resume: 'Resume',
+    writesNote: 'The factory writes one comment and labels to the pull request (one comment on the commit for a tag), nothing else: no review, no approval, no merge, no push.',
+  },
   attention: {
     ci_red_repeatedly: {
       what: 'The automatic tests kept failing.',
@@ -1243,6 +1434,9 @@ const EN: FactoryWords = {
     duplicate: 'The same action was accepted before.',
     other_repo: 'The repository is not the one in the settings, so the request was not accepted.',
     not_valid: 'A value is not one the settings take, so nothing was saved.',
+    unknown_qa_run: 'The QA run was not found.',
+    qa_target_not_found: 'GitHub has no pull request, tag, branch or commit of that name.',
+    qa_running: 'QA of the same commit is still going.',
   },
   errors: {
     plan_changed: 'The plan has changed. Read the new plan, then approve again.',
@@ -1508,6 +1702,8 @@ const EN: FactoryWords = {
     labelApprove: 'Approval label',
     labelStop: 'Cancel label',
     labelStatePrefix: 'Prefix of the state labels',
+    labelQaTrigger: 'Label that asks for QA',
+    labelQaPrefix: 'Prefix of the QA labels (before checking, ready, not-ready)',
     limits: 'Limits',
     cost_ceiling_usd: 'Cost ceiling per request (US dollars)',
     stage_timeout_seconds: 'Time limit of one stage run (seconds)',
@@ -1522,6 +1718,12 @@ const EN: FactoryWords = {
     poll_seconds: 'Seconds between rounds',
     max_parallel_runs: 'Runs at the same time',
     max_parallel_units: 'Units of one request in flight at once (1 for one at a time)',
+    groupQa: 'QA',
+    qa_on_pull_requests: "Run QA when a maintainer's pull request is opened for review",
+    qa_factory_prs: "Also on the factory's own pull requests (branches factory/)",
+    qa_tag_pattern: 'Names of the tags that run QA (a glob; empty runs none)',
+    qa_stage_timeout_seconds: 'Time limit of one QA stage run (seconds)',
+    qa_cost_ceiling_usd: 'Cost ceiling per QA run (US dollars)',
     roleModels: 'Model per role',
     roleModelsNote: "Empty means the model in the kit's definition.",
     roleModelDefault: "the kit's default",

@@ -6,11 +6,12 @@ Times are fixed so the examples under `tests/fixtures/factory/api/` do not chang
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 
 import backend_path  # noqa: F401
 
 from factory import machine
-from factory.model import ROLE_EFFORTS, Action, Event, FactoryState, FrozenInput, Outcome, Request, Settings, Source, StageRun, RunRef, empty_state
+from factory.model import QA_STAGES, ROLE_EFFORTS, STAGES, Action, Event, FactoryState, FrozenInput, Outcome, QaRun, QaSource, Request, Settings, Source, StageRun, RunRef, empty_state
 
 T0 = 1798000000.0  # 2026-12-23T04:26:40Z
 HASH_A = "a" * 64
@@ -21,6 +22,15 @@ HEAD_2 = "2" * 40
 MERGE_SHA = "3" * 40
 REPO = "example-org/example-app"
 TITLE = "Show each request's cost on the list"
+# The QA samples: the head of a maintainer's pull request and its merge base, a tag's commit and the tag before it, a branch's head.
+QA_HEAD = "4" * 40
+QA_BASE = "5" * 40
+QA_TAG_HEAD = "6" * 40
+QA_TAG_BASE = "7" * 40
+QA_PAGE_HEAD = "8" * 40
+QA_ORIGIN = f"qa:{REPO}:pull:7:open"
+QA_TAG_ORIGIN = f"qa:{REPO}:tag:v0.3.0"
+QA_PAGE_ORIGIN = f"qa:{REPO}:page:act-0000000000e1"
 
 SETTINGS = Settings(repo=REPO)
 
@@ -168,8 +178,142 @@ def with_runs(request: Request) -> Request:
     return Request(**{**request.__dict__, "runs": runs})
 
 
+def qa_id(origin: str) -> str:
+    """A QA run's id, as the resident process makes it from the origin of the run: the same cause makes one run only."""
+    return f"qa-{hashlib.sha256(origin.encode()).hexdigest()[:12]}"
+
+
+QA_ID, QA_TAG_ID, QA_PAGE_ID = qa_id(QA_ORIGIN), qa_id(QA_TAG_ORIGIN), qa_id(QA_PAGE_ORIGIN)
+# What each stage's report said on its second line, in the samples.
+QA_SUMMARIES = {
+    "qa_function": "All checks pass; the three flows of the recipe were driven and passed.",
+    "qa_security": "No secret in the tree or in the commits; the audit is clean; no permission changed.",
+    "qa_release": "Version, release notes and the built files agree with the change; the checks of the head are green.",
+    "qa_experience": "The new column reads well in both languages; the next step is clear on every screen.",
+    "qa_acceptance": "The pull request keeps what it promises; the README and the docs agree with what was seen.",
+}
+
+
+def qa_run(at: float = T0 + 100) -> QaRun:
+    """A QA run of a maintainer's pull request, as the resident process records it when the pull request is opened for review:
+    `received`, with its `created` event and no worktree yet."""
+    return QaRun(
+        id=QA_ID,
+        source=QaSource("pull_request", REPO, 7, None, None, f"https://github.com/{REPO}/pull/7", "maintainer", None, QA_ORIGIN),
+        head=QA_HEAD,
+        base=None,
+        title="Show the cost of each request on the list",
+        state="received",
+        created_at=at,
+        updated_at=at,
+        folder=f"qa/{QA_ID}",
+        recipe=None,
+        runs=(),
+        events=(Event(at, "created", "github", None, {"pull_request": 7, "head": QA_HEAD}),),
+        verdicts=(),
+        verdict=None,
+        attention=None,
+        stage_failures=0,
+        resume_to=None,
+        state_since=at,
+    )
+
+
+def qa_tag_run(at: float = T0 + 200) -> QaRun:
+    """A QA run of a new tag: `received`."""
+    return dataclasses.replace(
+        qa_run(at),
+        id=QA_TAG_ID,
+        source=QaSource("tag", REPO, None, "v0.3.0", None, f"https://github.com/{REPO}/commit/{QA_TAG_HEAD}", "github", None, QA_TAG_ORIGIN),
+        head=QA_TAG_HEAD,
+        title="v0.3.0",
+        folder=f"qa/{QA_TAG_ID}",
+        events=(Event(at, "created", "github", None, {"tag": "v0.3.0", "head": QA_TAG_HEAD}),),
+    )
+
+
+def qa_page_run(at: float = T0 + 120) -> QaRun:
+    """A QA run the page asked for, of a branch: `received`."""
+    return dataclasses.replace(
+        qa_run(at),
+        id=QA_PAGE_ID,
+        source=QaSource("page", REPO, None, None, "feature/cost-column", f"https://github.com/{REPO}/commit/{QA_PAGE_HEAD}", "page", None, QA_PAGE_ORIGIN),
+        head=QA_PAGE_HEAD,
+        title="feature/cost-column",
+        folder=f"qa/{QA_PAGE_ID}",
+        events=(Event(at, "created", "person:page", None, {"action": "act-0000000000e1", "head": QA_PAGE_HEAD}),),
+    )
+
+
+def qa_stage_run(run: QaRun, stage: str, started_at: float, status: str, attempt: int = 1) -> StageRun:
+    """One stage run of a QA run as the resident process records it. A finished one names its report: the role's own under the
+    run's folder, or the factory's copy under `record/qa/<run id>/` for the two roles without a pen (`runner.QA_KEPT`)."""
+    from factory.runner import QA_KEPT
+
+    ended = None if status in ("starting", "running") else started_at + 300
+    ref = None if status == "starting" else RunRef("subagent", f"{attempt:08x}{QA_STAGES.index(stage) + 1:08x}")
+    role = STAGES[stage]["role"]
+    name = f"{stage.replace('_', '-')}.md"
+    outputs = () if status != "finished" else ((f"record/qa/{run.id}/{name}",) if stage in QA_KEPT else (f"{run.folder}/{name}",))
+    return StageRun(f"-:{stage}:{attempt}", stage, role, "sonnet", None, attempt, status, ref, started_at, ended, outputs, "", ROLE_EFFORTS[role])
+
+
+def qa_verdicts(stages: tuple[str, ...], not_ready: tuple[str, ...] = ()) -> list[dict]:
+    """The `verdicts` a phase-done event carries, one per stage of the phase: READY but for the stages named `not_ready`."""
+    return [
+        {"stage": stage, "verdict": "NOT-READY" if stage in not_ready else "READY", "summary": f"{stage} found what stops the release." if stage in not_ready else QA_SUMMARIES[stage]}
+        for stage in stages
+    ]
+
+
+def qa_to_checking(run: QaRun, settings: Settings = SETTINGS) -> QaRun:
+    """The run started: `checking`, with the materials made (a base, a recipe) and its three stage runs of the first phase going."""
+    if run.state != "received":
+        return run
+    t = run.updated_at
+    run = machine.apply_qa(run, event("qa_started", "factory", t + 1), settings)
+    base = QA_TAG_BASE if run.source.kind == "tag" else QA_BASE
+    return dataclasses.replace(run, base=base, recipe=True, runs=tuple(qa_stage_run(run, stage, t + 2, "running") for stage in QA_STAGES[:3]))
+
+
+def qa_to_reported(run: QaRun, not_ready: tuple[str, ...] = (), settings: Settings = SETTINGS) -> QaRun:
+    """The run through both phases to `reported`: five finished stage runs, five verdicts and the whole run's."""
+    run = qa_to_checking(run, settings)
+    t = run.state_since
+    first = tuple(dataclasses.replace(one, status="finished", ended_at=t + 301, outputs=qa_stage_run(run, one.stage, one.started_at, "finished").outputs) for one in run.runs)
+    run = dataclasses.replace(run, runs=first)
+    run = machine.apply_qa(run, event("checking_done", "factory", t + 302, verdicts=qa_verdicts(QA_STAGES[:3], not_ready)), settings)
+    second = tuple(qa_stage_run(run, stage, t + 303, "finished") for stage in QA_STAGES[3:])
+    run = dataclasses.replace(run, runs=(*first, *second))
+    return machine.apply_qa(run, event("judging_done", "factory", t + 604, verdicts=qa_verdicts(QA_STAGES[3:], not_ready)), settings)
+
+
+def qa_stopped_for_cost(run: QaRun, settings: Settings = SETTINGS) -> QaRun:
+    """The run stopped in its first phase: the ceiling of `qa_cost_ceiling_usd` was reached, and a person has to raise it or cancel."""
+    run = qa_to_checking(run, settings)
+    t = run.state_since
+    ceiling = settings.qa_cost_ceiling_usd
+    runs = tuple(dataclasses.replace(one, status="finished", ended_at=t + 301, outputs=qa_stage_run(run, one.stage, one.started_at, "finished").outputs) for one in run.runs)
+    run = dataclasses.replace(run, runs=runs)
+    return machine.apply_qa(run, event("cost_ceiling_reached", "factory", t + 400, detail=f"{ceiling + 0.42:.2f} of {ceiling:.2f} US dollars are spent", ceiling=ceiling), settings)
+
+
+def sample_qa_runs() -> tuple[QaRun, ...]:
+    """The QA runs of the state file: a reported pull request run, a tag run at work, and a page run stopped for cost."""
+    return (qa_to_reported(qa_run()), qa_to_checking(qa_tag_run()), qa_stopped_for_cost(qa_page_run()))
+
+
+def action_for(outcome: Outcome) -> Action:
+    """An action the outcome can be of, for a store that has to hold the action before its outcome."""
+    if outcome.qa_run_id is not None:
+        return Action(outcome.action_id, "qa_cancel", outcome.at, "owner-1", None, {}, qa_run_id=outcome.qa_run_id)
+    if outcome.request_id is None:
+        return Action(outcome.action_id, "settings", outcome.at, "owner-1", None, {})
+    return Action(outcome.action_id, "cancel", outcome.at, "owner-1", outcome.request_id, {})
+
+
 def sample_state() -> FactoryState:
-    """A state file with one request awaiting approval, one page request received, and a live resident process."""
+    """A state file with one request awaiting approval, one page request received, three QA runs, and a live resident process."""
     waiting = to_approval(issue_request())
     page = page_request()
     base = empty_state(SETTINGS)
@@ -190,12 +334,19 @@ def sample_state() -> FactoryState:
         warnings=(),
         inbox_pending=1,
     )
-    return FactoryState(version=base.version, revision=12, settings=SETTINGS, requests=(waiting, page), status=status, cursor={"issues_since": "2026-12-23T04:26:40Z", "last_event_id": 9001})
+    return FactoryState(
+        version=base.version, revision=12, settings=SETTINGS, requests=(waiting, page), status=status,
+        cursor={"issues_since": "2026-12-23T04:26:40Z", "last_event_id": 9001}, qa_runs=sample_qa_runs(),
+    )
 
 
 def sample_actions() -> tuple[list[Action], list[Outcome]]:
     pending = [Action("act-0000000000bb", "approve", T0 + 1500, "owner-1", "req-0123456789ab", {"plan_hash": PLAN_HASH})]
-    settled = [Outcome("act-0000000000aa", T0 + 20, True, "req-ba9876543210", "taken")]
+    settled = [
+        Outcome("act-0000000000e2", T0 + 1200, False, None, "not_needs_attention", qa_run_id=QA_ID),  # `qa_resume` of a run that was not stopped
+        Outcome("act-0000000000e1", T0 + 120, True, None, "taken", qa_run_id=QA_PAGE_ID),  # the `qa_create` that made the page run
+        Outcome("act-0000000000aa", T0 + 20, True, "req-ba9876543210", "taken"),
+    ]
     return pending, settled
 
 

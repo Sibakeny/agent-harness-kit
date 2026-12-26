@@ -399,6 +399,27 @@ class FormTests(unittest.TestCase):
 
     REVIEWS = (("plan_check_product", None), ("plan_check_architecture", None), ("review", "u1"), ("security", "u1"))
 
+    def test_a_qa_report_gives_its_summary_on_its_second_line_and_the_label_of_a_qa_run_names_no_unit(self):
+        self.assertEqual(runner.label("qa-0123456789ab", None, "qa_function", 1), "Factory run: qa-0123456789ab/-/qa_function/1")
+        self.assertEqual(runner._LABEL.search("x Factory run: qa-0123456789ab/-/qa_function/1 y").group(1), "Factory run: qa-0123456789ab/-/qa_function/1")
+        for stage in ("qa_function", "qa_security", "qa_release", "qa_experience", "qa_acceptance"):
+            with self.subTest(stage):
+                name = runner.outputs_of(stage, None)[0]
+                self.assertEqual(name, f"{stage.replace('_', '-')}.md")
+                self.put(name, "READY\nAll checks pass; three flows driven.\n\n| 1 | Minor | a.py | x | y |\n\nREADY\n")
+                self.assertEqual(runner.verdict(stage, self.folder, None), "READY")
+                self.assertEqual(runner.summary(stage, self.folder), "All checks pass; three flows driven.")
+        # The data mark, blank lines and marks around the words are no summary; a long one is cut.
+        self.put("qa-function.md", f"<!-- {runner.DATA_MARK} -->\nNOT-READY\n\n**{'x' * 300}**\n\nNOT-READY\n")
+        self.assertEqual(runner.summary("qa_function", self.folder), "x" * runner.SUMMARY_LIMIT)
+        # A verdict in another writing is no summary, nor is the edge of a block of code.
+        self.put("qa-function.md", "READY\n**Verdict:** READY\n```\nfine\n```\nREADY\n")
+        self.assertEqual(runner.summary("qa_function", self.folder), "fine")
+        for text in ("READY\nREADY\n", "READY\n\n---\n\nREADY\n", "READY\n"):
+            self.put("qa-function.md", text)
+            with self.assertRaisesRegex(runner.NotInForm, "qa-function.md has no summary line between its verdict lines"):
+                runner.summary("qa_function", self.folder)
+
     def test_a_verdict_stands_alone_on_the_first_line(self):
         for text, word in (("READY", "READY"), ("**NOT-READY**", "NOT-READY"), ("## READY", "READY"), (f"<!-- {runner.DATA_MARK} -->\nREADY", "READY"), ("\n \t\nREADY\t", "READY"), ("ＲＥＡＤＹ", "READY")):
             with self.subTest(text):

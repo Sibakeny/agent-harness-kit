@@ -32,6 +32,17 @@ what it says: `_write` and `_clear` here, `handed` in `runner.py`. What the
 factory writes itself and goes by later is in `record/requests/<id>/`
 (`_kept`), where the roles read and cannot write.
 
+A QA run (`docs/factory.md`, section 17) goes the same way with the same
+machinery: `_save`, `_request`, `_apply`, `_folder`, `_kept`, `_left_in` and
+everything that follows a stage run take a request or a QA run
+(`machine.Tracked`). The roles of a QA run write in `qa/<id>/`, the factory in
+`record/qa/<id>/`, and the code they check stands in `worktrees/qa/<id>/`, at
+the head and on no branch. A run comes from GitHub (`_qa_triggers`: a pull
+request opened for review, the QA label, a new tag) or from the page
+(`qa_create`), and goes back to GitHub as one comment and a label on the pull
+request, or one comment on the tag's commit (`_mirror_qa`); a run from the page
+writes nothing there.
+
 What it writes, all under `<data>/factory/`: in `record/`, which is closed to
 agents (`store.RECORD`), the state through its `Store`, with the times of the
 last hour's writes to GitHub, so that starting it again and again gets nobody
@@ -47,6 +58,7 @@ import argparse
 import contextlib
 import dataclasses
 import errno
+import fnmatch
 import hashlib
 import json
 import math
@@ -59,6 +71,7 @@ import stat
 import sys
 import time
 from collections.abc import Callable, Iterator
+from typing import Any
 from pathlib import Path
 
 import kit
@@ -68,9 +81,12 @@ from . import briefs, machine, runner
 from .cost import unknown_of
 from .model import (
     LAUNCHERS,
+    QA_LABEL_WORDS,
+    QA_STAGES,
     STAGES,
     START_WAYS,
     REQUEST_STATES,
+    TERMINAL_QA_STATES,
     TERMINAL_REQUEST_STATES,
     Action,
     Cost,
@@ -80,6 +96,8 @@ from .model import (
     FrozenInput,
     Malformed,
     Outcome,
+    QaRun,
+    QaSource,
     Request,
     RunRef,
     Settings,
@@ -90,12 +108,12 @@ from .model import (
     from_json,
     to_json,
 )
-from .ports import CheckResult, CostOf, GitHubApi, GitHubError, IssueInput, LabelEvent, PullRequestRef, WriteBudget, WriteDeferred, input_hash
+from .ports import CheckResult, CostOf, GitHubApi, GitHubError, IssueInput, LabelEvent, PullRequestOpening, PullRequestRef, WriteBudget, WriteDeferred, input_hash, qa_comment_mark
 from .redact import Redactor, block, literal, seen
 from .runner import Busy, Launcher, NotInForm, NotStarted, Unsure
 from .store import RECORD, StaleState, Store
 from .texts import PLAN_FILES, plan_hash
-from .worktree import NotPlaced, Worktrees, WorktreeError, git_problem, in_place
+from .worktree import RECIPE_PATH, NotPlaced, Worktrees, WorktreeError, git_problem, in_place
 
 try:
     import fcntl
@@ -125,6 +143,17 @@ BEAT_EVERY = 30  # seconds inside one tick after which it says again that it liv
 PLAN_EXCERPT = 6000
 LIVE = ("starting", "running")
 TOOLS = ("kirocrew", "gh", "git")  # the programs it calls
+Tracked = machine.Tracked  # a request or a QA run: what the steps that follow a stage run take
+# The QA stages whose role has no pen: the factory puts their answer under `record/qa/<id>/`, the others write their report themselves.
+QA_KEPT = runner.QA_KEPT
+QA_DAY = 86400  # a pull request opened for review longer ago starts no QA run: what piled up while the factory stood still does not run at once
+QA_TAG_CANDIDATES = 50  # the newest tags, by name, among which the base of a tag's QA run is looked for
+GITHUB_COMMENT_LIMIT = 65536  # characters of one comment; a QA report that is longer is cut, the longest part first
+NEVER_LIMIT = 2048  # characters of the recipe's `## Never` section a QA task carries
+QA_SAID_KEPT = 200  # the newest openings said to start no QA run: each is said once, however often its pull request is touched after
+RECIPE_HEADINGS = ("## Start", "## Flows", "## Release", "## Never")  # the fixed form of the recipe; one without a heading counts as none
+NO_RECIPE = "the default branch has no .factory/qa.md"  # the word of `target.json` when there is no recipe
+MATERIALS_FAILED = "the folder for the role could not be made"  # a QA stage run that failed before its role, as the design names it
 
 # What a person can do before pressing resume, by the reason the factory stopped.
 BEFORE_RESUMING = {
@@ -217,7 +246,7 @@ class Resident:
         # The runs an earlier process left, for as long as this one has not seen them live or started them itself. One that turns out to
         # have ended without a result did so while no factory looked. It is what this process saw for itself, so no role can bring it
         # about by what it writes.
-        self._inherited = {(request.id, run.id) for request in self.state.requests for run in request.runs if run.status in LIVE}
+        self._inherited = {(one.id, run.id) for one in (*self.state.requests, *self.state.qa_runs) for run in one.runs if run.status in LIVE}
         self._behind = False  # whether the machine's clock is behind the times on record
         self._protection: tuple[float, bool | None] | None = None
         self._goes_into: str | None = None  # the default branch as GitHub named it last
@@ -242,7 +271,7 @@ class Resident:
         # The time of what is recorded never goes back, also when the machine's clock does: a run that starts now has to
         # count for the state its request entered before. Only of open requests: with them cancelled, a new process goes by the
         # clock again. `last_tick` is the clock as it is, which the page compares with its own.
-        self.now = max(self._time(), *(max(one.updated_at, one.state_since) for one in self._open()), 0.0)
+        self.now = max(self._time(), *(max(one.updated_at, one.state_since) for one in (*self._open(), *self._open_qa())), 0.0)
         self._said_alive = self.clock()
         behind = self.now - self._said_alive
         if behind >= START_GRACE and not self._behind:
@@ -269,6 +298,7 @@ class Resident:
         self._connect()  # the settings may have changed
         self._trees_now = None  # and with them the repository the worktrees are of
         self._each(self._hear)  # before the board is read: a run whose id is known now is on it
+        self._each_qa(self._hear)
         self._board = self.launcher.board()
         self._mode = self.launcher.approval_mode()
         if not self._board.reachable:
@@ -279,17 +309,25 @@ class Resident:
         if self.github is not None:
             self._guard("the default branch", self._compare_bases)
             self._guard("the trigger label", self._triggers)
+            self._guard("the QA triggers", self._qa_triggers)
             self._each(self._listen)
             self._each(self._see_closed)
+            self._each_qa(self._see_closed_qa)
         self._each(self._collect)
+        self._each_qa(self._collect)
         self._each(self._go_on_for_cost)
+        self._each_qa(self._go_on_for_cost)
         self._each(self._advance)
+        self._each_qa(self._advance_qa)
         for request in sorted(self._open(), key=lambda one: (one.state != "building", one.created_at)):
             self._guard(request.id, lambda: self._start(self._request(request.id)))
+        for run in sorted(self._open_qa(), key=lambda one: one.created_at):  # after every request, oldest first
+            self._guard(run.id, lambda: self._start(self._request(run.id)))
         self._guard("the runs that were started", self._see_waits)
         if self.github is not None:
             self._guard("the labels", self._labels)
             self._each(self._mirror)
+            self._each_qa(self._mirror_qa)
         self._status(alive=True)
 
     def tidy(self) -> None:
@@ -366,8 +404,12 @@ class Resident:
     def _open(self) -> list[Request]:
         return [request for request in self.state.requests if request.state not in TERMINAL_REQUEST_STATES]
 
-    def _request(self, request_id: str) -> Request:
-        return next(request for request in self.state.requests if request.id == request_id)
+    def _request(self, request_id: str) -> Any:
+        """The request, or the QA run, with this id as the state has it now."""
+        return next(one for one in (*self.state.requests, *self.state.qa_runs) if one.id == request_id)
+
+    def _open_qa(self) -> list[QaRun]:
+        return [run for run in self.state.qa_runs if run.state not in TERMINAL_QA_STATES]
 
     def _each(self, step: Callable[[Request], None]) -> None:
         """One step for every request, each by itself: a request that cannot be moved never keeps the others from it. None for one
@@ -375,6 +417,11 @@ class Resident:
         for request in self.state.requests:
             if not _of_before(request):
                 self._guard(request.id, lambda: step(self._request(request.id)))
+
+    def _each_qa(self, step: Callable[[QaRun], None]) -> None:
+        """One step for every QA run, each by itself, as `_each` does for the requests."""
+        for run in self.state.qa_runs:
+            self._guard(run.id, lambda: step(self._request(run.id)))
 
     def _guard(self, what: str, step: Callable[[], None]) -> bool:
         """Do one step and keep what goes wrong in it from the others. Whether it was done."""
@@ -409,10 +456,15 @@ class Resident:
 
     # --- the record -------------------------------------------------------------------------------------------------
 
-    def _save(self, request: Request | None = None, cursor: dict | None = None, **changes) -> None:
-        """The state with one request put in its place (or added), saved whole."""
+    def _save(self, request: Tracked | None = None, cursor: dict | None = None, **changes) -> None:
+        """The state with one request, or one QA run, put in its place (or added), saved whole."""
         cursor = {**self.state.cursor, **(cursor or {})}
-        if request is not None:
+        if isinstance(request, QaRun):
+            if any(one.id == request.id for one in self.state.qa_runs):
+                changes["qa_runs"] = tuple(request if one.id == request.id else one for one in self.state.qa_runs)
+            else:
+                changes["qa_runs"] = (*self.state.qa_runs, request)
+        elif request is not None:
             before = next((one for one in self.state.requests if one.id == request.id), None)
             if before is None:
                 changes["requests"] = (*self.state.requests, request)
@@ -424,25 +476,31 @@ class Resident:
         self.store.save(state)
         self.state = state
 
-    def _apply(self, request: Request, kind: str, who: str, unit_id: str | None = None, **data) -> Request:
-        return machine.apply(request, Event(self.now, kind, who, unit_id, data), self.settings)
+    def _apply(self, request: Tracked, kind: str, who: str, unit_id: str | None = None, **data) -> Any:
+        event = Event(self.now, kind, who, unit_id, data)
+        if isinstance(request, QaRun):
+            return machine.apply_qa(request, event, self.settings)
+        return machine.apply(request, event, self.settings)
 
-    def _folder(self, request: Request) -> Path:
-        """Where the roles leave their files. Any role that runs can change what is in it."""
-        folder = self.root / "requests" / request.id
+    def _folder(self, request: Tracked) -> Path:
+        """Where the roles leave their files: `requests/<id>`, or `qa/<id>` for a QA run. Any role that runs can change what is in it."""
+        folder = self.root / ("qa" if isinstance(request, QaRun) else "requests") / request.id
         if not in_place(folder):
-            raise NotInForm(f"requests/{request.id} is a link, or behind one")
+            raise NotInForm(f"{folder.parent.name}/{request.id} is a link, or behind one")
         return folder
 
-    def _kept(self, request: Request) -> Path:
+    def _kept(self, request: Tracked) -> Path:
         """Where the factory keeps what it wrote itself: in the record, so no role changes it."""
         folder = self.root / _in_record(request)
         if not in_place(folder):
             raise NotInForm(f"{_in_record(request)} is a link, or behind one")
         return folder
 
-    def _left_in(self, request: Request, stage: str) -> Path:
-        """Where the outputs of a stage are. A report with a verdict is the role's answer, and the factory writes it down."""
+    def _left_in(self, request: Tracked, stage: str) -> Path:
+        """Where the outputs of a stage are. A report with a verdict is the role's answer, and the factory writes it down; of the QA stages
+        only those whose role has no pen (`QA_KEPT`): the others write their report themselves, where the next phase reads it."""
+        if STAGES[stage]["qa"]:
+            return self._kept(request) if stage in QA_KEPT else self._folder(request)
         return self._kept(request) if stage in runner.VERDICTS else self._folder(request)
 
     def _take_over(self, request: Request) -> None:
@@ -513,19 +571,23 @@ class Resident:
         save finds the action in the inbox again: it is not done a second time, and its answer is the true one. Settings
         make no event; setting the same values again changes nothing.
         """
-        def done(request: Request | None = None, **changes) -> None:
+        def taken(of: Tracked | None) -> Outcome:
+            of_qa = isinstance(of, QaRun)
+            return Outcome(action.id, self.now, True, None if of_qa or of is None else of.id, "taken", qa_run_id=of.id if of_qa else None)
+
+        def done(request: Tracked | None = None, **changes) -> None:
             self._save(request, **changes)
-            self.store.settle(Outcome(action.id, self.now, True, request.id if request is not None else None, "taken"))
+            self.store.settle(taken(request))
 
         def refuse(code: str) -> None:
-            self.store.settle(Outcome(action.id, self.now, False, action.request_id, code))
+            self.store.settle(Outcome(action.id, self.now, False, action.request_id, code, qa_run_id=action.qa_run_id))
 
-        for known in self.state.requests:
+        for known in (*self.state.requests, *self.state.qa_runs):
             for event in known.events:
                 if event.data.get("action") == action.id:
                     if event.kind == "input_changed":
                         return refuse("not_the_text_that_was_planned")
-                    return self.store.settle(Outcome(action.id, self.now, True, known.id, "taken"))
+                    return self.store.settle(taken(known))
         if action.kind == "settings":
             settings = self._changed_settings(action.data)
             return refuse("not_valid") if settings is None else done(settings=settings)
@@ -540,6 +602,20 @@ class Resident:
             except (Malformed, UnicodeEncodeError):  # half a surrogate pair, a title that is too long: it would be no better next tick
                 return refuse("not_valid")
             return done(made)
+        if action.kind == "qa_create":
+            return self._qa_create(action, done, refuse)
+        if action.kind in ("qa_cancel", "qa_resume"):
+            run = next((one for one in self.state.qa_runs if one.id == action.qa_run_id), None)
+            if run is None:
+                return refuse("unknown_qa_run")
+            if run.state in TERMINAL_QA_STATES:
+                return refuse("terminal")
+            if action.kind == "qa_cancel":
+                cancelled = self._cancel_qa(self._apply(run, "qa_cancelled", "person:page", action=action.id))
+                return self.store.settle(taken(cancelled))
+            if run.state != "needs_attention":
+                return refuse("not_needs_attention")
+            return done(self._apply(run, "resumed", "person:page", action=action.id))
         request = next((one for one in self.state.requests if one.id == action.request_id), None)
         if request is None:
             return refuse("unknown_request")
@@ -576,7 +652,10 @@ class Resident:
             return None
         # The factory sets the state labels itself. One that is also the approve label would approve every plan, and one that
         # is also the trigger would start requests: a person's three labels are never among them. GitHub ignores case.
-        names = [settings.labels.trigger, settings.labels.approve, settings.labels.stop, *(settings.labels.of_state(state) for state in REQUEST_STATES)]
+        names = [
+            settings.labels.trigger, settings.labels.approve, settings.labels.stop, settings.labels.qa_trigger,
+            *(settings.labels.of_state(state) for state in REQUEST_STATES), *(settings.labels.of_qa(word) for word in QA_LABEL_WORDS),
+        ]
         return settings if len({name.casefold() for name in names}) == len(names) else None
 
     # --- what GitHub says -------------------------------------------------------------------------------------------
@@ -778,7 +857,7 @@ class Resident:
 
     # --- the runs ---------------------------------------------------------------------------------------------------
 
-    def _label(self, request: Request, run: StageRun) -> str:
+    def _label(self, request: Tracked, run: StageRun) -> str:
         return runner.label(request.id, run.unit_id, run.stage, run.attempt)
 
     def _look(self, request: Request, run: StageRun) -> runner.Look:
@@ -806,13 +885,13 @@ class Resident:
         """Whether the run works on the step the request is at: its answer moves the request, its failure counts."""
         return (run.stage, run.unit_id) in machine.stages_of(request) and run.started_at >= self._since(request, run.unit_id)
 
-    def _hear(self, request: Request) -> None:
+    def _hear(self, request: Tracked) -> None:
         """The word on starts that were left open in an earlier tick. Without one, the board is asked by the run's label."""
         for run in request.runs:
             if run.status == "starting" and run.ref is None:
                 self._begin(self._request(request.id), run, lambda: self.launcher.came_of(self._label(request, run)))
 
-    def _collect(self, request: Request) -> None:
+    def _collect(self, request: Tracked) -> None:
         for run in request.runs:  # first: what it finds decides which of the runs below are still followed
             if run.ref is None and run.status in ("failed", "lost", "timed_out"):
                 if self._look(request, run).state not in (runner.GONE, runner.UNKNOWN):
@@ -880,7 +959,7 @@ class Resident:
             run = dataclasses.replace(run, ref=RunRef("subagent", self._board.find(self._label(request, run))), note=FOUND)
             request = self._with(request, run)
             self._save(request)
-        counts, timeout = self._counts(request, run), self.settings.stage_timeout_seconds
+        counts, timeout = self._counts(request, run), self._timeout(request)
         if look.state == runner.ENDED and look.ending == runner.COMPLETED:
             self._keep_answer(request, run)  # at once: the record is gone in an hour, and a stopped request may wait longer
         if look.state == runner.WAITING and run.status == "starting":
@@ -979,7 +1058,7 @@ class Resident:
         self._stop(request, run)  # after the record, as in `_time_out`
         return True
 
-    def _stop(self, request: Request, run: StageRun) -> bool:
+    def _stop(self, request: Tracked, run: StageRun) -> bool:
         """Ask Kiro Crew to end a run the factory gave up on, where the launcher can (`Launcher.stop`). Nothing is asked for a run whose
         id is not known. Asked for in every tick the run is seen alive, which asks Kiro Crew once: the launcher keeps what it asked.
         Asked only once the record has the run as given up: the backend ends a run only when the record says so, and it may read the
@@ -1035,12 +1114,16 @@ class Resident:
             self._fail(request, run, str(problem), note)
             return
         except WorktreeError as error:
-            if self.now - max(run.started_at, self._began) < 2 * self.settings.stage_timeout_seconds:
+            if self.now - max(run.started_at, self._began) < 2 * self._timeout(request):
                 raise  # git could not answer: ask again next tick
             self._fail(request, run, str(error), self.redact.line(error.note))
             return
         outputs = runner.outputs_of(run.stage, run.unit_id)
-        if run.stage in runner.VERDICTS:
+        if STAGES[run.stage]["qa"] and run.stage not in QA_KEPT:
+            for name in outputs:  # the role's own report, which the next phase reads as data
+                runner.mark_as_data(self._folder(request) / name, self._write)
+            outputs = tuple(f"{request.folder}/{name}" for name in outputs)
+        elif run.stage in runner.VERDICTS:
             outputs = tuple(f"{_in_record(request)}/{name}" for name in outputs)
         elif run.stage != "prepare_pr":
             for name in outputs:
@@ -1090,7 +1173,7 @@ class Resident:
         if run.stage == "review" and runner.reviewed_head(folder, run.unit_id) != request.unit(run.unit_id).pr.head:
             raise NotInForm("the review does not name the pull request's head, once, in a line of its own")
 
-    def _fail(self, request: Request, run: StageRun, why: str, note: str = "", status: str = "failed", kind: str = "run_failed", counted: bool = True) -> None:
+    def _fail(self, request: Tracked, run: StageRun, why: str, note: str = "", status: str = "failed", kind: str = "run_failed", counted: bool = True) -> None:
         """The run ended without a result: the run and what it does to the request, in one save."""
         ended = self._with(request, run, status=status, ended_at=self.now, note=(note or why) + ("" if counted else f"; {NOT_COUNTED}"))
         self._save(self._without_result(ended, run.unit_id, run, why, kind, counted=counted))
@@ -1104,7 +1187,7 @@ class Resident:
             why, data["counted"] = f"{why}; {NOT_COUNTED} ({times} so far, {machine.MAX_UNCOUNTED} are allowed)", False
         return self._apply(request, kind, who, unit_id, detail=f"{run.stage}, attempt {run.attempt}: {why}", **data)
 
-    def _not_approved(self, request: Request, run: StageRun, look: runner.Look, counts: bool, why: str = "the approval to start the run was not given", watch: bool = False) -> None:
+    def _not_approved(self, request: Tracked, run: StageRun, look: runner.Look, counts: bool, why: str = "the approval to start the run was not given", watch: bool = False) -> None:
         """The run never began, and nobody allowed it: refused, run out, gone, or taken back by the factory (`watch`: until Kiro Crew has
         let go of it, nothing starts in its place). `run_blocked_on_approval` starts the stage again, `start_retries` times per stage."""
         ended = self._with(request, run, status="blocked_on_approval", ended_at=self.now, note=self.redact.line(look.note) or why)
@@ -1112,7 +1195,7 @@ class Resident:
             ended = self._apply(ended, "run_blocked_on_approval", "factory", run.unit_id, detail=f"{run.stage}, attempt {run.attempt}: {why}", run=run.id)
         self._save(ended, cursor={"watch": self._watching(request, run)} if watch else None)
 
-    def _time_out(self, request: Request, run: StageRun, why: str, counts: bool, counted: bool = True) -> None:
+    def _time_out(self, request: Tracked, run: StageRun, why: str, counts: bool, counted: bool = True) -> None:
         """Written down, and then Kiro Crew is asked to end it where the launcher can; the roles started with the command cannot be
         stopped, and the status says so. While it lives it is watched, and nothing else starts in its request; its stage is
         started again once it is gone. One that does not count moves nothing: the request went on without it, or was stopped.
@@ -1138,7 +1221,7 @@ class Resident:
         that is not above the one the request stopped at changes nothing, whatever the amount does."""
         if request.state != "needs_attention" or request.attention is None or request.attention.reason != "cost_ceiling":
             return
-        ceiling = self.settings.cost_ceiling_usd
+        ceiling = self._ceiling(request)
         stopped_at = next((one.data.get("ceiling") for one in reversed(request.events) if one.kind == "cost_ceiling_reached"), None)
         if isinstance(stopped_at, (int, float)) and not isinstance(stopped_at, bool) and ceiling <= stopped_at:
             return
@@ -1480,9 +1563,14 @@ class Resident:
         cannot pass one on, so the record says what reached Kiro Crew and not what was meant."""
         return self.settings.effort_of(role) if self.launcher.takes_effort else ""
 
-    def _start(self, request: Request) -> None:
-        if self.github is None or not self._one_base or _of_before(request) or (request.approval is None and request.input is None):
-            return  # without GitHub nothing could be finished (the status says there is no token); without a snapshot there is nothing to read
+    def _start(self, request: Tracked) -> None:
+        """The stages of a request, or of a QA run, that are due: each with its own checks of the places that are free, of the cost and of
+        running alone; a QA run under its own limits (`_timeout`, `_ceiling`), and with `qa_function`, which starts the product and drives its
+        screens, alive once across all the QA runs."""
+        if self.github is None or not self._one_base or _of_before(request):
+            return  # without GitHub nothing could be finished (the status says there is no token)
+        if isinstance(request, Request) and request.approval is None and request.input is None:
+            return  # without a snapshot there is nothing to read
         for stage, unit_id in machine.stages_due(request):
             if "kiro_crew_busy" in self._warnings:
                 return  # it said so in this tick, and would say it again
@@ -1501,10 +1589,12 @@ class Resident:
                 return
             if self._alive_runs() >= self.settings.max_parallel_runs:
                 return
-            cost, ceiling = self.cost_of(request, self.now), self.settings.cost_ceiling_usd
+            cost, ceiling = self.cost_of(request, self.now), self._ceiling(request)
             if cost.cost + cost.estimated >= ceiling:
                 self._save(self._apply(request, "cost_ceiling_reached", "factory", detail=f"{cost.cost + cost.estimated:.2f} of {ceiling:.2f} US dollars are spent", ceiling=ceiling))
                 return
+            if stage == "qa_function" and self._qa_function_lives(request.id):
+                continue  # the product's port and the browser are one run's at a time; the other stages of the phase go on
             role = STAGES[stage]["role"]
             model, _can_write, shell = self._role(role)
             if (shell or self.launcher.approves_tools) and runner.asks_before_tools(self._mode):
@@ -1521,6 +1611,19 @@ class Resident:
             self._save(request)
             self._spawn(request, run)
 
+    def _timeout(self, request: Tracked) -> int:
+        """How long one stage run may take, and how long a run that lives on is waited for: a QA run has its own, for the product its
+        `qa_function` starts and drives."""
+        return self.settings.qa_stage_timeout_seconds if isinstance(request, QaRun) else self.settings.stage_timeout_seconds
+
+    def _ceiling(self, request: Tracked) -> float:
+        """The cost a request, or a QA run, may reach before it stops."""
+        return self.settings.qa_cost_ceiling_usd if isinstance(request, QaRun) else self.settings.cost_ceiling_usd
+
+    def _qa_function_lives(self, but: str) -> bool:
+        """Whether a `qa_function` run of another QA run is starting or running."""
+        return any(one.stage == "qa_function" and one.status in LIVE for run in self.state.qa_runs if run.id != but for one in run.runs)
+
     def _see_waits(self) -> None:
         """Whether a run that was started in this tick waits for a person, written down before the issue and the status are.
 
@@ -1528,7 +1631,7 @@ class Resident:
         read before the start, so it is read once more, for this alone. When it cannot be read, or says something else, nothing
         changes: the next tick follows the run as always."""
         started = [
-            (request.id, run) for request in self.state.requests for run in request.runs
+            (request.id, run) for request in (*self.state.requests, *self.state.qa_runs) for run in request.runs
             if (request.id, run.id) in self._asked_for and run.status == "starting" and run.ref is not None
         ]
         if not started:
@@ -1541,7 +1644,7 @@ class Resident:
     def _spawn(self, request: Request, run: StageRun) -> None:
         """Start a run that is written down already."""
         try:
-            task = self._prepare(request, run)
+            task = self._prepare_qa(request, run) if isinstance(request, QaRun) else self._prepare(request, run)
         except (NotStarted, WorktreeError) as error:
             self._fail(request, run, str(error), self.redact.line(error.note))
             return
@@ -1554,7 +1657,7 @@ class Resident:
         # The time of the start is that of the command, not of the tick: a clone before it may have taken minutes, and a process
         # that comes after this one waits START_GRACE from here before it starts the run again.
         run = dataclasses.replace(run, started_at=self._time())
-        request = self._with(request, run)
+        request = self._with(self._request(request.id), run)  # as it is now: the materials of a QA run were written down meanwhile
         self._save(request)
         self._asked_for.add((request.id, run.id))
         self._inherited.discard((request.id, run.id))  # also under an id an earlier process used, this start is its own
@@ -1629,7 +1732,7 @@ class Resident:
         request that is not taken over: nobody writes down that it ended."""
         count = 0
         watched = self.state.cursor.get("watch", [])
-        for request in self.state.requests:
+        for request in (*self.state.requests, *self.state.qa_runs):
             for run in request.runs:
                 if run.status in LIVE and self._counts(request, run) and not _of_before(request):
                     count += 1
@@ -1648,7 +1751,7 @@ class Resident:
             return any(self._may_come(run) for run in others)
         if runner.WAITING in looks:
             return True  # a person has it in hand, for as long as they like; the status says so
-        if self.now - max(request.updated_at, self._began) >= self.settings.stage_timeout_seconds:
+        if self.now - max(request.updated_at, self._began) >= self._timeout(request):
             if runner.RUNNING in looks:
                 self._save(self._apply(request, "run_timed_out", "clock", unit_id, detail="an earlier run is still alive, so nothing was started in its place"))
             else:  # the run may be one of an earlier unit; what waits is this one
@@ -1656,6 +1759,486 @@ class Resident:
                 why = "it still waits for a free place in Kiro Crew" if held == runner.QUEUED else "Kiro Crew does not say whether it still lives"
                 self._save(self._without_result(request, unit_id, others[looks.index(held)], f"{why}, so nothing was started in its place", "run_timed_out", "clock", counted=False))
         return True
+
+
+    # --- QA runs (docs/factory.md, section 17) ------------------------------------------------------------------------
+
+    def _qa_triggers(self) -> None:
+        """New QA runs from GitHub: a pull request opened for review by someone with write permission, the QA label a maintainer set,
+        and a new tag. Each source keeps its own cursor, as `_triggers` does, and what was seen and did not run is remembered, so it is
+        said once."""
+        self._qa_openings()
+        self._qa_labels()
+        self._qa_tags()
+
+    def _qa_openings(self) -> None:
+        """A run for every pull request opened for review since the last look, when its author may run code here. The first look only
+        sets the cursor: what is open then does not run, a person asks for it with the label. The pull requests come by the time they
+        were last touched, so the cursor moves along that, and an event is remembered until the cursor has passed its pull request."""
+        cursor = self.state.cursor
+        if "qa_pr_since" not in cursor:
+            self._save(cursor={"qa_pr_since": self.now, "qa_pr_from": self.now, "qa_pr_seen": {}, "qa_pr_said": []})
+            return
+        if not self.settings.qa_on_pull_requests:
+            return
+        was = since = float(cursor["qa_pr_since"])
+        first_look = float(cursor.get("qa_pr_from", since))
+        seen = dict(cursor.get("qa_pr_seen", {}))  # "<number>:<event id or open>" -> the pull request's updated_at when it was last seen
+        said = saved = list(cursor.get("qa_pr_said", []))  # the keys of the openings said to start no run, newest last: each is said once
+        unread = False
+        for opening in sorted(self.github.pull_request_openings(since), key=lambda one: (one.updated_at, one.at, one.number)):
+            key, made = f"{opening.number}:{opening.origin}", None
+            if key not in seen:
+                origin = f"qa:{self.settings.repo}:pull:{opening.number}:{opening.origin}"
+                why = self._qa_opening_skipped(opening, origin, first_look)
+                if why is not None:
+                    if key not in said:
+                        self._say(f"pull request {opening.number}: its opening (event {opening.origin}) starts no QA run: {why}")
+                        said = (said + [key])[-QA_SAID_KEPT:]
+                else:
+                    source = QaSource("pull_request", self.settings.repo, opening.number, None, None, opening.url, opening.author, opening.event_id, origin)
+                    data = {"number": opening.number, "event": opening.event, "at": opening.at}
+                    try:
+                        made = self._new_qa_run(source, opening.head, opening.title, f"person:{opening.author}", data)
+                    except StaleState:
+                        raise
+                    except Exception as error:  # noqa: BLE001 - said, and tried again next tick
+                        unread = True
+                        self._warnings.add("github_unreachable" if isinstance(error, GitHubError) else "request_step_failed")
+                        self._say(f"pull request {opening.number}: its QA run could not be made: {type(error).__name__}: {error}")
+                        continue
+            if not unread:
+                since = max(since, opening.updated_at - 1)
+            before = dict(seen)
+            seen = {known: at for known, at in {**seen, key: opening.updated_at}.items() if at >= since - 1}
+            if made is not None or since != was or seen != before or said != saved:
+                self._save(made, cursor={"qa_pr_since": since, "qa_pr_seen": seen, "qa_pr_said": said})
+                was, saved = since, said
+
+    def _qa_opening_skipped(self, opening: PullRequestOpening, origin: str, first_look: float) -> str | None:
+        """Why this opening of a pull request starts no QA run, or None. `first_look` is when the factory first read the openings: what
+        was open then is not run, however often the pull request is touched after."""
+        if not opening.authorized:
+            return f"its author has no write permission here, or is not a person; a maintainer sets the label `{self.settings.labels.qa_trigger}` to run QA on it"
+        if opening.branch.startswith("factory/") and not self.settings.qa_factory_prs:
+            return "its branch is the factory's own, and the setting qa_factory_prs is off"
+        if opening.at < first_look - 1:
+            return "it was opened for review before the factory first looked; set the label to run QA on it"
+        if self.now - opening.at > QA_DAY:
+            return "it is older than a day; set the label to run QA on it now"
+        if any(one.source.origin == origin for one in self.state.qa_runs):
+            return "it made a run before"
+        return self._qa_run_exists(opening.number, opening.head)
+
+    def _qa_run_exists(self, number: int, head: str) -> str | None:
+        if any(one.source.pr_number == number and one.head == head for one in self.state.qa_runs):
+            return f"a QA run of {head[:12]} on this pull request exists"
+        return None
+
+    def _qa_labels(self) -> None:
+        """A run for every QA label a maintainer set on a pull request, at the head they saw: one whose branch was pushed to since is
+        stale and runs nothing. A label by someone without write permission is said in the log alone. The label counts whatever its age."""
+        since = float(self.state.cursor.get("qa_label_since", 0.0))
+        seen = dict(self.state.cursor.get("qa_label_seen", {}))
+        unread, label = False, self.settings.labels.qa_trigger
+        for found in self.github.qa_label_events(since):
+            event = found.event
+            if str(event.event_id) in seen:
+                continue
+            made, origin = None, f"qa:{self.settings.repo}:label:{event.issue}:{event.event_id}"
+            if not event.authorized:
+                why = "set without write permission"
+            elif found.stale:
+                why = "the branch was pushed to after it was set; take it off and set it again to run QA on the head of now"
+            elif any(one.source.origin == origin for one in self.state.qa_runs):
+                why = "it made a run before"
+            else:
+                why = self._qa_run_exists(event.issue, found.head)
+            if why is not None:
+                self._say(f"pull request {event.issue}: the label `{label}` (event {event.event_id}) starts no QA run: {why}")
+            else:
+                source = QaSource("label", self.settings.repo, event.issue, None, None, found.url, event.actor, event.event_id, origin)
+                data = {"number": event.issue, "event_id": event.event_id, "at": event.at}
+                try:
+                    made = self._new_qa_run(source, found.head, found.title, f"person:{event.actor}", data)
+                except StaleState:
+                    raise
+                except Exception as error:  # noqa: BLE001 - said, and tried again next tick
+                    unread = True
+                    self._warnings.add("github_unreachable" if isinstance(error, GitHubError) else "request_step_failed")
+                    self._say(f"pull request {event.issue}: its QA run could not be made: {type(error).__name__}: {error}")
+                    continue
+            if not unread:
+                since = max(since, event.at - 1)
+            seen = {known: at for known, at in {**seen, str(event.event_id): event.at}.items() if at > since}
+            self._save(made, cursor={"qa_label_since": since, "qa_label_seen": seen})
+
+    def _qa_tags(self) -> None:
+        """A run for every new tag whose name matches the pattern. Tags carry no time, so the first look remembers every name and runs
+        none; from then on a name that is not remembered is new. A tag moved to another commit is not seen. An empty pattern reads
+        nothing and forgets the names, so that a pattern set again begins with a look that runs nothing."""
+        known, pattern = self.state.cursor.get("qa_tags_seen"), self.settings.qa_tag_pattern
+        if not pattern:
+            if known is not None:
+                self._save(cursor={"qa_tags_seen": None})
+            return
+        tags = self._git().tags()
+        if known is None:
+            self._save(cursor={"qa_tags_seen": sorted(tags)})
+            return
+        remembered = set(known)
+        for name in sorted(name for name in tags if name not in remembered):
+            made = None
+            if fnmatch.fnmatchcase(name, pattern):
+                origin = f"qa:{self.settings.repo}:tag:{name}"
+                if any(one.source.origin == origin for one in self.state.qa_runs):  # the names were lost, not the run: never made anew
+                    self._say(f"tag {name}: it made a run before; the name is remembered again")
+                    remembered.add(name)
+                    self._save(cursor={"qa_tags_seen": sorted(remembered)})
+                    continue
+                url = f"https://github.com/{self.settings.repo}/commit/{tags[name]}"
+                source = QaSource("tag", self.settings.repo, None, name, None, url, "github", None, origin)
+                try:
+                    made = self._new_qa_run(source, tags[name], name, "github", {"tag": name})
+                except StaleState:
+                    raise
+                except Exception as error:  # noqa: BLE001 - said, and tried again next tick: the name is not remembered yet
+                    self._warnings.add("github_unreachable" if isinstance(error, GitHubError) else "request_step_failed")
+                    self._say(f"tag {name}: its QA run could not be made: {type(error).__name__}: {error}")
+                    continue
+            remembered.add(name)
+            self._save(made, cursor={"qa_tags_seen": sorted(remembered)})
+
+    def _qa_create(self, action: Action, done: Callable, refuse: Callable) -> None:
+        """The page's form: GitHub says what commit the target names, and a `received` run is made of it. Nothing is written to GitHub
+        for it, ever. The same head may run again from here, unless a run of it is still going."""
+        if self.github is None:
+            raise Later  # the target is GitHub's to resolve: the press waits for the connection
+        repo, target = self.settings.repo, action.data["target"]
+        if not repo:
+            return refuse("other_repo")
+        found = self.github.resolve(target, self._git().tags())
+        if found is None:
+            return refuse("qa_target_not_found")
+        if any(one.head == found.head and one.state not in TERMINAL_QA_STATES for one in self.state.qa_runs):
+            return refuse("qa_running")
+        source = QaSource("page", repo, found.pr_number, found.tag, found.ref, found.url, "page", None, f"qa:{repo}:page:{action.id}")
+        try:
+            made = self._new_qa_run(source, found.head, target, "person:page", {"action": action.id, "target": target})
+        except Malformed:
+            return refuse("not_valid")
+        return done(made)
+
+    def _new_qa_run(self, source: QaSource, head: str, title: str, by: str, data: dict) -> QaRun:
+        """A `received` QA run. Its id comes from the origin, so the same cause makes it once; its two folders are made, empty."""
+        run_id = f"qa-{hashlib.sha256(source.origin.encode()).hexdigest()[:12]}"
+        run = QaRun(
+            id=run_id, source=source, head=head, base=None, title=self.redact.line(title, 200) or source.origin.rpartition(":")[2], state="received",
+            created_at=self.now, updated_at=self.now, folder=f"qa/{run_id}", recipe=None, runs=(), events=(Event(self.now, "created", by, None, data),),
+            verdicts=(), verdict=None, attention=None, stage_failures=0, resume_to=None, state_since=self.now,
+        )
+        _private(self.root / "qa")
+        self._clear(self._kept(run))  # nothing in there can be of a run that is only made now
+        self._clear(self._folder(run))
+        return run
+
+    def _see_closed_qa(self, run: QaRun) -> None:
+        """The pull request of a QA run was closed without a merge: the run is cancelled, and its roles that live are asked to stop. A
+        merged one goes on, and its report is put on the merged pull request."""
+        if run.source.pr_number is None or run.state in TERMINAL_QA_STATES:
+            return
+        found = self._pr(run.source.pr_number)
+        if not found.closed or found.merged_sha is not None:
+            return
+        detail = f"pull request {found.number} was closed without a merge"
+        self._cancel_qa(self._apply(run, "qa_cancelled", "github", merged=False, number=found.number, detail=detail))
+
+    def _cancel_qa(self, run: QaRun) -> QaRun:
+        """A cancelled QA run, written down; then every role of it that lives is asked to stop (`_stop`), and watched until it is gone."""
+        live = [one for one in run.runs if one.status in LIVE and one.ref is not None]
+        self._save(run, cursor={"watch": self._watching(run, *live)} if live else None)
+        for one in live:
+            self._stop(run, one)
+        return run
+
+    def _advance_qa(self, run: QaRun) -> None:
+        """Move a QA run on as far as it goes without a role: `received` to `checking`, and a phase whose reports are all in form to the
+        next, with their verdicts. The last one brings the run's verdict and the composed report."""
+        if run.state == "received":
+            self._save(self._apply(run, "qa_started", "factory"))
+            return
+        if run.state not in ("checking", "judging"):
+            return
+        stages, due = machine.stages_of(run), machine.stages_due(run)
+        if any(pair in due for pair in stages) or any(one.status in LIVE and (one.stage, None) in stages for one in run.runs):
+            return
+        verdicts = []
+        for stage, _unit in stages:
+            last = next(one for one in reversed(run.runs) if one.stage == stage and one.status == "finished")
+            try:
+                self._form(run, last)
+                folder = self._left_in(run, stage)
+                summary = self.redact.line(runner.summary(stage, folder), runner.SUMMARY_LIMIT)
+                verdicts.append({"stage": stage, "verdict": runner.verdict(stage, folder, None), "summary": summary or "(no summary)"})
+            except NotInForm as problem:
+                # What a finished stage left was changed or taken away since. The stage is done again, and it counts as a failure.
+                spoiled = self._with(run, last, status="failed", note=str(problem))
+                self._save(self._apply(spoiled, "run_failed", "factory", detail=f"{stage}, attempt {last.attempt}: {problem}", run=last.id))
+                return
+        after = self._apply(run, "checking_done" if run.state == "checking" else "judging_done", "factory", verdicts=verdicts)
+        if after.state == "reported":
+            self._write_reports(after)  # before the state says so: a process that dies between the two composes it again
+        self._save(after)
+
+    def _no_recipe_line(self, run: QaRun) -> str:
+        """The report's word on a run without a recipe, from what `_materials` wrote in `target.json`: the default branch has none,
+        or it has one that is too large or lacks one of its headings."""
+        try:
+            note = runner.read_json(self._kept(run) / "target.json").get("recipe")
+        except NotInForm:
+            note = None
+        if not isinstance(note, str) or note == NO_RECIPE:
+            return "The default branch has no QA recipe (`.factory/qa.md`), so no screen was driven."
+        return f"The QA recipe of the default branch was not used, so no screen was driven: {note.partition('; it is not used')[0]}."
+
+    def _write_reports(self, run: QaRun) -> None:
+        """The report whole for the page, as plain Markdown; and for GitHub, with its escaping, cut to what one comment may hold once
+        `upsert_qa_comment` has put the run's mark and a line break before it."""
+        kept = self._kept(run)
+        self._write(kept / "report.md", self._qa_report(run))
+        self._write(kept / "report-github.md", self._qa_report(run, GITHUB_COMMENT_LIMIT - len(qa_comment_mark(run.id)) - 1, for_github=True))
+
+    def _qa_report(self, run: QaRun, limit: int | None = None, for_github: bool = False) -> str:
+        """The report of a QA run: what it is of, the whole run's verdict, the table of the five stages, and every report whole in a
+        block of code, redacted and with its hidden characters marked. With `limit`, cut to that many characters, the longest first.
+        For the page it is plain Markdown: the cells as they are, a heading per stage. For GitHub (`for_github`) it has the escaping a
+        comment needs: every sign of a cell an entity inside `<code>`, each report folded in `<details>`."""
+        lines = [_origin(run.id, "report", 1).rstrip("\n"), "", f"QA of {run.head} {self._qa_target(run)}.", f"Verdict: {run.verdict or 'NOT-READY'}"]
+        if run.recipe is False:
+            lines.append(self._no_recipe_line(run))
+        lines += ["", "| Stage | Role | Verdict | Summary |", "|---|---|---|---|"]
+        for stage in QA_STAGES:
+            got = run.verdict_of(stage)
+            cell = (self._cell if for_github else self._plain_cell)(got.summary) if got else ""
+            lines.append(f"| {stage} | {STAGES[stage]['role']} | {got.verdict if got else ''} | {cell} |")
+        texts = []
+        for stage in QA_STAGES:
+            try:
+                text = runner.handed_text(self._left_in(run, stage) / runner.outputs_of(stage, None)[0]).removeprefix(runner.as_data(""))
+            except NotInForm:
+                text = "(The report of this stage cannot be read.)"
+            texts.append((stage, *self._shown(text)))
+
+        def whole(room: int | None) -> str:
+            made = list(lines)
+            for stage, shown, hidden in texts:
+                title = f"{stage} ({STAGES[stage]['role']})"
+                made += ["", f"<details><summary>{title}</summary>", ""] if for_github else ["", f"### {title}", ""]
+                if hidden:
+                    made.append(f"Characters drawn as nothing or turning the text, and long runs of blanks: {hidden}, each shown as a mark such as `[U+202E]`.")
+                    made.append("")
+                code, cut = block(shown, room)
+                made.append(code)
+                if cut:
+                    made.append("(Cut here: the rest is on the factory's page.)")
+                if for_github:
+                    made += ["", "</details>"]
+            return "\n".join(made) + "\n"
+
+        report = whole(None)
+        if limit is None or len(report) <= limit:
+            return report
+        sizes = [len(shown) for _stage, shown, _hidden in texts]
+        frame = len(report) - sum(sizes)
+        low, high = 0, max(sizes)
+        while low < high:  # the largest size every report may keep, so that the whole fits
+            middle = (low + high + 1) // 2
+            if sum(min(size, middle) for size in sizes) + frame <= limit:
+                low = middle
+            else:
+                high = middle - 1
+        room = low
+        while True:
+            report = whole(room)
+            if len(report) <= limit or room == 0:
+                return report
+            room = room * 9 // 10  # the blocks break long lines, which `block` counts another way
+
+    def _qa_target(self, run: QaRun) -> str:
+        source = run.source
+        if source.pr_number is not None:
+            return f"on pull request #{source.pr_number}"
+        if source.tag is not None:
+            return f"on tag {source.tag}"
+        return f"on {source.ref}"
+
+    def _prepare_qa(self, run: QaRun, stage: StageRun) -> str:
+        """The worktree at the head, the materials the factory makes once for the run (`_materials`), a clean place for the report; the
+        task text, with the recipe's `## Never` as the maintainers wrote it. A worktree or materials that cannot be made fail the run."""
+        folder, kept, trees = self._folder(run), self._kept(run), self._git()
+        try:
+            if run.recipe is None:
+                run = self._materials(run)
+            worktree = trees.qa_path(run.id)
+            if not worktree.is_dir():
+                worktree = trees.fresh_qa(run.id, run.head, run.source.pr_number)
+        except (WorktreeError, GitHubError) as error:
+            said = f"{error}" + (f": {error.note}" if getattr(error, "note", "") else "")
+            raise NotStarted(MATERIALS_FAILED, self.redact.line(said)) from error
+        for name in runner.outputs_of(stage.stage, None):
+            self._clear(self._left_in(run, stage.stage) / name)  # what is there after the run is this run's
+        never = self._never_of(kept / "recipe.md") if run.recipe else ""
+        can_write = self._role(stage.role)[1]
+        return briefs.task(stage.stage, self._label(run, stage), folder, kept, None, can_write, trees.clone, worktree, "", self.settings.default_branch, run.head, True, never)
+
+    def _materials(self, run: QaRun) -> QaRun:
+        """Once per run, before its first role: the worktree at the head, and under `record/qa/<id>/` what the roles read and cannot
+        change: the target, the pull request's or the tag's text, the change and the commits since the base, the checks of the head,
+        and the recipe of the default branch. Every text is marked as data. The run on record then knows its base and whether there
+        is a recipe."""
+        kept, trees, source = self._kept(run), self._git(), run.source
+        trees.fresh_qa(run.id, run.head, source.pr_number)
+        if source.pr_number is not None:
+            text = self.github.pull_request_text(source.pr_number)
+            self._write(kept / "pr.md", f"{_INPUT_STARTS}{' '.join(text.title.split())}\n\n{text.body}\n")
+            about = {"notice": runner.DATA_MARK, "number": text.number, "author": text.author, "author_type": text.author_type, "draft": text.draft,
+                     "base_ref": text.base_ref, "head": text.head, "url": text.url}
+            self._write(kept / "pr.json", json.dumps(about, ensure_ascii=False, indent=1) + "\n")
+            base = trees.merge_base(run.head)
+        elif source.tag is not None:
+            text = self.github.tag_text(source.tag)
+            self._write(kept / "tag.md", runner.as_data(f"\nTag: {source.tag}\n\n{text.message}\n"))
+            pattern = self.settings.qa_tag_pattern
+            candidates = sorted((name, sha) for name, sha in trees.tags().items() if not pattern or fnmatch.fnmatchcase(name, pattern))
+            nearest = trees.tag_base(run.head, dict(candidates[-QA_TAG_CANDIDATES:]))
+            base = nearest[1] if nearest is not None else None
+        else:
+            base = trees.merge_base(run.head)
+        if base is not None:
+            self._write(kept / "diff.patch", runner.as_data(trees.qa_diff(base, run.head)))
+            self._write(kept / "commits.txt", runner.as_data(trees.qa_commits(base, run.head)))
+        self._write(kept / "ci.txt", runner.as_data(self._checks_to_read(run.head)))
+        recipe, recipe_note = None, None
+        try:
+            recipe = trees.recipe()
+        except WorktreeError as error:
+            recipe_note = str(error)
+        if recipe is not None:
+            missing = [name for name in RECIPE_HEADINGS if not any(line.strip() == name for line in recipe.splitlines())]
+            if missing:  # the form is fixed (section 17.3): a recipe without it is none
+                recipe, recipe_note = None, f"the QA recipe `{RECIPE_PATH}` has no {', '.join(f'`{name}`' for name in missing)} heading"
+        if recipe_note is not None:
+            recipe_note = self.redact.line(f"{recipe_note}; it is not used, and no screen is driven")
+            self._say(f"{run.id}: {recipe_note}")
+        if recipe is not None:
+            self._write(kept / "recipe.md", runner.as_data(recipe))
+        target = {"notice": runner.DATA_MARK, "source": to_json(source), "head": run.head, "base": base, "url": source.url, "read_at": _utc(self.now),
+                  "recipe": "recipe.md" if recipe is not None else recipe_note or NO_RECIPE}
+        self._write(kept / "target.json", json.dumps(target, ensure_ascii=False, indent=1) + "\n")
+        run = dataclasses.replace(run, base=base, recipe=recipe is not None)
+        self._save(run)
+        return run
+
+    def _checks_to_read(self, head: str) -> str:
+        """The checks of the head in one line, as the review's `ci.txt` has them; that they could not be read, when they could not."""
+        try:
+            checks = self._checks_of(head)
+        except GitHubError as error:
+            return f"The checks of {head} could not be read: {self.redact.line(str(error))}\n"
+        failed = f" Failed: {', '.join(checks.failed)}." if checks.failed else ""
+        return f"Checks of {head}: {checks.result}. Checks seen: {checks.total}.{failed}\n"
+
+    def _never_of(self, path: Path) -> str:
+        """The `## Never` section of the recipe as the factory kept it: what the maintainers say a QA role never does here. Capped and
+        redacted; the one text of a person a task carries as a rule and not as data."""
+        try:
+            text = runner.handed_text(path).removeprefix(runner.as_data(""))
+        except NotInForm:
+            return ""
+        kept, inside = [], False
+        for line in text.splitlines():
+            if _HEADING.match(line):
+                inside = line.strip() == "## Never"
+                continue
+            if inside:
+                kept.append(line)
+        return self.redact("\n".join(kept).strip())[:NEVER_LIMIT]
+
+    def _mirror_qa(self, run: QaRun) -> None:
+        """The QA run on GitHub: on its pull request one comment (`QA is checking <head>.`, the report at the end) and the label
+        `qa:checking`, `qa:ready` or `qa:not-ready`, which the newest run of the pull request owns; on a tag's commit one comment with
+        the report, at the end. A run from the page writes nothing. Each only when it changed, as `_mirror` does; the report of a tag is
+        written down as sent before it goes, since nothing would find it again."""
+        source = run.source
+        if source.repo != self.settings.repo or source.kind == "page":
+            return
+        ledger, folder = self._ledger(run), self._kept(run)
+
+        def note(**changes) -> None:
+            ledger.update(changes)
+            self._write(folder / "mirror.json", json.dumps(ledger, indent=1) + "\n")
+
+        if source.pr_number is not None:
+            pr = source.pr_number
+            newest = max((one for one in self.state.qa_runs if one.source.pr_number == pr), key=lambda one: (one.created_at, one.id))
+            label = self._qa_label(run)
+            if newest.id == run.id and ledger.get("label", "") != (label or ""):
+                self.github.set_qa_label(pr, label)
+                note(label=label or "")
+            if run.state in TERMINAL_QA_STATES and ledger.get("text_state") == run.state:
+                return  # its last word is on the pull request, and a run that ended says nothing new: the report is not read again
+            if run.state == "reported":
+                path = folder / "report-github.md"
+                if not path.is_file():
+                    self._write_reports(run)
+                text = runner.handed_text(path)
+            else:
+                path, text = folder / "qa-comment.md", self._qa_comment(run)
+            digest = hashlib.sha256(text.encode()).hexdigest()
+            if ledger.get("text_hash") != digest:
+                if run.state != "reported":
+                    self._write(path, text)
+                known = ledger.get("comment_id") or self.github.find_qa_comment(pr, run.id)
+                try:
+                    comment_id = self.github.upsert_qa_comment(pr, run.id, str(path), known)
+                except GitHubError:
+                    note(comment_id=None)  # deleted, perhaps: look for it again next tick
+                    raise
+                note(comment_id=comment_id, text_hash=digest, text_state=run.state)
+            elif ledger.get("text_state") != run.state:
+                note(text_state=run.state)
+        elif source.tag is not None and run.state == "reported" and ledger.get("report") is None:
+            path = folder / "report-github.md"
+            if not path.is_file():
+                self._write_reports(run)
+            note(report="sending")
+            try:
+                self.github.comment_on_commit(run.head, str(path))
+            except WriteDeferred:
+                note(report=None)  # this one was surely not made
+                raise
+            note(report="sent")
+
+    def _qa_label(self, run: QaRun) -> str | None:
+        """The label of the run's pull request: none once it is cancelled."""
+        labels = self.settings.labels
+        if run.state == "cancelled":
+            return None
+        if run.state == "reported":
+            return labels.of_qa("ready" if run.verdict == "READY" else "not-ready")
+        return labels.of_qa("checking")
+
+    def _qa_comment(self, run: QaRun) -> str:
+        """The one comment of a QA run on its pull request, before the report takes its place."""
+        lines = [_origin(run.id, "status", 1).rstrip("\n"), ""]
+        if run.state == "cancelled":
+            lines.append(f"QA of {run.head} was cancelled.")
+        elif run.state == "needs_attention" and run.attention is not None:
+            lines.append(f"QA stopped and waits for a person on the factory's page. Why: `{run.attention.reason}`. {self._public(run.attention.detail)}")
+            lines.append(BEFORE_RESUMING[run.attention.reason])
+        else:
+            lines.append(f"QA is checking {run.head}.")
+        return "\n".join(lines) + "\n"
 
     # --- the issue --------------------------------------------------------------------------------------------------
 
@@ -1665,7 +2248,7 @@ class Resident:
             self.github.ensure_labels(self.settings.labels)
             self._save(cursor={"labels": wanted})
 
-    def _ledger(self, request: Request) -> dict:
+    def _ledger(self, request: Tracked) -> dict:
         try:
             return runner.read_json(self._kept(request) / "mirror.json")
         except NotInForm:
@@ -1810,6 +2393,11 @@ class Resident:
     def _cell(self, text: str) -> str:
         return literal(self._shown(text)[0])
 
+    def _plain_cell(self, text: str) -> str:
+        """One cell of a table on the factory's page, plain Markdown: redacted, its hidden characters marked, and `|` alone escaped,
+        as it would end the cell."""
+        return " ".join(self._shown(text)[0].split()).replace("|", "\\|")
+
     def _report(self, request: Request) -> str:
         lines = [_origin(request.id, "report", 1), "Every pull request of this request is merged.", ""]
         lines += [f"- {unit.spec.id}: {self._cell(unit.spec.title)}: {unit.pr.url}" for unit in request.units]
@@ -1837,6 +2425,12 @@ class Resident:
                 continue
             if not any(run.unit_id == unit_id and (run.status in LIVE or [request_id, run.id] in watched) for run in request.runs):
                 self._guard(f"the worktree of {request_id} {unit_id}", lambda: trees.remove(request_id, unit_id))
+        for run_id in trees.left_qa():
+            run = next((one for one in self.state.qa_runs if one.id == run_id), None)
+            if run is None or run.state not in TERMINAL_QA_STATES:
+                continue  # one that waits for a person keeps its code; one nobody knows is not touched
+            if not any(one.status in LIVE or [run_id, one.id] in watched for one in run.runs):
+                self._guard(f"the worktree of {run_id}", lambda: trees.remove_qa(run_id))
 
     def _status(self, alive: bool) -> None:
         try:
@@ -1908,17 +2502,20 @@ def _opened(root: Path, folder: Path) -> Iterator[int]:
         os.close(at)
 
 
-def _in_record(request: Request) -> str:
-    """The folder of `Resident._kept`, seen from the factory's own."""
-    return f"{RECORD}/requests/{request.id}"
+def _in_record(request: Tracked) -> str:
+    """The folder of `Resident._kept`, seen from the factory's own: `record/requests/<id>`, or `record/qa/<id>` for a QA run."""
+    return f"{RECORD}/{'qa' if isinstance(request, QaRun) else 'requests'}/{request.id}"
 
 
-def _of_before(request: Request) -> bool:
-    """Whether a request still is as an earlier version left it: `Resident._take_over` has not been able to take it over."""
-    return request.input is not None and not request.input.body_path.startswith(f"{RECORD}/")
+def _of_before(request: Tracked) -> bool:
+    """Whether a request still is as an earlier version left it: `Resident._take_over` has not been able to take it over. Never a QA
+    run: no earlier version had them."""
+    taken = getattr(request, "input", None)
+    return taken is not None and not taken.body_path.startswith(f"{RECORD}/")
 
 
 _INPUT_STARTS = runner.as_data("\nTitle: ")
+_HEADING = re.compile(r"#{1,6}\s")  # a Markdown heading, as the QA recipe's sections begin
 
 
 def _source_to_read(request: Request) -> str:

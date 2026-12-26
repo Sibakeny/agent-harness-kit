@@ -23,11 +23,12 @@ are not counted.
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Callable
+import re
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from typing import Protocol
 
-from .model import _LABEL, _REPO, _SHA, _SHA256, Cost, Labels, Malformed, Request, _matches, _text, _time, approval_at_or_after
+from .model import _LABEL, _QA_RUN_ID, _REPO, _SHA, _SHA256, Cost, Labels, Malformed, QaRun, Request, _matches, _text, _time, approval_at_or_after, check_qa_target
 
 ACTOR_TYPES = ("User", "Bot", "Organization", "Mannequin")  # GitHub's `type` of an actor
 PERMISSIONS = ("admin", "maintain", "write", "triage", "read", "none")  # `collaborators/{login}/permission`, or none
@@ -36,10 +37,21 @@ CHECK_RESULTS = ("green", "red", "pending")
 MERGE_RESULTS = ("merged", "not_mergeable", "other_head", "behind")
 # Writes that move the state wait for the budget with the state where it is; the others are mirrors that are only late.
 STATE_MOVING_WRITES = ("create_pr", "edit_pr", "mark_ready", "merge")
-MIRROR_WRITES = ("set_state_label", "remove_label", "ensure_labels", "upsert_status_comment", "final_report")
+MIRROR_WRITES = ("set_state_label", "remove_label", "ensure_labels", "upsert_status_comment", "final_report", "comment_on_commit", "upsert_qa_comment", "set_qa_label")
 # The first line of every status comment the factory writes. `upsert_status_comment` always puts it there, and
 # `find_status_comment` looks for it under the factory's own login, so a restart finds its comment instead of adding one.
 STATUS_COMMENT_MARK = "<!-- agent-harness-kit factory status -->"
+# The events that open a pull request for review, for QA's `pull_request` source: made without being a draft, made ready, reopened.
+OPENING_EVENTS = ("open", "ready_for_review", "reopened")
+# The timeline entries after which a QA label is stale: the maintainer saw other code than the head of now.
+STALE_AFTER = ("committed", "head_ref_force_pushed")
+_PR_NUMBER = re.compile(r"#?([1-9][0-9]{0,9})\Z")
+
+
+def qa_comment_mark(run_id: str) -> str:
+    """The first line of the QA comment of one run, as `upsert_qa_comment` writes it and `find_qa_comment` looks for it."""
+    _matches(run_id, _QA_RUN_ID, "run_id")
+    return f"<!-- agent-harness-kit factory qa {run_id} -->"
 
 
 class GitHubError(Exception):
@@ -82,6 +94,137 @@ class LabelEvent:
     def authorized(self) -> bool:
         """A User with write or more set it. Bots (dependabot included) and lesser permissions are recorded and ignored."""
         return self.actor_type == "User" and self.permission in WRITE_PERMISSIONS
+
+
+@dataclass(frozen=True)
+class PullRequestOpening:
+    """An open pull request that is not a draft, with the event that last opened it for review: for QA's `pull_request` source."""
+
+    number: int
+    head: str  # as read, which is what the QA run is of
+    branch: str  # `head.ref`: the factory's own begin with `factory/`
+    url: str
+    title: str
+    author: str  # `user.login`
+    author_type: str  # one of ACTOR_TYPES; only a `User` starts a run
+    permission: str  # the author's, one of PERMISSIONS
+    event: str  # one of OPENING_EVENTS
+    event_id: int | None  # the timeline entry's; None for `open`, which has none
+    at: float  # when it happened
+    updated_at: float  # the pull request's: the reads stop at the first one older than asked
+
+    def __post_init__(self):
+        _positive(self.number, "opening.number")
+        _matches(self.head, _SHA, "opening.head")
+        _text(self.branch, "opening.branch", 256)
+        _text(self.url, "opening.url", 512)
+        _text(self.title, "opening.title", 512)
+        _text(self.author, "opening.author", 128)
+        if self.author_type not in ACTOR_TYPES:
+            raise Malformed(f"opening.author_type is one of {', '.join(ACTOR_TYPES)}")
+        if self.permission not in PERMISSIONS:
+            raise Malformed(f"opening.permission is one of {', '.join(PERMISSIONS)}")
+        if self.event not in OPENING_EVENTS:
+            raise Malformed(f"opening.event is one of {', '.join(OPENING_EVENTS)}")
+        if (self.event == "open") != (self.event_id is None):
+            raise Malformed("an opening has the id of its timeline entry, but for `open`")
+        if self.event_id is not None:
+            _positive(self.event_id, "opening.event_id")
+        _time(self.at, "opening.at")
+        _time(self.updated_at, "opening.updated_at")
+
+    @property
+    def authorized(self) -> bool:
+        """A User with write or more opened it. The code of anyone else runs only after a maintainer's QA label."""
+        return self.author_type == "User" and self.permission in WRITE_PERMISSIONS
+
+    @property
+    def origin(self) -> str:
+        """The part of a QA run's origin that names this event."""
+        return "open" if self.event_id is None else str(self.event_id)
+
+
+@dataclass(frozen=True)
+class QaLabel:
+    """The QA label as it stands on an open pull request: who set it, the head now, and whether the head moved since."""
+
+    event: LabelEvent  # `issue` is the pull request's number
+    head: str
+    url: str
+    title: str
+    stale: bool  # a commit or a force push stands after the label on the timeline, or the fork was pushed to after it: other code than `head`
+
+    def __post_init__(self):
+        _matches(self.head, _SHA, "qa_label.head")
+        _text(self.url, "qa_label.url", 512)
+        _text(self.title, "qa_label.title", 512)
+
+
+@dataclass(frozen=True)
+class PullRequestText:
+    """A pull request's text and who wrote it, for the files a QA run is handed."""
+
+    number: int
+    title: str
+    body: str
+    author: str
+    author_type: str
+    base_ref: str
+    head: str
+    url: str
+    draft: bool
+
+    def __post_init__(self):
+        _positive(self.number, "pr_text.number")
+        _text(self.title, "pr_text.title", 512)
+        _text(self.body, "pr_text.body", 65536)
+        _text(self.author, "pr_text.author", 128)
+        if self.author_type not in ACTOR_TYPES:
+            raise Malformed(f"pr_text.author_type is one of {', '.join(ACTOR_TYPES)}")
+        _text(self.base_ref, "pr_text.base_ref", 256)
+        _matches(self.head, _SHA, "pr_text.head")
+        _text(self.url, "pr_text.url", 512)
+
+
+@dataclass(frozen=True)
+class TagText:
+    """A tag's message, for the file a QA run of a tag is handed. A lightweight tag has none: its commit's message stands in."""
+
+    name: str
+    sha: str  # the commit the tag points at, peeled
+    message: str
+    url: str  # the commit's page
+
+    def __post_init__(self):
+        check_qa_target(self.name)
+        _matches(self.sha, _SHA, "tag_text.sha")
+        _text(self.message, "tag_text.message", 65536)
+        _text(self.url, "tag_text.url", 512)
+
+
+@dataclass(frozen=True)
+class Resolved:
+    """What a page's target names, as GitHub has it now: the commit, and which kind of name it was."""
+
+    head: str
+    pr_number: int | None
+    tag: str | None
+    ref: str | None  # a branch or a commit, as given
+    url: str
+
+    def __post_init__(self):
+        _matches(self.head, _SHA, "resolved.head")
+        if sum(value is not None for value in (self.pr_number, self.tag, self.ref)) != 1:
+            raise Malformed("a target resolves to one of a pull request, a tag, or a branch or commit")
+        if self.pr_number is not None:
+            _positive(self.pr_number, "resolved.pr_number")
+        _text(self.url, "resolved.url", 512)
+
+
+def pr_number_of(target: str) -> int | None:
+    """The pull request a target names, `#12` or `12`, else None."""
+    found = _PR_NUMBER.match(target)
+    return int(found[1]) if found else None
 
 
 @dataclass(frozen=True)
@@ -287,6 +430,33 @@ class GitHubApi:
     def writes_last_hour(self, now: float) -> int:
         raise NotImplementedError
 
+    # --- reads for QA
+
+    def pull_request_openings(self, since: float) -> list[PullRequestOpening]:
+        """Every open pull request that is not a draft and was updated at or after `since` less a second, with the event that
+        last opened it for review: the last `ready_for_review` or `reopened` entry on its timeline, by position, else its making
+        (`open`). The author's type and permission are read once per login. Oldest event first."""
+        raise NotImplementedError
+
+    def qa_label_events(self, since: float) -> list[QaLabel]:
+        """For every open pull request that carries the QA label now, the `labeled` entry that put it there when that was after
+        `since`, as with the trigger label; with the head of now, and `stale` when a `committed` or `head_ref_force_pushed` entry
+        stands after that `labeled` entry on the timeline, by position: the person who set it saw other code."""
+        raise NotImplementedError
+
+    def pull_request_text(self, number: int) -> PullRequestText:
+        raise NotImplementedError
+
+    def tag_text(self, name: str) -> TagText:
+        """The tag's message and commit; `GitHubError` when there is no such tag."""
+        raise NotImplementedError
+
+    def resolve(self, target: str, tags: Mapping[str, str]) -> Resolved | None:
+        """The commit a page's target names: `pulls/<n>` for `#12` or `12`, else the tag of that name in `tags` (what the factory's
+        copy listed), else `commits/<ref>` for a branch or a commit. None when GitHub knows none of these. The target was checked
+        (`check_qa_target`) and is percent-encoded into the path."""
+        raise NotImplementedError
+
     # --- writes that move the state: on WriteDeferred the caller leaves the state where it is and tries next tick
 
     def create_pr(self, branch: str, title_path: str, body_path: str, draft: bool) -> PullRequestRef:
@@ -330,6 +500,27 @@ class GitHubApi:
     def final_report(self, issue: int, text_path: str) -> int:
         raise NotImplementedError
 
+    # --- mirrors of QA: a comment and labels on the pull request, or one comment on a tag's commit. Nothing else, ever.
+
+    def comment_on_commit(self, sha: str, text_path: str) -> int:
+        """One comment on a commit (a tag's), with the file at `text_path` as its body; answers the comment's id."""
+        raise NotImplementedError
+
+    def upsert_qa_comment(self, pr: int, run_id: str, text_path: str, comment_id: int | None) -> int:
+        """Replace the QA comment `comment_id` of this run, or create it when None; answers the comment's id. The body written is
+        `qa_comment_mark(run_id)`, a line break, then the file at `text_path`. Like `upsert_status_comment`, only the factory's own
+        comment with this run's mark on this pull request is ever replaced: for any other id it looks with `find_qa_comment`."""
+        raise NotImplementedError
+
+    def find_qa_comment(self, pr: int, run_id: str) -> int | None:
+        """The id of the first comment by the factory's own login on the pull request that starts with this run's mark, or None."""
+        raise NotImplementedError
+
+    def set_qa_label(self, pr: int, label: str | None) -> None:
+        """Put `label` on the pull request and take every other `qa_prefix` label off it; None takes them off and puts none.
+        The labels people set (trigger, approve, stop, QA trigger) stay, whatever they begin with."""
+        raise NotImplementedError
+
 
 class FakeGitHub(GitHubApi):
     """The in-memory double: the same port over dicts the test fills. Writes are listed in `writes` as (what, issue or
@@ -355,6 +546,17 @@ class FakeGitHub(GitHubApi):
         self.comment_heads: dict[int, str] = {}  # comment id -> the first line of the body as written
         self.protection = protection or BranchProtection("main", ("check",), True, 0.0)
         self.writes: list[tuple[str, int | None, str]] = []
+        # For QA: what a pull request says and who wrote it, its timeline by position, the tags, branches and commits GitHub knows.
+        self.pr_texts: dict[int, PullRequestText] = {}
+        self.pr_permissions: dict[int, str] = {}
+        self.pr_times: dict[int, tuple[float, float]] = {}  # number -> (created_at, updated_at)
+        self.timeline: dict[int, list[tuple[str, int | None, float]]] = {}  # number -> [(entry kind, entry id, at)] in order
+        self.pr_forks: dict[int, str | None] = {}  # number -> the head repository, when the pull request comes from a fork
+        self.pr_pushed: dict[int, float] = {}  # number -> when the head repository was last pushed to, as the server saw it
+        self.tags: dict[str, tuple[str, str]] = {}  # name -> (commit, message)
+        self.branches: dict[str, str] = {}
+        self.commits: dict[str, str] = {}  # sha -> message
+        self.commit_comments: dict[str, list[int]] = {}
         self._next_pr = 100
         self._next_comment = 1
         self._next_event = 1
@@ -376,7 +578,64 @@ class FakeGitHub(GitHubApi):
         self._next_event += 1
         self.label_events.append(event)
         self.issue_labels.setdefault(issue, set()).add(label)
+        self._entry(issue, "labeled", event.event_id, event.at)
         return event
+
+    def add_pull_request(
+        self, number: int, title: str = "A change", body: str = "What changes.", author: str = "author", author_type: str = "User",
+        permission: str = "write", branch: str = "feature", head: str = "1" * 40, draft: bool = False, at: float | None = None, base: str = "main",
+        fork: str | None = None,
+    ) -> PullRequestRef:
+        """A pull request someone opened, for the QA reads. `fork`: the head repository, when it is not this one."""
+        at = self.now if at is None else at
+        self.prs[number] = PullRequestRef(number, f"https://github.com/{self.repo}/pull/{number}", head, draft, None)
+        self.pr_branches[number] = branch
+        self.pr_texts[number] = PullRequestText(number, title, body, author, author_type, base, head, self.prs[number].url, draft)
+        self.pr_permissions[number] = permission
+        self.pr_times[number] = (at, at)
+        self.pr_forks[number] = fork
+        self.pr_pushed[number] = at
+        self.issue_labels.setdefault(number, set())
+        self.timeline.setdefault(number, [])
+        return self.prs[number]
+
+    def ready(self, number: int, at: float | None = None) -> int:
+        """The author marks the draft ready for review: a `ready_for_review` entry."""
+        self.prs[number] = replace(self.prs[number], draft=False)
+        self.pr_texts[number] = replace(self.pr_texts[number], draft=False)
+        return self._entry(number, "ready_for_review", None, self.now if at is None else at)
+
+    def reopen(self, number: int, at: float | None = None) -> int:
+        self.prs[number] = replace(self.prs[number], closed=False)
+        return self._entry(number, "reopened", None, self.now if at is None else at)
+
+    def force_push(self, number: int, head: str) -> None:
+        """The branch is rewritten: a `head_ref_force_pushed` entry, where `push` leaves a `committed` one."""
+        self.prs[number] = replace(self.prs[number], head=head, merged_sha=None)
+        self.pr_texts[number] = replace(self.pr_texts[number], head=head)
+        self.pr_pushed[number] = self.now
+        self._entry(number, "head_ref_force_pushed", None, self.now)
+
+    def add_tag(self, name: str, sha: str, message: str = "") -> None:
+        self.tags[name] = (sha, message)
+        self.commits.setdefault(sha, message or f"commit {sha[:7]}")
+
+    def add_branch(self, name: str, sha: str) -> None:
+        self.branches[name] = sha
+        self.commits.setdefault(sha, f"commit {sha[:7]}")
+
+    def add_commit(self, sha: str, message: str = "") -> None:
+        self.commits[sha] = message or f"commit {sha[:7]}"
+
+    def _entry(self, number: int, kind: str, entry_id: int | None, at: float) -> int:
+        """One entry on a pull request's timeline, in the order of the calls; GitHub's order is the one that counts for `stale`."""
+        if entry_id is None:
+            entry_id = self._next_event
+            self._next_event += 1
+        self.timeline.setdefault(number, []).append((kind, entry_id, at))
+        if number in self.pr_times:
+            self.pr_times[number] = (self.pr_times[number][0], max(self.pr_times[number][1], at))
+        return entry_id
 
     def unlabel(self, issue: int, label: str) -> None:
         """Someone takes a label off (not a write of the factory's)."""
@@ -385,9 +644,20 @@ class FakeGitHub(GitHubApi):
     def set_checks(self, head: str, result: str, failed: tuple[str, ...] = (), total: int | None = None) -> None:
         self.check_results[head] = CheckResult(head, result, len(failed) if total is None else total, failed)
 
-    def push(self, number: int, head: str) -> None:
-        """A new head on the pull request's branch."""
+    def push(self, number: int, head: str, backdated: bool = False) -> None:
+        """A new head on the pull request's branch. `backdated`: the commit's own date, which the pusher chose, is older than all the
+        timeline holds, so GitHub places its `committed` entry first; the push itself is now."""
         self.prs[number] = replace(self.prs[number], head=head, merged_sha=None)
+        if number in self.pr_texts:
+            self.pr_texts[number] = replace(self.pr_texts[number], head=head)
+        self.pr_pushed[number] = self.now
+        if not backdated:
+            self._entry(number, "committed", None, self.now)
+            return
+        entries = self.timeline.setdefault(number, [])
+        entries.insert(0, ("committed", None, min([at for _kind, _entry_id, at in entries] + [self.now]) - 1))
+        if number in self.pr_times:
+            self.pr_times[number] = (self.pr_times[number][0], max(self.pr_times[number][1], self.now))
 
     def close(self, number: int) -> None:
         """A person closes the pull request."""
@@ -458,6 +728,61 @@ class FakeGitHub(GitHubApi):
 
     def writes_last_hour(self, now: float) -> int:
         return self.budget.used(now)
+
+    # --- reads for QA
+
+    def pull_request_openings(self, since: float) -> list[PullRequestOpening]:
+        found = []
+        for number, pr in self.prs.items():
+            if number not in self.pr_texts or pr.closed or pr.merged_sha is not None or pr.draft:
+                continue
+            created_at, updated_at = self.pr_times[number]
+            if updated_at < since - 1:
+                continue
+            text = self.pr_texts[number]
+            openings = [(kind, entry_id, at) for kind, entry_id, at in self.timeline.get(number, []) if kind in ("ready_for_review", "reopened")]
+            kind, entry_id, at = openings[-1] if openings else ("open", None, created_at)
+            found.append(PullRequestOpening(number, pr.head, self.pr_branches[number], pr.url, text.title, text.author, text.author_type,
+                                            self.pr_permissions[number], kind, entry_id, at, updated_at))
+        return sorted(found, key=lambda one: (one.at, one.number))
+
+    def qa_label_events(self, since: float) -> list[QaLabel]:
+        found = []
+        for number, pr in self.prs.items():
+            if pr.closed or pr.merged_sha is not None:
+                continue
+            event = self._standing_event(number, self.labels.qa_trigger, lambda at: at > since)
+            if event is None:
+                continue
+            entries = self.timeline.get(number, [])
+            place = next((at for at, (kind, entry_id, _when) in enumerate(entries) if kind == "labeled" and entry_id == event.event_id), -1)
+            stale = any(kind in STALE_AFTER for kind, _entry_id, _when in entries[place + 1:])
+            if self.pr_forks.get(number) is not None and self.pr_pushed.get(number, 0.0) > event.at:
+                stale = True  # the fork was pushed to after the label, whatever the dates of its commits say
+            text = self.pr_texts.get(number)
+            found.append(QaLabel(event, pr.head, pr.url, text.title if text else "", stale))
+        return sorted(found, key=lambda one: (one.event.at, one.event.event_id))
+
+    def pull_request_text(self, number: int) -> PullRequestText:
+        if number not in self.pr_texts:
+            raise GitHubError(f"no pull request {number}")
+        return self.pr_texts[number]
+
+    def tag_text(self, name: str) -> TagText:
+        if name not in self.tags:
+            raise GitHubError(f"no tag {name}")
+        sha, message = self.tags[name]
+        return TagText(name, sha, message or self.commits.get(sha, ""), f"https://github.com/{self.repo}/commit/{sha}")
+
+    def resolve(self, target: str, tags: Mapping[str, str]) -> Resolved | None:
+        check_qa_target(target)
+        number = pr_number_of(target)
+        if number is not None:
+            return Resolved(self.prs[number].head, number, None, None, self.prs[number].url) if number in self.prs else None
+        if target in tags:
+            return Resolved(tags[target], None, target, None, f"https://github.com/{self.repo}/commit/{tags[target]}")
+        sha = self.branches.get(target, target if target in self.commits else None)
+        return None if sha is None else Resolved(sha, None, None, target, f"https://github.com/{self.repo}/commit/{sha}")
 
     # --- writes
 
@@ -534,14 +859,54 @@ class FakeGitHub(GitHubApi):
         self.comment_heads[comment_id] = ""  # not a status comment: `find_status_comment` passes it by
         return comment_id
 
+    # --- mirrors of QA
+
+    def comment_on_commit(self, sha: str, text_path: str) -> int:
+        _matches(sha, _SHA, "sha")
+        self._write("comment_on_commit", None, f"{sha} {text_path}")
+        comment_id = self._next_comment
+        self._next_comment += 1
+        self.commit_comments.setdefault(sha, []).append(comment_id)
+        self.comment_authors[comment_id] = self.login
+        return comment_id
+
+    def upsert_qa_comment(self, pr: int, run_id: str, text_path: str, comment_id: int | None) -> int:
+        mark = qa_comment_mark(run_id)
+        self._write("upsert_qa_comment", pr, text_path)
+        if comment_id is not None and not self._is_qa_comment(pr, comment_id, mark):
+            comment_id = self.find_qa_comment(pr, run_id)
+        if comment_id is None:
+            comment_id = self._next_comment
+            self._next_comment += 1
+        self.comments.setdefault(pr, {})[comment_id] = text_path
+        self.comment_authors[comment_id] = self.login
+        self.comment_heads[comment_id] = mark
+        return comment_id
+
+    def find_qa_comment(self, pr: int, run_id: str) -> int | None:
+        mark = qa_comment_mark(run_id)
+        return next((comment_id for comment_id in sorted(self.comments.get(pr, {})) if self._is_qa_comment(pr, comment_id, mark)), None)
+
+    def _is_qa_comment(self, pr: int, comment_id: int, mark: str) -> bool:
+        mine = comment_id in self.comments.get(pr, {}) and self.comment_authors.get(comment_id) == self.login
+        return mine and self.comment_heads.get(comment_id, "").startswith(mark)
+
+    def set_qa_label(self, pr: int, label: str | None) -> None:
+        self._write("set_qa_label", pr, label or "")
+        current = self.issue_labels.setdefault(pr, set())
+        people = {one.casefold() for one in (self.labels.trigger, self.labels.approve, self.labels.stop, self.labels.qa_trigger)}
+        current.difference_update({one for one in current if one.casefold().startswith(self.labels.qa_prefix.casefold()) and one.casefold() not in people})
+        if label is not None:
+            current.add(label)
+
 
 class CostOf(Protocol):
-    """What part 4 implements: a request's cost so far, from the usage rows of its runs' `ref.slot`, as of `now`."""
+    """What part 4 implements: a request's, or a QA run's, cost so far, from the usage rows of its runs' `ref.slot`, as of `now`."""
 
-    def __call__(self, request: Request, now: float) -> Cost: ...
+    def __call__(self, request: Request | QaRun, now: float) -> Cost: ...
 
 
-def zero_cost(request: Request, now: float) -> Cost:
+def zero_cost(request: Request | QaRun, now: float) -> Cost:
     """The stand-in until part 4 lands: nothing counted, every live run pending."""
     pending = sum(1 for run in request.runs if run.status in ("starting", "running"))
     return Cost(0.0, 0.0, 0.0, 0, 0, 0, pending)

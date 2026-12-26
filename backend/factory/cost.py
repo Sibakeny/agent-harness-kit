@@ -1,9 +1,10 @@
-"""What one request cost: the usage rows of its stage runs, found by the slot each run's `ref` names.
+"""What one request, or one QA run, cost: the usage rows of its stage runs, found by the slot each run's `ref` names.
 
 `cost_of` is the `CostOf` of `ports.py` (`docs/factory.md`, section 9). It adds
 the rows of every run the request ever started: the plan, every unit, retries,
 failures and timeouts alike. A slot is matched whole, so another run's rows are
-never in it, and a run named twice is added once.
+never in it, and a run named twice is added once. `cost_of_runs` does the work
+over any runs, so a QA run's five stages are added the same way.
 
 `spend.slots` reads the rows, by the rules of the cost page: dollars and
 credits stay apart, a row with tokens and no amount is worked out into
@@ -24,12 +25,14 @@ deleted looks like one that wrote nothing that day.
 """
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
+from typing import Any
 
 import spend
 
-from .model import Cost, Request, StageRun
+from .model import Cost, StageRun
 
 LIVE = ("starting", "running")
 DAY = 86400.0  # a file is named by the machine's own day, which a change of its time zone moves: one more on each side
@@ -44,9 +47,14 @@ class Unknown:
     credits_not_in_ceiling: bool  # something was billed in credits; a ceiling in dollars does not see it, whatever dollars there are beside it
 
 
-def cost_of(request: Request, now: float) -> Cost:
-    live = sum(1 for run in request.runs if run.status in LIVE)
-    started = [(run, *_span(run, now)) for run in request.runs if run.ref is not None]
+def cost_of(request: Any, now: float) -> Cost:
+    """What a request or a QA run (anything with `runs`, `machine.Tracked`) cost so far: `cost_of_runs` of its runs."""
+    return cost_of_runs(request.runs, now)
+
+
+def cost_of_runs(runs: Sequence[StageRun], now: float) -> Cost:
+    live = sum(1 for run in runs if run.status in LIVE)
+    started = [(run, *_span(run, now)) for run in runs if run.ref is not None]
     if not started:
         return Cost(0.0, 0.0, 0.0, 0, 0, 0, live)
     since = min(begin for _run, begin, _end in started) - DAY
@@ -69,7 +77,7 @@ def cost_of(request: Request, now: float) -> Cost:
     )
 
 
-def unknown_of(request: Request, cost: Cost) -> Unknown:
+def unknown_of(request: Any, cost: Cost) -> Unknown:
     """What is not known about the cost of this request, for the warning; `cost` is `cost_of` of the same request.
 
     The factory does not stop for it. It warns and goes on, and stops when the known amount (`cost + estimated`)

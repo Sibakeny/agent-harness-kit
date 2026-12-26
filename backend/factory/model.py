@@ -14,6 +14,11 @@ Identifiers that reach a command line are checked here once, in
 `__post_init__`: a request id, a unit id and a branch slug are lowercase
 letters, digits and hyphens of a bounded length and nothing else. Issue text
 never is an identifier; it travels as a file (`FrozenInput.body_path`).
+
+A QA run (`QaRun`, the design's section 17) is the factory's other work: one
+commit, checked by five roles for whether it could be released. It lives in
+`FactoryState.qa_runs` beside the requests and shares their `StageRun`,
+`Event` and `Attention`.
 """
 from __future__ import annotations
 
@@ -42,6 +47,17 @@ REQUEST_STATES = (
     "cancelled",  # a person stopped it
 )
 TERMINAL_REQUEST_STATES = ("done", "cancelled")
+
+# The states of a QA run: one commit, checked by five roles in two phases, then reported. Nothing is pushed, merged or approved.
+QA_STATES = (
+    "received",  # recorded; there is no worktree yet
+    "checking",  # phase 1: ahk-quality, ahk-devsecops and ahk-pipeline-deploy, side by side
+    "judging",  # phase 2: ahk-design and ahk-product-lead read what phase 1 wrote and shot
+    "reported",  # the report is composed, shown on the page and sent to the pull request or the tag
+    "needs_attention",  # the factory stopped and says what a person can do
+    "cancelled",  # a person stopped it, or the pull request was closed without a merge
+)
+TERMINAL_QA_STATES = ("reported", "cancelled")
 
 UNIT_STATES = (
     "queued",  # waits for its turn and for the units it depends on
@@ -91,21 +107,29 @@ ROLE_EFFORTS: dict[str, str] = {
     "ahk-crew": "high",
 }
 
-# A stage is one run of one role. `state` is the request or unit state that runs it; `unit` says which.
+# A stage is one run of one role. `state` is the request, unit or QA state that runs it; `unit` says whether it is a unit's, `qa`
+# whether it is a QA run's (then it has no unit, and its state is one of `QA_STATES`).
 STAGES: dict[str, dict[str, Any]] = {
-    "intake": {"role": "ahk-product", "state": "intake", "unit": False},
-    "design_plan": {"role": "ahk-architect", "state": "planning", "unit": False},
-    "split": {"role": "ahk-delivery", "state": "planning", "unit": False},
-    "plan_check_product": {"role": "ahk-product-lead", "state": "plan_check", "unit": False},
-    "plan_check_architecture": {"role": "ahk-architecture-reviewer", "state": "plan_check", "unit": False},
-    "design": {"role": "ahk-design", "state": "designing", "unit": True},
-    "implement": {"role": "ahk-developer", "state": "implementing", "unit": True},
-    "fix": {"role": "ahk-developer", "state": "fixing", "unit": True},
-    "verify": {"role": "ahk-quality", "state": "verifying", "unit": True},
-    "security": {"role": "ahk-devsecops", "state": "verifying", "unit": True},
-    "prepare_pr": {"role": "ahk-pipeline-deploy", "state": "preparing_pr", "unit": True},
-    "review": {"role": "ahk-architecture-reviewer", "state": "reviewing", "unit": True},
+    "intake": {"role": "ahk-product", "state": "intake", "unit": False, "qa": False},
+    "design_plan": {"role": "ahk-architect", "state": "planning", "unit": False, "qa": False},
+    "split": {"role": "ahk-delivery", "state": "planning", "unit": False, "qa": False},
+    "plan_check_product": {"role": "ahk-product-lead", "state": "plan_check", "unit": False, "qa": False},
+    "plan_check_architecture": {"role": "ahk-architecture-reviewer", "state": "plan_check", "unit": False, "qa": False},
+    "design": {"role": "ahk-design", "state": "designing", "unit": True, "qa": False},
+    "implement": {"role": "ahk-developer", "state": "implementing", "unit": True, "qa": False},
+    "fix": {"role": "ahk-developer", "state": "fixing", "unit": True, "qa": False},
+    "verify": {"role": "ahk-quality", "state": "verifying", "unit": True, "qa": False},
+    "security": {"role": "ahk-devsecops", "state": "verifying", "unit": True, "qa": False},
+    "prepare_pr": {"role": "ahk-pipeline-deploy", "state": "preparing_pr", "unit": True, "qa": False},
+    "review": {"role": "ahk-architecture-reviewer", "state": "reviewing", "unit": True, "qa": False},
+    # The QA board: phase 1 checks the commit, phase 2 judges from what phase 1 wrote and shot.
+    "qa_function": {"role": "ahk-quality", "state": "checking", "unit": False, "qa": True},
+    "qa_security": {"role": "ahk-devsecops", "state": "checking", "unit": False, "qa": True},
+    "qa_release": {"role": "ahk-pipeline-deploy", "state": "checking", "unit": False, "qa": True},
+    "qa_experience": {"role": "ahk-design", "state": "judging", "unit": False, "qa": True},
+    "qa_acceptance": {"role": "ahk-product-lead", "state": "judging", "unit": False, "qa": True},
 }
+QA_STAGES = tuple(name for name, stage in STAGES.items() if stage["qa"])
 # The stages a state runs, in order. A state not here runs no role: code or a person moves it.
 STAGES_OF_STATE: dict[str, tuple[str, ...]] = {}
 for _name, _stage in STAGES.items():
@@ -153,6 +177,11 @@ EVENT_KINDS = (
     "caught_up",  # the same, but the factory merged it in and pushed: `data.head` is the new head, `data.reviewed` the one that was green and READY
     "review_holds",  # the new head changes the default branch exactly as the reviewed one did, so that review stands for it
     "pr_closed_by_person",
+    # a QA run; it shares the run endings, `cost_ceiling_reached` and `resumed` above
+    "qa_started",
+    "checking_done",  # the three reports of phase 1 met their form
+    "judging_done",  # the two of phase 2 did: the run is reported
+    "qa_cancelled",  # a person, or GitHub: the pull request was closed without a merge
 )
 
 # Who caused an event. `person:<login>` for a label event, `person:page` for the dashboard owner's button.
@@ -178,8 +207,12 @@ ATTENTION_ACTIONS = ("resume", "cancel")
 RUN_STATUSES = ("starting", "running", "finished", "failed", "timed_out", "blocked_on_approval", "lost")
 UNIT_KINDS = ("code", "ui", "docs")
 SOURCE_KINDS = ("issue", "page")
+# Where a QA run comes from: a pull request opened for review, the QA label set on one, a new tag, or the page's form.
+QA_SOURCE_KINDS = ("pull_request", "label", "tag", "page")
+# The two words a QA report begins and ends with (`runner.VERDICTS`), and the whole run's verdict.
+QA_VERDICTS = ("READY", "NOT-READY")
 APPROVAL_WAYS = ("label", "page")
-ACTION_KINDS = ("create", "approve", "resume", "cancel", "settings")
+ACTION_KINDS = ("create", "approve", "resume", "cancel", "settings", "qa_create", "qa_cancel", "qa_resume")
 MERGE_METHODS = ("merge", "squash")
 TOKEN_SOURCES = ("env", "gh", "none")
 START_WAYS = ("cli", "app")  # who starts the roles, as `--start-with` takes it: the kirocrew command, or the app's backend
@@ -216,11 +249,15 @@ OUTCOME_CODES = (
     "duplicate",  # `create`: this action already made its request
     "other_repo",  # `create`: not the repository of the settings
     "not_valid",  # `settings`: a value the settings do not take
+    "unknown_qa_run",  # `qa_cancel`, `qa_resume`: no QA run has this id
+    "qa_target_not_found",  # `qa_create`: GitHub knows no pull request, tag, branch or commit of that name
+    "qa_running",  # `qa_create`: a QA run of the same head is still going
 )
 
 # --- identifiers -----------------------------------------------------------------------------------------------------
 
 _REQUEST_ID = re.compile(r"req-[0-9a-f]{12}\Z")
+_QA_RUN_ID = re.compile(r"qa-[0-9a-f]{12}\Z")
 _UNIT_ID = re.compile(r"u[1-9][0-9]?\Z")
 _SLUG = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?\Z")
 _LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9:_ .-]{0,48}\Z")
@@ -243,6 +280,11 @@ MODEL_NAME = re.compile(
     r")\Z"
 )
 MAX_UNITS = 12
+# What the page's QA form takes: `#12` or `12` (a pull request), a tag's name, a branch's name, or a commit's 40 digits. Letters,
+# digits and `# . _ / -` only; it is checked here, percent-encoded into the API path, and only the sha GitHub answers reaches a
+# command line.
+MAX_QA_TARGET = 200
+_QA_TARGET = re.compile(r"[A-Za-z0-9#._/-]{1,200}\Z")
 
 
 class Malformed(ValueError):
@@ -269,6 +311,16 @@ def _time(value: float, name: str) -> None:
         raise Malformed(f"{name} is epoch seconds")
 
 
+def check_qa_target(target: Any) -> str:
+    """The page's `target` as it may be asked of GitHub, or `Malformed`: the characters above, no `..` between separators, no `/`
+    at either end, no `@` (a revision expression) and no leading `-` (an option)."""
+    if not isinstance(target, str) or not _QA_TARGET.match(target):
+        raise Malformed(f"target is letters, digits and # . _ / - only, {MAX_QA_TARGET} characters at most")
+    if target.startswith(("/", "-")) or target.endswith("/") or ".." in target or "@" in target:
+        raise Malformed("target does not begin with / or -, end with /, or hold .. or @")
+    return target
+
+
 def approval_at_or_after(at: float, since: float) -> bool:
     """Whether an approval given at `at` counts for a plan that came up at `since`. GitHub stamps a label to the second
     and the resident's clock has fractions, so whole seconds are compared and the same second counts. The machine and
@@ -287,25 +339,40 @@ class Labels:
     approve: str = "factory:approved"  # set by a maintainer: the plan is approved
     stop: str = "factory:stop"  # set by a maintainer: cancel the request
     state_prefix: str = "factory:"  # the factory mirrors the request state as `<prefix><state with - for _>`
+    qa_trigger: str = "factory:qa"  # set by a maintainer on a pull request: run QA on its head as it is now
+    qa_prefix: str = "qa:"  # the factory mirrors a QA run on its pull request as `<prefix>checking`, `<prefix>ready`, `<prefix>not-ready`
 
     def __post_init__(self):
-        for name in ("trigger", "approve", "stop", "state_prefix"):
+        for name in ("trigger", "approve", "stop", "state_prefix", "qa_trigger", "qa_prefix"):
             _matches(getattr(self, name), _LABEL, f"labels.{name}")
         # GitHub takes `Factory` and `factory` for one label. A state label that is also one a maintainer sets would let
-        # the factory give itself that signal, so none of the three has the form of a state label: a prefix and a state's
-        # name. With any prefix, not only this one: the issues keep the labels that were set under the prefix before.
-        names = {" ".join(name.lower().split()) for name in (self.trigger, self.approve, self.stop)}
-        if len(names) != 3:
+        # the factory give itself that signal, so none of the four has the form of a state label or of a QA label: a prefix
+        # and a state's name, or a QA word. With any prefix, not only these: the issues keep the labels that were set under
+        # the prefix before.
+        names = {" ".join(name.lower().split()) for name in (self.trigger, self.approve, self.stop, self.qa_trigger)}
+        if len(names) != 4:
             raise Malformed("the labels differ from each other, in more than upper and lower case")
-        for state in REQUEST_STATES:
-            word = state.replace("_", "-")
+        for word in (*(state.replace("_", "-") for state in (*REQUEST_STATES, *QA_STATES)), *QA_LABEL_WORDS):
             if any(name.endswith(word) and name != word for name in names):
                 raise Malformed(f"the labels differ from the label of every state: the name of a state, such as {word}, may not end one")
+        # The two prefixes tell the two kinds of label apart, so neither may begin the other (nor be the other).
+        state_prefix, qa_prefix = self.state_prefix.casefold(), self.qa_prefix.casefold()
+        if state_prefix.startswith(qa_prefix) or qa_prefix.startswith(state_prefix):
+            raise Malformed("labels.qa_prefix and labels.state_prefix differ, and neither begins the other")
 
     def of_state(self, state: str) -> str:
         """The mirror label of a request state, such as `factory:awaiting-approval`."""
         _one_of(state, REQUEST_STATES, "state")
         return f"{self.state_prefix}{state.replace('_', '-')}"
+
+    def of_qa(self, word: str) -> str:
+        """The mirror label of a QA run on its pull request: `qa:checking` while it runs, `qa:ready` or `qa:not-ready` after."""
+        _one_of(word, QA_LABEL_WORDS, "qa label")
+        return f"{self.qa_prefix}{word}"
+
+
+# The three words `Labels.of_qa` puts behind `labels.qa_prefix`.
+QA_LABEL_WORDS = ("checking", "ready", "not-ready")
 
 
 @dataclass(frozen=True)
@@ -335,6 +402,14 @@ class Settings:
     max_parallel_units: int = 2
     role_models: dict[str, str] = field(default_factory=dict)  # a role's model when not the kit's pin
     role_efforts: dict[str, str] = field(default_factory=dict)  # a role's reasoning effort when not the kit's default (`ROLE_EFFORTS`)
+    # QA runs. A pull request opened for review by an author with write access starts one; the factory's own branches only when
+    # `qa_factory_prs` says so; a new tag whose name matches the pattern (`fnmatch`; empty: no tag starts one).
+    qa_on_pull_requests: bool = True
+    qa_factory_prs: bool = False
+    qa_tag_pattern: str = "v*"
+    # Apart from the requests' limits: `qa_function` starts the product and drives its screens, which takes longer than a stage.
+    qa_stage_timeout_seconds: int = 3600  # per QA stage run, and how long a run of the same stage that is still alive is waited for
+    qa_cost_ceiling_usd: float = 10.0  # per QA run, over its five stages
 
     def effort_of(self, role: str) -> str:
         """The reasoning effort a role is started with: the one set here, else the kit's default for it."""
@@ -345,10 +420,18 @@ class Settings:
             _matches(self.repo, _REPO, "repo")
         _matches(self.default_branch, re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,99}\Z"), "default_branch")
         _one_of(self.merge_method, MERGE_METHODS, "merge_method")
-        if isinstance(self.cost_ceiling_usd, bool) or not isinstance(self.cost_ceiling_usd, (int, float)) or not 0 < self.cost_ceiling_usd <= 100000:
-            raise Malformed("cost_ceiling_usd is a number above 0")
+        for name in ("cost_ceiling_usd", "qa_cost_ceiling_usd"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 < value <= 100000:
+                raise Malformed(f"{name} is a number above 0, up to 100000")
+        for name in ("qa_on_pull_requests", "qa_factory_prs"):
+            if not isinstance(getattr(self, name), bool):
+                raise Malformed(f"{name} is true or false")
+        if not isinstance(self.qa_tag_pattern, str) or len(self.qa_tag_pattern) > 64 or not self.qa_tag_pattern.isprintable():
+            raise Malformed("qa_tag_pattern is a glob of at most 64 printable characters, or empty")
         for name, low, high in (
             ("stage_timeout_seconds", 60, 86400),
+            ("qa_stage_timeout_seconds", 60, 86400),
             ("stage_retries", 0, 10),
             ("start_approval_wait_seconds", 60, 86400),
             ("start_retries", 0, 10),
@@ -596,8 +679,8 @@ class Attention:
     reason: str
     detail: str  # one redacted line
     since: float
-    unit_id: str | None
-    resume_to: str  # the request state `resume` returns to
+    unit_id: str | None  # never set on a QA run's
+    resume_to: str  # the request state, or the QA state, `resume` returns to; whose it is, the owner (`Request`, `QaRun`) checks
     actions: tuple[str, ...]
 
     def __post_init__(self):
@@ -606,7 +689,7 @@ class Attention:
         _time(self.since, "attention.since")
         if self.unit_id is not None:
             _matches(self.unit_id, _UNIT_ID, "attention.unit_id")
-        _one_of(self.resume_to, REQUEST_STATES, "attention.resume_to")
+        _one_of(self.resume_to, (*REQUEST_STATES, *(state for state in QA_STATES if state not in REQUEST_STATES)), "attention.resume_to")
         for action in self.actions:
             _one_of(action, ATTENTION_ACTIONS, "attention.actions[]")
 
@@ -683,6 +766,8 @@ class Request:
             _matches(self.plan_hash, _SHA256, "request.plan_hash")
         if (self.state == "needs_attention") != (self.attention is not None):
             raise Malformed("needs_attention and attention go together")
+        if self.attention is not None:
+            _one_of(self.attention.resume_to, REQUEST_STATES, "request.attention.resume_to")
         for name in ("plan_not_ready_count", "stage_failures"):
             value = getattr(self, name)
             if isinstance(value, bool) or not isinstance(value, int) or value < 0:
@@ -697,6 +782,130 @@ class Request:
         raise Malformed(f"no unit {unit_id} in request {self.id}")
 
 
+# --- a QA run and its parts ------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class QaSource:
+    """What a QA run is of and what started it: a pull request opened for review, the QA label on one, a new tag, or the
+    page's form. Exactly one of `pr_number`, `tag` and `ref` names the target."""
+
+    kind: str
+    repo: str
+    pr_number: int | None  # the pull request, for `pull_request` and `label`, and for a page target that named one
+    tag: str | None  # the tag's name, for `tag` and for a page target that named one
+    ref: str | None  # the branch or commit a page target named, as given
+    url: str  # the pull request's, or the commit's on GitHub
+    created_by: str  # the author (`pull_request`), the maintainer who set the label (`label`), `github` for a tag, `page` for the form
+    trigger_event_id: int | None  # the timeline event (`label`; `pull_request` when it was made ready or reopened); None otherwise
+    # `qa:<repo>:pull:<n>:<event id or open>`, `qa:<repo>:label:<n>:<event id>`, `qa:<repo>:tag:<name>` or `qa:<repo>:page:<action id>`.
+    # The run's id is made from it, so the same origin makes one run only.
+    origin: str
+
+    def __post_init__(self):
+        _one_of(self.kind, QA_SOURCE_KINDS, "source.kind")
+        _matches(self.repo, _REPO, "source.repo")
+        if self.pr_number is not None and (isinstance(self.pr_number, bool) or not isinstance(self.pr_number, int) or self.pr_number <= 0):
+            raise Malformed("source.pr_number is a positive whole number")
+        for name in ("tag", "ref"):
+            if getattr(self, name) is not None:
+                check_qa_target(getattr(self, name))
+        if sum(value is not None for value in (self.pr_number, self.tag, self.ref)) != 1:
+            raise Malformed("a QA source names one target: a pull request, a tag, or a branch or commit")
+        if (self.kind in ("pull_request", "label") and self.pr_number is None) or (self.kind == "tag" and self.tag is None):
+            raise Malformed(f"a {self.kind} source names a {'tag' if self.kind == 'tag' else 'pull request'}")
+        _text(self.url, "source.url", 512)
+        _text(self.created_by, "source.created_by", 128)
+        if self.trigger_event_id is not None and (isinstance(self.trigger_event_id, bool) or not isinstance(self.trigger_event_id, int)):
+            raise Malformed("source.trigger_event_id is a whole number")
+        _text(self.origin, "source.origin", 512)
+        if not self.origin.startswith(f"qa:{self.repo}:"):
+            raise Malformed("source.origin begins with qa:<repo>:")
+
+
+@dataclass(frozen=True)
+class QaVerdict:
+    """What one stage's report said: its verdict and its second line."""
+
+    stage: str
+    verdict: str
+    summary: str  # the report's second line, cut to 200 characters
+
+    def __post_init__(self):
+        _one_of(self.stage, QA_STAGES, "verdict.stage")
+        _one_of(self.verdict, QA_VERDICTS, "verdict.verdict")
+        _text(self.summary, "verdict.summary", 200)
+
+
+@dataclass(frozen=True)
+class QaRun:
+    """One QA run: one target, one head, five stage runs in two phases, and a report. `machine.apply_qa` moves it.
+
+    Pinned to `head`: a push to the pull request after it changes nothing here; a new head is a new run, which a person asks
+    for with the QA label. Shares `StageRun`, `Event` and `Attention` with the requests, and the fields `machine.Tracked` names.
+    """
+
+    id: str  # `qa-<12 hex>`, the sha256 of `source.origin`
+    source: QaSource
+    head: str  # the commit that is checked
+    base: str | None  # what the diff is against: the merge base with the default branch, or the nearest earlier tag; None without one
+    title: str  # one redacted line for the list: the pull request's title as read, the tag's name, or the page's target
+    state: str
+    created_at: float
+    updated_at: float
+    folder: str  # `qa/<run id>`, where the roles write, relative to the factory's data folder; the factory's own files are under `record/qa/<run id>/`
+    recipe: bool | None  # whether the default branch had `.factory/qa.md` when the worktree was made; None before that
+    runs: tuple[StageRun, ...]
+    events: tuple[Event, ...]
+    verdicts: tuple[QaVerdict, ...]  # one per stage whose report met its form, in board order
+    verdict: str | None  # the whole run's: READY only when all five are; set when the run is reported
+    attention: Attention | None
+    stage_failures: int  # like a request's
+    resume_to: str | None  # the QA state `needs_attention` came from
+    state_since: float  # when the run entered its state; a stage run counts only from then on
+
+    def __post_init__(self):
+        _matches(self.id, _QA_RUN_ID, "qa.id")
+        _matches(self.head, _SHA, "qa.head")
+        if self.base is not None:
+            _matches(self.base, _SHA, "qa.base")
+        _text(self.title, "qa.title", 512)
+        _one_of(self.state, QA_STATES, "qa.state")
+        _time(self.created_at, "qa.created_at")
+        _time(self.updated_at, "qa.updated_at")
+        _time(self.state_since, "qa.state_since")
+        _text(self.folder, "qa.folder", 256)
+        if self.recipe is not None and not isinstance(self.recipe, bool):
+            raise Malformed("qa.recipe is true, false or null")
+        for run in self.runs:
+            if not STAGES[run.stage]["qa"]:
+                raise Malformed(f"qa.runs[] are of the QA stages, not {run.stage}")
+        for event in self.events:
+            if event.unit_id is not None:
+                raise Malformed("qa.events[] name no unit")
+        stages = [one.stage for one in self.verdicts]
+        if len(set(stages)) != len(stages):
+            raise Malformed("qa.verdicts holds one verdict per stage")
+        if self.verdict is not None:
+            _one_of(self.verdict, QA_VERDICTS, "qa.verdict")
+        if (self.state == "needs_attention") != (self.attention is not None):
+            raise Malformed("needs_attention and attention go together")
+        if self.attention is not None:
+            _one_of(self.attention.resume_to, QA_STATES, "qa.attention.resume_to")
+            if self.attention.unit_id is not None:
+                raise Malformed("qa.attention names no unit")
+        if isinstance(self.stage_failures, bool) or not isinstance(self.stage_failures, int) or self.stage_failures < 0:
+            raise Malformed("qa.stage_failures is a count")
+        if self.resume_to is not None:
+            _one_of(self.resume_to, QA_STATES, "qa.resume_to")
+
+    def verdict_of(self, stage: str) -> QaVerdict | None:
+        for one in self.verdicts:
+            if one.stage == stage:
+                return one
+        return None
+
+
 # --- the person's actions and the factory's status -------------------------------------------------------------------
 
 
@@ -708,10 +917,11 @@ class Action:
     kind: str
     at: float
     by: str  # the dashboard owner's id from the signed principal
-    request_id: str | None  # None for `create` and `settings`
+    request_id: str | None  # None for `create`, `settings` and the QA kinds
     # `create`: title, body, repo; `settings`: the fields that change; `approve`: plan_hash, of the plan the page was
-    # showing; `resume` and `cancel`: {}
+    # showing; `resume` and `cancel`: {}; `qa_create`: target; `qa_cancel` and `qa_resume`: {}
     data: dict[str, Any]
+    qa_run_id: str | None = None  # for `qa_cancel` and `qa_resume`; never together with `request_id`
 
     def __post_init__(self):
         _matches(self.id, re.compile(r"act-[0-9a-f]{12}\Z"), "action.id")
@@ -720,10 +930,18 @@ class Action:
         _text(self.by, "action.by", 128)
         if self.request_id is not None:
             _matches(self.request_id, _REQUEST_ID, "action.request_id")
-        if (self.kind in ("create", "settings")) == (self.request_id is not None):
-            raise Malformed("approve, resume and cancel name a request; create and settings do not")
+        if self.qa_run_id is not None:
+            _matches(self.qa_run_id, _QA_RUN_ID, "action.qa_run_id")
+        if (self.kind in ("approve", "resume", "cancel")) != (self.request_id is not None):
+            raise Malformed("approve, resume and cancel name a request; the other kinds do not")
+        if (self.kind in ("qa_cancel", "qa_resume")) != (self.qa_run_id is not None):
+            raise Malformed("qa_cancel and qa_resume name a QA run; the other kinds do not")
         if not isinstance(self.data, dict):
             raise Malformed("action.data is an object")
+        if self.kind == "qa_create":
+            if set(self.data) != {"target"}:
+                raise Malformed("qa_create.data is {target}")
+            check_qa_target(self.data["target"])
         if self.kind == "create":
             for key in ("title", "body"):
                 _text(self.data.get(key), f"create.{key}", 512 if key == "title" else 65536)
@@ -744,12 +962,17 @@ class Outcome:
     ok: bool
     request_id: str | None
     code: str  # a short name from `OUTCOME_CODES`, which the page has words for
+    qa_run_id: str | None = None  # the QA run the action was of, or `qa_create` made; never together with `request_id`
 
     def __post_init__(self):
         _matches(self.action_id, re.compile(r"act-[0-9a-f]{12}\Z"), "outcome.action_id")
         _time(self.at, "outcome.at")
         if self.request_id is not None:
             _matches(self.request_id, _REQUEST_ID, "outcome.request_id")
+        if self.qa_run_id is not None:
+            _matches(self.qa_run_id, _QA_RUN_ID, "outcome.qa_run_id")
+        if self.request_id is not None and self.qa_run_id is not None:
+            raise Malformed("an outcome is of a request or of a QA run, not both")
         _matches(self.code, re.compile(r"[a-z][a-z0-9_]{0,63}\Z"), "outcome.code")
 
 
@@ -902,6 +1125,75 @@ class RequestText:
 
 
 @dataclass(frozen=True)
+class QaRow:
+    """One line of the QA list: the run, what it cost, and the stages its state runs now."""
+
+    run: QaRun
+    cost: Cost
+    stages: tuple[str, ...]  # `machine.stages_of(run)`, stage names only
+
+    def __post_init__(self):
+        for stage in self.stages:
+            _one_of(stage, QA_STAGES, "row.stages[]")
+
+
+@dataclass(frozen=True)
+class QaList:
+    """GET /api/factory/qa"""
+
+    now: str
+    runs: tuple[QaRow, ...]
+
+
+@dataclass(frozen=True)
+class QaDetail:
+    """GET /api/factory/qa/detail?id="""
+
+    now: str
+    run: QaRun
+    folder_path: str  # where `run.folder` is on this machine
+    cost: Cost
+    stages: tuple[str, ...]  # as in `QaRow`
+    has_report: bool  # the composed report is on disk: `GET /api/factory/qa/text?of=report` has it
+    outcomes: tuple[Outcome, ...]  # of the person's actions on this run, newest first
+
+    def __post_init__(self):
+        for stage in self.stages:
+            _one_of(stage, QA_STAGES, "detail.stages[]")
+
+
+QA_TEXTS = ("report", "pr")  # what a `QaText` can be of: the composed report, or the pull request's title and body (a tag's message)
+
+
+@dataclass(frozen=True)
+class QaText:
+    """GET /api/factory/qa/text?id=&of=: the whole report, or the text of the pull request or tag the run is of, as the factory
+    kept it, with its hidden characters marked."""
+
+    id: str
+    of: str
+    status: str  # `recorded`, `unreadable` or `none`, never `changed`: these are the factory's own copies, compared with nothing
+    parts: dict[str, str]  # a report: `report`; a pull request: `title` and `body`; a tag: `message`; {} unless `recorded`
+
+    def __post_init__(self):
+        _matches(self.id, _QA_RUN_ID, "text.id")
+        _one_of(self.of, QA_TEXTS, "text.of")
+        _one_of(self.status, ("recorded", "unreadable", "none"), "text.status")
+        if (self.status == "recorded") != bool(self.parts):
+            raise Malformed("a text has its parts when it is recorded, and none otherwise")
+
+
+@dataclass(frozen=True)
+class QaBody:
+    """POST /api/factory/qa: the body. `target` as `check_qa_target` takes it."""
+
+    target: str
+
+    def __post_init__(self):
+        check_qa_target(self.target)
+
+
+@dataclass(frozen=True)
 class ActionAccepted:
     """The answer to every POST that posts an action: the action as the inbox holds it. The outcome comes later."""
 
@@ -938,6 +1230,7 @@ class FactoryState:
     requests: tuple[Request, ...]
     status: FactoryStatus
     cursor: dict[str, Any]  # where the GitHub poll got to (times, event ids), the resident process's own
+    qa_runs: tuple[QaRun, ...] = ()  # the QA runs; a file from before them is read with none (`disk_store`)
 
     def __post_init__(self):
         if self.version != SCHEMA_VERSION:
@@ -947,6 +1240,9 @@ class FactoryState:
         ids = [request.id for request in self.requests]
         if len(set(ids)) != len(ids):
             raise Malformed("request ids are unique")
+        qa_ids = [run.id for run in self.qa_runs]
+        if len(set(qa_ids)) != len(qa_ids):
+            raise Malformed("QA run ids are unique")
         if not isinstance(self.cursor, dict):
             raise Malformed("cursor is an object")
 
@@ -1049,4 +1345,5 @@ def empty_state(settings: Settings | None = None) -> FactoryState:
             inbox_pending=0,
         ),
         cursor={},
+        qa_runs=(),
     )

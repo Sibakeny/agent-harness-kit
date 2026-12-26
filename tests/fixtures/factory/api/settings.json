@@ -6,7 +6,9 @@
     "trigger": "factory",
     "approve": "factory:approved",
     "stop": "factory:stop",
-    "state_prefix": "factory:"
+    "state_prefix": "factory:",
+    "qa_trigger": "factory:qa",
+    "qa_prefix": "qa:"
   },
   "cost_ceiling_usd": 20.0,
   "stage_timeout_seconds": 1800,
@@ -22,5 +24,10 @@
   "max_parallel_runs": 1,
   "max_parallel_units": 2,
   "role_models": {},
-  "role_efforts": {}
+  "role_efforts": {},
+  "qa_on_pull_requests": true,
+  "qa_factory_prs": false,
+  "qa_tag_pattern": "v*",
+  "qa_stage_timeout_seconds": 3600,
+  "qa_cost_ceiling_usd": 10.0
 }

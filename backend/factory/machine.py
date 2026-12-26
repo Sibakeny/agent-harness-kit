@@ -13,6 +13,10 @@ puts the request in `needs_attention`; `merged` ends the request when it was
 the last unit. The limits that turn a failure into `needs_attention` come from
 `Settings`, so the same table serves every team.
 
+A third table, `QA_TRANSITIONS`, is a QA run's (`model.QaRun`); `apply_qa`
+applies one event to it by the same rules. The helpers that read only what a
+request and a QA run have in common (`Tracked`) take either.
+
 Who may cause a transition is part of each row (`who`): a person, the factory's
 own code, one named role, GitHub, or the clock. An `approved` event from a
 role, or a `review_ready` from a person, is refused: a role's answer can never
@@ -23,13 +27,17 @@ from __future__ import annotations
 import dataclasses
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any, Protocol
 
 from .model import (
     ATTENTION_ACTIONS,
+    QA_STAGES,
+    QA_STATES,
     REQUEST_STATES,
     SEQUENTIAL_STATES,
     STAGES,
     STAGES_OF_STATE,
+    TERMINAL_QA_STATES,
     TERMINAL_REQUEST_STATES,
     TERMINAL_UNIT_STATES,
     UNIT_STATES,
@@ -39,8 +47,11 @@ from .model import (
     FrozenInput,
     Malformed,
     PullRequest,
+    QaRun,
+    QaVerdict,
     Request,
     Settings,
+    StageRun,
     Unit,
     UnitSpec,
     _SHA,
@@ -48,6 +59,36 @@ from .model import (
     check_plan_order,
     from_json,
 )
+
+
+class Tracked(Protocol):
+    """What a `Request` and a `QaRun` have in common, and all that `stages_of`, `stages_due`, `run_started`, `uncounted_ends`,
+    `blocked_starts` and the guards read. Neither is told from the other by its type: a request is the one in `building`, the
+    only state with units."""
+
+    @property
+    def id(self) -> str: ...
+
+    @property
+    def state(self) -> str: ...
+
+    @property
+    def state_since(self) -> float: ...
+
+    @property
+    def runs(self) -> tuple[StageRun, ...]: ...
+
+    @property
+    def events(self) -> tuple[Event, ...]: ...
+
+    @property
+    def stage_failures(self) -> int: ...
+
+    @property
+    def resume_to(self) -> str | None: ...
+
+    @property
+    def attention(self) -> Attention | None: ...
 
 SAME = "="  # the state does not change
 RESUME = "<"  # back to the state recorded in `resume_to`
@@ -170,7 +211,32 @@ UNIT_CONSEQUENCES: dict[str, str] = {
     "merged": "done_when_last",  # `done` when every unit is merged, else the request stays `building`
 }
 
-Guard = Callable[[Request, Unit | None, Event, Settings], bool]
+# A QA run's states that run a role: the two phases of the board.
+_QA_STAGE_STATES = ("checking", "judging")
+_QA_OPEN_STATES = tuple(state for state in QA_STATES if state not in TERMINAL_QA_STATES)
+# The events that end a phase, and the stages whose verdicts each carries.
+_QA_PHASE_DONE = {"checking_done": "checking", "judging_done": "judging"}
+
+QA_TRANSITIONS: tuple[Transition, ...] = (
+    Transition("received", "qa_started", "checking", WHO_FACTORY),
+    # The factory emits each one after reading every report of the phase: all of them met their form.
+    Transition("checking", "checking_done", "judging", WHO_FACTORY),
+    Transition("judging", "judging_done", "reported", WHO_FACTORY),
+    *(Transition(state, "cost_ceiling_reached", "needs_attention", WHO_FACTORY, "always", "cost_ceiling") for state in _QA_STAGE_STATES),
+    # A person's cancel from the page, and GitHub's: the pull request was closed without a merge. A merged one goes on to its report.
+    *(Transition(state, "qa_cancelled", "cancelled", WHO_PERSON) for state in _QA_OPEN_STATES),
+    *(Transition(state, "qa_cancelled", "cancelled", WHO_GITHUB, "pr_closed_unmerged") for state in _QA_OPEN_STATES),
+    Transition("needs_attention", "resumed", RESUME, WHO_PERSON),
+    Transition("needs_attention", "resumed", RESUME, WHO_FACTORY, "stopped_for_cost"),
+    *(Transition(state, event, SAME, who, "under_stage_retries") for state in _QA_STAGE_STATES for event, who in _RUN_ENDINGS),
+    *(Transition(state, event, "needs_attention", who, "at_stage_retries", "run_failed_repeatedly") for state in _QA_STAGE_STATES for event, who in _RUN_ENDINGS),
+    *(Transition(state, "run_blocked_on_approval", SAME, WHO_FACTORY, "under_start_retries") for state in _QA_STAGE_STATES),
+    *(Transition(state, "run_blocked_on_approval", "needs_attention", WHO_FACTORY, "at_start_retries", "awaiting_tool_approval") for state in _QA_STAGE_STATES),
+    *(Transition(state, "unattended_not_possible", "needs_attention", WHO_FACTORY, "always", "unattended_not_possible") for state in _QA_STAGE_STATES),
+    *(Transition(state, "model_unavailable", "needs_attention", WHO_FACTORY, "always", "model_unavailable") for state in _QA_STAGE_STATES),
+)
+
+Guard = Callable[[Tracked, Unit | None, Event, Settings], bool]
 
 
 def uncounted(event: Event) -> bool:
@@ -179,7 +245,7 @@ def uncounted(event: Event) -> bool:
     return event.data.get("counted") is False
 
 
-def uncounted_ends(request: Request, unit_id: str | None, run_id: str) -> list[float]:
+def uncounted_ends(request: Tracked, unit_id: str | None, run_id: str) -> list[float]:
     """When runs of this run's stage ended so, since the request (or its unit) entered its state and a person last pressed `resume`. Read
     from the record. Each stage has its own count: a stop of the factory takes every run that worked, and that is one time for each."""
     since = request.state_since if unit_id is None else request.unit(unit_id).state_since
@@ -187,7 +253,7 @@ def uncounted_ends(request: Request, unit_id: str | None, run_id: str) -> list[f
     return [one.at for one in _since_resumed(request) if uncounted(one) and one.at >= since and one.data.get("run", "").rpartition(":")[0] == stage]
 
 
-def blocked_starts(request: Request, unit_id: str | None, run_id: str) -> list[float]:
+def blocked_starts(request: Tracked, unit_id: str | None, run_id: str) -> list[float]:
     """When starts of this run's stage were not allowed or were refused (`run_blocked_on_approval`), since the request (or its unit)
     entered its state and a person last pressed `resume`. Each stage of each unit has its own count, like `uncounted_ends`: the run's
     id names the unit."""
@@ -196,14 +262,14 @@ def blocked_starts(request: Request, unit_id: str | None, run_id: str) -> list[f
     return [one.at for one in _since_resumed(request) if one.kind == "run_blocked_on_approval" and one.at >= since and one.data.get("run", "").rpartition(":")[0] == stage]
 
 
-def _since_resumed(request: Request) -> tuple[Event, ...]:
+def _since_resumed(request: Tracked) -> tuple[Event, ...]:
     return request.events[max((at for at, one in enumerate(request.events) if one.kind == "resumed"), default=0):]
 
 
-def _counter(request: Request, unit: Unit | None, event: Event) -> int:
+def _counter(request: Tracked, unit: Unit | None, event: Event) -> int:
     """The count the event's limit is measured against, before this event is added."""
     if event.kind == "plan_check_not_ready":
-        return request.plan_not_ready_count
+        return request.plan_not_ready_count  # a request's alone
     if event.kind in _BEHIND:  # read from the record: how often it was so since a person last pressed `resume`, whoever took it in
         return sum(one.kind in _BEHIND and one.unit_id == event.unit_id for one in _since_resumed(request))
     if uncounted(event):
@@ -235,7 +301,7 @@ def _limit(event: Event, settings: Settings) -> int:
     }.get(event.kind, settings.stage_retries)
 
 
-def _under(request: Request, unit: Unit | None, event: Event, settings: Settings) -> bool:
+def _under(request: Tracked, unit: Unit | None, event: Event, settings: Settings) -> bool:
     """Whether, this event counted, the limit is not yet reached. `stage_retries` and `start_retries` are retries, so 0 means none."""
     count = _counter(request, unit, event) + 1
     limit = _limit(event, settings)
@@ -244,13 +310,19 @@ def _under(request: Request, unit: Unit | None, event: Event, settings: Settings
     return count < limit
 
 
-def _stopped_for_cost(request: Request, unit: Unit | None, event: Event, settings: Settings) -> bool:
+def _stopped_for_cost(request: Tracked, unit: Unit | None, event: Event, settings: Settings) -> bool:
     """Whether the request stands still for its cost: the one stop the factory ends by itself, once the ceiling is raised."""
     return request.attention is not None and request.attention.reason == "cost_ceiling"
 
 
-def _head_is_current(request: Request, unit: Unit | None, event: Event, settings: Settings) -> bool:
+def _head_is_current(request: Tracked, unit: Unit | None, event: Event, settings: Settings) -> bool:
     return unit is not None and unit.pr is not None and event.data.get("head") == unit.pr.head
+
+
+def _pr_closed_unmerged(run: Tracked, unit: Unit | None, event: Event, settings: Settings) -> bool:
+    """GitHub's cancel of a QA run: its target is a pull request, and the event says it was closed and not merged."""
+    source = getattr(run, "source", None)
+    return getattr(source, "pr_number", None) is not None and event.data.get("merged") is False
 
 
 GUARDS: dict[str, Guard] = {
@@ -273,25 +345,28 @@ GUARDS: dict[str, Guard] = {
     "at_start_retries": lambda *given: not _under(*given),
     "stopped_for_cost": _stopped_for_cost,
     "head_is_current": _head_is_current,
+    "pr_closed_unmerged": _pr_closed_unmerged,
 }
 
 
-def is_terminal(request: Request) -> bool:
-    return request.state in TERMINAL_REQUEST_STATES
+def is_terminal(request: Tracked) -> bool:
+    """Whether nothing moves it any more: `done` or `cancelled` for a request, `reported` or `cancelled` for a QA run."""
+    return request.state in TERMINAL_REQUEST_STATES or request.state in TERMINAL_QA_STATES
 
 
-def stages_of(request: Request) -> tuple[tuple[str, str | None], ...]:
+def stages_of(request: Tracked) -> tuple[tuple[str, str | None], ...]:
     """The (stage, unit id) pairs the request's state runs, for the page (`Current.stages`).
 
     A request-level state names its stages; `building` names the stages of every unit in flight, unit by unit in id
     order. States code or a person moves (received, awaiting_approval, awaiting_ci, merging, the terminal ones) name none.
+    A QA run's state (`checking`, `judging`) names the stages of its phase, with no unit.
     """
     if request.state == "building":
         return tuple((stage, unit.spec.id) for unit in units_in_flight(request) for stage in STAGES_OF_STATE.get(unit.state, ()))
     return tuple((stage, None) for stage in STAGES_OF_STATE.get(request.state, ()) if not STAGES[stage]["unit"])
 
 
-def stages_due(request: Request) -> tuple[tuple[str, str | None], ...]:
+def stages_due(request: Tracked) -> tuple[tuple[str, str | None], ...]:
     """The (stage, unit id) pairs the resident process has to start now, read from `request.runs`.
 
     A stage of the current state is due until a run of it that started since the state was entered (`state_since`)
@@ -307,7 +382,7 @@ def stages_due(request: Request) -> tuple[tuple[str, str | None], ...]:
     return tuple(_due(request, request.state, None, request.state_since))
 
 
-def _due(request: Request, state: str, unit_id: str | None, since: float) -> list[tuple[str, str | None]]:
+def _due(request: Tracked, state: str, unit_id: str | None, since: float) -> list[tuple[str, str | None]]:
     """The stages of one state, of the request or of one unit, that are due now."""
     sequential, due = state in SEQUENTIAL_STATES, []
     for stage in (stage for stage, of_unit in stages_of(request) if of_unit == unit_id):
@@ -324,7 +399,7 @@ def _due(request: Request, state: str, unit_id: str | None, since: float) -> lis
     return due
 
 
-def run_started(request: Request, run_id: str, at: float) -> Request:
+def run_started(request: Tracked, run_id: str, at: float) -> Any:
     """The request with a `starting` run now `running`. Its clock starts at `at`, when it really started.
 
     A run launched before the request (or its unit) entered the state keeps the `started_at` it has. It was launched
@@ -393,7 +468,7 @@ def apply(request: Request, event: Event, settings: Settings) -> Request:
     return _apply_request(request, row, event)
 
 
-def _row(table: tuple[Transition, ...], state: str, request: Request, unit: Unit | None, event: Event, settings: Settings) -> Transition:
+def _row(table: tuple[Transition, ...], state: str, request: Tracked, unit: Unit | None, event: Event, settings: Settings) -> Transition:
     candidates = [row for row in table if row.state == state and row.event == event.kind]
     if not candidates:
         raise IllegalTransition(f"no transition from {state} on {event.kind}")
@@ -556,6 +631,63 @@ def _apply_unit(request: Request, unit: Unit, row: Transition, event: Event) -> 
     return dataclasses.replace(request, state=state, **request_changes)
 
 
+def apply_qa(run: QaRun, event: Event, settings: Settings) -> QaRun:
+    """The QA run after `event`, or IllegalTransition. Pure, like `apply`, and by the same rules: `state_since` moves on a change
+    of state and not on a stop that resumes to the same state; a resume sets the counts back to 0; `checking_done` and
+    `judging_done` carry the verdicts of their phase as `data.verdicts`, `[{stage, verdict, summary}]`, read from every report
+    of the phase, and the second sets the whole run's verdict: READY only when all five are."""
+    if event.unit_id is not None:
+        raise IllegalTransition("a QA run has no unit")
+    row = _row(QA_TRANSITIONS, run.state, run, None, event, settings)
+    changes: dict = {"updated_at": event.at, "events": (*run.events, event)}
+    to = row.to
+    if to == RESUME:
+        if run.resume_to is None:
+            raise IllegalTransition("nothing to resume to")
+        to = run.resume_to
+        changes.update(attention=None, resume_to=None, stage_failures=0)
+    elif to == SAME:
+        to = run.state
+        if event.kind in ("run_failed", "run_timed_out") and not uncounted(event):
+            changes["stage_failures"] = run.stage_failures + 1
+    if event.kind in _QA_PHASE_DONE:
+        for stage, _unit in stages_of(run):
+            started = [one.started_at for one in run.runs if one.stage == stage]
+            if started and max(started) < run.state_since:
+                raise IllegalTransition(f"{event.kind} from a run of {stage} that started before the run entered {run.state}")
+        changes["verdicts"] = _verdicts(run, event)
+        if event.kind == "judging_done":
+            if {one.stage for one in changes["verdicts"]} != set(QA_STAGES):
+                raise IllegalTransition("judging_done before every stage has its verdict")
+            changes["verdict"] = "READY" if all(one.verdict == "READY" for one in changes["verdicts"]) else "NOT-READY"
+    if to == "cancelled":
+        changes.update(attention=None, resume_to=None)
+    if to == "needs_attention" and run.state != "needs_attention":
+        changes["attention"] = Attention(row.reason or "run_failed_repeatedly", _detail(event), event.at, None, row.resume or run.state, ATTENTION_ACTIONS)
+        changes["resume_to"] = row.resume or run.state
+    if to != run.state:
+        changes.setdefault("stage_failures", 0)
+        if to == "needs_attention":
+            if (row.resume or run.state) != run.state:
+                changes["state_since"] = event.at
+        elif row.to != RESUME:
+            changes["state_since"] = event.at
+    return dataclasses.replace(run, state=to, **changes)
+
+
+def _verdicts(run: QaRun, event: Event) -> tuple[QaVerdict, ...]:
+    """The run's verdicts with those the event carries, one per stage of the phase it ends, in board order."""
+    phase = _QA_PHASE_DONE[event.kind]
+    try:
+        given = {one.stage: one for one in (from_json(QaVerdict, data, f"{event.kind}.verdicts[]") for data in event.data.get("verdicts", []))}
+    except (TypeError, Malformed) as error:
+        raise IllegalTransition(f"{event.kind} carries no verdicts: {error}") from None
+    if set(given) != set(STAGES_OF_STATE[phase]):
+        raise IllegalTransition(f"{event.kind} carries the verdicts of {', '.join(STAGES_OF_STATE[phase])} and no other")
+    kept = {one.stage: one for one in run.verdicts if one.stage not in given}
+    return tuple((kept | given)[stage] for stage in QA_STAGES if stage in kept or stage in given)
+
+
 def _resumed(unit: Unit) -> Unit:
     """The unit as `resume` puts it back: in its resume state, with a fresh budget of failures. Its `state_since` was
     settled when it failed: kept for the same state, restarted for another."""
@@ -584,7 +716,7 @@ def check_tables() -> None:
     """Every row names known states, events, guards and reasons; tested, and run by whoever renders the tables."""
     from .model import ATTENTION_REASONS, EVENT_KINDS
 
-    for table, states in ((REQUEST_TRANSITIONS, REQUEST_STATES), (UNIT_TRANSITIONS, UNIT_STATES)):
+    for table, states in ((REQUEST_TRANSITIONS, REQUEST_STATES), (UNIT_TRANSITIONS, UNIT_STATES), (QA_TRANSITIONS, QA_STATES)):
         for row in table:
             if row.state not in states or (row.to not in states and row.to not in (SAME, RESUME)):
                 raise Malformed(f"row {row} names an unknown state")

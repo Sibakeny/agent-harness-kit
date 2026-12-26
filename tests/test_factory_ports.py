@@ -12,7 +12,8 @@ from factory.model import Labels, Malformed
 class PortTest(unittest.TestCase):
     def test_the_port_itself_does_nothing(self):
         api = ports.GitHubApi()
-        for call in (lambda: api.trigger_events(0.0), lambda: api.checks(sample.HEAD_1), lambda: api.default_branch_protection(), lambda: api.default_branch(), lambda: api.up_to_date(sample.HEAD_1)):
+        for call in (lambda: api.trigger_events(0.0), lambda: api.checks(sample.HEAD_1), lambda: api.default_branch_protection(), lambda: api.default_branch(), lambda: api.up_to_date(sample.HEAD_1),
+                     lambda: api.pull_request_openings(0.0), lambda: api.qa_label_events(0.0), lambda: api.resolve("main", {}), lambda: api.set_qa_label(7, None)):
             with self.assertRaises(NotImplementedError):
                 call()
 
@@ -293,6 +294,165 @@ class FakeGitHubTest(unittest.TestCase):
         self.assertEqual((budget.used(sample.T0), budget.take(sample.T0)), (5, False))
         budget.restore([], sample.T0)
         self.assertEqual(budget.used(sample.T0), 0)
+
+    # --- the reads and writes of QA
+
+    QA_RUN = "qa-0123456789ab"
+
+    def test_an_opening_is_the_last_ready_or_reopened_entry_else_the_making(self):
+        self.gh.now = sample.T0 + 1
+        self.gh.add_pull_request(7, author="dev")
+        self.gh.add_pull_request(8, author="dev", draft=True, head=sample.HEAD_2)
+        [found] = self.gh.pull_request_openings(sample.T0)
+        self.assertEqual((found.number, found.head, found.event, found.event_id, found.at, found.origin), (7, sample.HEAD_1, "open", None, sample.T0 + 1, "open"))
+        self.assertEqual((found.title, found.author, found.author_type, found.permission, found.authorized), ("A change", "dev", "User", "write", True))
+        ready = self.gh.ready(8, sample.T0 + 5)
+        reopened = self.gh.reopen(7, sample.T0 + 9)
+        found = self.gh.pull_request_openings(sample.T0)
+        self.assertEqual([(one.number, one.event, one.event_id, one.at) for one in found], [(8, "ready_for_review", ready, sample.T0 + 5), (7, "reopened", reopened, sample.T0 + 9)])
+        self.assertEqual([one.origin for one in found], [str(ready), str(reopened)])
+        self.assertEqual(self.gh.pull_request_openings(sample.T0 + 100), [])  # neither was updated since
+        self.gh.label(8, "factory:qa", "maintainer", at=sample.T0 + 200)  # a label updates the pull request: it is read again, as the same event
+        self.assertEqual([(one.number, one.event_id) for one in self.gh.pull_request_openings(sample.T0 + 100)], [(8, ready)])
+        self.gh.close(7)
+        self.assertEqual([one.number for one in self.gh.pull_request_openings(sample.T0)], [8])
+
+    def test_only_a_user_with_write_or_more_opened_a_pull_request_with_authority(self):
+        for number, author, kind, permission in ((7, "dev", "User", "write"), (8, "passer-by", "User", "read"), (9, "dependabot[bot]", "Bot", "write"), (10, "owner", "User", "admin")):
+            self.gh.add_pull_request(number, author=author, author_type=kind, permission=permission, head=f"{number:040x}")
+        found = self.gh.pull_request_openings(sample.T0)
+        self.assertEqual([(one.author, one.authorized) for one in found], [("dev", True), ("passer-by", False), ("dependabot[bot]", False), ("owner", True)])
+
+    def test_a_qa_label_is_stale_after_a_commit_or_a_force_push_by_position_not_by_time(self):
+        self.gh.add_pull_request(7, author="dev")
+        self.gh.add_pull_request(8, author="dev", head=sample.HEAD_2)
+        self.assertEqual(self.gh.qa_label_events(sample.T0), [])
+        self.gh.now = sample.T0 + 2
+        self.gh.label(7, "factory:qa", "maintainer", at=sample.T0 + 2)
+        self.gh.label(8, "factory:qa", "passer-by", "User", "read", at=sample.T0 + 1)
+        found = self.gh.qa_label_events(sample.T0)
+        self.assertEqual([(one.event.issue, one.event.actor, one.event.authorized, one.head, one.stale) for one in found],
+                         [(8, "passer-by", False, sample.HEAD_2, False), (7, "maintainer", True, sample.HEAD_1, False)])  # every event is read, oldest first
+        self.assertEqual(self.gh.qa_label_events(sample.T0 + 2), [])  # `since` is exclusive
+        self.gh.push(7, sample.HEAD_2)  # a commit after the label, in the same second: the maintainer saw other code
+        [_, found] = self.gh.qa_label_events(sample.T0)
+        self.assertEqual((found.head, found.stale), (sample.HEAD_2, True))
+        self.gh.label(7, "factory:qa", "maintainer", at=sample.T0 + 2)  # set again, still in the same second: after the commit by position
+        [_, found] = self.gh.qa_label_events(sample.T0)
+        self.assertEqual((found.head, found.stale, found.event.actor), (sample.HEAD_2, False, "maintainer"))
+        self.gh.force_push(7, sample.HEAD_1)
+        self.assertTrue(self.gh.qa_label_events(sample.T0)[1].stale)
+        self.gh.unlabel(7, "factory:qa")
+        self.assertEqual([one.event.issue for one in self.gh.qa_label_events(sample.T0)], [8])
+        self.gh.close(8)
+        self.assertEqual(self.gh.qa_label_events(sample.T0), [])
+
+    def test_a_label_on_a_pull_request_from_a_fork_is_stale_after_any_push_to_the_fork(self):
+        """A `committed` entry stands where the commit's own date puts it, and the pusher sets that date: on a fork, the time of the
+        push itself counts too. In this repository only people with write push, and the position alone decides."""
+        head_3 = "3" * 40
+        self.gh.now = sample.T0 + 1
+        self.gh.add_pull_request(7, author="outsider", permission="read", fork="outsider/agent-harness-kit")
+        self.gh.add_pull_request(8, author="dev", head=sample.HEAD_2)
+        self.gh.now = sample.T0 + 5
+        self.gh.label(7, "factory:qa", "maintainer")
+        self.gh.label(8, "factory:qa", "maintainer")
+        found = {one.event.issue: one for one in self.gh.qa_label_events(sample.T0)}
+        self.assertEqual((found[7].stale, found[8].stale), (False, False))  # pushed before the label: fresh
+        self.gh.now = sample.T0 + 9
+        self.gh.push(7, head_3, backdated=True)  # a commit dated before the label: by position it stands before the label
+        self.gh.push(8, head_3, backdated=True)
+        found = {one.event.issue: one for one in self.gh.qa_label_events(sample.T0)}
+        self.assertEqual((found[7].head, found[7].stale), (head_3, True))  # the fork was pushed to after the label: stale all the same
+        self.assertEqual((found[8].head, found[8].stale), (head_3, False))  # here the position alone counts
+        self.gh.now = sample.T0 + 12
+        self.gh.label(7, "factory:qa", "maintainer")  # set again, after the push: the maintainer saw the head of now
+        found = {one.event.issue: one for one in self.gh.qa_label_events(sample.T0)}
+        self.assertEqual((found[7].head, found[7].stale), (head_3, False))
+
+    def test_the_text_of_a_pull_request_and_of_a_tag(self):
+        self.gh.add_pull_request(7, "Add QA", "What & why.\n\n- a list", author="dev", branch="qa-mode", base="release")
+        text = self.gh.pull_request_text(7)
+        self.assertEqual((text.number, text.title, text.body, text.author, text.author_type, text.base_ref, text.head, text.draft),
+                         (7, "Add QA", "What & why.\n\n- a list", "dev", "User", "release", sample.HEAD_1, False))
+        with self.assertRaises(ports.GitHubError):
+            self.gh.pull_request_text(8)
+        self.gh.add_tag("v1.2.0", sample.HEAD_1, "Release 1.2.0\n\nWhat is new.")
+        self.gh.add_commit(sample.HEAD_2, "Fix the thing")
+        self.gh.add_tag("v1.2.1", sample.HEAD_2)  # lightweight: the commit's message stands in
+        annotated, light = self.gh.tag_text("v1.2.0"), self.gh.tag_text("v1.2.1")
+        self.assertEqual((annotated.sha, annotated.message, annotated.url), (sample.HEAD_1, "Release 1.2.0\n\nWhat is new.", f"https://github.com/{sample.REPO}/commit/{sample.HEAD_1}"))
+        self.assertEqual((light.sha, light.message), (sample.HEAD_2, "Fix the thing"))
+        with self.assertRaises(ports.GitHubError):
+            self.gh.tag_text("v9.9.9")
+
+    def test_a_target_resolves_to_a_pull_request_a_tag_a_ref_or_nothing(self):
+        self.gh.add_pull_request(7, author="dev")
+        self.gh.add_branch("main", sample.HEAD_2)
+        self.gh.add_commit(sample.MERGE_SHA)
+        tags = {"v1.2.0": sample.HEAD_2}
+        url = f"https://github.com/{sample.REPO}"
+        self.assertEqual(self.gh.resolve("#7", tags), ports.Resolved(sample.HEAD_1, 7, None, None, f"{url}/pull/7"))
+        self.assertEqual(self.gh.resolve("7", tags), self.gh.resolve("#7", tags))
+        self.assertEqual(self.gh.resolve("v1.2.0", tags), ports.Resolved(sample.HEAD_2, None, "v1.2.0", None, f"{url}/commit/{sample.HEAD_2}"))
+        self.assertEqual(self.gh.resolve("main", tags), ports.Resolved(sample.HEAD_2, None, None, "main", f"{url}/commit/{sample.HEAD_2}"))
+        self.assertEqual(self.gh.resolve(sample.MERGE_SHA, tags), ports.Resolved(sample.MERGE_SHA, None, None, sample.MERGE_SHA, f"{url}/commit/{sample.MERGE_SHA}"))
+        for nothing in ("#8", "8", "v1.2.0", "release", "f" * 40):
+            self.assertIsNone(self.gh.resolve(nothing, {}), nothing)
+        for bad in ("", "a b", "-x", "/main", "main/", "a..b", "x@{1}", "v" * 201):
+            with self.assertRaises(Malformed):
+                self.gh.resolve(bad, tags)
+
+    def test_the_qa_comment_is_of_one_run_and_only_the_factorys_own_is_ever_replaced(self):
+        self.gh.budget.per_hour = 20
+        self.gh.add_pull_request(7, author="dev")
+        mark = ports.qa_comment_mark(self.QA_RUN)
+        self.assertEqual(mark, f"<!-- agent-harness-kit factory qa {self.QA_RUN} -->")
+        self.assertIsNone(self.gh.find_qa_comment(7, self.QA_RUN))
+        theirs = self.gh.add_comment(7, "passer-by", f"{mark}\nlooks like the factory but is not")
+        plain = self.gh.add_comment(7, self.gh.login, "a plain remark")
+        status = self.gh.upsert_status_comment(7, "status.md", None)
+        other = self.gh.upsert_qa_comment(7, "qa-ffffffffffff", "status.md", None)  # another run on the same pull request
+        self.assertIsNone(self.gh.find_qa_comment(7, self.QA_RUN))
+        made = self.gh.upsert_qa_comment(7, self.QA_RUN, "status.md", theirs)  # none of this run's yet: it makes one
+        self.assertNotIn(made, (theirs, plain, status, other))
+        self.assertTrue(self.gh.comment_heads[made].startswith(mark))
+        self.assertEqual(self.gh.find_qa_comment(7, self.QA_RUN), made)
+        for wrong in (theirs, plain, status, other, 999):
+            self.assertEqual(self.gh.upsert_qa_comment(7, self.QA_RUN, "status.md", wrong), made)  # it finds its own
+        self.assertEqual(self.gh.upsert_qa_comment(7, self.QA_RUN, "status.md", made), made)
+        self.assertEqual(self.gh.comment_heads[plain], "a plain remark")
+        self.assertEqual(self.gh.find_qa_comment(7, "qa-ffffffffffff"), other)
+        self.assertEqual(self.gh.find_status_comment(7), status)
+        self.assertEqual(sorted(self.gh.comments[7]), [theirs, plain, status, other, made])
+
+    def test_the_qa_label_replaces_the_other_qa_labels_and_none_takes_them_off(self):
+        gh = type(self.gh)(sample.REPO, Labels(qa_trigger="qa:go"), 20)  # the trigger begins with the prefix: a person's label, it stays
+        gh.now = sample.T0
+        gh.add_pull_request(7, author="dev")
+        gh.label(7, "qa:go", "maintainer")
+        gh.label(7, "factory", "maintainer")
+        gh.set_qa_label(7, "qa:checking")
+        self.assertEqual(gh.issue_labels[7], {"qa:go", "factory", "qa:checking"})
+        gh.set_qa_label(7, "qa:ready")
+        self.assertEqual(gh.issue_labels[7], {"qa:go", "factory", "qa:ready"})
+        gh.set_qa_label(7, None)
+        self.assertEqual(gh.issue_labels[7], {"qa:go", "factory"})
+        gh.set_qa_label(7, None)  # nothing to take off: no write
+        self.assertEqual(gh.writes_last_hour(sample.T0), 4)
+
+    def test_a_comment_on_a_commit_is_one_write_in_the_budget(self):
+        self.gh.add_commit(sample.HEAD_1)
+        made = self.gh.comment_on_commit(sample.HEAD_1, "status.md")
+        self.assertEqual(self.gh.commit_comments[sample.HEAD_1], [made])
+        self.assertEqual(self.gh.writes_last_hour(sample.T0), 1)
+        second = self.gh.comment_on_commit(sample.HEAD_1, "status.md")
+        self.assertEqual(self.gh.commit_comments[sample.HEAD_1], [made, second])
+        self.gh.comment_on_commit(sample.HEAD_1, "status.md")
+        with self.assertRaises(ports.WriteDeferred):
+            self.gh.comment_on_commit(sample.HEAD_1, "status.md")
+        with self.assertRaises(Malformed):
+            self.gh.comment_on_commit("main", "status.md")
 
     def test_the_labels_the_fake_reads_are_the_settings(self):
         gh = ports.FakeGitHub(sample.REPO, Labels(trigger="bot:go", approve="bot:ok", stop="bot:stop", state_prefix="bot:"))

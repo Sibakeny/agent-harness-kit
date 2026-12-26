@@ -19,6 +19,7 @@ machine's `gh` has; `token_source()` says which. Needs `gh` 2.48 or newer (`gh a
 from __future__ import annotations
 
 import contextlib
+import itertools
 import json
 import math
 import os
@@ -31,9 +32,10 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from .model import _REPO, _SHA, MERGE_METHODS, REQUEST_STATES, Labels, Malformed, _matches, approval_at_or_after
+from .model import _REPO, _SHA, MERGE_METHODS, QA_LABEL_WORDS, REQUEST_STATES, Labels, Malformed, _matches, approval_at_or_after, check_qa_target
 from .ports import (
     ACTOR_TYPES,
+    STALE_AFTER,
     STATUS_COMMENT_MARK,
     BranchProtection,
     CheckResult,
@@ -42,11 +44,18 @@ from .ports import (
     IssueInput,
     LabelEvent,
     MergeResult,
+    PullRequestOpening,
     PullRequestRef,
+    PullRequestText,
+    QaLabel,
+    Resolved,
+    TagText,
     WriteBudget,
     WriteDeferred,
     _positive,
     input_hash,
+    pr_number_of,
+    qa_comment_mark,
 )
 from .worktree import without_settings
 
@@ -369,13 +378,142 @@ class GitHub(GitHubApi):
             return _pull_request(found), _name(found["base"]["ref"])
 
     def find_status_comment(self, issue: int) -> int | None:
+        return self._find_marked(issue, STATUS_COMMENT_MARK)
+
+    def _find_marked(self, issue: int, mark: str) -> int | None:
         _positive(issue, "issue")
         login = self._own_login()
         for comment in self._list(f"repos/{self.repo}/issues/{issue}/comments"):  # oldest first
             with _shape("comments"):
-                if _marked_by(comment, login):
+                if _marked_by(comment, login, mark):
                     return comment["id"]
         return None
+
+    # --- reads for QA
+
+    def pull_request_openings(self, since: float) -> list[PullRequestOpening]:
+        """Page by page, newest update first, until a pull request older than `since` less a second: all behind it are older."""
+        found: list[PullRequestOpening] = []
+        permissions: dict[str, str] = {}
+        for page in itertools.count(1):
+            pulls = self._api("GET", f"repos/{self.repo}/pulls?state=open&sort=updated&direction=desc&per_page=100&page={page}")
+            with _shape("pulls"):
+                if not isinstance(pulls, list):
+                    raise TypeError
+                updates = [_iso(one["updated_at"]) for one in pulls]
+            older = False
+            for one, updated in zip(pulls, updates):
+                if updated < since - 1:
+                    older = True
+                    break
+                with _shape("pulls"):
+                    draft = bool(one["draft"])
+                if not draft:
+                    found.append(self._opening(one, updated, permissions))
+            if older or len(pulls) < 100:
+                break
+        return sorted(found, key=lambda one: (one.at, one.number))
+
+    def _opening(self, found: dict[str, Any], updated: float, permissions: dict[str, str]) -> PullRequestOpening:
+        with _shape("pulls"):
+            number, head, branch, url = int(found["number"]), found["head"]["sha"], _name(found["head"]["ref"]), _name(found["html_url"])
+            title, created = (found["title"] or "")[:512], _iso(found["created_at"])
+            login, kind = _author(found)
+        entries = self._list(f"repos/{self.repo}/issues/{number}/timeline")
+        with _shape("timeline"):
+            openings = [entry for entry in entries if entry.get("event") in ("ready_for_review", "reopened")]
+            event, event_id, at = (openings[-1]["event"], int(openings[-1]["id"]), _epoch(openings[-1])) if openings else ("open", None, created)
+        permission = self._permission_of(found.get("user"), login, permissions)
+        return PullRequestOpening(number, head, branch, url, title, login, kind, permission, event, event_id, at, updated)
+
+    def qa_label_events(self, since: float) -> list[QaLabel]:
+        """The open pull requests that carry the QA label, read as the issues they are to GitHub; the timeline of each by position."""
+        query = f"state=open&labels={_part(self.labels.qa_trigger)}"
+        if since >= 1:
+            query += f"&since={datetime.fromtimestamp(math.floor(since), timezone.utc):%Y-%m-%dT%H:%M:%SZ}"
+        found: list[QaLabel] = []
+        permissions: dict[str, str] = {}
+        for issue in self._list(f"repos/{self.repo}/issues?{query}"):
+            with _shape("issues"):
+                number, is_pull_request = int(issue["number"]), "pull_request" in issue
+            if not is_pull_request:
+                continue
+            entries = self._list(f"repos/{self.repo}/issues/{number}/timeline")
+            with _shape("timeline"):
+                places = [
+                    at for at, entry in enumerate(entries)
+                    if entry.get("event") in ("labeled", "unlabeled") and _same((entry.get("label") or {}).get("name"), self.labels.qa_trigger)
+                ]
+                if not places or entries[places[-1]]["event"] == "unlabeled" or not _epoch(entries[places[-1]]) > since:
+                    continue
+                stale = any(entry.get("event") in STALE_AFTER for entry in entries[places[-1] + 1:])
+            event = self._label_event(number, self.labels.qa_trigger, entries[places[-1]], permissions)
+            pull = self._api("GET", f"repos/{self.repo}/pulls/{number}")
+            with _shape(f"pull request {number}"):
+                if pull["state"] != "open":
+                    continue
+                # A `committed` entry stands where the commit's own date puts it, and the pusher sets that date. On a fork, whose
+                # author may push a backdated commit, the label is stale too once the fork was pushed to after it (the server's time).
+                head_repo = pull["head"].get("repo") or {}
+                if not _same(head_repo.get("full_name"), self.repo) and head_repo.get("pushed_at") is not None:
+                    stale = stale or _iso(head_repo["pushed_at"]) > event.at
+                found.append(QaLabel(event, pull["head"]["sha"], _name(pull["html_url"]), (pull["title"] or "")[:512], stale))
+        return sorted(found, key=lambda one: (one.event.at, one.event.event_id))
+
+    def pull_request_text(self, number: int) -> PullRequestText:
+        _positive(number, "number")
+        found = self._api("GET", f"repos/{self.repo}/pulls/{number}")
+        with _shape(f"pull request {number}"):
+            login, kind = _author(found)
+            return PullRequestText(
+                number, (found["title"] or "")[:512], (found["body"] or "")[:65536], login, kind, _name(found["base"]["ref"]), found["head"]["sha"],
+                _name(found["html_url"]), bool(found["draft"]),
+            )
+
+    def tag_text(self, name: str) -> TagText:
+        """`git/ref/tags/<name>`, then the tag object of an annotated tag (a tag of a tag included), else the commit's message."""
+        check_qa_target(name)
+        ref = self._api("GET", f"repos/{self.repo}/git/ref/tags/{_ref_part(name)}")
+        with _shape("tag"):
+            kind, sha = ref["object"]["type"], _name(ref["object"]["sha"])
+        message = ""
+        for _ in range(3):
+            if kind != "tag":
+                break
+            tag = self._api("GET", f"repos/{self.repo}/git/tags/{_part(sha)}")
+            with _shape("tag"):
+                message, kind, sha = message or (tag["message"] or ""), tag["object"]["type"], _name(tag["object"]["sha"])
+        if not message:
+            commit = self._api("GET", f"repos/{self.repo}/commits/{_part(sha)}")
+            with _shape("commit"):
+                message = commit["commit"]["message"] or ""
+        _matches(sha, _SHA, "the tag's commit")
+        return TagText(name, sha, message[:65536], f"https://github.com/{self.repo}/commit/{sha}")
+
+    def resolve(self, target: str, tags: Mapping[str, str]) -> Resolved | None:
+        check_qa_target(target)
+        number = pr_number_of(target)
+        try:
+            if number is not None:
+                found = self._api("GET", f"repos/{self.repo}/pulls/{number}")
+                with _shape(f"pull request {number}"):
+                    return Resolved(found["head"]["sha"], number, None, None, _name(found["html_url"]))
+            if target in tags:
+                return Resolved(tags[target], None, target, None, f"https://github.com/{self.repo}/commit/{tags[target]}")
+            found = self._api("GET", f"repos/{self.repo}/commits/{_ref_part(target)}")
+            with _shape("commit"):
+                return Resolved(found["sha"], None, None, target, _name(found["html_url"]))
+        except _Refused as error:
+            if error.status in (404, 422):  # no such pull request; no such branch or commit (422: a name GitHub cannot read as one)
+                return None
+            raise
+
+    def _permission_of(self, user: Any, login: str, permissions: dict[str, str]) -> str:
+        if user is None:
+            return "none"
+        if login not in permissions:
+            permissions[login] = self._permission(login)
+        return permissions[login]
 
     def default_branch_protection(self) -> BranchProtection:
         """What the rulesets and the branch's own protection say together.
@@ -545,9 +683,12 @@ class GitHub(GitHubApi):
             labels.trigger: ("1d76db", "Start a factory request from this issue"),
             labels.approve: ("0e8a16", "Approve the plan the factory made for this issue"),
             labels.stop: ("b60205", "Cancel the factory request of this issue"),
+            labels.qa_trigger: ("5319e7", "Run the factory's QA on this pull request's head as it is now"),
         }
         for state in REQUEST_STATES:
             wanted.setdefault(labels.of_state(state), ("ededed", "Set by the factory: where the request is"))
+        for word in QA_LABEL_WORDS:
+            wanted.setdefault(labels.of_qa(word), ("ededed", "Set by the factory: what its QA found"))
         for name, (color, description) in wanted.items():
             if name.casefold() not in known:
                 self._write("ensure_labels", "POST", f"repos/{self.repo}/labels", {"name": name, "color": color, "description": description})
@@ -555,7 +696,7 @@ class GitHub(GitHubApi):
     def set_state_label(self, issue: int, label: str) -> None:
         """The labels people set (trigger, approve, stop) stay, also when they start with the prefix."""
         _positive(issue, "issue")
-        keep = {name.casefold() for name in (label, self.labels.trigger, self.labels.approve, self.labels.stop)}
+        keep = {name.casefold() for name in (label, *self._people_labels())}
         with _shape("labels"):
             names = [one["name"] for one in self._list(f"repos/{self.repo}/issues/{issue}/labels")]
             old = [name for name in names if name.casefold().startswith(self.labels.state_prefix.casefold()) and name.casefold() not in keep]
@@ -563,6 +704,10 @@ class GitHub(GitHubApi):
         for name in old:
             self.remove_label(issue, name)
         self._write("set_state_label", "POST", f"repos/{self.repo}/issues/{issue}/labels", {"labels": [label]})
+
+    def _people_labels(self) -> tuple[str, str, str, str]:
+        """The four labels people set, which the factory never takes off."""
+        return self.labels.trigger, self.labels.approve, self.labels.stop, self.labels.qa_trigger
 
     def remove_label(self, issue: int, label: str) -> None:
         _positive(issue, "issue")
@@ -585,6 +730,9 @@ class GitHub(GitHubApi):
         return comment_id
 
     def _is_status_comment(self, issue: int, comment_id: int) -> bool:
+        return self._is_marked(issue, comment_id, STATUS_COMMENT_MARK)
+
+    def _is_marked(self, issue: int, comment_id: int, mark: str) -> bool:
         _positive(comment_id, "comment_id")
         try:
             comment = self._api("GET", f"repos/{self.repo}/issues/comments/{comment_id}")
@@ -594,12 +742,49 @@ class GitHub(GitHubApi):
             raise
         login = self._own_login()
         with _shape("comment"):
-            return comment["issue_url"].endswith(f"/issues/{issue}") and _marked_by(comment, login)
+            return comment["issue_url"].endswith(f"/issues/{issue}") and _marked_by(comment, login, mark)
 
     def final_report(self, issue: int, text_path: str) -> int:
         _positive(issue, "issue")
         self._room("final_report")
         return self._comment("final_report", issue, {"body": _body(text_path)})
+
+    # --- mirrors of QA
+
+    def comment_on_commit(self, sha: str, text_path: str) -> int:
+        _matches(sha, _SHA, "sha")
+        self._room("comment_on_commit")
+        made = self._write("comment_on_commit", "POST", f"repos/{self.repo}/commits/{sha}/comments", {"body": _body(text_path)})
+        with _shape("the new comment"):
+            return int(made["id"])
+
+    def upsert_qa_comment(self, pr: int, run_id: str, text_path: str, comment_id: int | None) -> int:
+        """Like `upsert_status_comment`, with this run's mark: an id that is not this run's comment on this pull request is never written to."""
+        _positive(pr, "pr")
+        mark = qa_comment_mark(run_id)
+        self._room("upsert_qa_comment")
+        text = {"body": _body(text_path, f"{mark}\n")}
+        if comment_id is not None and not self._is_marked(pr, comment_id, mark):
+            comment_id = self._find_marked(pr, mark)
+        if comment_id is None:
+            return self._comment("upsert_qa_comment", pr, text)
+        self._write("upsert_qa_comment", "PATCH", f"repos/{self.repo}/issues/comments/{comment_id}", text)
+        return comment_id
+
+    def find_qa_comment(self, pr: int, run_id: str) -> int | None:
+        return self._find_marked(pr, qa_comment_mark(run_id))
+
+    def set_qa_label(self, pr: int, label: str | None) -> None:
+        _positive(pr, "pr")
+        keep = {name.casefold() for name in (*self._people_labels(), *([label] if label is not None else []))}
+        with _shape("labels"):
+            names = [one["name"] for one in self._list(f"repos/{self.repo}/issues/{pr}/labels")]
+            old = [name for name in names if name.casefold().startswith(self.labels.qa_prefix.casefold()) and name.casefold() not in keep]
+        self._room("set_qa_label", len(old) + (1 if label is not None else 0))
+        for name in old:
+            self.remove_label(pr, name)
+        if label is not None:
+            self._write("set_qa_label", "POST", f"repos/{self.repo}/issues/{pr}/labels", {"labels": [label]})
 
     def _comment(self, what: str, issue: int, text: dict[str, str]) -> int:
         made = self._write(what, "POST", f"repos/{self.repo}/issues/{issue}/comments", text)
@@ -688,9 +873,26 @@ def _of_actions(found: dict[str, Any]) -> bool:
     return (found["app"] or {}).get("slug") == "github-actions"
 
 
-def _marked_by(comment: dict[str, Any], login: str) -> bool:
-    """Whether a comment is a status comment that `login` wrote."""
-    return _same((comment["user"] or {}).get("login"), login) and (comment["body"] or "").startswith(STATUS_COMMENT_MARK)
+def _marked_by(comment: dict[str, Any], login: str, mark: str = STATUS_COMMENT_MARK) -> bool:
+    """Whether a comment is one `login` wrote that begins with `mark`: the status comment, or a QA run's."""
+    return _same((comment["user"] or {}).get("login"), login) and (comment["body"] or "").startswith(mark)
+
+
+def _author(found: dict[str, Any]) -> tuple[str, str]:
+    """A pull request's author and the kind of account, as `_label_event` reads an actor. Used inside `_shape`."""
+    user = found.get("user") or {"login": "ghost", "type": "User"}
+    return _name(user["login"]), user["type"] if user["type"] in ACTOR_TYPES else "Bot"
+
+
+def _ref_part(text: str) -> str:
+    """A tag or branch name as a path: its slashes stay, GitHub reads `git/ref/tags/release/1.0` and `commits/feature/x` as one ref."""
+    with _shape("a name"):
+        return quote(text, safe="/")
+
+
+def _iso(stamp: Any) -> float:
+    """A time GitHub wrote, as epoch seconds. Used inside `_shape`: a text that is no time is an answer of another shape."""
+    return datetime.fromisoformat(_name(stamp)).timestamp()
 
 
 def _name(value: Any) -> str:

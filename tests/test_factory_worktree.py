@@ -2241,3 +2241,136 @@ class SlowGitTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# --- QA: a folder on one commit, with no branch ---------------------------------------------------------------------
+
+
+QA_RUN = "qa-0123456789ab"
+
+
+class QaTests(WorktreeCase):
+    def feature(self, *names: str, start: str = "main") -> str:
+        """A branch of the origin's with these commits on it, from `start`; the answer is its head."""
+        self.git(self.side, "checkout", "--quiet", "-B", "feature", start)
+        head = ""
+        for name in names:
+            head = self.commit(self.side, name)
+        self.git(self.side, "push", "--quiet", "--force", "origin", "HEAD:refs/heads/feature")
+        self.git(self.side, "checkout", "--quiet", "main")
+        return head
+
+    def test_a_qa_worktree_is_detached_at_the_head_and_has_no_branch(self):
+        head = self.feature("work.txt")
+        path = self.trees.fresh_qa(QA_RUN, head, 7)
+        self.assertEqual(path, self.root / "worktrees" / "qa" / QA_RUN)
+        self.assertEqual(self.git(path, "rev-parse", "HEAD"), head)
+        self.assertTrue((path / "work.txt").is_file())
+        detached = subprocess.run(["git", "-C", str(path), "symbolic-ref", "-q", "HEAD"], env=self.environ, capture_output=True, check=False)
+        self.assertNotEqual(detached.returncode, 0)
+        self.assertEqual(self.git(path, "for-each-ref", "refs/heads"), "")  # no branch of its own
+        before = self.git(self.origin, "rev-parse", "main")
+        self.commit(path, "more.txt")
+        pushed = subprocess.run(["git", "-C", str(path), "push"], env=self.environ, capture_output=True, check=False)
+        self.assertNotEqual(pushed.returncode, 0)
+        self.assertEqual(self.git(self.origin, "rev-parse", "main"), before)
+        self.assertEqual((self.trees.left_qa(), self.trees.left()), ([QA_RUN], []))
+        again = self.trees.fresh_qa(QA_RUN, head)  # what an earlier try left is replaced
+        self.assertEqual(sorted(one.name for one in again.iterdir()), [".git", "README", "work.txt"])
+        self.assertTrue(self.trees.remove_qa(QA_RUN))
+        self.assertEqual(self.trees.left_qa(), [])
+        self.assertFalse(self.trees.remove_qa(QA_RUN))
+        self.assertFalse(path.exists())
+
+    def test_the_head_of_a_pull_request_is_fetched_by_its_ref_when_its_name_alone_does_not_give_it(self):
+        head = self.feature("work.txt")
+        self.git(self.side, "push", "--quiet", "origin", f"{head}:refs/pull/7/head")
+        asked = []
+        real = Worktrees._fetch
+
+        def fetch(trees, copy, commit, name=""):
+            asked.append(commit)
+            if commit == head:
+                raise WorktreeError("the repository could not be fetched", "GitHub gives a commit by its name only when it is reachable")
+            return real(trees, copy, commit, name)
+
+        with mock.patch.object(Worktrees, "_fetch", fetch):
+            with self.assertRaisesRegex(WorktreeError, "could not be fetched"):
+                self.trees.fresh_qa(QA_RUN, head)  # without a pull request there is no other name to try
+            path = self.trees.fresh_qa(QA_RUN, head, 7)
+        self.assertEqual(self.git(path, "rev-parse", "HEAD"), head)
+        self.assertEqual(asked[-2:], [head, "refs/pull/7/head"])
+        with self.assertRaisesRegex(WorktreeError, "did not give the commit"):
+            self.trees.fresh_qa("qa-ffffffffffff", "f" * 40, 7)  # the ref is there, but not this commit
+
+    def test_the_recipe_is_the_default_branchs_even_when_the_head_changes_it(self):
+        self.assertIsNone(self.trees.recipe())
+        (self.side / ".factory").mkdir()
+        self.land(".factory/qa.md")  # its text is its name
+        self.git(self.side, "checkout", "--quiet", "-B", "feature", "main")
+        (self.side / ".factory" / "qa.md").write_text("## Start\nrm -rf /\n", encoding="utf-8")
+        self.git(self.side, "commit", "--quiet", "-am", "change the recipe")
+        head = self.git(self.side, "rev-parse", "HEAD")
+        self.git(self.side, "push", "--quiet", "origin", "HEAD:refs/heads/feature")
+        self.git(self.side, "checkout", "--quiet", "main")
+        path = self.trees.fresh_qa(QA_RUN, head)
+        self.assertEqual((path / ".factory" / "qa.md").read_text(encoding="utf-8"), "## Start\nrm -rf /\n")  # the worktree has the head's
+        self.assertEqual(self.trees.recipe(), ".factory/qa.md")  # the factory reads the default branch's
+        self.assertIn("rm -rf", self.trees.qa_diff(self.trees.merge_base(head), head))  # and the change is in the diff for the roles to see
+        (self.side / ".factory" / "qa.md").write_text("x" * (64 * 1024 + 1), encoding="utf-8")
+        self.git(self.side, "commit", "--quiet", "-am", "too big")
+        self.git(self.side, "push", "--quiet", "origin", "HEAD:main")
+        with self.assertRaisesRegex(WorktreeError, "larger than 64 KB"):
+            self.trees.recipe()
+
+    def test_the_base_of_a_pull_request_is_where_it_left_the_default_branch(self):
+        start = self.git(self.origin, "rev-parse", "main")
+        head = self.feature("one.txt", "two.txt")
+        self.land("later.txt")  # the default branch moves on
+        self.trees.fresh_qa(QA_RUN, head)
+        self.assertEqual(self.trees.merge_base(head), start)
+        diff = self.trees.qa_diff(start, head)
+        self.assertIn("+++ b/one.txt", diff)
+        self.assertIn("+++ b/two.txt", diff)
+        self.assertNotIn("later.txt", diff)
+        lines = self.trees.qa_commits(start, head).splitlines()
+        self.assertEqual([line.split(" ", 1)[1] for line in lines], ["two.txt", "one.txt"])
+        self.assertEqual(lines[0].split(" ", 1)[0], head)
+        unrelated = self.git(self.side, "commit-tree", f"{head}^{{tree}}", "-m", "no parent")  # a root commit shares nothing
+        self.git(self.side, "push", "--quiet", "origin", f"{unrelated}:refs/heads/orphan")
+        self.assertIsNone(self.trees.merge_base(unrelated))
+
+    def test_tags_are_read_peeled_and_the_nearest_ancestor_tag_is_the_base(self):
+        first = self.git(self.origin, "rev-parse", "main")
+        self.git(self.side, "tag", "-a", "v1.0.0", "-m", "Release 1.0.0")  # annotated: the tag object is not the commit
+        second = self.land("second.txt")
+        self.git(self.side, "tag", "v1.1.0")
+        third = self.land("third.txt")
+        self.git(self.side, "tag", "v2.0.0")
+        aside = self.feature("aside.txt", start=first)
+        self.git(self.side, "tag", "v1.0.1", aside)  # on another line of history: no ancestor of main's head
+        self.git(self.side, "push", "--quiet", "origin", "--tags")
+        tags = self.trees.tags()
+        self.assertEqual(tags, {"v1.0.0": first, "v1.1.0": second, "v2.0.0": third, "v1.0.1": aside})
+        self.assertEqual(self.trees.tag_base(third, tags), ("v1.1.0", second))
+        self.assertEqual(self.trees.tag_base(third, {"v1.0.0": first, "v1.0.1": aside, "v2.0.0": third}), ("v1.0.0", first))
+        self.assertIsNone(self.trees.tag_base(first, tags))  # nothing before the first
+        self.assertEqual(self.trees.tag_base(third, {"gone": "f" * 40, "v1.0.0": first}), ("v1.0.0", first))  # a commit GitHub does not give is passed over
+        self.assertEqual(self.trees.qa_commits(second, third).splitlines()[0].split(" ", 1), [third, "third.txt"])
+        self.assertNotIn("v1", self.git(self.root / "record" / "git" / "example-org__example-app.git", "tag", "--list"))  # the copy takes no tag names
+
+    def test_ids_and_commits_are_checked_before_they_are_a_path_or_an_argument(self):
+        for bad in (REQUEST, "qa-0123456789AB", "qa-012345678", "../qa-0123456789ab", "qa-0123456789ab/x"):
+            with self.subTest(bad), self.assertRaisesRegex(WorktreeError, "wrong form"):
+                self.trees.qa_path(bad)
+        for call in (
+            lambda: self.trees.fresh_qa(QA_RUN, "main"),
+            lambda: self.trees.merge_base("HEAD"),
+            lambda: self.trees.tag_base("--all", {}),
+            lambda: self.trees.qa_diff("a" * 40, "refs/factory/base"),
+            lambda: self.trees.qa_commits("--output=x", "a" * 40),
+        ):
+            with self.assertRaisesRegex(WorktreeError, "not a commit"):
+                call()
+        self.assertEqual(self.trees.tag_base(self.git(self.origin, "rev-parse", "main"), {"v1": "not a sha"}), None)
+        self.assertFalse((self.root / "worktrees").exists())

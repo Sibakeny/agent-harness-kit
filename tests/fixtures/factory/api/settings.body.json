@@ -5,6 +5,8 @@
     "trigger": "factory",
     "approve": "factory:approved",
     "stop": "factory:stop",
-    "state_prefix": "factory:"
+    "state_prefix": "factory:",
+    "qa_trigger": "factory:qa",
+    "qa_prefix": "qa:"
   }
 }

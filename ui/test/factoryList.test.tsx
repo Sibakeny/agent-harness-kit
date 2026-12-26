@@ -477,6 +477,11 @@ describe('FactoryList', () => {
       security: 'ahk-devsecops',
       prepare_pr: 'ahk-pipeline-deploy',
       review: 'ahk-architecture-reviewer',
+      qa_function: 'ahk-quality',
+      qa_security: 'ahk-devsecops',
+      qa_release: 'ahk-pipeline-deploy',
+      qa_experience: 'ahk-design',
+      qa_acceptance: 'ahk-product-lead',
     })
   })
 

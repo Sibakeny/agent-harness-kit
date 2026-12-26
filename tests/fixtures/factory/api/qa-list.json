@@ -1,0 +1,497 @@
+{
+  "now": "2026-12-23T06:26:40Z",
+  "runs": [
+    {
+      "run": {
+        "id": "qa-21e6dbf2940d",
+        "source": {
+          "kind": "page",
+          "repo": "example-org/example-app",
+          "pr_number": null,
+          "tag": null,
+          "ref": "feature/cost-column",
+          "url": "https://github.com/example-org/example-app/commit/8888888888888888888888888888888888888888",
+          "created_by": "page",
+          "trigger_event_id": null,
+          "origin": "qa:example-org/example-app:page:act-0000000000e1"
+        },
+        "head": "8888888888888888888888888888888888888888",
+        "base": "5555555555555555555555555555555555555555",
+        "title": "feature/cost-column",
+        "state": "needs_attention",
+        "created_at": 1798000120.0,
+        "updated_at": 1798000521.0,
+        "folder": "qa/qa-21e6dbf2940d",
+        "recipe": true,
+        "runs": [
+          {
+            "id": "-:qa_function:1",
+            "stage": "qa_function",
+            "role": "ahk-quality",
+            "model": "sonnet",
+            "unit_id": null,
+            "attempt": 1,
+            "status": "finished",
+            "ref": {
+              "kind": "subagent",
+              "id": "0000000100000001"
+            },
+            "started_at": 1798000122.0,
+            "ended_at": 1798000422.0,
+            "outputs": [
+              "qa/qa-21e6dbf2940d/qa-function.md"
+            ],
+            "note": "",
+            "effort": "medium"
+          },
+          {
+            "id": "-:qa_security:1",
+            "stage": "qa_security",
+            "role": "ahk-devsecops",
+            "model": "sonnet",
+            "unit_id": null,
+            "attempt": 1,
+            "status": "finished",
+            "ref": {
+              "kind": "subagent",
+              "id": "0000000100000002"
+            },
+            "started_at": 1798000122.0,
+            "ended_at": 1798000422.0,
+            "outputs": [
+              "record/qa/qa-21e6dbf2940d/qa-security.md"
+            ],
+            "note": "",
+            "effort": "high"
+          },
+          {
+            "id": "-:qa_release:1",
+            "stage": "qa_release",
+            "role": "ahk-pipeline-deploy",
+            "model": "sonnet",
+            "unit_id": null,
+            "attempt": 1,
+            "status": "finished",
+            "ref": {
+              "kind": "subagent",
+              "id": "0000000100000003"
+            },
+            "started_at": 1798000122.0,
+            "ended_at": 1798000422.0,
+            "outputs": [
+              "qa/qa-21e6dbf2940d/qa-release.md"
+            ],
+            "note": "",
+            "effort": "medium"
+          }
+        ],
+        "events": [
+          {
+            "at": 1798000120.0,
+            "kind": "created",
+            "who": "person:page",
+            "unit_id": null,
+            "data": {
+              "action": "act-0000000000e1",
+              "head": "8888888888888888888888888888888888888888"
+            }
+          },
+          {
+            "at": 1798000121.0,
+            "kind": "qa_started",
+            "who": "factory",
+            "unit_id": null,
+            "data": {}
+          },
+          {
+            "at": 1798000521.0,
+            "kind": "cost_ceiling_reached",
+            "who": "factory",
+            "unit_id": null,
+            "data": {
+              "detail": "10.42 of 10.00 US dollars are spent",
+              "ceiling": 10.0
+            }
+          }
+        ],
+        "verdicts": [],
+        "verdict": null,
+        "attention": {
+          "reason": "cost_ceiling",
+          "detail": "10.42 of 10.00 US dollars are spent",
+          "since": 1798000521.0,
+          "unit_id": null,
+          "resume_to": "checking",
+          "actions": [
+            "resume",
+            "cancel"
+          ]
+        },
+        "stage_failures": 0,
+        "resume_to": "checking",
+        "state_since": 1798000121.0
+      },
+      "cost": {
+        "cost": 1.23,
+        "estimated": 0.0,
+        "credits": 0.0,
+        "turns": 21,
+        "unpriced": 0,
+        "runs_counted": 3,
+        "runs_pending": 0
+      },
+      "stages": []
+    },
+    {
+      "run": {
+        "id": "qa-453ca434311f",
+        "source": {
+          "kind": "tag",
+          "repo": "example-org/example-app",
+          "pr_number": null,
+          "tag": "v0.3.0",
+          "ref": null,
+          "url": "https://github.com/example-org/example-app/commit/6666666666666666666666666666666666666666",
+          "created_by": "github",
+          "trigger_event_id": null,
+          "origin": "qa:example-org/example-app:tag:v0.3.0"
+        },
+        "head": "6666666666666666666666666666666666666666",
+        "base": "7777777777777777777777777777777777777777",
+        "title": "v0.3.0",
+        "state": "checking",
+        "created_at": 1798000200.0,
+        "updated_at": 1798000201.0,
+        "folder": "qa/qa-453ca434311f",
+        "recipe": true,
+        "runs": [
+          {
+            "id": "-:qa_function:1",
+            "stage": "qa_function",
+            "role": "ahk-quality",
+            "model": "sonnet",
+            "unit_id": null,
+            "attempt": 1,
+            "status": "running",
+            "ref": {
+              "kind": "subagent",
+              "id": "0000000100000001"
+            },
+            "started_at": 1798000202.0,
+            "ended_at": null,
+            "outputs": [],
+            "note": "",
+            "effort": "medium"
+          },
+          {
+            "id": "-:qa_security:1",
+            "stage": "qa_security",
+            "role": "ahk-devsecops",
+            "model": "sonnet",
+            "unit_id": null,
+            "attempt": 1,
+            "status": "running",
+            "ref": {
+              "kind": "subagent",
+              "id": "0000000100000002"
+            },
+            "started_at": 1798000202.0,
+            "ended_at": null,
+            "outputs": [],
+            "note": "",
+            "effort": "high"
+          },
+          {
+            "id": "-:qa_release:1",
+            "stage": "qa_release",
+            "role": "ahk-pipeline-deploy",
+            "model": "sonnet",
+            "unit_id": null,
+            "attempt": 1,
+            "status": "running",
+            "ref": {
+              "kind": "subagent",
+              "id": "0000000100000003"
+            },
+            "started_at": 1798000202.0,
+            "ended_at": null,
+            "outputs": [],
+            "note": "",
+            "effort": "medium"
+          }
+        ],
+        "events": [
+          {
+            "at": 1798000200.0,
+            "kind": "created",
+            "who": "github",
+            "unit_id": null,
+            "data": {
+              "tag": "v0.3.0",
+              "head": "6666666666666666666666666666666666666666"
+            }
+          },
+          {
+            "at": 1798000201.0,
+            "kind": "qa_started",
+            "who": "factory",
+            "unit_id": null,
+            "data": {}
+          }
+        ],
+        "verdicts": [],
+        "verdict": null,
+        "attention": null,
+        "stage_failures": 0,
+        "resume_to": null,
+        "state_since": 1798000201.0
+      },
+      "cost": {
+        "cost": 0.0,
+        "estimated": 0.0,
+        "credits": 0.0,
+        "turns": 0,
+        "unpriced": 0,
+        "runs_counted": 0,
+        "runs_pending": 3
+      },
+      "stages": [
+        "qa_function",
+        "qa_security",
+        "qa_release"
+      ]
+    },
+    {
+      "run": {
+        "id": "qa-e81f4494ea4f",
+        "source": {
+          "kind": "pull_request",
+          "repo": "example-org/example-app",
+          "pr_number": 7,
+          "tag": null,
+          "ref": null,
+          "url": "https://github.com/example-org/example-app/pull/7",
+          "created_by": "maintainer",
+          "trigger_event_id": null,
+          "origin": "qa:example-org/example-app:pull:7:open"
+        },
+        "head": "4444444444444444444444444444444444444444",
+        "base": "5555555555555555555555555555555555555555",
+        "title": "Show the cost of each request on the list",
+        "state": "reported",
+        "created_at": 1798000100.0,
+        "updated_at": 1798000705.0,
+        "folder": "qa/qa-e81f4494ea4f",
+        "recipe": true,
+        "runs": [
+          {
+            "id": "-:qa_function:1",
+            "stage": "qa_function",
+            "role": "ahk-quality",
+            "model": "sonnet",
+            "unit_id": null,
+            "attempt": 1,
+            "status": "finished",
+            "ref": {
+              "kind": "subagent",
+              "id": "0000000100000001"
+            },
+            "started_at": 1798000102.0,
+            "ended_at": 1798000402.0,
+            "outputs": [
+              "qa/qa-e81f4494ea4f/qa-function.md"
+            ],
+            "note": "",
+            "effort": "medium"
+          },
+          {
+            "id": "-:qa_security:1",
+            "stage": "qa_security",
+            "role": "ahk-devsecops",
+            "model": "sonnet",
+            "unit_id": null,
+            "attempt": 1,
+            "status": "finished",
+            "ref": {
+              "kind": "subagent",
+              "id": "0000000100000002"
+            },
+            "started_at": 1798000102.0,
+            "ended_at": 1798000402.0,
+            "outputs": [
+              "record/qa/qa-e81f4494ea4f/qa-security.md"
+            ],
+            "note": "",
+            "effort": "high"
+          },
+          {
+            "id": "-:qa_release:1",
+            "stage": "qa_release",
+            "role": "ahk-pipeline-deploy",
+            "model": "sonnet",
+            "unit_id": null,
+            "attempt": 1,
+            "status": "finished",
+            "ref": {
+              "kind": "subagent",
+              "id": "0000000100000003"
+            },
+            "started_at": 1798000102.0,
+            "ended_at": 1798000402.0,
+            "outputs": [
+              "qa/qa-e81f4494ea4f/qa-release.md"
+            ],
+            "note": "",
+            "effort": "medium"
+          },
+          {
+            "id": "-:qa_experience:1",
+            "stage": "qa_experience",
+            "role": "ahk-design",
+            "model": "sonnet",
+            "unit_id": null,
+            "attempt": 1,
+            "status": "finished",
+            "ref": {
+              "kind": "subagent",
+              "id": "0000000100000004"
+            },
+            "started_at": 1798000404.0,
+            "ended_at": 1798000704.0,
+            "outputs": [
+              "qa/qa-e81f4494ea4f/qa-experience.md"
+            ],
+            "note": "",
+            "effort": "medium"
+          },
+          {
+            "id": "-:qa_acceptance:1",
+            "stage": "qa_acceptance",
+            "role": "ahk-product-lead",
+            "model": "sonnet",
+            "unit_id": null,
+            "attempt": 1,
+            "status": "finished",
+            "ref": {
+              "kind": "subagent",
+              "id": "0000000100000005"
+            },
+            "started_at": 1798000404.0,
+            "ended_at": 1798000704.0,
+            "outputs": [
+              "record/qa/qa-e81f4494ea4f/qa-acceptance.md"
+            ],
+            "note": "",
+            "effort": "medium"
+          }
+        ],
+        "events": [
+          {
+            "at": 1798000100.0,
+            "kind": "created",
+            "who": "github",
+            "unit_id": null,
+            "data": {
+              "pull_request": 7,
+              "head": "4444444444444444444444444444444444444444"
+            }
+          },
+          {
+            "at": 1798000101.0,
+            "kind": "qa_started",
+            "who": "factory",
+            "unit_id": null,
+            "data": {}
+          },
+          {
+            "at": 1798000403.0,
+            "kind": "checking_done",
+            "who": "factory",
+            "unit_id": null,
+            "data": {
+              "verdicts": [
+                {
+                  "stage": "qa_function",
+                  "verdict": "READY",
+                  "summary": "All checks pass; the three flows of the recipe were driven and passed."
+                },
+                {
+                  "stage": "qa_security",
+                  "verdict": "READY",
+                  "summary": "No secret in the tree or in the commits; the audit is clean; no permission changed."
+                },
+                {
+                  "stage": "qa_release",
+                  "verdict": "READY",
+                  "summary": "Version, release notes and the built files agree with the change; the checks of the head are green."
+                }
+              ]
+            }
+          },
+          {
+            "at": 1798000705.0,
+            "kind": "judging_done",
+            "who": "factory",
+            "unit_id": null,
+            "data": {
+              "verdicts": [
+                {
+                  "stage": "qa_experience",
+                  "verdict": "READY",
+                  "summary": "The new column reads well in both languages; the next step is clear on every screen."
+                },
+                {
+                  "stage": "qa_acceptance",
+                  "verdict": "READY",
+                  "summary": "The pull request keeps what it promises; the README and the docs agree with what was seen."
+                }
+              ]
+            }
+          }
+        ],
+        "verdicts": [
+          {
+            "stage": "qa_function",
+            "verdict": "READY",
+            "summary": "All checks pass; the three flows of the recipe were driven and passed."
+          },
+          {
+            "stage": "qa_security",
+            "verdict": "READY",
+            "summary": "No secret in the tree or in the commits; the audit is clean; no permission changed."
+          },
+          {
+            "stage": "qa_release",
+            "verdict": "READY",
+            "summary": "Version, release notes and the built files agree with the change; the checks of the head are green."
+          },
+          {
+            "stage": "qa_experience",
+            "verdict": "READY",
+            "summary": "The new column reads well in both languages; the next step is clear on every screen."
+          },
+          {
+            "stage": "qa_acceptance",
+            "verdict": "READY",
+            "summary": "The pull request keeps what it promises; the README and the docs agree with what was seen."
+          }
+        ],
+        "verdict": "READY",
+        "attention": null,
+        "stage_failures": 0,
+        "resume_to": null,
+        "state_since": 1798000705.0
+      },
+      "cost": {
+        "cost": 2.05,
+        "estimated": 0.0,
+        "credits": 0.0,
+        "turns": 35,
+        "unpriced": 0,
+        "runs_counted": 5,
+        "runs_pending": 0
+      },
+      "stages": []
+    }
+  ]
+}

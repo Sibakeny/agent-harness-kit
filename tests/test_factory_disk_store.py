@@ -164,6 +164,47 @@ class StateFileTest(Folder):
                 with self.assertRaises(disk_store.UnreadableState):
                     self.again().load()
 
+    def test_a_state_from_before_the_qa_mode_is_read_with_no_qa_runs_and_the_shipped_qa_settings(self):
+        """No `qa_runs`, no `qa_*` setting, no `labels.qa_trigger` or `labels.qa_prefix`: empty and the shipped defaults. A value that is there stays."""
+        self.store.save(dataclasses.replace(sample.sample_state(), revision=1))
+        data = json.loads((self.folder / "state.json").read_bytes())
+        self.assertEqual(len(data.pop("qa_runs")), 3)
+        qa_settings = ("qa_on_pull_requests", "qa_factory_prs", "qa_tag_pattern", "qa_stage_timeout_seconds", "qa_cost_ceiling_usd")
+        self.assertEqual([data["settings"].pop(name) for name in qa_settings], [True, False, "v*", 3600, 10.0])
+        self.assertEqual([data["settings"]["labels"].pop(name) for name in ("qa_trigger", "qa_prefix")], ["factory:qa", "qa:"])
+        self.put("state.json", json.dumps(data))
+        state = self.again().load()
+        self.assertEqual(state.qa_runs, ())
+        self.assertEqual([getattr(state.settings, name) for name in qa_settings], [True, False, "v*", 3600, 10.0])
+        self.assertEqual((state.settings.labels.qa_trigger, state.settings.labels.qa_prefix), ("factory:qa", "qa:"))
+        self.assertEqual(state.requests, sample.sample_state().requests)
+        store = self.again()
+        store.save(dataclasses.replace(store.load(), revision=2))
+        written = json.loads((self.folder / "state.json").read_bytes())
+        self.assertEqual((written["qa_runs"], written["settings"]["qa_tag_pattern"], written["settings"]["labels"]["qa_prefix"]), ([], "v*", "qa:"))
+        kept = {**data, "settings": {**data["settings"], "qa_tag_pattern": "release-*", "labels": {**data["settings"]["labels"], "qa_prefix": "check:"}}}
+        self.put("state.json", json.dumps(kept))
+        settings = self.again().load().settings
+        self.assertEqual((settings.qa_tag_pattern, settings.labels.qa_prefix, settings.qa_on_pull_requests), ("release-*", "check:", True))
+        for broken in ({**data, "settings": {**data["settings"], "qa_tag_pattern": 1}}, {**data, "settings": {**data["settings"], "labels": {**data["settings"]["labels"], "qa_prefix": "factory:"}}}, {**data, "qa_runs": {}}):
+            self.put("state.json", json.dumps(broken))
+            with self.assertRaises(disk_store.UnreadableState):
+                self.again().load()
+
+    def test_an_action_and_an_outcome_from_before_the_qa_mode_name_no_qa_run(self):
+        self.store.post(approve(5))
+        path = self.folder / "inbox" / f"{approve(5).id}.json"
+        data = json.loads(path.read_bytes())
+        self.assertIsNone(data.pop("qa_run_id"))
+        path.write_bytes(json.dumps(data).encode())
+        self.assertEqual(self.again().inbox(), [approve(5)])
+        self.store.settle(taken(approve(5)))
+        path = self.folder / "settled" / f"{approve(5).id}.json"
+        data = json.loads(path.read_bytes())
+        self.assertIsNone(data.pop("qa_run_id"))
+        path.write_bytes(json.dumps(data).encode())
+        self.assertEqual(self.again().outcomes(), [taken(approve(5))])
+
     def test_a_state_from_before_the_status_named_githubs_default_branch_is_read(self):
         self.store.save(dataclasses.replace(sample.sample_state(), revision=1))
         data = json.loads((self.folder / "state.json").read_bytes())
