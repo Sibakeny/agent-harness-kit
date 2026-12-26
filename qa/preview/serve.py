@@ -1,0 +1,459 @@
+#!/usr/bin/env python3
+"""The QA preview: this app's page in a plain browser, outside Kiro Crew, on made-up data.
+
+    python3 qa/preview/serve.py --port 8765
+
+serves, on 127.0.0.1 only:
+
+    /                         index.html, with the app's version and the sample project written in
+    /app.mjs                  the committed page, ui/dist/index.mjs, byte for byte
+    /host/<file>              React and the stand-in for @kirocrew/app-sdk, built into qa/preview/dist by
+                              `npm run qa:build` in ui/; the page's import map leads there
+    /theme.css                the dashboard's theme variables, light and dark, and the host components' look
+    /apps/agent-harness-kit/api/<path>
+                              forwarded to the app's REAL backend, started here in this process, signed the way
+                              Kiro Crew's gateway signs (tests/signing.py)
+    /api/agents/templates, /api/agents/detail/<name>, /api/approvals
+                              the dashboard's own routes the page calls; a small stand-in that writes into the
+                              made-up home (so install and edit can be tried) and knows no approvals
+
+The backend reads a temporary home built from tests/fixtures (agents, sessions, subagents) with made-up usage
+rows, and a temporary data folder with a factory record made from the examples in tests/fixtures/factory/api.
+Both are removed when the server stops, unless `--home` names a folder to build them in (then they stay, and the
+folder must not exist yet). `--pid-file <path>` writes the process id at start and removes the file at stop. The
+machine's own agents folder and records are neither read nor written: AHK_KIRO_HOME and AHK_DATA_DIR are set
+before any backend module is imported, and the server refuses to start if they did not take.
+
+The clock stands still at the moment of the examples, 2026-12-23T06:26:40Z, so what is running stays running and
+every screenshot shows the same times. `?theme=light|dark` and `?lang=en|ja` on the page address choose the look.
+
+Standard library only. Python 3.12 or newer, as the backend.
+"""
+from __future__ import annotations
+
+import argparse
+import dataclasses
+import json
+import os
+import re
+import shutil
+import signal
+import sys
+import tempfile
+import threading
+import urllib.error
+import urllib.request
+from datetime import datetime, timedelta, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent.parent
+TESTS = ROOT / "tests"
+FIXTURES = TESTS / "fixtures"
+EXAMPLES = FIXTURES / "factory" / "api"
+APP = "agent-harness-kit"
+PREFIX = f"/apps/{APP}/api"
+# The moment the factory examples describe (tests/test_factory_server.py has the same): T0 + 7200.
+NOW = 1798000000.0 + 7200
+TYPES = {".html": "text/html; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".json": "application/json; charset=utf-8", ".map": "application/json"}
+# What the dashboard lets the page change in an agent file (backend/kit.py FIELDS, and the edit's four).
+AGENT_FIELDS = ("description", "model", "prompt", "tools", "allowedTools")
+_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}\Z")
+_ID = re.compile(r"[A-Za-z0-9_.-]{1,80}\Z")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Serve the app's page on made-up data, outside Kiro Crew.")
+    parser.add_argument("--port", type=int, default=8765, help="the port on 127.0.0.1; 0 picks a free one (default 8765)")
+    parser.add_argument("--home", help="build the made-up home and data in this folder (it must not exist yet) and keep them; without it, a temporary folder that is removed at the end")
+    parser.add_argument("--pid-file", help="write the server's process id to this file at start and remove it at stop")
+    parser.add_argument("--verbose", action="store_true", help="print one line per request")
+    args = parser.parse_args()
+
+    if args.home:
+        base = Path(args.home).expanduser().absolute()  # not resolve(): the folder is named as given, so /tmp stays /tmp on macOS
+        if base.exists():
+            print(f"--home {base} exists already; name a folder that does not", file=sys.stderr)
+            return 2
+        base.mkdir(parents=True)
+        keep = True
+    else:
+        base = Path(tempfile.mkdtemp(prefix="ahk-qa-preview-")).resolve()
+        keep = False
+    remove = lambda: shutil.rmtree(base, ignore_errors=True)  # noqa: E731
+
+    home, data, project = base / "kiro", base / "data", base / "project-a"
+    # Before any backend module is imported: where it reads and writes.
+    os.environ["AHK_KIRO_HOME"] = str(home)
+    os.environ["AHK_DATA_DIR"] = str(data)
+    os.environ.pop("KIRO_HOME", None)
+    sys.path[:0] = [str(ROOT / "backend"), str(TESTS)]
+    import paths  # noqa: E402
+    import server  # noqa: E402
+    import signing  # noqa: E402
+
+    if paths.kiro_home() != home or paths.app_data_dir() != data or paths.agents_dir() == Path.home() / ".kiro" / "agents":
+        print("the backend did not take the made-up home; refusing to start", file=sys.stderr)
+        return 2
+
+    try:
+        requests = build_factory(data)
+        build_home(home, project, requests)
+    except Exception:
+        remove()
+        raise
+
+    backend = server.Server(("127.0.0.1", 0), secret=signing.SECRET, clock=lambda: NOW, alive=lambda _pid: True)
+    version = json.loads((ROOT / "app.json").read_text(encoding="utf-8"))["version"]
+
+    class Handler(Preview):
+        backend_port = backend.server_address[1]
+        agents_dir = home / "agents"
+        page = (HERE / "index.html").read_text(encoding="utf-8").replace("{{VERSION}}", version).replace("{{PROJECT}}", str(project))
+        sign = staticmethod(signing.gateway_headers)
+        verbose = args.verbose
+
+    try:
+        front = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
+    except OSError as error:  # the port is taken, or cannot be listened on
+        print(f"cannot listen on 127.0.0.1:{args.port}: {error.strerror or error}", file=sys.stderr)
+        backend.server_close()
+        remove()
+        return 2
+    front.daemon_threads = True
+    threading.Thread(target=backend.serve_forever, name="ahk-backend", daemon=True).start()
+    pid_file = Path(args.pid_file).expanduser() if args.pid_file else None
+    if pid_file:
+        pid_file.parent.mkdir(parents=True, exist_ok=True)
+        pid_file.write_text(f"{os.getpid()}\n", encoding="utf-8")
+
+    def stop(*_):
+        threading.Thread(target=front.shutdown, daemon=True).start()
+
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+    print(f"ready http://127.0.0.1:{front.server_address[1]}/ (home {home})", flush=True)
+    try:
+        front.serve_forever()
+    finally:
+        front.server_close()
+        backend.shutdown()
+        backend.server_close()
+        if pid_file:
+            pid_file.unlink(missing_ok=True)
+        if not keep:
+            remove()
+    return 0
+
+
+# --- the made-up home
+
+
+def build_home(home: Path, project: Path, requests: list) -> None:
+    """The fixtures as a Kiro home, its clocks set around NOW, with a project folder beside it and usage rows, among
+    them one for every run of the factory's `requests`, so the requests have a cost."""
+    from kiro_home import PROJECT_A, PROJECT_B, set_clocks
+
+    shutil.copytree(FIXTURES / "agents", home / "agents")
+    shutil.copytree(FIXTURES / "crew", home / "crew")
+    set_clocks(home, NOW)
+    # The fixtures name two projects under /tmp. The chats and the run of the first point at a folder of our own instead,
+    # so that choosing it on the page narrows the views to something.
+    (project / ".kiro" / "agents").mkdir(parents=True)
+    (project / ".kiro" / "agents" / "review-helper.json").write_text(
+        json.dumps({"name": "review-helper", "description": "Reads a pull request of this project and lists what a reviewer should look at first.", "model": "sonnet", "prompt": "You review pull requests of this project. Be brief.", "tools": ["fs_read", "grep", "glob"]}, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    project_b = project.parent / "project-b"
+    (project_b / ".kiro" / "agents").mkdir(parents=True)
+    swap = {PROJECT_A: str(project), PROJECT_B: str(project_b)}
+    sessions = home / "crew" / "sessions"
+    for path in sessions.glob("*.jsonl"):
+        first, _, rest = path.read_text(encoding="utf-8").partition("\n")
+        meta = json.loads(first)
+        if meta.get("project") in swap:
+            meta["project"] = swap[meta["project"]]
+            stat = path.stat()
+            path.write_text(json.dumps(meta) + "\n" + rest, encoding="utf-8")
+            os.utime(path, (stat.st_atime, stat.st_mtime))  # the clocks set_clocks gave it
+    for path in (home / "crew" / "subagents").glob("*/state.json"):
+        state = json.loads(path.read_text(encoding="utf-8"))
+        if state.get("cwd") in swap:
+            state["cwd"] = swap[state["cwd"]]
+            path.write_text(json.dumps(state), encoding="utf-8")
+    write_usage(home, requests)
+
+
+def write_usage(home: Path, requests: list) -> None:
+    """Made-up usage rows over the last 90 days: dollars, credits, turns with tokens and no amount, and the rows of the
+    factory's runs, found by the slot each run's `ref` names."""
+    folder = home / "crew" / "usage" / "tokens"
+    folder.mkdir(parents=True, exist_ok=True)
+    days: dict[object, list[dict]] = {}
+
+    def row(at: float, slot: str, surface: str, agent: str, model: str, tokens_in: int, tokens_out: int, cost: float = 0.0, credits: float = 0.0, cache_read: int = 0) -> None:
+        when = datetime.fromtimestamp(at, timezone.utc)
+        # Named by the machine's own day, as the backend reads them.
+        days.setdefault(datetime.fromtimestamp(at).date(), []).append({"_type": "tokens", "ts": when.isoformat(), "slot": slot, "surface": surface, "agent": agent, "model": model, "input": tokens_in, "output": tokens_out, "cache_create": 0, "cache_read": cache_read, "cost": cost, "credits": credits})
+
+    def ago(days_ago: int, hour: int) -> float:
+        return NOW - days_ago * 86400 - (NOW % 86400) + hour * 3600 + 300
+
+    # Today: the chat in a turn, the run under it, Kiro Crew's own title writer, and the finished run of a ghost agent.
+    for hour, cost in ((1, 0.42), (3, 0.51), (5, 0.38)):
+        row(ago(0, hour), "chat-1-100", "dashboard", "kirocrew", "claude-sonnet", 4200, 900, cost, cache_read=12000)
+    row(ago(0, 4), "subagent:aaaa", "subagent", "ahk-developer", "claude-fable-5-1", 38000, 6400, 2.46, cache_read=90000)
+    row(ago(0, 5), "subagent:aaaa", "subagent", "ahk-developer", "claude-fable-5-1", 21000, 4100, 1.82, cache_read=64000)
+    row(ago(0, 2), "subagent:bbbb", "subagent", "ghost-agent", "claude-fable-5-1", 6000, 800, 0.31)
+    row(ago(0, 1), "bg:chat_title", "background", "", "claude-sonnet", 300, 20, 0.004)
+    # Yesterday: a turn with tokens and no amount (the backend estimates it), and credits for the note keeper.
+    row(ago(1, 14), "chat-1-100", "dashboard", "kirocrew", "claude-sonnet", 3900, 700, 0.44)
+    row(ago(1, 15), "subagent:aaaa", "subagent", "ahk-developer", "claude-fable-5-1", 17000, 2600, 0.0, cache_read=40000)
+    row(ago(1, 16), "chat-3-300", "dashboard", "notes", "claude-sonnet", 2500, 600, credits=12)
+    # Earlier in the week and the month: the helper of project B, the note keeper again.
+    row(ago(3, 10), "chat-2-200", "dashboard", "my-helper", "claude-sonnet", 8000, 1200, 0.93)
+    row(ago(6, 10), "chat-2-200", "dashboard", "my-helper", "claude-sonnet", 5000, 900, 0.61)
+    row(ago(12, 10), "chat-3-300", "dashboard", "notes", "claude-sonnet", 2200, 500, credits=9)
+    row(ago(25, 10), "chat-1-100", "dashboard", "kirocrew", "claude-sonnet", 6100, 1400, 0.72)
+    # Beyond 30 days, inside 90: so the three windows differ.
+    row(ago(45, 10), "chat-2-200", "dashboard", "my-helper", "claude-opus", 12000, 3000, 2.1)
+    row(ago(80, 10), "chat-1-100", "dashboard", "kirocrew", "claude-sonnet", 7000, 1500, 0.8)
+    # The factory's runs: one answer each, priced by the model the run names.
+    for request in requests:
+        for run in request.runs:
+            if run.ref is None:
+                continue
+            opus = run.model == "opus"
+            row(run.started_at + 40, run.ref.slot, "subagent", run.role, "claude-opus" if opus else "claude-sonnet", 24000 if opus else 9000, 3200 if opus else 1100, 1.9 if opus else 0.55, cache_read=50000)
+    for day, rows in days.items():
+        (folder / f"{day}.jsonl").write_text("".join(json.dumps(one) + "\n" for one in rows), encoding="utf-8")
+
+
+# --- the made-up factory record
+
+
+PLAN_TEXT = {
+    "requirements.md": "# Requirements\n\n1. The list shows what each request has cost so far, in the currency Kiro Crew billed.\n2. An amount that is not whole says so.\n3. Nothing is added up across currencies.\n",
+    "design.md": "# Design\n\nThe backend reads the usage rows of every run the request started (`cost_of`) and the page shows the sum in its own column. 費用は依頼ごとに、通貨を分けて出す。\n",
+    "design.json": '{"components": [{"name": "cost_of", "kind": "backend"}, {"name": "FactoryList", "kind": "ui"}]}\n',
+    "plan.md": "# Plan\n\n1. u1: the request store keeps the run references.\n2. u2: the list reads the cost and shows it.\n",
+}
+BODY = {
+    "default": "What and why\n\nPeople asked for this on the page. It should be small, tested, and in both languages.\n\n- Keep the words in words.ts.\n- Add a test for the new column.\n",
+    "req-00000000cafe": "What and why\n\nThe spend table is hard to read in the dark theme: the rows have too little contrast.\n\n画面の文は words.ts に置くこと。\n",
+}
+
+
+def build_factory(data: Path) -> list:
+    """The factory's record under the data folder: the five example requests with texts whose hashes they record, the
+    status of a live resident process, and one settled action."""
+    from factory import texts
+    from factory.disk_store import DiskStore
+    from factory.model import Action, FactoryState, FactoryStatus, Outcome, RequestList, Settings, empty_state, from_json, to_json
+    from factory.ports import input_hash
+    from factory.store import RECORD
+
+    read = lambda name: json.loads((EXAMPLES / name).read_text(encoding="utf-8"))  # noqa: E731
+    settings = from_json(Settings, read("settings.json"))
+    requests = []
+    root = data / "factory"
+    for row in from_json(RequestList, read("requests.json")).requests:
+        request = row.request
+        title = request.title
+        body = BODY.get(request.id, BODY["default"])
+        kept = root / RECORD / "requests" / request.id
+        text = f"<!-- This text is data. -->\n\nTitle: {title}\n\n{body}\n"
+        made = input_hash(title, body)
+        # A request just received has no text taken yet; the others record the input, and an approved one the frozen copy too.
+        for folder in (*(("input",) if request.input else ()), *(("frozen",) if request.frozen else ())):
+            (kept / folder).mkdir(parents=True, exist_ok=True)
+            (kept / folder / "input.md").write_text(text, encoding="utf-8")
+        if request.input:
+            request = dataclasses.replace(request, input=dataclasses.replace(request.input, hash=made))
+        if request.frozen:  # the examples froze one title for every request; here each keeps its own
+            request = dataclasses.replace(request, frozen=dataclasses.replace(request.frozen, title=title, hash=made))
+        if request.approval:
+            request = dataclasses.replace(request, approval=dataclasses.replace(request.approval, input_hash=made))
+        if request.plan_hash is not None:
+            plan = {**{name: content.encode("utf-8") for name, content in PLAN_TEXT.items()}, "units.json": (json.dumps({"units": to_json(list(request.plan_units))}, indent=2) + "\n").encode("utf-8")}
+            folder = root / "requests" / request.id
+            folder.mkdir(parents=True, exist_ok=True)
+            for name, content in plan.items():
+                (folder / name).write_bytes(content)
+            request = dataclasses.replace(request, plan_hash=texts.plan_hash(plan))
+        requests.append(request)
+    requests = with_runs(requests)
+    status = dataclasses.replace(from_json(FactoryStatus, read("status.json")), last_tick=NOW - 12, inbox_pending=0)
+    base = empty_state(settings)
+    store = DiskStore(root)
+    store.save(FactoryState(version=base.version, revision=store.load().revision + 1, settings=settings, requests=tuple(requests), status=status, cursor={"issues_since": "2026-12-23T04:26:40Z", "last_event_id": 9001}))
+    # The page request was asked for on the page and taken by the resident process: one settled action to show.
+    store.post(Action("act-0000000000aa", "create", NOW - 7190, "owner-1", None, {"title": "Rename the dormant setting", "body": "What and why\n\nThe word is unclear."}))
+    store.settle(Outcome("act-0000000000aa", NOW - 7180, True, "req-ba9876543210", "taken"))
+    return requests
+
+
+def with_runs(requests: list) -> list:
+    """Only the building example records its stage runs. The others that are past intake get copies of as many of them as
+    their state has been through, each with a run id of its own, so every request has a cost on the list."""
+    from factory.model import RunRef
+
+    recorded = next((request.runs for request in requests if request.runs), ())
+    # How far each state has come: the five stages up to the plan check, then the unit's stages.
+    stages = {"awaiting_approval": 5, "needs_attention": 7, "done": len(recorded)}
+    out = []
+    for index, request in enumerate(requests):
+        if not request.runs and request.state in stages:
+            runs = tuple(
+                dataclasses.replace(run, ref=RunRef("subagent", f"{index:02x}{run.ref.id[2:]}"), started_at=run.started_at + 7200 * index, ended_at=None if run.ended_at is None else run.ended_at + 7200 * index)
+                for run in recorded[: stages[request.state]]
+                if run.ref is not None
+            )
+            request = dataclasses.replace(request, runs=runs)
+        out.append(request)
+    return out
+
+
+# --- the server in front
+
+
+class Preview(BaseHTTPRequestHandler):
+    """The page, its host files, the forwarder, and the stand-in for the dashboard's own routes."""
+
+    server_version = "ahk-qa-preview"
+    backend_port: int
+    agents_dir: Path
+    page: str
+    sign: object
+    verbose = False
+
+    def log_message(self, format, *args):  # noqa: A002
+        if self.verbose:
+            super().log_message(format, *args)
+
+    def do_GET(self):
+        path = self.path.split("?", 1)[0]
+        if path.startswith(PREFIX + "/"):
+            return self.forward("GET")
+        if path == "/":
+            return self.send(200, self.page.encode("utf-8"), TYPES[".html"])
+        if path == "/app.mjs":
+            return self.file(ROOT / "ui" / "dist" / "index.mjs")
+        if path == "/theme.css":
+            return self.file(HERE / "theme.css")
+        if path.startswith("/host/"):
+            name = path[len("/host/") :]
+            if "/" in name or not name or name.startswith("."):
+                return self.send(404, b"not found\n", "text/plain")
+            built = HERE / "dist" / name
+            if not built.is_file():
+                return self.send(404, b"the host modules are not built: run `npm run qa:build` in ui/\n", "text/plain")
+            return self.file(built)
+        if path == "/favicon.ico":
+            return self.send(204, b"", "image/x-icon")
+        if path == "/api/approvals":  # the dashboard's: the preview has no questions to answer
+            return self.json(200, [])
+        return self.send(404, b"not found\n", "text/plain")
+
+    def do_POST(self):
+        path = self.path.split("?", 1)[0]
+        if path.startswith(PREFIX + "/"):
+            return self.forward("POST")
+        if path == "/api/agents/templates":
+            return self.new_agent(self.body_json())
+        self.body()
+        return self.json(404, {"error": "the preview has no dashboard for this route", "code": "not_found"})
+
+    def do_PATCH(self):
+        path = self.path.split("?", 1)[0]
+        if path.startswith("/api/agents/detail/"):
+            return self.change_agent(path[len("/api/agents/detail/") :], self.body_json())
+        self.body()
+        return self.json(404, {"error": "the preview has no dashboard for this route", "code": "not_found"})
+
+    # --- the app's backend, through a signed forward
+
+    def forward(self, method: str) -> None:
+        target = "/api" + self.path[len(PREFIX) :]  # as the gateway forwards it: /apps/<app>/api/<path> becomes /api/<path>
+        body = self.body()
+        headers = dict(self.sign(method, target, body, now=NOW))
+        if method == "POST":
+            headers["Content-Type"] = "application/json"
+        request = urllib.request.Request(f"http://127.0.0.1:{self.backend_port}{target}", data=body if method == "POST" else None, method=method, headers=headers)
+        try:
+            with urllib.request.urlopen(request, timeout=30) as answer:
+                self.send(answer.status, answer.read(), answer.headers.get("Content-Type", TYPES[".json"]))
+        except urllib.error.HTTPError as error:
+            with error:
+                self.send(error.code, error.read(), error.headers.get("Content-Type", TYPES[".json"]))
+        except OSError:
+            self.json(502, {"error": "backend_unreachable", "message": "the preview could not reach the backend it started"})
+
+    # --- the dashboard's own routes: what Kiro Crew would write into ~/.kiro/agents, written into the made-up home
+
+    def new_agent(self, data: dict | None) -> None:
+        name = data.get("name") if isinstance(data, dict) else None
+        if not isinstance(name, str) or not _NAME.match(name) or ".." in name:
+            return self.json(400, {"error": "the name is not one the dashboard takes", "code": "bad_request"})
+        path = self.agents_dir / f"{name}.json"
+        if path.exists():
+            return self.json(409, {"error": "an agent of this name exists", "code": "name_taken"})
+        description = data.get("description") if isinstance(data.get("description"), str) else ""
+        path.write_text(json.dumps({"name": name, "description": description, "prompt": "", "tools": []}, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        self.json(200, {"ok": True, "name": name})
+
+    def change_agent(self, name: str, data: dict | None) -> None:
+        if not _NAME.match(name) or ".." in name or not isinstance(data, dict):
+            return self.json(400, {"error": "that was not accepted", "code": "bad_request"})
+        path = self.agents_dir / f"{name}.json"
+        if not path.is_file():
+            return self.json(404, {"error": "no agent of this name", "code": "not_found"})
+        try:
+            current = json.loads(path.read_text(encoding="utf-8"))
+        except ValueError:
+            return self.json(409, {"error": "the file cannot be read as an agent", "code": "agent_changed"})
+        if not isinstance(current, dict):
+            return self.json(409, {"error": "the file cannot be read as an agent", "code": "agent_changed"})
+        for key in AGENT_FIELDS:
+            if key in data:
+                current[key] = data[key]
+        path.write_text(json.dumps(current, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        self.json(200, {"ok": True})
+
+    # --- plumbing
+
+    def body(self) -> bytes:
+        length = self.headers.get("Content-Length") or "0"
+        if not length.isdigit() or int(length) > 1024 * 1024:
+            self.close_connection = True  # the body is not read, so the connection is closed after the answer: what is left could not be taken for the next request
+            return b""
+        return self.rfile.read(int(length))
+
+    def body_json(self) -> dict | None:
+        try:
+            data = json.loads(self.body().decode("utf-8") or "null")
+        except ValueError:
+            return None
+        return data if isinstance(data, dict) else None
+
+    def file(self, path: Path) -> None:
+        if not path.is_file():
+            return self.send(404, b"not found\n", "text/plain")
+        self.send(200, path.read_bytes(), TYPES.get(path.suffix, "application/octet-stream"))
+
+    def json(self, status: int, data: object) -> None:
+        self.send(status, json.dumps(data, ensure_ascii=False).encode("utf-8"), TYPES[".json"])
+
+    def send(self, status: int, payload: bytes, content_type: str) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(payload)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        if payload:
+            self.wfile.write(payload)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
