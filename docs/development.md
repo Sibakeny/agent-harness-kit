@@ -106,6 +106,17 @@ They are not part of the app: `app.json` lists the ten copies in `agents/`, no
 other agent and no skill. The kit's agents are installed only from the page,
 when you press install.
 
+## What a clone has that the installed app does not
+
+Five parts of a clone are for the people who work on the app. The installed
+app never reads or runs them:
+
+- `qa/preview/`: the page in a plain browser on made-up data, for pictures and for the factory's QA role.
+- `.factory/qa.md`: the recipe the factory's QA mode follows when it checks this repository.
+- `dev-agents/`: the three review agents above.
+- `tests/`: the Python tests and their fixtures.
+- `scripts/`: the check, the test runner, the store check, the icon, the Dependabot merge.
+
 ## The App Store
 
 The App Store installs the one commit its
@@ -142,6 +153,7 @@ All of them are under `assets/`. `app.json` lists what the App Store shows.
 | `hero-light.svg`, `hero-dark.svg`, and a `.png` of each | Store | The picture on store cards: the live graph as shapes, with no words. One drawing in the two themes' colours. `app.json` names the PNGs, the SVGs drawn at 1600 by 900: the store's catalog takes no SVG. |
 | `screenshots/live-*.png`, `agents-*.png`, `spend-*.png`, `edit-*.png`, `kit-*.png`, `install-*.png` | Store and README | Six pictures, each in light and in dark, 1200 wide: the live graph, an agent's capabilities, what each agent cost, the edit form, the kit, and the files an install would write. |
 | `screenshots/factory-light.png`, `factory-dark.png` | README only | The factory's list of requests, 1200 by 860. |
+| `screenshots/factory-qa-light.png`, `factory-qa-dark.png`, `factory-qa-detail-light.png`, `factory-qa-detail-dark.png` | README only | The QA page: the list of QA runs, and the run of pull request #7 that was reported READY, with its report. Taken from the QA preview's made-up record with `browser.mjs shots --views factory-qa,factory-qa-detail` (below); not in the store's list, and not under `assets/` until the README shows them. |
 
 **The six** show the page as it is now, drawn from the committed
 `ui/dist/index.mjs` with made-up answers and never from a running app. Take all
@@ -152,8 +164,9 @@ The committed way to open the page outside Kiro Crew is the QA preview under
 `ui/dist/index.mjs` as it is, with React and a stand-in for the SDK built by
 `npm run qa:build` and a theme sheet of its own, in front of the app's real
 backend on the test fixtures; `browser.mjs shots` drives a headless Chromium and
-takes every view in light and dark, and `browser.mjs eval` reads something off
-the page. It leans on nothing inside Kiro Crew and on no network. It is also the
+takes every view in light and dark (fourteen views, the two of the QA page among
+them: `factory-qa` and `factory-qa-detail`), and `browser.mjs eval` reads
+something off the page. It leans on nothing inside Kiro Crew and on no network. It is also the
 base of the QA recipe, `.factory/qa.md`. Its pictures show the fixtures' data
 and the system's fonts. The store pictures were taken with richer data and the
 dashboard's own fonts, so the record of how stays below. `browser.mjs` covers

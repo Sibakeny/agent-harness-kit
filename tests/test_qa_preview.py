@@ -2,6 +2,7 @@
 backend's answers through its signed forwarder; its browser driver is valid JavaScript. No browser, no network."""
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -15,8 +16,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 SERVE = ROOT / "qa" / "preview" / "serve.py"
 DRIVER = ROOT / "qa" / "preview" / "browser.mjs"
+RECIPE = ROOT / ".factory" / "qa.md"
 APP = json.loads((ROOT / "app.json").read_text(encoding="utf-8"))
 API = "/apps/agent-harness-kit/api"
+# The views the driver takes, in the order of the page's nav; the recipe and qa/preview/README.md name the same ones.
+VIEWS = ["now", "factory", "factory-detail", "factory-attention", "factory-create", "factory-qa", "factory-qa-detail", "factory-settings", "factory-status", "agents", "agent-edit", "spend", "kit", "install"]
+# The QA runs the made-up record holds (qa/preview/serve.py, from tests/factory_sample.py).
+QA_READY, QA_NOT_READY, QA_STOPPED, QA_CHECKING = "qa-e81f4494ea4f", "qa-453ca434311f", "qa-21e6dbf2940d", "qa-040a8f57395a"
 
 
 def clean_env() -> dict:
@@ -124,6 +130,42 @@ class PreviewServerTest(unittest.TestCase):
         status, _kind, body = self.get(f"{API}/factory/requests/text?id=req-0123456789ac&of=plan")
         self.assertEqual((status, json.loads(body)["status"]), (200, "recorded"), body)
 
+    def test_the_qa_runs_are_on_record_with_their_reports_and_texts(self):
+        status, _kind, body = self.get(f"{API}/factory/qa")
+        self.assertEqual(status, 200, body)
+        rows = {row["run"]["id"]: row for row in json.loads(body)["runs"]}
+        self.assertEqual(list(rows), [QA_STOPPED, QA_CHECKING, QA_NOT_READY, QA_READY])  # the one that needs a person first, then the newest
+        self.assertEqual({run_id: (row["run"]["source"]["kind"], row["run"]["state"], row["run"]["verdict"]) for run_id, row in rows.items()}, {
+            QA_READY: ("pull_request", "reported", "READY"),
+            QA_NOT_READY: ("tag", "reported", "NOT-READY"),
+            QA_STOPPED: ("page", "needs_attention", None),
+            QA_CHECKING: ("label", "checking", None),
+        })
+        self.assertEqual(rows[QA_STOPPED]["run"]["attention"]["reason"], "cost_ceiling")
+        self.assertEqual(rows[QA_STOPPED]["cost"]["cost"], 10.42)  # the amount its stop names, from the usage rows
+        self.assertEqual([one["verdict"] for one in rows[QA_NOT_READY]["run"]["verdicts"]], ["READY", "READY", "NOT-READY", "READY", "READY"])
+        # Every run's stage runs have usage rows of their own: no two runs share a cost.
+        slots = [one["ref"]["id"] for row in rows.values() for one in row["run"]["runs"] if one["ref"]]
+        self.assertEqual(len(slots), len(set(slots)))
+
+        for run_id, has_report in ((QA_READY, True), (QA_NOT_READY, True), (QA_STOPPED, False), (QA_CHECKING, False)):
+            status, _kind, body = self.get(f"{API}/factory/qa/detail?id={run_id}")
+            self.assertEqual(status, 200, body)
+            self.assertEqual(json.loads(body)["has_report"], has_report, run_id)
+        status, _kind, body = self.get(f"{API}/factory/qa/text?id={QA_READY}&of=report")
+        report = json.loads(body)
+        self.assertEqual((status, report["status"]), (200, "recorded"), body)
+        self.assertIn("Verdict: READY", report["parts"]["report"])
+        self.assertIn("qa_acceptance", report["parts"]["report"])
+        status, _kind, body = self.get(f"{API}/factory/qa/text?id={QA_NOT_READY}&of=report")
+        self.assertIn("Verdict: NOT-READY", json.loads(body)["parts"]["report"])
+        status, _kind, body = self.get(f"{API}/factory/qa/text?id={QA_READY}&of=pr")
+        self.assertEqual((status, json.loads(body)["status"], json.loads(body)["parts"]["title"]), (200, "recorded", "Show the cost of each request on the list"), body)
+        status, _kind, body = self.get(f"{API}/factory/qa/text?id={QA_NOT_READY}&of=pr")
+        self.assertEqual((status, json.loads(body)["status"], list(json.loads(body)["parts"])), (200, "recorded", ["message"]), body)
+        status, _kind, body = self.get(f"{API}/factory/qa/text?id={QA_STOPPED}&of=report")
+        self.assertEqual((status, json.loads(body)["status"]), (200, "none"), body)
+
     def test_the_made_up_home_is_not_the_real_one_and_the_stand_in_writes_only_there(self):
         real = Path.home() / ".kiro"
         self.assertNotEqual(self.home.resolve(), real.resolve())
@@ -139,6 +181,27 @@ class PreviewServerTest(unittest.TestCase):
 
 
 class DriverTest(unittest.TestCase):
+    def test_the_driver_takes_every_view_the_recipe_and_the_readme_name_in_the_order_of_the_nav(self):
+        text = DRIVER.read_text(encoding="utf-8")
+        block = text.split("const VIEWS = {", 1)[1].split("\n}\n", 1)[0]
+        self.assertEqual(re.findall(r"^  '?([a-z-]+)'?: \[", block, re.M), VIEWS)
+        self.assertIn(f"const READY = '{QA_READY}'", text)
+        listed = ", ".join(f"`{view}`" for view in VIEWS)
+        self.assertIn(listed, RECIPE.read_text(encoding="utf-8"))
+        self.assertIn("`factory-qa` (the list of QA runs), `factory-qa-detail`", (ROOT / "qa" / "preview" / "README.md").read_text(encoding="utf-8"))
+
+    def test_the_recipe_says_who_reads_it_and_keeps_its_four_parts(self):
+        text = RECIPE.read_text(encoding="utf-8")
+        self.assertLess(len(text.encode("utf-8")), 64 * 1024)
+        self.assertEqual(re.findall(r"^## (.*)$", text, re.M), ["Start", "Flows", "Release", "Never"])
+        first = text.split("\n\n")[1]
+        self.assertIn("the factory's QA mode", first)
+        self.assertIn("default branch", first)
+        self.assertIn("installed app never reads or runs it", first)
+        self.assertIn("Twenty-eight pictures", text)  # fourteen views, light and dark
+        for run_id in (QA_READY, QA_NOT_READY, QA_STOPPED, QA_CHECKING):
+            self.assertIn(run_id, text)
+
     def test_the_browser_driver_is_valid_javascript(self):
         node = shutil.which("node")
         if not node:

@@ -179,7 +179,7 @@ export function FactoryList({ client, words, base, shown, onOpen, onCreate, onSt
                             {!known ? <div className="ahk-mono">{attention.reason}</div> : null}
                             {saysMore(attention) ? (
                               <div className="ahk-note">
-                                <Detail text={attention.detail} words={words} />
+                                <Detail text={attention.detail} words={words} base={base} />
                               </div>
                             ) : null}
                           </div>

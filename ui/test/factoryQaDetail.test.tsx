@@ -7,8 +7,8 @@ import { QaDetail } from '../src/factory/QaDetail'
 import { FACTORY_NARROW_STYLES } from '../src/factory/styles'
 import { FACTORY_TABLES } from '../src/factory/words'
 import type { ActionAccepted, ActionList, QaDetail as QaDetailAnswer, QaText, RequestBody } from '../src/factoryTypes'
-import { TABLES } from '../src/words'
-import { example, fakeFactory, NO_ACTIONS, refusal } from './factorySample'
+import { dollars, TABLES } from '../src/words'
+import { example, fakeFactory, NO_ACTIONS, refusal, running } from './factorySample'
 
 const ja = FACTORY_TABLES.ja
 const STOPPED = 'qa-21e6dbf2940d'
@@ -87,8 +87,11 @@ describe('QaDetail', () => {
     expect(report.getAttribute('data-state')).toBe('recorded')
     const pre = report.querySelector('pre')!
     expect(pre.textContent).toContain('Verdict: READY')
-    expect(pre.textContent).toContain('| qa_function | ahk-quality | READY |') // the Markdown as characters
-    expect(pre.textContent).toContain('### qa_function (ahk-quality)')
+    // The Markdown as characters: the table and a heading per stage, whichever form the factory gives the cells.
+    expect(pre.textContent).toContain('qa_function')
+    expect(pre.textContent).toContain('ahk-quality')
+    expect(pre.textContent).toContain('| READY |')
+    expect(pre.textContent).toContain('\n### ')
     expect(pre.querySelector('table, h3, details')).toBeNull() // not drawn as HTML
     expect(report.querySelector('summary')!.textContent).toContain('報告')
     expect(calls.filter((call) => call.name === 'qaText').map((call) => call.args)).toEqual([[REPORTED, 'report']])
@@ -136,6 +139,8 @@ describe('QaDetail', () => {
     await show({}, CHECKING)
     expect(screen.getByTestId('factory-qa-detail-whole-pr').querySelector('summary')!.textContent).toBe(ja.qa.tagHeading)
     expect(text('factory-qa-detail-target')).toBe('tag v0.3.0')
+    expect(text('factory-qa-detail-source')).toContain('tag が push された · tag v0.3.0') // what started it, then the target: not "tag · tag"
+    expect(text('factory-qa-detail-facts')).toContain('commit') // the column of the head is named by what it is
     cleanup()
     await show({}, STOPPED)
     expect(screen.queryByTestId('factory-qa-detail-whole-pr')).toBeNull()
@@ -153,12 +158,20 @@ describe('QaDetail', () => {
     expect(box.getAttribute('data-reason')).toBe('cost_ceiling')
     expect(box.getAttribute('role')).toBe('alert')
     expect(box.textContent).toContain(ja.attention.cost_ceiling.what)
-    expect(text('factory-qa-detail-before')).toContain(ja.attention.cost_ceiling.before)
+    // The advice names the QA ceiling by its name in Settings, not the requests' ceiling; the factory goes on by itself once it is raised.
+    expect(text('factory-qa-detail-before')).toContain(ja.attention.cost_ceiling.beforeQa!)
+    expect(ja.attention.cost_ceiling.beforeQa).toContain(`「${ja.settings.qa_cost_ceiling_usd}」`)
+    expect(FACTORY_TABLES.en.attention.cost_ceiling.beforeQa).toContain(`'${FACTORY_TABLES.en.settings.qa_cost_ceiling_usd}'`)
     expect(box.textContent).toContain('再開すると「検分中（段 1）」に戻ります')
-    expect(text('factory-qa-detail-why')).toContain('10.42 of 10.00 US dollars are spent')
+    // The factory's detail, said from its two amounts in the page's language, not as English in monospace.
+    expect(text('factory-qa-detail-why')).toBe(`詳細: ${ja.cost.spentOfCeiling(dollars(10.42, TABLES.ja), dollars(10, TABLES.ja))}`)
+    expect(text('factory-qa-detail-why')).not.toContain('US dollars')
     expect(text('factory-qa-detail-now')).toBe('いま: 止まっています')
     expect(text('factory-qa-detail-resume')).toBe('再開する')
+    expect(screen.getByTestId('factory-qa-detail-resume').hasAttribute('data-primary')).toBe(false) // offered, not urged
     expect(text('factory-qa-detail-cancel')).toBe('取り消す')
+    expect(text('factory-qa-detail-ceiling')).toContain(ja.qa.ceilingSetting)
+    expect(ja.qa.ceilingSetting).toContain(ja.settings.qa_cost_ceiling_usd)
     await press('factory-qa-detail-resume')
     expect(calls.find((call) => call.name === 'qaResume')?.args).toEqual([example<RequestBody>('qa-resume.body.json').id])
     expect(screen.getByTestId('factory-waiting')).toBeTruthy()
@@ -171,10 +184,31 @@ describe('QaDetail', () => {
     expect(screen.getByTestId('factory-qa-detail-resume')).toBeTruthy()
   })
 
-  it("asks before it cancels, and posts the run's id", async () => {
+  it('says of another stop what to do for a QA run, with Resume as the first button', async () => {
+    const detail = example<QaDetailAnswer>('qa-detail.json')
+    detail.run.state = 'needs_attention'
+    detail.run.verdict = null
+    detail.run.attention = { reason: 'run_failed_repeatedly', detail: 'qa_function, attempt 3: it did not end in time', since: 1798000521, unit_id: null, resume_to: 'checking', actions: ['resume', 'cancel'] }
+    await show({ qaDetail: async () => detail })
+    expect(text('factory-qa-detail-before')).toBe(`次にすること: ${ja.attention.run_failed_repeatedly.beforeQa}`)
+    expect(ja.attention.run_failed_repeatedly.beforeQa).toContain(`「${ja.settings.qa_stage_timeout_seconds}」`)
+    expect(screen.getByTestId('factory-qa-detail-resume').hasAttribute('data-primary')).toBe(true)
+    expect(text('factory-qa-detail-why')).toContain('時間内に終わりませんでした')
+    cleanup()
+    detail.run.attention = { ...detail.run.attention, reason: 'unattended_not_possible', detail: '' }
+    await show({ qaDetail: async () => detail })
+    expect(text('factory-qa-detail-before')).toBe(`次にすること: ${ja.attention.unattended_not_possible.beforeQa}`)
+    expect(ja.attention.unattended_not_possible.beforeQa).toContain('この QA の実行')
+    expect(ja.attention.unattended_not_possible.beforeQa).not.toContain('この依頼')
+  })
+
+  it("asks before it cancels, by what started the run, and posts the run's id", async () => {
     const { calls } = await show({ actions: async () => example<ActionList>('actions.json') }, STOPPED)
     await press('factory-qa-detail-cancel')
-    expect(text('factory-qa-detail-cancel-ask')).toContain(ja.qa.cancelConfirm)
+    // A run from the page: nothing on GitHub to change.
+    expect(text('factory-qa-detail-cancel-ask')).toContain(ja.qa.cancelConfirm('page'))
+    expect(ja.qa.cancelConfirm('page')).toContain('GitHub には何も書きません')
+    expect(ja.qa.cancelConfirm('page')).not.toContain('コメント')
     expect(document.activeElement).toBe(screen.getByTestId('factory-qa-detail-cancel-ask'))
     expect(calls.some((call) => call.name === 'qaCancel')).toBe(false)
     await press('factory-qa-detail-cancel-no')
@@ -184,6 +218,25 @@ describe('QaDetail', () => {
     expect(calls.find((call) => call.name === 'qaCancel')?.args).toEqual([STOPPED])
     expect(Object.keys(example<RequestBody>('qa-cancel.body.json'))).toEqual(['id'])
     expect(screen.getByTestId('factory-waiting')).toBeTruthy()
+    // A tag's run: its comment on the commit comes only with the report, so a cancel writes nothing. A pull request's: the comment and the label change.
+    cleanup()
+    await show({}, CHECKING)
+    await press('factory-qa-detail-cancel')
+    expect(text('factory-qa-detail-cancel-ask')).toContain(ja.qa.cancelConfirm('tag'))
+    expect(ja.qa.cancelConfirm('tag')).toContain('GitHub には何も書きません')
+    expect(ja.qa.cancelConfirm('tag')).toContain('報告ができた時にだけ')
+    cleanup()
+    const detail = example<QaDetailAnswer>('qa-detail.json')
+    detail.run.state = 'judging'
+    detail.run.verdict = null
+    await show({ qaDetail: async () => detail })
+    await press('factory-qa-detail-cancel')
+    expect(text('factory-qa-detail-cancel-ask')).toContain(ja.qa.cancelConfirm('pull_request'))
+    expect(ja.qa.cancelConfirm('pull_request')).toContain('コメント')
+    expect(ja.qa.cancelConfirm('pull_request')).toContain('ラベル')
+    expect(ja.qa.cancelConfirm('label')).toBe(ja.qa.cancelConfirm('pull_request'))
+    for (const kind of ['page', 'tag', 'pull_request'] as const) expect(FACTORY_TABLES.en.qa.cancelConfirm(kind)).toContain('Cancel this QA run?')
+    expect(FACTORY_TABLES.en.qa.cancelConfirm('tag')).toContain('Nothing is written to GitHub')
   })
 
   it('offers cancel alone on a run that is going, and nothing on one that is over', async () => {
@@ -217,6 +270,10 @@ describe('QaDetail', () => {
     await show()
     expect(screen.getByTestId('factory-qa-detail-runs').querySelectorAll('tbody tr')).toHaveLength(5)
     expect(screen.getByTestId('factory-qa-detail-events').querySelectorAll('li')).toHaveLength(4)
+    // The first event is a QA run's, not a request's.
+    expect(text('factory-qa-detail-events')).toContain(ja.qa.eventCreated)
+    expect(text('factory-qa-detail-events')).not.toContain(ja.eventKind.created)
+    expect(text('factory-qa-detail-events')).toContain(ja.eventKind.qa_started)
     expect(text('factory-qa-detail-outcomes')).toContain(ja.outcomes.not_needs_attention)
     expect(text('factory-qa-detail-runs-folder')).toContain('/data/agent-harness-kit/factory/qa/qa-e81f4494ea4f')
     expect(text('factory-qa-detail-cost')).not.toBe('')
@@ -262,9 +319,18 @@ describe('QaDetail', () => {
     expect(screen.getByTestId('factory-qa-detail-back')).toBeTruthy()
   })
 
+  it('ties the note on the permission to start to the Run button of its own form, apart from the one of a new request', async () => {
+    const asked = async () => ({ ...running(true), unattended_possible: false, approval_mode: 'auto' })
+    await show({ status: asked }, STOPPED)
+    // The detail has no form: the note is not here, and the question of Kiro Crew is answered on the dashboard.
+    expect(screen.queryByTestId('factory-qa-start-note')).toBeNull()
+    expect(screen.queryByTestId('factory-create-start-note')).toBeNull()
+  })
+
   it('speaks English when the dashboard does', async () => {
     await show({}, REPORTED, 'en')
     expect(text('factory-qa-detail-state')).toBe('Reported')
+    expect(text('factory-qa-detail-facts')).toContain('Commit')
     expect(text('factory-qa-detail-verdict')).toBe('READY (can be released)')
     expect(text('factory-qa-detail-pinned')).toContain('Commit 444444444444 is checked.')
     expect(stageRows()[0].children[0].textContent).toBe('QA: does it work')

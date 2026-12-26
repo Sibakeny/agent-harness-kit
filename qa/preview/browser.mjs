@@ -33,11 +33,13 @@ const hasAny = (prefix) => `!!document.querySelector('[data-testid^="${prefix}"]
 const clickEvent = (selector) => `document.querySelector('${selector}').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))`
 const pressable = (id) => `(() => { const b = document.querySelector('${testid(id)}'); return !!b && !b.disabled && b.getAttribute('aria-disabled') !== 'true' })()`
 
-// The two requests the preview's record holds in these states (qa/preview/serve.py, from tests/fixtures/factory/api/requests.json).
+// The two requests the preview's record holds in these states (qa/preview/serve.py, from tests/fixtures/factory/api/requests.json),
+// and the QA run of pull request #7, which was reported READY (from tests/factory_sample.py).
 const WAITING = 'req-0123456789ac'
 const STOPPED = 'req-00000000cafe'
+const READY = 'qa-e81f4494ea4f'
 
-/** Every view: what to press from a fresh page, in order, and what must be there before the picture. */
+/** Every view: what to press from a fresh page, in order, and what must be there before the picture. The factory's views follow its nav: the list and what opens from it, then each page in turn. */
 const VIEWS = {
   now: [
     ['wait', `document.querySelectorAll('${testid('live-node')}').length > 0`],
@@ -48,6 +50,8 @@ const VIEWS = {
   'factory-detail': [['do', click('tab-factory')], ['wait', has(`factory-open-${WAITING}`)], ['do', click(`factory-open-${WAITING}`)], ['wait', has('factory-detail-approve')]],
   'factory-attention': [['do', click('tab-factory')], ['wait', has(`factory-open-${STOPPED}`)], ['do', click(`factory-open-${STOPPED}`)], ['wait', has('factory-detail-attention')]],
   'factory-create': [['do', click('tab-factory')], ['wait', has('factory-page-create')], ['do', click('factory-page-create')], ['wait', has('factory-create-form')]],
+  'factory-qa': [['do', click('tab-factory')], ['wait', has('factory-page-qa')], ['do', click('factory-page-qa')], ['wait', has('factory-qa-table')], ['wait', hasAny('factory-qa-row-')]],
+  'factory-qa-detail': [['do', click('tab-factory')], ['wait', has('factory-page-qa')], ['do', click('factory-page-qa')], ['wait', has(`factory-qa-open-${READY}`)], ['do', click(`factory-qa-open-${READY}`)], ['wait', has('factory-qa-detail-stages')], ['wait', `document.querySelector('${testid('factory-qa-text-report')}')?.dataset.state === 'recorded'`]],
   'factory-settings': [['do', click('tab-factory')], ['wait', has('factory-page-settings')], ['do', click('factory-page-settings')], ['wait', has('factory-settings-form')], ['wait', has('factory-settings-save')]],
   'factory-status': [['do', click('tab-factory')], ['wait', has('factory-page-status')], ['do', click('factory-page-status')], ['wait', has('factory-status-alive')]],
   agents: [['do', click('tab-agents')], ['wait', has('agent-table')], ['wait', has('agent-open-ahk-developer')], ['do', click('agent-open-ahk-developer')], ['wait', has('agent-detail')]],

@@ -8,7 +8,7 @@ import { Children, Fragment, useCallback, useEffect, useRef, useState, type Reac
 import { failure } from '../api'
 import { QA_STATES, REQUEST_STATES, UNIT_STATES, type Action, type Cost, type Current, type FactoryStatus, type Outcome, type QaRun, type Request, type RequestState, type Settings, type Stage, type StageRun, type Unit, type UnitState } from '../factoryTypes'
 import { Dock } from '../Screen'
-import { dollars, credits, when, type Words } from '../words'
+import { credits, dollars, when, type Words } from '../words'
 import type { FactoryClient } from './api'
 import { marked } from './marked'
 import { nameOf, README_UNASKED, type FactoryWords } from './words'
@@ -349,8 +349,19 @@ export function meaning(text: string, words: FactoryWords): string {
   return Object.keys(words.phrases).filter((phrase) => text.includes(phrase)).map((phrase) => words.phrases[phrase]).join(words.hidden.and)
 }
 
-/** What the factory wrote about a stop, as it is and in words. Not shown at all where it only says the reason again. */
-export function Detail({ text, words }: { text: string; words: FactoryWords }) {
+/** The factory's detail of a stop for cost, `<spent> of <ceiling> US dollars are spent` (backend/factory/resident.py), as its two amounts. */
+export function spentOf(text: string): { spent: number; ceiling: number } | null {
+  const found = /^(\d+(?:\.\d+)?) of (\d+(?:\.\d+)?) US dollars are spent$/.exec(text)
+  return found ? { spent: Number(found[1]), ceiling: Number(found[2]) } : null
+}
+
+/**
+ * What the factory wrote about a stop, as it is and in words. Not shown at all where it only says the reason again. The detail
+ * of a stop for cost is said in the page's language from its two amounts, where the page's own words (`base`) are given.
+ */
+export function Detail({ text, words, base }: { text: string; words: FactoryWords; base?: Words }) {
+  const spent = base ? spentOf(text) : null
+  if (spent && base) return <>{words.cost.spentOfCeiling(dollars(spent.spent, base), dollars(spent.ceiling, base))}</>
   const means = meaning(text, words)
   return (
     <>
@@ -427,6 +438,8 @@ export function useWaitingCount(client: FactoryClient, shown: boolean): number {
     async () => {
       if (document.visibilityState === 'hidden') return
       const lands = begin()
+      // A list that cannot be read counts as nothing to show: the nav has no place for a notice, and the page says it when opened.
+      // So the number drops to what could be read, and comes back with the next read that lands.
       const [rows, qaRuns] = await Promise.all([client.requests().catch(() => null), client.qa().catch(() => null)])
       const requests = rows?.requests ?? []
       const status = requests.length ? await client.status().catch(() => null) : null
@@ -510,6 +523,7 @@ export function useFormFocus(): { form: RefObject<HTMLFormElement>; card: RefObj
 const START_NOTES = {
   create: { id: 'ahk-f-start-note-create', testId: 'factory-create-start-note' },
   approve: { id: 'ahk-f-start-note-approve', testId: 'factory-detail-start-note' },
+  qa: { id: 'ahk-f-start-note-qa', testId: 'factory-qa-start-note' },
 } as const
 
 /** The id of the note while it is drawn, for the `aria-describedby` of the button after it; nothing while it is not. */
@@ -523,7 +537,7 @@ export function StartPermissionNote({ status, words, where }: { status: FactoryS
   if (unattendedCause(status) !== 'start') return null
   const note = words.startPermission
   return (
-    <div className="ahk-notice" style={{ marginTop: 12 }} role="note" id={START_NOTES[where].id} data-testid={START_NOTES[where].testId}>
+    <div className="ahk-notice ahk-f-startnote" role="note" id={START_NOTES[where].id} data-testid={START_NOTES[where].testId}>
       <p>
         <strong>{note.heading}</strong>
       </p>

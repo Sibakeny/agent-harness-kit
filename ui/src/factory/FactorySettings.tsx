@@ -100,15 +100,50 @@ interface Draft {
 /** The field the sentence in the bar is about: a number out of its range, or the tag pattern too long. */
 type Bad = NumberField | 'qa_tag_pattern'
 
-function draftOf(settings: Settings): Draft {
+/**
+ * The shipped values of the fields the form shows (`Settings` in backend/factory/model.py). A backend from before one of them
+ * leaves it out of its answer; the form then shows the default, which is what such a factory ran with, and sends nothing for it.
+ */
+const DEFAULTS = {
+  cost_ceiling_usd: 20,
+  stage_timeout_seconds: 1800,
+  stage_retries: 2,
+  start_approval_wait_seconds: 600,
+  start_retries: 3,
+  github_writes_per_hour: 120,
+  max_ci_red: 3,
+  max_not_ready: 2,
+  max_verify_failed: 3,
+  max_merge_failed: 2,
+  poll_seconds: 60,
+  max_parallel_runs: 1,
+  max_parallel_units: 2,
+  qa_on_pull_requests: true,
+  qa_factory_prs: false,
+  qa_tag_pattern: 'v*',
+  qa_stage_timeout_seconds: 3600,
+  qa_cost_ceiling_usd: 10,
+} as const satisfies Partial<Settings>
+
+/** The settings with every field the form shows filled in: the backend's value where it gave one, else the default. */
+export function filled(settings: Settings): Settings {
+  const whole = { ...settings }
+  for (const key of Object.keys(DEFAULTS) as (keyof typeof DEFAULTS)[]) {
+    if (whole[key] === undefined || whole[key] === null) (whole as Record<string, unknown>)[key] = DEFAULTS[key]
+  }
+  return whole
+}
+
+function draftOf(given: Settings): Draft {
+  const settings = filled(given)
   return {
     default_branch: settings.default_branch,
     merge_method: settings.merge_method,
     labels: { ...settings.labels },
     numbers: Object.fromEntries(NUMBERS.map((key) => [key, String(settings[key])])) as Record<NumberField, string>,
-    qa_on_pull_requests: !!settings.qa_on_pull_requests,
-    qa_factory_prs: !!settings.qa_factory_prs,
-    qa_tag_pattern: settings.qa_tag_pattern ?? '',
+    qa_on_pull_requests: settings.qa_on_pull_requests,
+    qa_factory_prs: settings.qa_factory_prs,
+    qa_tag_pattern: settings.qa_tag_pattern,
     role_models: Object.fromEntries(RUN_ROLES.map((role) => [role, settings.role_models[role] ?? ''])),
     role_efforts: Object.fromEntries(RUN_ROLES.map((role) => [role, settings.role_efforts[role] ?? ''])),
   }
@@ -122,7 +157,9 @@ function perRole(before: Record<string, string>, drawn: Record<string, string>):
 }
 
 /** What changed between the settings read and the form, as the body to send; `bad` names the first field the factory would refuse. */
-export function changes(settings: Settings, draft: Draft): { body: SettingsBody; bad: Bad | null } {
+export function changes(given: Settings, draft: Draft): { body: SettingsBody; bad: Bad | null } {
+  // Against the filled-in settings: a field the backend left out is its default on the form, and typing nothing sends nothing.
+  const settings = filled(given)
   const body: SettingsBody = {}
   if (draft.default_branch.trim() && draft.default_branch.trim() !== settings.default_branch) body.default_branch = draft.default_branch.trim()
   if (draft.merge_method !== settings.merge_method && (MERGE_METHODS as readonly string[]).includes(draft.merge_method)) body.merge_method = draft.merge_method as Settings['merge_method']
@@ -138,10 +175,10 @@ export function changes(settings: Settings, draft: Draft): { body: SettingsBody;
     if (!text || !fits) return { body, bad: key }
     if (value !== settings[key]) body[key] = value
   }
-  for (const key of QA_SWITCHES) if (draft[key] !== !!settings[key]) body[key] = draft[key]
+  for (const key of QA_SWITCHES) if (draft[key] !== settings[key]) body[key] = draft[key]
   const pattern = draft.qa_tag_pattern.trim()
   if (pattern.length > MAX_TAG_PATTERN) return { body, bad: 'qa_tag_pattern' }
-  if (pattern !== (settings.qa_tag_pattern ?? '')) body.qa_tag_pattern = pattern
+  if (pattern !== settings.qa_tag_pattern) body.qa_tag_pattern = pattern
   // A model or an effort set for a role the form does not show is kept as it is.
   const models = perRole(settings.role_models, draft.role_models)
   if (models) body.role_models = models
@@ -312,6 +349,9 @@ export function FactorySettings({ client, words, base, shown = true, onStatus }:
                   {...wrongBy(wrong === 'qa_tag_pattern' && TOLD)}
                   data-testid="factory-settings-qa_tag_pattern"
                 />
+                <span className="ahk-note" data-testid="factory-settings-qa_tag_pattern-hint">
+                  {words.settings.qaTagPatternHint}
+                </span>
               </label>
               {QA_NUMBERS.map(numberField)}
               {QA_LABEL_KEYS.map(labelField)}

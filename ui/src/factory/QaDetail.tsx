@@ -172,9 +172,7 @@ export function QaDetail({ client, approvals = null, words, base, id, shown, onB
           </div>
           <StateBadge name={run.state} table={words.qaState} tone={qaTone(run.state)} testId="factory-qa-detail-state" />
         </div>
-        <p className="ahk-f-sub" style={{ margin: 0 }}>
-          {words.qa.verdictHeading}
-        </p>
+        <p className="ahk-f-sub ahk-f-lead">{words.qa.verdictHeading}</p>
         <p className="ahk-f-big" data-tone={verdict.tone === 'muted' ? undefined : verdict.tone} data-verdict={run.verdict ?? undefined} data-testid="factory-qa-detail-verdict">
           {verdict.text}
         </p>
@@ -209,8 +207,9 @@ export function QaDetail({ client, approvals = null, words, base, id, shown, onB
             <p className="ahk-f-sub">
               {words.detail.attentionSince(at(attention.since, base))} · {words.detail.attentionResumeTo(nameOf(words.qaState, attention.resume_to))}
             </p>
+            {/* A QA run's own advice where there is one: the shared sentence names the request, or one of the requests' settings. */}
             <p data-testid="factory-qa-detail-before">
-              <strong>{words.detail.attentionBefore}:</strong> {(source.kind === 'page' && known.beforeFromPage) || known.before}
+              <strong>{words.detail.attentionBefore}:</strong> {known.beforeQa ?? ((source.kind === 'page' && known.beforeFromPage) || known.before)}
             </p>
             {known.readme ? (
               <p>
@@ -221,8 +220,9 @@ export function QaDetail({ client, approvals = null, words, base, id, shown, onB
             ) : null}
             {free ? (
               <div className="ahk-foot">
+                {/* A stop for cost goes on by itself once the ceiling is raised (`_go_on_for_cost` in backend/factory/resident.py): the button is offered, not urged. */}
                 {attention.actions.includes('resume') ? (
-                  <Btn primary busy={busy === 'resume'} onClick={() => void press('resume', () => client.qaResume(id))} data-testid="factory-qa-detail-resume">
+                  <Btn primary={attention.reason !== 'cost_ceiling'} busy={busy === 'resume'} onClick={() => void press('resume', () => client.qaResume(id))} data-testid="factory-qa-detail-resume">
                     {busy === 'resume' ? words.detail.working : words.qa.resume}
                   </Btn>
                 ) : null}
@@ -232,7 +232,7 @@ export function QaDetail({ client, approvals = null, words, base, id, shown, onB
             {/* After the buttons: it can be long, and would push them out of the first screen. */}
             {saysMore(attention) ? (
               <p data-testid="factory-qa-detail-why">
-                <strong>{words.detail.attentionDetail}:</strong> <Detail text={attention.detail} words={words} />
+                <strong>{words.detail.attentionDetail}:</strong> <Detail text={attention.detail} words={words} base={base} />
               </p>
             ) : null}
           </div>
@@ -242,7 +242,7 @@ export function QaDetail({ client, approvals = null, words, base, id, shown, onB
 
         {asking ? (
           <div ref={question} tabIndex={-1} className="ahk-notice" data-tone="error" role="alertdialog" aria-label={words.qa.cancel} data-testid="factory-qa-detail-cancel-ask">
-            <p>{words.qa.cancelConfirm}</p>
+            <p>{words.qa.cancelConfirm(source.kind)}</p>
             <div className="ahk-foot">
               <Btn danger busy={busy === 'cancel'} onClick={() => void press('cancel', () => client.qaCancel(id))} data-testid="factory-qa-detail-cancel-yes">
                 {words.detail.cancelYes}
@@ -344,7 +344,9 @@ export function QaDetail({ client, approvals = null, words, base, id, shown, onB
             </p>
           ))}
           {cost.estimated > 0 ? <p className="ahk-note">{base.spend.estimatedNote(dollars(cost.estimated, base))}</p> : null}
-          <p className="ahk-note">{words.cost.ceilingNote}</p>
+          <p className="ahk-note" data-testid="factory-qa-detail-ceiling">
+            {words.qa.ceilingSetting} {words.cost.ceilingNote}
+          </p>
         </div>
         <div className="ahk-card">
           <h2>{words.qa.colTarget}</h2>
@@ -427,7 +429,7 @@ export function QaDetail({ client, approvals = null, words, base, id, shown, onB
                 <ol className="ahk-f-timeline" data-testid="factory-qa-detail-events">
                   {[...run.events].reverse().map((event: FactoryEvent, index) => (
                     <li key={`${event.at}-${event.kind}-${index}`} data-tone={eventTone(event.kind)}>
-                      <span className="ahk-f-sub">{at(event.at, base)}</span> · <strong>{nameOf(words.eventKind, event.kind)}</strong> · {whoSaid(event.who, words)}
+                      <span className="ahk-f-sub">{at(event.at, base)}</span> · <strong>{event.kind === 'created' ? words.qa.eventCreated : nameOf(words.eventKind, event.kind)}</strong> · {whoSaid(event.who, words)}
                     </li>
                   ))}
                 </ol>

@@ -48,6 +48,8 @@ li[data-off="true"] > .ahk-f-step { border-color: var(--muted); background: var(
 .ahk-f-nowline { display: flex; flex-wrap: wrap; gap: 2px 16px; margin: 6px 0; }
 .ahk-f-nowline:empty { display: none; }
 .ahk-card .ahk-f-nowline > p { margin: 0; }
+.ahk-card .ahk-f-lead { margin: 0; }
+.ahk-f-tab .ahk-f-startnote { margin-top: 12px; }
 .ahk-f-stepname { margin-left: 6px; font-size: 12px; color: var(--ahk-quiet); white-space: nowrap; }
 li[data-current="true"] > .ahk-f-stepname { color: var(--text-strong, var(--text)); font-weight: 600; }
 .ahk-f-unit { display: flex; align-items: center; gap: 8px; margin: 2px 0; font-size: 12px; white-space: nowrap; }
