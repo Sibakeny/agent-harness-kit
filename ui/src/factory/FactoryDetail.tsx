@@ -312,7 +312,7 @@ export function FactoryDetail({ client, approvals = null, words, base, id, shown
             {/* After the buttons: it can be long, and would push them out of the first screen. */}
             {saysMore(attention) ? (
               <p data-testid="factory-detail-why">
-                <strong>{words.detail.attentionDetail}:</strong> <Detail text={attention.detail} words={words} />
+                <strong>{words.detail.attentionDetail}:</strong> <Detail text={attention.detail} words={words} base={base} />
               </p>
             ) : null}
           </div>

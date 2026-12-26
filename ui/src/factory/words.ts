@@ -19,6 +19,8 @@ export interface Attention {
   before: string
   /** The same for a request made on the page, when the advice names the issue. */
   beforeFromPage?: string
+  /** The same for a QA run, when the advice names the request or one of the requests' settings; a QA run has settings of its own. */
+  beforeQa?: string
   /** The link to "Before you start it" in the README, for a stop it has more on. */
   readme?: string
 }
@@ -109,7 +111,12 @@ export interface FactoryWords {
     tagHeading: string
     textUnreadable: string
     textNone: string
-    cancelConfirm: string
+    /** The question before a cancel, by what started the run: a pull request's comment and label change, a tag's or the page's run writes nothing. */
+    cancelConfirm: (kind: QaSourceKind) => string
+    /** The `created` event of a QA run; the shared table's word is for a request. */
+    eventCreated: string
+    /** Under the cost: which setting the ceiling of a QA run is, by its name in Settings. */
+    ceilingSetting: string
     /** The head of a run that is not of a pull request: pinned, with no label to set again. */
     checked: (head: string) => string
     /** The facts of a run. */
@@ -189,6 +196,8 @@ export interface FactoryWords {
     turns: (count: number) => string
     runs: (count: number) => string
     ceilingNote: string
+    /** The factory's detail of a stop for cost, said with the amounts in the page's language. */
+    spentOfCeiling: (spent: string, ceiling: string) => string
   }
   steps: {
     label: string
@@ -274,6 +283,8 @@ export interface FactoryWords {
     create: string
     /** In the approve box: how often after the approval. */
     approve: string
+    /** On the QA page: how often for one QA run. */
+    qa: string
     keepOpen: string
     /** Before `link`. */
     off: string
@@ -432,6 +443,8 @@ export interface FactoryWords {
     qa_on_pull_requests: string
     qa_factory_prs: string
     qa_tag_pattern: string
+    /** Under the pattern: two examples. */
+    qaTagPatternHint: string
     qa_stage_timeout_seconds: string
     qa_cost_ceiling_usd: string
     roleModels: string
@@ -660,7 +673,7 @@ const JA: FactoryWords = {
   qaSource: {
     pull_request: 'PR が開いた',
     label: 'ラベル',
-    tag: 'tag',
+    tag: 'tag が push された',
     page: 'この画面',
   },
   qaVerdict: { READY: 'READY（出せる）', 'NOT-READY': 'NOT-READY（出せない）' },
@@ -677,7 +690,7 @@ const JA: FactoryWords = {
     listHeading: 'QA の実行',
     empty: 'QA の実行はまだありません。',
     colTarget: '対象',
-    colHead: 'head',
+    colHead: 'commit',
     colState: '状態',
     colVerdict: '判定',
     colCost: '費用',
@@ -713,7 +726,14 @@ const JA: FactoryWords = {
     tagHeading: 'tag の文',
     textUnreadable: '工場の写しを画面に出せません。記録のフォルダで、ファイルの権限、文字コード（UTF-8）、大きさ（1 MB まで）を確かめてください。',
     textNone: '工場の記録に、この文の写しがまだありません。',
-    cancelConfirm: 'この QA の実行を取り消しますか。工場はこの実行に何もしなくなり、PR の進み具合のコメントは「取り消し」に変わります。動いている役は、止められる始め方なら工場が止めます。',
+    cancelConfirm: (kind) =>
+      kind === 'page'
+        ? 'この QA の実行を取り消しますか。工場はこの実行に何もしなくなります。GitHub には何も書きません。動いている役は、止められる始め方なら工場が止めます。'
+        : kind === 'tag'
+          ? 'この QA の実行を取り消しますか。工場はこの実行に何もしなくなります。GitHub には何も書きません（tag の commit へのコメントは、報告ができた時にだけ書きます）。動いている役は、止められる始め方なら工場が止めます。'
+          : 'この QA の実行を取り消しますか。工場はこの実行に何もしなくなり、PR の進み具合のコメントは「取り消し」に変わり、QA のラベルは外れます。動いている役は、止められる始め方なら工場が止めます。',
+    eventCreated: 'QA の実行を記録した',
+    ceilingSetting: 'この実行の上限は、「設定」の「QA の実行 1 件の費用の上限（ドル）」です。',
     checked: (head) => `検分するのは commit ${head} です。`,
     base: '差分の比べ先',
     startedBy: '始めたのは',
@@ -740,6 +760,7 @@ const JA: FactoryWords = {
     run_failed_repeatedly: {
       what: '役の実行が、結果を出さずに何度も終わりました。',
       before: '理由は、「詳細」と、下の「実行」の表の「メモ」にあります。時間が足りない時は、「設定」の「工程 1 回の上限（秒）」を上げます。Kiro Crew に届かない時は、Kiro Crew を起動します。それから再開します。',
+      beforeQa: '理由は、「詳細」と、下の「実行」の表の「メモ」にあります。時間が足りない時は、「設定」の「QA の工程 1 回の上限（秒）」を上げます。Kiro Crew に届かない時は、Kiro Crew を起動します。それから再開します。',
     },
     awaiting_tool_approval: {
       what: '役の開始の許可が出ないまま、止まりました。工場は「設定」の回数だけ起動をやり直してから止まっています。',
@@ -749,11 +770,13 @@ const JA: FactoryWords = {
     unattended_not_possible: {
       what: 'いまの Kiro Crew の設定では、人がいないと役が動けません。',
       before: '設定が今のままだと、「再開」を押しても、また同じ所で止まります。この依頼をやめるなら、取り消します。工場はこの設定を変えません。',
+      beforeQa: '設定が今のままだと、「再開」を押しても、また同じ所で止まります。この QA の実行をやめるなら、取り消します。工場はこの設定を変えません。',
       readme: 'くわしくは README の「Before you start it」',
     },
     cost_ceiling: {
       what: '費用が上限に達しました。新しい役は始めず、動いていた役は最後まで動きます。',
       before: '続けるなら、「設定」で上限を使った額より大きくします。次の見回りで工場が自分で再開するので、「再開」は要りません。やめるなら取り消します。',
+      beforeQa: '続けるなら、「設定」の「QA の実行 1 件の費用の上限（ドル）」を、使った額より大きくします。次の見回りで工場が自分で再開するので、「再開」は要りません。やめるなら取り消します。',
     },
     merge_failed_repeatedly: {
       what: 'PR を既定ブランチに入れられませんでした。',
@@ -902,6 +925,7 @@ const JA: FactoryWords = {
     turns: (count) => `応答 ${count} 回`,
     runs: (count) => `実行 ${count} 件`,
     ceilingNote: '上限は工程の起動の前に見ます。1 回の実行の途中では見ないので、少し越えることがあります。',
+    spentOfCeiling: (spent, ceiling) => `上限 ${ceiling} のところ、${spent} を使いました`,
   },
   steps: {
     label: '工程',
@@ -973,6 +997,7 @@ const JA: FactoryWords = {
     every: '役が 1 回始まるたびに、Kiro Crew がダッシュボードの Approvals に許可の問いを出します。許可するまで、その役は始まりません。',
     create: 'PR 1 本・画面なしの依頼で、少なくとも 10 回です。',
     approve: '計画を承認したあとも、PR 1 本につき少なくとも 5 回あります。',
+    qa: 'QA の実行 1 件で、5 つの工程に 1 回ずつ、少なくとも 5 回です。',
     keepOpen: 'ダッシュボードは開いたままにしてください。閉じていると、断られて依頼が止まることがあります。',
     off: '聞かれないようにする方法と、その危険:',
     link: 'README の「Let the roles start without asking」',
@@ -1123,6 +1148,7 @@ const JA: FactoryWords = {
     qa_on_pull_requests: '保守者の PR がレビューに出たら QA を走らせる',
     qa_factory_prs: '工場自身の PR（factory/ の branch）も走らせる',
     qa_tag_pattern: 'QA を走らせる tag の名前の形（glob。空で走らせない）',
+    qaTagPatternHint: '例: v*、release-*',
     qa_stage_timeout_seconds: 'QA の工程 1 回の上限（秒）',
     qa_cost_ceiling_usd: 'QA の実行 1 件の費用の上限（ドル）',
     roleModels: '役ごとのモデル',
@@ -1325,7 +1351,7 @@ const EN: FactoryWords = {
   qaSource: {
     pull_request: 'pull request opened',
     label: 'label',
-    tag: 'tag',
+    tag: 'tag pushed',
     page: 'this page',
   },
   qaVerdict: { READY: 'READY (can be released)', 'NOT-READY': 'NOT-READY (cannot be released)' },
@@ -1342,7 +1368,7 @@ const EN: FactoryWords = {
     listHeading: 'QA runs',
     empty: 'No QA run yet.',
     colTarget: 'Target',
-    colHead: 'Head',
+    colHead: 'Commit',
     colState: 'State',
     colVerdict: 'Verdict',
     colCost: 'Cost',
@@ -1378,7 +1404,14 @@ const EN: FactoryWords = {
     tagHeading: 'The tag message',
     textUnreadable: "The factory's copy cannot be shown. In the record folder, check its permissions, that it is UTF-8 text, and that it is at most 1 MB.",
     textNone: "The factory's record has no copy of this text yet.",
-    cancelConfirm: 'Cancel this QA run? The factory does nothing more for it, and the progress comment on the pull request says so. A role that is running is stopped by the factory where the way it was started allows that.',
+    cancelConfirm: (kind) =>
+      kind === 'page'
+        ? 'Cancel this QA run? The factory does nothing more for it. Nothing is written to GitHub. A role that is running is stopped by the factory where the way it was started allows that.'
+        : kind === 'tag'
+          ? 'Cancel this QA run? The factory does nothing more for it. Nothing is written to GitHub: a tag run gets its one comment on the commit only when its report is sent. A role that is running is stopped by the factory where the way it was started allows that.'
+          : 'Cancel this QA run? The factory does nothing more for it; the progress comment on the pull request says so, and the QA label is taken off. A role that is running is stopped by the factory where the way it was started allows that.',
+    eventCreated: 'QA run recorded',
+    ceilingSetting: 'The ceiling of this run is "Cost ceiling per QA run (US dollars)" in Settings.',
     checked: (head) => `Commit ${head} is checked.`,
     base: 'Diff against',
     startedBy: 'Started by',
@@ -1405,6 +1438,7 @@ const EN: FactoryWords = {
     run_failed_repeatedly: {
       what: 'Runs kept ending with no result.',
       before: 'The reason is in "Detail", and in the Note column under Runs. If it took too long, raise "Time limit of one stage run (seconds)" in Settings. If Kiro Crew cannot be reached, start Kiro Crew. Then resume.',
+      beforeQa: 'The reason is in "Detail", and in the Note column under Runs. If it took too long, raise "Time limit of one QA stage run (seconds)" in Settings. If Kiro Crew cannot be reached, start Kiro Crew. Then resume.',
     },
     awaiting_tool_approval: {
       what: 'A role was not given permission to start. The factory asked again as often as Settings allow, then stopped.',
@@ -1414,11 +1448,13 @@ const EN: FactoryWords = {
     unattended_not_possible: {
       what: 'With the current Kiro Crew setting, roles cannot run without a person.',
       before: 'While the setting stays as it is, pressing Resume stops at the same place again. To give this request up, cancel it. The factory never changes this setting.',
+      beforeQa: 'While the setting stays as it is, pressing Resume stops at the same place again. To give this QA run up, cancel it. The factory never changes this setting.',
       readme: 'More in "Before you start it" in the README',
     },
     cost_ceiling: {
       what: 'The cost reached the ceiling. No new role starts; the roles at work finish.',
       before: 'To go on, raise the ceiling in Settings to more than what is spent. The factory resumes by itself on its next round, so Resume is not needed. To stop here, cancel.',
+      beforeQa: "To go on, raise 'Cost ceiling per QA run (US dollars)' in Settings above what is spent. The factory resumes by itself on its next round; Resume is not needed. To stop here, cancel.",
     },
     merge_failed_repeatedly: {
       what: 'The pull request could not be merged.',
@@ -1567,6 +1603,7 @@ const EN: FactoryWords = {
     turns: (count) => `${count} turn${count === 1 ? '' : 's'}`,
     runs: (count) => `${count} run${count === 1 ? '' : 's'}`,
     ceilingNote: 'The ceiling is checked before a stage starts, not during a run, so it can be passed by a little.',
+    spentOfCeiling: (spent, ceiling) => `${spent} of the ${ceiling} ceiling is spent`,
   },
   steps: {
     label: 'Stages',
@@ -1638,6 +1675,7 @@ const EN: FactoryWords = {
     every: 'Each time a role starts, Kiro Crew asks under Approvals in the dashboard. The role does not start until you allow it.',
     create: 'A request with one pull request and no screen asks at least 10 times.',
     approve: 'After you approve the plan, expect at least 5 more for each pull request.',
+    qa: 'One QA run asks at least 5 times, once for each of its five stages.',
     keepOpen: 'Keep the dashboard open. With it closed, a start can be refused and the request stops.',
     off: 'How to start roles without being asked, and the risks:',
     link: '"Let the roles start without asking" in the README',
@@ -1788,6 +1826,7 @@ const EN: FactoryWords = {
     qa_on_pull_requests: "Run QA when a maintainer's pull request is opened for review",
     qa_factory_prs: "Also on the factory's own pull requests (branches factory/)",
     qa_tag_pattern: 'Names of the tags that run QA (a glob; empty runs none)',
+    qaTagPatternHint: 'e.g. v*, release-*',
     qa_stage_timeout_seconds: 'Time limit of one QA stage run (seconds)',
     qa_cost_ceiling_usd: 'Cost ceiling per QA run (US dollars)',
     roleModels: 'Model per role',

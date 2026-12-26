@@ -103,7 +103,7 @@ export function QaForm({ client, words, base, shown, status, onOpen, onStatus, f
           ) : null}
         </Waiting>
         {/* The first roles ask right after this. Outside the box: what is in it is read out each time it changes. */}
-        <StartPermissionNote status={status} words={words} where="create" />
+        <StartPermissionNote status={status} words={words} where="qa" />
       </div>
     )
   }
@@ -129,11 +129,14 @@ export function QaForm({ client, words, base, shown, status, onOpen, onStatus, f
         />
         <span className="ahk-note">{words.qa.targetHint}</span>
       </label>
+      <p className="ahk-note" data-testid="factory-qa-form-writes-nothing">
+        {words.qa.pageWritesNothing}
+      </p>
       {/* Said plainly, before the button, every time: it is the one thing the form has to make sure the person knows. */}
       <p className="ahk-notice ahk-f-qa-owner" role="note" data-testid="factory-qa-runs-as-owner">
         {words.qa.runsAsOwner}
       </p>
-      <StartPermissionNote status={status} words={words} where="create" />
+      <StartPermissionNote status={status} words={words} where="qa" />
       <FormDock
         testId="factory-qa-form-dock"
         words={words}
@@ -146,7 +149,7 @@ export function QaForm({ client, words, base, shown, status, onOpen, onStatus, f
           thrown ? <Failure data-testid="factory-qa-form-error">{said(thrown, words, base)}</Failure> : null,
         ]}
       >
-        <Btn primary type="submit" busy={busy} aria-describedby={startNoteId(status, 'create')} data-testid="factory-qa-send">
+        <Btn primary type="submit" busy={busy} aria-describedby={startNoteId(status, 'qa')} data-testid="factory-qa-send">
           {busy ? words.qa.sending : words.qa.run}
         </Btn>
       </FormDock>

@@ -18,8 +18,8 @@ serves, on 127.0.0.1 only:
                               made-up home (so install and edit can be tried) and knows no approvals
 
 The backend reads a temporary home built from tests/fixtures (agents, sessions, subagents) with made-up usage
-rows, and a temporary data folder with a factory record made from the examples in tests/fixtures/factory/api.
-Both are removed when the server stops, unless `--home` names a folder to build them in (then they stay, and the
+rows, and a temporary data folder with a factory record made from the examples in tests/fixtures/factory/api and the
+QA runs of tests/factory_sample.py, with the reports of the two that were reported. Both are removed when the server stops, unless `--home` names a folder to build them in (then they stay, and the
 folder must not exist yet). `--pid-file <path>` writes the process id at start and removes the file at stop. The
 machine's own agents folder and records are neither read nor written: AHK_KIRO_HOME and AHK_DATA_DIR are set
 before any backend module is imported, and the server refuses to start if they did not take.
@@ -98,8 +98,8 @@ def main() -> int:
         return 2
 
     try:
-        requests = build_factory(data)
-        build_home(home, project, requests)
+        tracked = build_factory(data)
+        build_home(home, project, tracked)
     except Exception:
         remove()
         raise
@@ -150,9 +150,9 @@ def main() -> int:
 # --- the made-up home
 
 
-def build_home(home: Path, project: Path, requests: list) -> None:
+def build_home(home: Path, project: Path, tracked: list) -> None:
     """The fixtures as a Kiro home, its clocks set around NOW, with a project folder beside it and usage rows, among
-    them one for every run of the factory's `requests`, so the requests have a cost."""
+    them one for every stage run of the factory's requests and QA runs (`tracked`), so each has a cost."""
     from kiro_home import PROJECT_A, PROJECT_B, set_clocks
 
     shutil.copytree(FIXTURES / "agents", home / "agents")
@@ -182,10 +182,10 @@ def build_home(home: Path, project: Path, requests: list) -> None:
         if state.get("cwd") in swap:
             state["cwd"] = swap[state["cwd"]]
             path.write_text(json.dumps(state), encoding="utf-8")
-    write_usage(home, requests)
+    write_usage(home, tracked)
 
 
-def write_usage(home: Path, requests: list) -> None:
+def write_usage(home: Path, tracked: list) -> None:
     """Made-up usage rows over the last 90 days: dollars, credits, turns with tokens and no amount, and the rows of the
     factory's runs, found by the slot each run's `ref` names."""
     folder = home / "crew" / "usage" / "tokens"
@@ -219,13 +219,17 @@ def write_usage(home: Path, requests: list) -> None:
     # Beyond 30 days, inside 90: so the three windows differ.
     row(ago(45, 10), "chat-2-200", "dashboard", "my-helper", "claude-opus", 12000, 3000, 2.1)
     row(ago(80, 10), "chat-1-100", "dashboard", "kirocrew", "claude-sonnet", 7000, 1500, 0.8)
-    # The factory's runs: one answer each, priced by the model the run names.
-    for request in requests:
-        for run in request.runs:
-            if run.ref is None:
-                continue
+    # The factory's runs: one answer each, priced by the model the run names. The QA run that stopped for its cost has the
+    # amount its stop names, 10.42 US dollars, over its three runs.
+    for one in tracked:
+        priced = [run for run in one.runs if run.ref is not None]
+        over_ceiling = getattr(one, "attention", None) is not None and one.attention.reason == "cost_ceiling" and one.folder.startswith("qa/")
+        for index, run in enumerate(priced):
             opus = run.model == "opus"
-            row(run.started_at + 40, run.ref.slot, "subagent", run.role, "claude-opus" if opus else "claude-sonnet", 24000 if opus else 9000, 3200 if opus else 1100, 1.9 if opus else 0.55, cache_read=50000)
+            cost = 1.9 if opus else 0.55
+            if over_ceiling:
+                cost = 3.48 if index == 0 else 3.47
+            row(run.started_at + 40, run.ref.slot, "subagent", run.role, "claude-opus" if opus else "claude-sonnet", 24000 if opus else 9000, 3200 if opus else 1100, cost, cache_read=50000)
     for day, rows in days.items():
         (folder / f"{day}.jsonl").write_text("".join(json.dumps(one) + "\n" for one in rows), encoding="utf-8")
 
@@ -246,8 +250,9 @@ BODY = {
 
 
 def build_factory(data: Path) -> list:
-    """The factory's record under the data folder: the five example requests with texts whose hashes they record, the
-    status of a live resident process, and one settled action."""
+    """The factory's record under the data folder: the five example requests with texts whose hashes they record, four QA
+    runs with the reports of the two that were reported, the status of a live resident process, and one settled action.
+    Gives back the requests and the QA runs together, for their usage rows."""
     from factory import texts
     from factory.disk_store import DiskStore
     from factory.model import Action, FactoryState, FactoryStatus, Outcome, RequestList, Settings, empty_state, from_json, to_json
@@ -284,14 +289,16 @@ def build_factory(data: Path) -> list:
             request = dataclasses.replace(request, plan_hash=texts.plan_hash(plan))
         requests.append(request)
     requests = with_runs(requests)
+    runs = qa_runs()
+    write_qa_record(root / RECORD / "qa", runs)
     status = dataclasses.replace(from_json(FactoryStatus, read("status.json")), last_tick=NOW - 12, inbox_pending=0)
     base = empty_state(settings)
     store = DiskStore(root)
-    store.save(FactoryState(version=base.version, revision=store.load().revision + 1, settings=settings, requests=tuple(requests), status=status, cursor={"issues_since": "2026-12-23T04:26:40Z", "last_event_id": 9001}))
+    store.save(FactoryState(version=base.version, revision=store.load().revision + 1, settings=settings, requests=tuple(requests), status=status, cursor={"issues_since": "2026-12-23T04:26:40Z", "last_event_id": 9001}, qa_runs=runs))
     # The page request was asked for on the page and taken by the resident process: one settled action to show.
     store.post(Action("act-0000000000aa", "create", NOW - 7190, "owner-1", None, {"title": "Rename the dormant setting", "body": "What and why\n\nThe word is unclear."}))
     store.settle(Outcome("act-0000000000aa", NOW - 7180, True, "req-ba9876543210", "taken"))
-    return requests
+    return [*requests, *runs]
 
 
 def with_runs(requests: list) -> list:
@@ -313,6 +320,67 @@ def with_runs(requests: list) -> list:
             request = dataclasses.replace(request, runs=runs)
         out.append(request)
     return out
+
+
+def qa_runs() -> tuple:
+    """Four QA runs, each a state the machine can reach (tests/factory_sample.py): the pull request run reported READY, the
+    tag run reported NOT-READY on its release stage, the page's run of a branch stopped for its cost, and a run a maintainer's
+    label asked for, in its first phase. Each run's stage runs get subagent ids of their own, so each has a cost of its own."""
+    import factory_sample as sample
+    from factory.model import Event, QaSource, RunRef
+
+    origin = f"qa:{sample.REPO}:label:12:9105"
+    label = dataclasses.replace(
+        sample.qa_run(sample.T0 + 1800),
+        id=sample.qa_id(origin),
+        source=QaSource("label", sample.REPO, 12, None, None, f"https://github.com/{sample.REPO}/pull/12", "maintainer", 9105, origin),
+        head="9" * 40,
+        title="Rename the dormant setting on the agents page",
+        folder=f"qa/{sample.qa_id(origin)}",
+        events=(Event(sample.T0 + 1800, "created", "person:maintainer", None, {"number": 12, "event_id": 9105, "at": "2026-12-23T04:56:40Z"}),),
+    )
+    made = (
+        sample.qa_to_reported(sample.qa_run()),
+        sample.qa_to_reported(sample.qa_tag_run(), not_ready=("qa_release",)),
+        sample.qa_stopped_for_cost(sample.qa_page_run()),
+        sample.qa_to_checking(label),
+    )
+    return tuple(
+        dataclasses.replace(run, runs=tuple(dataclasses.replace(one, ref=RunRef("subagent", f"{0xa0 + index:02x}{one.ref.id[2:]}")) if one.ref is not None else one for one in run.runs))
+        for index, run in enumerate(made)
+    )
+
+
+def write_qa_record(folder: Path, runs: tuple) -> None:
+    """What the resident process keeps under `record/qa/<run id>/` and the page reads: the composed report of a reported run,
+    and the text of its pull request or tag, each marked as data (`texts.qa_text` reads them back)."""
+    from factory import runner
+
+    for run in runs:
+        kept = folder / run.id
+        source = run.source
+        kept.mkdir(parents=True, exist_ok=True)
+        if source.pr_number is not None:
+            (kept / "pr.md").write_text(runner.as_data(f"\nTitle: {run.title}\n\nWhat and why\n\nThe list shows what each request has cost so far, in the currency Kiro Crew billed. Nothing is added up across currencies.\n"), encoding="utf-8")
+        elif source.tag is not None:
+            (kept / "tag.md").write_text(runner.as_data(f"\nTag: {source.tag}\n\nRelease {source.tag}: the cost column, the QA page, and the fixes of the final reviews.\n"), encoding="utf-8")
+        if run.state == "reported":
+            (kept / "report.md").write_text(report_text(run), encoding="utf-8")
+
+
+def report_text(run) -> str:
+    """A reported run's report in the form the resident process composes it (`_qa_report` in backend/factory/resident.py):
+    what it is of, the whole run's verdict, the table of the five stages, and each stage's report in a block of code."""
+    from factory.model import STAGES
+
+    source = run.source
+    target = f"on pull request #{source.pr_number}" if source.pr_number is not None else f"on tag {source.tag}" if source.tag is not None else f"on {source.ref}"
+    lines = ["Written by the Agent Harness Kit software factory.", f"Run: {run.id}/report/1", "", f"QA of {run.head} {target}.", f"Verdict: {run.verdict}", "", "| Stage | Role | Verdict | Summary |", "|---|---|---|---|"]
+    lines += [f"| {one.stage} | {STAGES[one.stage]['role']} | {one.verdict} | {one.summary} |" for one in run.verdicts]
+    for one in run.verdicts:
+        finding = "| - | - | - | No finding. | - |" if one.verdict == "READY" else f"| 1 | Major | {one.stage} | {one.summary} | Fix it before the release. |"
+        lines += ["", f"### {one.stage} ({STAGES[one.stage]['role']})", "", "```", one.verdict, one.summary, "", "| # | Severity | Where | What | To do |", "|---|---|---|---|---|", finding, "", one.verdict, "```"]
+    return "\n".join(lines) + "\n"
 
 
 # --- the server in front

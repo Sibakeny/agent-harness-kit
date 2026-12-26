@@ -30,6 +30,8 @@ const FACTORY_EXCEPTIONS: Record<string, Exception> = {
   'attention.plan_not_ready_twice.beforeFromPage': { ja: ['下の'], en: [], why: RUNS },
   'attention.verify_failed_repeatedly.before': { ja: ['下の'], en: [], why: RUNS },
   'attention.run_failed_repeatedly.before': { ja: ['下の'], en: [], why: RUNS },
+  'attention.run_failed_repeatedly.beforeQa': { ja: ['下の'], en: [], why: RUNS },
+  'attention.cost_ceiling.beforeQa': { ja: [], en: ['above'], why: 'no place of the page: the ceiling is raised above the amount that is spent' },
   'approval.allowed': { ja: ['上の'], en: ['above'], why: 'the line "Now" is over the boxes that allow a start' },
   'approval.stale': { ja: ['下は'], en: ['below'], why: 'the box that was read before comes right after this sentence' },
   'create.bodyHint': { ja: ['下に'], en: [], why: 'no place of the page: under the headings of the text the person writes' },

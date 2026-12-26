@@ -82,7 +82,7 @@ export function QaList({ list, words, base, qaLabel, onOpen }: QaListProps) {
                       {!known ? <div className="ahk-mono">{attention.reason}</div> : null}
                       {saysMore(attention) ? (
                         <div className="ahk-note">
-                          <Detail text={attention.detail} words={words} />
+                          <Detail text={attention.detail} words={words} base={base} />
                         </div>
                       ) : null}
                     </div>

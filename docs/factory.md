@@ -790,17 +790,20 @@ cd <app>/backend && python3 -m factory.resident --data <app>/data --repo owner/n
 4. The two commands you operate the page with:
    `node qa/preview/browser.mjs shots http://127.0.0.1:8765 <folder> [--lang ja] [--width 720 --height 1000] [--views now,kit]`
    writes `<view>-light.png` and `<view>-dark.png` for the views now, factory, factory-detail, factory-attention, factory-create,
-   factory-settings, factory-status, agents, agent-edit, spend, kit, install, and `errors.txt` beside them;
+   factory-qa, factory-qa-detail, factory-settings, factory-status, agents, agent-edit, spend, kit, install, and `errors.txt` beside them;
    `node qa/preview/browser.mjs eval <url> '<javascript>' [--shot <file.png>]` runs the javascript on the page (`window.__ahkPreview`
    has `q`, `click`, `type`, `until`) and prints what it returns. A step's picture is `shots/<flow>-<step>.png`.
 5. Stop: `kill $(cat /tmp/ahk-qa/serve.pid)`. Stop nothing else.
 
 ## Flows
-1. Every view, light and dark: `shots` exits 0 with an empty `errors.txt`; the nav reads Now, Factory (count 2), Agents, Spend, Kit.
+1. Every view, light and dark: `shots` exits 0 with an empty `errors.txt`; the nav reads Now, Factory (count 3), Agents, Spend, Kit.
 4. Factory list: five rows, the one that needs attention first; the filter by state narrows them to one and back.
 5. A request awaiting approval: the whole plan and the Approve button; pressed, the button goes and "Waiting for the factory" comes.
 16. Japanese: `shots ... --lang ja` exits 0; every heading, button and state is in Japanese; only names stay in Latin letters.
-(19 flows in all: each names its `eval` command, what it prints, and what its picture shows.)
+20. QA list: four runs, the one that stopped for its cost first, each with its state and its verdict in words.
+21. A QA run that was reported: the verdict, the pinned commit, the five stages with their verdicts, the report as text; the stopped
+    run's reason and its two buttons.
+(22 flows in all: each names its `eval` command, what it prints, and what its picture shows.)
 
 ## Release
 - `app.json`: `version` is above the last in `docs/releases/`; the screenshots it lists exist under `assets/screenshots/`.

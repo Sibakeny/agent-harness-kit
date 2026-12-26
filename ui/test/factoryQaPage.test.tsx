@@ -6,7 +6,7 @@ import { costText } from '../src/factory/parts'
 import { QaPage } from '../src/factory/QaPage'
 import { FACTORY_TABLES } from '../src/factory/words'
 import type { ActionAccepted, ActionList, QaBody, QaList, QaRow } from '../src/factoryTypes'
-import { TABLES } from '../src/words'
+import { dollars, TABLES } from '../src/words'
 import { example, fakeFactory, NO_ACTIONS, refusal, running } from './factorySample'
 
 const ja = FACTORY_TABLES.ja
@@ -48,8 +48,9 @@ describe('QaPage', () => {
   it('says each target as a pull request, a tag or the name that was typed, with what started it and the first twelve characters of the head', async () => {
     await show()
     expect([STOPPED, CHECKING, REPORTED].map((id) => text(`factory-qa-target-${id}`))).toEqual(['feature/cost-column', 'tag v0.3.0', 'PR #7'])
-    expect([STOPPED, CHECKING, REPORTED].map((id) => text(`factory-qa-source-${id}`))).toEqual(['この画面', 'tag', 'PR が開いた'])
+    expect([STOPPED, CHECKING, REPORTED].map((id) => text(`factory-qa-source-${id}`))).toEqual(['この画面', 'tag が push された', 'PR が開いた'])
     expect(text(`factory-qa-head-${REPORTED}`)).toBe('444444444444')
+    expect([...screen.getByTestId('factory-qa-table').querySelectorAll('th')].map((one) => one.textContent)).toEqual(['対象', 'commit', '状態', '判定', '費用', 'いつ'])
     expect(screen.getByTestId(`factory-qa-head-${REPORTED}`).getAttribute('title')).toBe('4'.repeat(40))
     const link = screen.getByTestId(`factory-qa-link-${REPORTED}`)
     expect([link.getAttribute('href'), link.getAttribute('target'), link.getAttribute('rel')]).toEqual(['https://github.com/example-org/example-app/pull/7', '_blank', 'noopener noreferrer'])
@@ -65,7 +66,9 @@ describe('QaPage', () => {
     expect([STOPPED, CHECKING, REPORTED].map((id) => text(`factory-qa-verdict-${id}`))).toEqual(['判定はまだ', '判定はまだ', 'READY（出せる）'])
     expect(screen.getByTestId(`factory-qa-verdict-${REPORTED}`).getAttribute('data-tone')).toBe('ok')
     expect(text(`factory-qa-attention-${STOPPED}`)).toContain(ja.attention.cost_ceiling.what)
-    expect(text(`factory-qa-attention-${STOPPED}`)).toContain('10.42 of 10.00 US dollars are spent')
+    // The factory's detail of the stop, said from its two amounts in the page's language.
+    expect(text(`factory-qa-attention-${STOPPED}`)).toContain(ja.cost.spentOfCeiling(dollars(10.42, TABLES.ja), dollars(10, TABLES.ja)))
+    expect(text(`factory-qa-attention-${STOPPED}`)).not.toContain('US dollars')
     expect(screen.queryByTestId(`factory-qa-attention-${REPORTED}`)).toBeNull()
     const list = example<QaList>('qa-list.json')
     expect(text(`factory-qa-cost-${REPORTED}`)).toBe(costText(list.runs[2].cost, TABLES.ja))
@@ -96,7 +99,9 @@ describe('QaPage', () => {
     expect(text(`factory-qa-verdict-${REPORTED}`)).toBe('READY (can be released)')
     expect(text(`factory-qa-verdict-${STOPPED}`)).toBe('no verdict yet')
     expect(text(`factory-qa-source-${REPORTED}`)).toBe('pull request opened')
+    expect(text(`factory-qa-source-${CHECKING}`)).toBe('tag pushed')
     expect(text('factory-qa-run')).toBe('Run QA')
+    expect(text(`factory-qa-attention-${STOPPED}`)).toContain(FACTORY_TABLES.en.cost.spentOfCeiling(dollars(10.42, TABLES.en), dollars(10, TABLES.en)))
   })
 
   it('opens a run from its row', async () => {
@@ -130,6 +135,9 @@ describe('QaPage', () => {
     expect(FACTORY_TABLES.en.qa.runsAsOwner).toContain("your account's rights")
     expect(FACTORY_TABLES.en.qa.runsAsOwner).toContain('An outside pull request too')
     expect(screen.getByTestId('factory-qa-form').textContent).toContain(ja.qa.targetHint)
+    // Under the hint: a run from here writes nothing to GitHub.
+    expect(text('factory-qa-form-writes-nothing')).toBe(ja.qa.pageWritesNothing)
+    expect(FACTORY_TABLES.en.qa.pageWritesNothing).toContain('writes nothing to GitHub')
     // The form stands above the list, in the body of the screen.
     const body = [...screen.getByTestId('factory-qa').querySelector('.ahk-screen-body')!.children]
     expect(body.findIndex((one) => one.contains(screen.getByTestId('factory-qa-form')))).toBeLessThan(body.findIndex((one) => one.contains(screen.getByTestId('factory-qa-table'))))
@@ -224,6 +232,24 @@ describe('QaPage', () => {
     expect(text('factory-qa-error')).toBe(ja.errors.state_unreadable)
     expect(screen.getByTestId('factory-qa-table')).toBeTruthy()
     expect(text('factory-qa-refreshed')).toContain(ja.list.autoRefresh)
+  })
+
+  it('has a note of its own on the permission to start, which the Run button is described by', async () => {
+    const asked = async () => ({ ...running(true), unattended_possible: false, approval_mode: 'auto' })
+    await show({ status: asked })
+    await press('factory-qa-run')
+    const note = screen.getByTestId('factory-qa-start-note')
+    expect(note.id).toBe('ahk-f-start-note-qa')
+    expect(screen.getByTestId('factory-qa-send').getAttribute('aria-describedby')).toBe('ahk-f-start-note-qa')
+    expect(note.textContent).toContain(ja.startPermission.qa)
+    expect(note.textContent).not.toContain(ja.startPermission.create) // how often for a request is another number
+    expect(screen.queryByTestId('factory-create-start-note')).toBeNull()
+    expect(note.getAttribute('style')).toBeNull() // its room is a class of the stylesheet
+    cleanup()
+    await show()
+    await press('factory-qa-run')
+    expect(screen.queryByTestId('factory-qa-start-note')).toBeNull()
+    expect(screen.getByTestId('factory-qa-send').hasAttribute('aria-describedby')).toBe(false)
   })
 
   it('says at the top when the factory is not running, with the way to the status page', async () => {
