@@ -67,11 +67,11 @@ describe('the nav', () => {
     for (const view of ['live', 'agents', 'spend', 'kit']) {
       press(`tab-${view}`)
       expect(items()).toEqual(closed)
-      expect(said()).toEqual(['工場 2 件の依頼があなたを待っています'])
+      expect(said()).toEqual(['工場 2 件があなたを待っています'])
     }
     press('tab-factory')
     expect(items()).toEqual(['tab-live', 'tab-factory', ...PAGES, 'tab-agents', 'tab-spend', 'tab-kit'])
-    expect(said()).toEqual(['工場 2 件の依頼があなたを待っています'])
+    expect(said()).toEqual(['工場 2 件があなたを待っています'])
     // The heading of the row on a narrow page is for the eye only: the list has a name of its own.
     const [heading, ...pages] = screen.getByRole('list', { name: '工場のページ' }).children
     expect([heading.textContent, heading.getAttribute('aria-hidden')]).toEqual(['工場', 'true'])

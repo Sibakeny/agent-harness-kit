@@ -236,7 +236,7 @@ describe('the factory tab', () => {
     render(<App />)
     await later(0)
     expect(screen.getByTestId('tab-live').getAttribute('aria-current')).toBe('page')
-    expect(screen.getByTestId('tab-factory').textContent).toBe('工場 2 件の依頼があなたを待っています')
+    expect(screen.getByTestId('tab-factory').textContent).toBe('工場 2 件があなたを待っています')
     // A role that may not start before the person allows it waits for the person too; the same run of a finished request does
     // not, nor one that only waits for a free place while the factory's warning is about the first.
     const starting = { ...example<RequestDetail>('request-detail.json').request.runs[0], status: 'starting' as const, ended_at: null, note: WAITS }
