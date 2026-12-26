@@ -152,7 +152,7 @@ class QaLabel:
     head: str
     url: str
     title: str
-    stale: bool  # a commit or a force push stands after the label on the timeline: the maintainer saw other code than `head`
+    stale: bool  # a commit or a force push stands after the label on the timeline, or the fork was pushed to after it: other code than `head`
 
     def __post_init__(self):
         _matches(self.head, _SHA, "qa_label.head")
@@ -551,6 +551,8 @@ class FakeGitHub(GitHubApi):
         self.pr_permissions: dict[int, str] = {}
         self.pr_times: dict[int, tuple[float, float]] = {}  # number -> (created_at, updated_at)
         self.timeline: dict[int, list[tuple[str, int | None, float]]] = {}  # number -> [(entry kind, entry id, at)] in order
+        self.pr_forks: dict[int, str | None] = {}  # number -> the head repository, when the pull request comes from a fork
+        self.pr_pushed: dict[int, float] = {}  # number -> when the head repository was last pushed to, as the server saw it
         self.tags: dict[str, tuple[str, str]] = {}  # name -> (commit, message)
         self.branches: dict[str, str] = {}
         self.commits: dict[str, str] = {}  # sha -> message
@@ -582,14 +584,17 @@ class FakeGitHub(GitHubApi):
     def add_pull_request(
         self, number: int, title: str = "A change", body: str = "What changes.", author: str = "author", author_type: str = "User",
         permission: str = "write", branch: str = "feature", head: str = "1" * 40, draft: bool = False, at: float | None = None, base: str = "main",
+        fork: str | None = None,
     ) -> PullRequestRef:
-        """A pull request someone opened, for the QA reads."""
+        """A pull request someone opened, for the QA reads. `fork`: the head repository, when it is not this one."""
         at = self.now if at is None else at
         self.prs[number] = PullRequestRef(number, f"https://github.com/{self.repo}/pull/{number}", head, draft, None)
         self.pr_branches[number] = branch
         self.pr_texts[number] = PullRequestText(number, title, body, author, author_type, base, head, self.prs[number].url, draft)
         self.pr_permissions[number] = permission
         self.pr_times[number] = (at, at)
+        self.pr_forks[number] = fork
+        self.pr_pushed[number] = at
         self.issue_labels.setdefault(number, set())
         self.timeline.setdefault(number, [])
         return self.prs[number]
@@ -608,6 +613,7 @@ class FakeGitHub(GitHubApi):
         """The branch is rewritten: a `head_ref_force_pushed` entry, where `push` leaves a `committed` one."""
         self.prs[number] = replace(self.prs[number], head=head, merged_sha=None)
         self.pr_texts[number] = replace(self.pr_texts[number], head=head)
+        self.pr_pushed[number] = self.now
         self._entry(number, "head_ref_force_pushed", None, self.now)
 
     def add_tag(self, name: str, sha: str, message: str = "") -> None:
@@ -638,12 +644,20 @@ class FakeGitHub(GitHubApi):
     def set_checks(self, head: str, result: str, failed: tuple[str, ...] = (), total: int | None = None) -> None:
         self.check_results[head] = CheckResult(head, result, len(failed) if total is None else total, failed)
 
-    def push(self, number: int, head: str) -> None:
-        """A new head on the pull request's branch."""
+    def push(self, number: int, head: str, backdated: bool = False) -> None:
+        """A new head on the pull request's branch. `backdated`: the commit's own date, which the pusher chose, is older than all the
+        timeline holds, so GitHub places its `committed` entry first; the push itself is now."""
         self.prs[number] = replace(self.prs[number], head=head, merged_sha=None)
         if number in self.pr_texts:
             self.pr_texts[number] = replace(self.pr_texts[number], head=head)
-        self._entry(number, "committed", None, self.now)
+        self.pr_pushed[number] = self.now
+        if not backdated:
+            self._entry(number, "committed", None, self.now)
+            return
+        entries = self.timeline.setdefault(number, [])
+        entries.insert(0, ("committed", None, min([at for _kind, _entry_id, at in entries] + [self.now]) - 1))
+        if number in self.pr_times:
+            self.pr_times[number] = (self.pr_times[number][0], max(self.pr_times[number][1], self.now))
 
     def close(self, number: int) -> None:
         """A person closes the pull request."""
@@ -743,6 +757,8 @@ class FakeGitHub(GitHubApi):
             entries = self.timeline.get(number, [])
             place = next((at for at, (kind, entry_id, _when) in enumerate(entries) if kind == "labeled" and entry_id == event.event_id), -1)
             stale = any(kind in STALE_AFTER for kind, _entry_id, _when in entries[place + 1:])
+            if self.pr_forks.get(number) is not None and self.pr_pushed.get(number, 0.0) > event.at:
+                stale = True  # the fork was pushed to after the label, whatever the dates of its commits say
             text = self.pr_texts.get(number)
             found.append(QaLabel(event, pr.head, pr.url, text.title if text else "", stale))
         return sorted(found, key=lambda one: (one.event.at, one.event.event_id))

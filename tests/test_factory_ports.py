@@ -347,6 +347,29 @@ class FakeGitHubTest(unittest.TestCase):
         self.gh.close(8)
         self.assertEqual(self.gh.qa_label_events(sample.T0), [])
 
+    def test_a_label_on_a_pull_request_from_a_fork_is_stale_after_any_push_to_the_fork(self):
+        """A `committed` entry stands where the commit's own date puts it, and the pusher sets that date: on a fork, the time of the
+        push itself counts too. In this repository only people with write push, and the position alone decides."""
+        head_3 = "3" * 40
+        self.gh.now = sample.T0 + 1
+        self.gh.add_pull_request(7, author="outsider", permission="read", fork="outsider/agent-harness-kit")
+        self.gh.add_pull_request(8, author="dev", head=sample.HEAD_2)
+        self.gh.now = sample.T0 + 5
+        self.gh.label(7, "factory:qa", "maintainer")
+        self.gh.label(8, "factory:qa", "maintainer")
+        found = {one.event.issue: one for one in self.gh.qa_label_events(sample.T0)}
+        self.assertEqual((found[7].stale, found[8].stale), (False, False))  # pushed before the label: fresh
+        self.gh.now = sample.T0 + 9
+        self.gh.push(7, head_3, backdated=True)  # a commit dated before the label: by position it stands before the label
+        self.gh.push(8, head_3, backdated=True)
+        found = {one.event.issue: one for one in self.gh.qa_label_events(sample.T0)}
+        self.assertEqual((found[7].head, found[7].stale), (head_3, True))  # the fork was pushed to after the label: stale all the same
+        self.assertEqual((found[8].head, found[8].stale), (head_3, False))  # here the position alone counts
+        self.gh.now = sample.T0 + 12
+        self.gh.label(7, "factory:qa", "maintainer")  # set again, after the push: the maintainer saw the head of now
+        found = {one.event.issue: one for one in self.gh.qa_label_events(sample.T0)}
+        self.assertEqual((found[7].head, found[7].stale), (head_3, False))
+
     def test_the_text_of_a_pull_request_and_of_a_tag(self):
         self.gh.add_pull_request(7, "Add QA", "What & why.\n\n- a list", author="dev", branch="qa-mode", base="release")
         text = self.gh.pull_request_text(7)

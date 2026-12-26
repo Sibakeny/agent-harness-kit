@@ -9,7 +9,7 @@ import backend_path  # noqa: F401
 import factory_sample as sample
 
 from factory import machine, model
-from factory.redact import literal, seen
+from factory.redact import seen
 
 ROOT = Path(__file__).resolve().parent.parent
 EXAMPLES = ROOT / "tests" / "fixtures" / "factory" / "api"
@@ -248,9 +248,11 @@ class ExamplesTest(unittest.TestCase):
         self.assertEqual((text.id, text.of, text.status, set(text.parts)), (detail.run.id, "report", "recorded", {"report"}))
         report = text.parts["report"]
         self.assertTrue(report.startswith(f"Written by the Agent Harness Kit software factory.\nRun: {detail.run.id}/report/1\n\nQA of {detail.run.head} on pull request #7.\nVerdict: READY\n"))
-        for one in detail.run.verdicts:  # the table of the report is the record
-            self.assertIn(f"| {one.stage} | {model.STAGES[one.stage]['role']} | {one.verdict} | {literal(seen(one.summary)[0])} |", report)
-        self.assertEqual(report.count("<details><summary>"), 5)
+        for one in detail.run.verdicts:  # the table of the report is the record, as plain Markdown for the page
+            self.assertIn(f"| {one.stage} | {model.STAGES[one.stage]['role']} | {one.verdict} | {seen(one.summary)[0]} |", report)
+        self.assertEqual(report.count("\n### "), 5)
+        for sign in ("&#", "<code>", "<details>"):
+            self.assertNotIn(sign, report)  # GitHub's escaping is in report-github.md alone
         for status in ("unreadable", "none"):
             model.from_json(model.QaText, {**self.read("qa-text.json"), "status": status, "parts": {}})
             with self.subTest(status=status), self.assertRaises(model.Malformed):

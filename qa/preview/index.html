@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en" data-theme="light" data-app-version="{{VERSION}}" data-sample-project="{{PROJECT}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent Harness Kit preview</title>
+<script>
+  // Before anything is drawn: the theme from the address, so the first paint has no flash. `?lang=` is read by the host stub.
+  const theme = new URLSearchParams(location.search).get('theme')
+  document.documentElement.dataset.theme = theme === 'dark' ? 'dark' : 'light'
+</script>
+<script type="importmap">
+  {"imports": {
+    "react": "/host/react.mjs",
+    "react/jsx-runtime": "/host/jsx-runtime.mjs",
+    "@kirocrew/app-sdk": "/host/sdk.mjs",
+    "@kirocrew/app-sdk/ui": "/host/sdk-ui.mjs"
+  }}
+</script>
+<link rel="stylesheet" href="/theme.css">
+</head>
+<body>
+<div id="root"></div>
+<script type="module">
+  import { mount } from '/host/main.mjs'
+  import App from '/app.mjs'
+  mount(App)
+</script>
+</body>
+</html>

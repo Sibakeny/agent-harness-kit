@@ -470,10 +470,11 @@ class World:
         self.hub.label(42, "factory:approved", "maintainer", at=self.now)
 
     def open_pr(self, number: int = 7, author: str = "maintainer", permission: str = "write", head: str = HEAD_A, branch: str = "feature",
-                title: str = "TITLE-OF-THE-PR", body: str = "BODY-OF-THE-PR `rm -rf /` $(id)", author_type: str = "User", at: float | None = None) -> None:
-        """Somebody opens a pull request for review."""
+                title: str = "TITLE-OF-THE-PR", body: str = "BODY-OF-THE-PR `rm -rf /` $(id)", author_type: str = "User", at: float | None = None,
+                fork: str | None = None) -> None:
+        """Somebody opens a pull request for review; `fork` names the head repository when it is not this one."""
         self.hub.now = self.now
-        self.hub.add_pull_request(number, title, body, author, author_type, permission, branch, head, False, at)
+        self.hub.add_pull_request(number, title, body, author, author_type, permission, branch, head, False, at, fork=fork)
 
     def qa_label(self, number: int = 7, actor: str = "maintainer", permission: str = "write", actor_type: str = "User") -> None:
         self.hub.label(number, "factory:qa", actor, actor_type, permission, at=self.now)
@@ -576,7 +577,15 @@ class QaTests(unittest.TestCase):
         self.assertEqual(world.hub.issue_labels[7], {"qa:ready"})
         report = world.qa_comment()
         self.assertEqual(report, (world.qa_kept / "report-github.md").read_text(encoding="utf-8"))
-        self.assertEqual(report, (world.qa_kept / "report.md").read_text(encoding="utf-8"))
+        page = (world.qa_kept / "report.md").read_text(encoding="utf-8")  # the same report for the page, as plain Markdown
+        self.assertEqual(page.split("\n")[:8], report.split("\n")[:8])
+        self.assertIn("| qa_function | ahk-quality | READY | SUMMARY-OF-qa_function |", page)
+        self.assertIn("| qa_function | ahk-quality | READY | <code>SUMMARY&#45;OF&#45;qa&#95;function</code> |", report)
+        for sign in ("&#", "<code>", "<details>", "</details>", "<summary>"):
+            self.assertNotIn(sign, page)
+        self.assertEqual(page.count("\n### "), 5)
+        for stage in QA_WAY:
+            self.assertIn(f"### {stage.split('/')[1]} ({STAGES[stage.split('/')[1]]['role']})", page)
         self.assertIn(f"Run: {run.id}/report/1", report)
         self.assertIn(f"QA of {HEAD_A} on pull request #7.", report)
         self.assertIn("Verdict: READY", report)
@@ -697,6 +706,63 @@ class QaTests(unittest.TestCase):
         world.qa_label()
         world.until_qa("reported")
         self.assertEqual(world.qa.head, HEAD_B)
+        # From a fork, a commit dated before the label stands before it on the timeline; the time of the push says it came after.
+        world = self.ready()
+        world.open_pr(author="stranger", permission="read", fork="stranger/agent-harness-kit")
+        world.tick()
+        world.qa_label()
+        world.now += 1
+        world.hub.now = world.now
+        world.hub.push(7, HEAD_B, backdated=True)  # a second after the label; on the timeline, before it
+        world.tick()
+        world.tick()
+        self.assertEqual(world.store.load().qa_runs, ())
+        self.assertIn("pushed to after it was set", world.logged[-1])
+        world.qa_label()
+        world.until_qa("reported")
+        self.assertEqual(world.qa.head, HEAD_B)
+
+    def test_an_opening_that_starts_nothing_is_said_once_however_often_the_pull_request_is_touched(self):
+        world = self.ready()
+        world.open_pr(author="stranger", permission="read")
+        world.tick()
+        self.assertEqual(len(world.logged), 1)
+        world.now += 7200
+        world.open_pr(number=8, head=HEAD_B, branch="other")  # a maintainer's: the cursor moves past the stranger's pull request
+        world.until_qa("reported")
+        world.hub.now = world.now
+        world.hub.push(7, HEAD_V)  # the stranger pushes: the pull request is read again, and nothing is said again
+        world.tick()
+        world.tick()
+        self.assertEqual(len(world.logged), 1)
+        self.assertEqual(world.store.load().cursor["qa_pr_said"], ["7:open"])
+
+    def test_a_tag_whose_name_was_forgotten_makes_no_second_run(self):
+        world = self.ready()
+        world.tag("v1.1.0", HEAD_U)
+        world.until_qa("reported")
+        run = world.qa
+        (world.qa_kept / "witness.txt").write_text("kept", encoding="utf-8")
+        state = world.store.load()
+        world.store.save(dataclasses.replace(state, revision=state.revision + 1, cursor={**state.cursor, "qa_tags_seen": []}))  # the names are lost
+        world.tick()
+        world.tick()
+        self.assertEqual([(one.id, one.state) for one in world.store.load().qa_runs], [(run.id, "reported")])
+        self.assertTrue((world.qa_kept / "witness.txt").is_file())  # the folders were not made anew
+        self.assertEqual(world.store.load().cursor["qa_tags_seen"], ["v1.1.0"])
+        self.assertIn("made a run before", world.logged[-1])
+
+    def test_a_reported_runs_report_is_not_read_again_tick_after_tick(self):
+        world = self.ready()
+        world.open_pr()
+        world.until_qa("reported")
+        ledger = json.loads((world.qa_kept / "mirror.json").read_text(encoding="utf-8"))
+        self.assertEqual((ledger["text_state"], ledger["label"]), ("reported", "qa:ready"))
+        (world.qa_kept / "report-github.md").unlink()  # were it read again, it would be composed again
+        world.tick()
+        world.tick()
+        self.assertFalse((world.qa_kept / "report-github.md").exists())
+        self.assertEqual(len(world.qa_writes()), 4)
 
     def test_an_opening_older_than_a_day_runs_nothing_and_the_label_does(self):
         world = self.ready()
@@ -815,6 +881,17 @@ class QaTests(unittest.TestCase):
         world.until_qa("reported")
         self.assertFalse(world.qa.recipe)
         self.assertIn("larger than 64 KB", json.loads((world.qa_kept / "target.json").read_text(encoding="utf-8"))["recipe"])
+        self.assertEqual(len(world.logged), 1)
+        # A recipe without one of its four headings is as good as none, and the report and the log name the heading.
+        world = self.ready()
+        world.trees.recipe_text = RECIPE.replace("## Flows", "## Steps")
+        world.open_pr()
+        world.until_qa("reported")
+        self.assertFalse(world.qa.recipe)
+        self.assertFalse((world.qa_kept / "recipe.md").exists())
+        self.assertIn("has no `## Flows` heading", json.loads((world.qa_kept / "target.json").read_text(encoding="utf-8"))["recipe"])
+        self.assertIn("was not used, so no screen was driven: the QA recipe `.factory/qa.md` has no `## Flows` heading.", (world.qa_kept / "report.md").read_text(encoding="utf-8"))
+        self.assertNotIn("NEVER-WRITE-UNDER-HOME", world.host.runs[world.host.last()]["task"])
         self.assertEqual(len(world.logged), 1)
 
     def test_the_verdict_is_ready_only_when_all_five_are(self):

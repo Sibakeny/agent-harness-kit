@@ -5,7 +5,8 @@
   "scripts": {
     "build": "vite build",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "qa:build": "vite build --config vite.qa.config.ts"
   },
   "dependencies": {
     "react": "^18.2.0",

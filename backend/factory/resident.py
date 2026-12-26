@@ -108,12 +108,12 @@ from .model import (
     from_json,
     to_json,
 )
-from .ports import CheckResult, CostOf, GitHubApi, GitHubError, IssueInput, LabelEvent, PullRequestOpening, PullRequestRef, WriteBudget, WriteDeferred, input_hash
+from .ports import CheckResult, CostOf, GitHubApi, GitHubError, IssueInput, LabelEvent, PullRequestOpening, PullRequestRef, WriteBudget, WriteDeferred, input_hash, qa_comment_mark
 from .redact import Redactor, block, literal, seen
 from .runner import Busy, Launcher, NotInForm, NotStarted, Unsure
 from .store import RECORD, StaleState, Store
 from .texts import PLAN_FILES, plan_hash
-from .worktree import NotPlaced, Worktrees, WorktreeError, git_problem, in_place
+from .worktree import RECIPE_PATH, NotPlaced, Worktrees, WorktreeError, git_problem, in_place
 
 try:
     import fcntl
@@ -150,6 +150,9 @@ QA_DAY = 86400  # a pull request opened for review longer ago starts no QA run: 
 QA_TAG_CANDIDATES = 50  # the newest tags, by name, among which the base of a tag's QA run is looked for
 GITHUB_COMMENT_LIMIT = 65536  # characters of one comment; a QA report that is longer is cut, the longest part first
 NEVER_LIMIT = 2048  # characters of the recipe's `## Never` section a QA task carries
+QA_SAID_KEPT = 200  # the newest openings said to start no QA run: each is said once, however often its pull request is touched after
+RECIPE_HEADINGS = ("## Start", "## Flows", "## Release", "## Never")  # the fixed form of the recipe; one without a heading counts as none
+NO_RECIPE = "the default branch has no .factory/qa.md"  # the word of `target.json` when there is no recipe
 MATERIALS_FAILED = "the folder for the role could not be made"  # a QA stage run that failed before its role, as the design names it
 
 # What a person can do before pressing resume, by the reason the factory stopped.
@@ -854,7 +857,7 @@ class Resident:
 
     # --- the runs ---------------------------------------------------------------------------------------------------
 
-    def _label(self, request: Request, run: StageRun) -> str:
+    def _label(self, request: Tracked, run: StageRun) -> str:
         return runner.label(request.id, run.unit_id, run.stage, run.attempt)
 
     def _look(self, request: Request, run: StageRun) -> runner.Look:
@@ -882,13 +885,13 @@ class Resident:
         """Whether the run works on the step the request is at: its answer moves the request, its failure counts."""
         return (run.stage, run.unit_id) in machine.stages_of(request) and run.started_at >= self._since(request, run.unit_id)
 
-    def _hear(self, request: Request) -> None:
+    def _hear(self, request: Tracked) -> None:
         """The word on starts that were left open in an earlier tick. Without one, the board is asked by the run's label."""
         for run in request.runs:
             if run.status == "starting" and run.ref is None:
                 self._begin(self._request(request.id), run, lambda: self.launcher.came_of(self._label(request, run)))
 
-    def _collect(self, request: Request) -> None:
+    def _collect(self, request: Tracked) -> None:
         for run in request.runs:  # first: what it finds decides which of the runs below are still followed
             if run.ref is None and run.status in ("failed", "lost", "timed_out"):
                 if self._look(request, run).state not in (runner.GONE, runner.UNKNOWN):
@@ -1055,7 +1058,7 @@ class Resident:
         self._stop(request, run)  # after the record, as in `_time_out`
         return True
 
-    def _stop(self, request: Request, run: StageRun) -> bool:
+    def _stop(self, request: Tracked, run: StageRun) -> bool:
         """Ask Kiro Crew to end a run the factory gave up on, where the launcher can (`Launcher.stop`). Nothing is asked for a run whose
         id is not known. Asked for in every tick the run is seen alive, which asks Kiro Crew once: the launcher keeps what it asked.
         Asked only once the record has the run as given up: the backend ends a run only when the record says so, and it may read the
@@ -1170,7 +1173,7 @@ class Resident:
         if run.stage == "review" and runner.reviewed_head(folder, run.unit_id) != request.unit(run.unit_id).pr.head:
             raise NotInForm("the review does not name the pull request's head, once, in a line of its own")
 
-    def _fail(self, request: Request, run: StageRun, why: str, note: str = "", status: str = "failed", kind: str = "run_failed", counted: bool = True) -> None:
+    def _fail(self, request: Tracked, run: StageRun, why: str, note: str = "", status: str = "failed", kind: str = "run_failed", counted: bool = True) -> None:
         """The run ended without a result: the run and what it does to the request, in one save."""
         ended = self._with(request, run, status=status, ended_at=self.now, note=(note or why) + ("" if counted else f"; {NOT_COUNTED}"))
         self._save(self._without_result(ended, run.unit_id, run, why, kind, counted=counted))
@@ -1184,7 +1187,7 @@ class Resident:
             why, data["counted"] = f"{why}; {NOT_COUNTED} ({times} so far, {machine.MAX_UNCOUNTED} are allowed)", False
         return self._apply(request, kind, who, unit_id, detail=f"{run.stage}, attempt {run.attempt}: {why}", **data)
 
-    def _not_approved(self, request: Request, run: StageRun, look: runner.Look, counts: bool, why: str = "the approval to start the run was not given", watch: bool = False) -> None:
+    def _not_approved(self, request: Tracked, run: StageRun, look: runner.Look, counts: bool, why: str = "the approval to start the run was not given", watch: bool = False) -> None:
         """The run never began, and nobody allowed it: refused, run out, gone, or taken back by the factory (`watch`: until Kiro Crew has
         let go of it, nothing starts in its place). `run_blocked_on_approval` starts the stage again, `start_retries` times per stage."""
         ended = self._with(request, run, status="blocked_on_approval", ended_at=self.now, note=self.redact.line(look.note) or why)
@@ -1192,7 +1195,7 @@ class Resident:
             ended = self._apply(ended, "run_blocked_on_approval", "factory", run.unit_id, detail=f"{run.stage}, attempt {run.attempt}: {why}", run=run.id)
         self._save(ended, cursor={"watch": self._watching(request, run)} if watch else None)
 
-    def _time_out(self, request: Request, run: StageRun, why: str, counts: bool, counted: bool = True) -> None:
+    def _time_out(self, request: Tracked, run: StageRun, why: str, counts: bool, counted: bool = True) -> None:
         """Written down, and then Kiro Crew is asked to end it where the launcher can; the roles started with the command cannot be
         stopped, and the status says so. While it lives it is watched, and nothing else starts in its request; its stage is
         started again once it is gone. One that does not count moves nothing: the request went on without it, or was stopped.
@@ -1774,13 +1777,14 @@ class Resident:
         were last touched, so the cursor moves along that, and an event is remembered until the cursor has passed its pull request."""
         cursor = self.state.cursor
         if "qa_pr_since" not in cursor:
-            self._save(cursor={"qa_pr_since": self.now, "qa_pr_from": self.now, "qa_pr_seen": {}})
+            self._save(cursor={"qa_pr_since": self.now, "qa_pr_from": self.now, "qa_pr_seen": {}, "qa_pr_said": []})
             return
         if not self.settings.qa_on_pull_requests:
             return
         was = since = float(cursor["qa_pr_since"])
         first_look = float(cursor.get("qa_pr_from", since))
         seen = dict(cursor.get("qa_pr_seen", {}))  # "<number>:<event id or open>" -> the pull request's updated_at when it was last seen
+        said = saved = list(cursor.get("qa_pr_said", []))  # the keys of the openings said to start no run, newest last: each is said once
         unread = False
         for opening in sorted(self.github.pull_request_openings(since), key=lambda one: (one.updated_at, one.at, one.number)):
             key, made = f"{opening.number}:{opening.origin}", None
@@ -1788,7 +1792,9 @@ class Resident:
                 origin = f"qa:{self.settings.repo}:pull:{opening.number}:{opening.origin}"
                 why = self._qa_opening_skipped(opening, origin, first_look)
                 if why is not None:
-                    self._say(f"pull request {opening.number}: its opening (event {opening.origin}) starts no QA run: {why}")
+                    if key not in said:
+                        self._say(f"pull request {opening.number}: its opening (event {opening.origin}) starts no QA run: {why}")
+                        said = (said + [key])[-QA_SAID_KEPT:]
                 else:
                     source = QaSource("pull_request", self.settings.repo, opening.number, None, None, opening.url, opening.author, opening.event_id, origin)
                     data = {"number": opening.number, "event": opening.event, "at": opening.at}
@@ -1805,9 +1811,9 @@ class Resident:
                 since = max(since, opening.updated_at - 1)
             before = dict(seen)
             seen = {known: at for known, at in {**seen, key: opening.updated_at}.items() if at >= since - 1}
-            if made is not None or since != was or seen != before:
-                self._save(made, cursor={"qa_pr_since": since, "qa_pr_seen": seen})
-                was = since
+            if made is not None or since != was or seen != before or said != saved:
+                self._save(made, cursor={"qa_pr_since": since, "qa_pr_seen": seen, "qa_pr_said": said})
+                was, saved = since, said
 
     def _qa_opening_skipped(self, opening: PullRequestOpening, origin: str, first_look: float) -> str | None:
         """Why this opening of a pull request starts no QA run, or None. `first_look` is when the factory first read the openings: what
@@ -1885,6 +1891,11 @@ class Resident:
             made = None
             if fnmatch.fnmatchcase(name, pattern):
                 origin = f"qa:{self.settings.repo}:tag:{name}"
+                if any(one.source.origin == origin for one in self.state.qa_runs):  # the names were lost, not the run: never made anew
+                    self._say(f"tag {name}: it made a run before; the name is remembered again")
+                    remembered.add(name)
+                    self._save(cursor={"qa_tags_seen": sorted(remembered)})
+                    continue
                 url = f"https://github.com/{self.settings.repo}/commit/{tags[name]}"
                 source = QaSource("tag", self.settings.repo, None, name, None, url, "github", None, origin)
                 try:
@@ -1979,22 +1990,37 @@ class Resident:
             self._write_reports(after)  # before the state says so: a process that dies between the two composes it again
         self._save(after)
 
+    def _no_recipe_line(self, run: QaRun) -> str:
+        """The report's word on a run without a recipe, from what `_materials` wrote in `target.json`: the default branch has none,
+        or it has one that is too large or lacks one of its headings."""
+        try:
+            note = runner.read_json(self._kept(run) / "target.json").get("recipe")
+        except NotInForm:
+            note = None
+        if not isinstance(note, str) or note == NO_RECIPE:
+            return "The default branch has no QA recipe (`.factory/qa.md`), so no screen was driven."
+        return f"The QA recipe of the default branch was not used, so no screen was driven: {note.partition('; it is not used')[0]}."
+
     def _write_reports(self, run: QaRun) -> None:
-        """The report whole, for the page, and cut to what one comment on GitHub may hold."""
+        """The report whole for the page, as plain Markdown; and for GitHub, with its escaping, cut to what one comment may hold once
+        `upsert_qa_comment` has put the run's mark and a line break before it."""
         kept = self._kept(run)
         self._write(kept / "report.md", self._qa_report(run))
-        self._write(kept / "report-github.md", self._qa_report(run, GITHUB_COMMENT_LIMIT))
+        self._write(kept / "report-github.md", self._qa_report(run, GITHUB_COMMENT_LIMIT - len(qa_comment_mark(run.id)) - 1, for_github=True))
 
-    def _qa_report(self, run: QaRun, limit: int | None = None) -> str:
+    def _qa_report(self, run: QaRun, limit: int | None = None, for_github: bool = False) -> str:
         """The report of a QA run: what it is of, the whole run's verdict, the table of the five stages, and every report whole in a
-        block of code, redacted and with its hidden characters marked. With `limit`, cut to that many characters, the longest first."""
+        block of code, redacted and with its hidden characters marked. With `limit`, cut to that many characters, the longest first.
+        For the page it is plain Markdown: the cells as they are, a heading per stage. For GitHub (`for_github`) it has the escaping a
+        comment needs: every sign of a cell an entity inside `<code>`, each report folded in `<details>`."""
         lines = [_origin(run.id, "report", 1).rstrip("\n"), "", f"QA of {run.head} {self._qa_target(run)}.", f"Verdict: {run.verdict or 'NOT-READY'}"]
         if run.recipe is False:
-            lines.append("The default branch has no QA recipe (`.factory/qa.md`), so no screen was driven.")
+            lines.append(self._no_recipe_line(run))
         lines += ["", "| Stage | Role | Verdict | Summary |", "|---|---|---|---|"]
         for stage in QA_STAGES:
             got = run.verdict_of(stage)
-            lines.append(f"| {stage} | {STAGES[stage]['role']} | {got.verdict if got else ''} | {self._cell(got.summary) if got else ''} |")
+            cell = (self._cell if for_github else self._plain_cell)(got.summary) if got else ""
+            lines.append(f"| {stage} | {STAGES[stage]['role']} | {got.verdict if got else ''} | {cell} |")
         texts = []
         for stage in QA_STAGES:
             try:
@@ -2006,7 +2032,8 @@ class Resident:
         def whole(room: int | None) -> str:
             made = list(lines)
             for stage, shown, hidden in texts:
-                made += ["", f"<details><summary>{stage} ({STAGES[stage]['role']})</summary>", ""]
+                title = f"{stage} ({STAGES[stage]['role']})"
+                made += ["", f"<details><summary>{title}</summary>", ""] if for_github else ["", f"### {title}", ""]
                 if hidden:
                     made.append(f"Characters drawn as nothing or turning the text, and long runs of blanks: {hidden}, each shown as a mark such as `[U+202E]`.")
                     made.append("")
@@ -2014,7 +2041,8 @@ class Resident:
                 made.append(code)
                 if cut:
                     made.append("(Cut here: the rest is on the factory's page.)")
-                made += ["", "</details>"]
+                if for_github:
+                    made += ["", "</details>"]
             return "\n".join(made) + "\n"
 
         report = whole(None)
@@ -2094,12 +2122,18 @@ class Resident:
         try:
             recipe = trees.recipe()
         except WorktreeError as error:
-            recipe_note = self.redact.line(f"{error}; it is not used, and no screen is driven")
+            recipe_note = str(error)
+        if recipe is not None:
+            missing = [name for name in RECIPE_HEADINGS if not any(line.strip() == name for line in recipe.splitlines())]
+            if missing:  # the form is fixed (section 17.3): a recipe without it is none
+                recipe, recipe_note = None, f"the QA recipe `{RECIPE_PATH}` has no {', '.join(f'`{name}`' for name in missing)} heading"
+        if recipe_note is not None:
+            recipe_note = self.redact.line(f"{recipe_note}; it is not used, and no screen is driven")
             self._say(f"{run.id}: {recipe_note}")
         if recipe is not None:
             self._write(kept / "recipe.md", runner.as_data(recipe))
         target = {"notice": runner.DATA_MARK, "source": to_json(source), "head": run.head, "base": base, "url": source.url, "read_at": _utc(self.now),
-                  "recipe": "recipe.md" if recipe is not None else recipe_note or "the default branch has no .factory/qa.md"}
+                  "recipe": "recipe.md" if recipe is not None else recipe_note or NO_RECIPE}
         self._write(kept / "target.json", json.dumps(target, ensure_ascii=False, indent=1) + "\n")
         run = dataclasses.replace(run, base=base, recipe=recipe is not None)
         self._save(run)
@@ -2151,6 +2185,8 @@ class Resident:
             if newest.id == run.id and ledger.get("label", "") != (label or ""):
                 self.github.set_qa_label(pr, label)
                 note(label=label or "")
+            if run.state in TERMINAL_QA_STATES and ledger.get("text_state") == run.state:
+                return  # its last word is on the pull request, and a run that ended says nothing new: the report is not read again
             if run.state == "reported":
                 path = folder / "report-github.md"
                 if not path.is_file():
@@ -2168,7 +2204,9 @@ class Resident:
                 except GitHubError:
                     note(comment_id=None)  # deleted, perhaps: look for it again next tick
                     raise
-                note(comment_id=comment_id, text_hash=digest)
+                note(comment_id=comment_id, text_hash=digest, text_state=run.state)
+            elif ledger.get("text_state") != run.state:
+                note(text_state=run.state)
         elif source.tag is not None and run.state == "reported" and ledger.get("report") is None:
             path = folder / "report-github.md"
             if not path.is_file():
@@ -2210,7 +2248,7 @@ class Resident:
             self.github.ensure_labels(self.settings.labels)
             self._save(cursor={"labels": wanted})
 
-    def _ledger(self, request: Request) -> dict:
+    def _ledger(self, request: Tracked) -> dict:
         try:
             return runner.read_json(self._kept(request) / "mirror.json")
         except NotInForm:
@@ -2354,6 +2392,11 @@ class Resident:
 
     def _cell(self, text: str) -> str:
         return literal(self._shown(text)[0])
+
+    def _plain_cell(self, text: str) -> str:
+        """One cell of a table on the factory's page, plain Markdown: redacted, its hidden characters marked, and `|` alone escaped,
+        as it would end the cell."""
+        return " ".join(self._shown(text)[0].split()).replace("|", "\\|")
 
     def _report(self, request: Request) -> str:
         lines = [_origin(request.id, "report", 1), "Every pull request of this request is merged.", ""]

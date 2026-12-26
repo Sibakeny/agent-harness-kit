@@ -145,9 +145,21 @@ All of them are under `assets/`. `app.json` lists what the App Store shows.
 
 **The six** show the page as it is now, drawn from the committed
 `ui/dist/index.mjs` with made-up answers and never from a running app. Take all
-twelve again in one go, so that they agree with each other. Neither the server
-nor the script is kept here: they lean on the inside of Kiro Crew, which changes
-with its versions. What they have to do is below.
+twelve again in one go, so that they agree with each other.
+
+The committed way to open the page outside Kiro Crew is the QA preview under
+[`qa/preview/`](../qa/preview/README.md): `serve.py` serves the committed
+`ui/dist/index.mjs` as it is, with React and a stand-in for the SDK built by
+`npm run qa:build` and a theme sheet of its own, in front of the app's real
+backend on the test fixtures; `browser.mjs shots` drives a headless Chromium and
+takes every view in light and dark, and `browser.mjs eval` reads something off
+the page. It leans on nothing inside Kiro Crew and on no network. It is also the
+base of the QA recipe, `.factory/qa.md`. Its pictures show the fixtures' data
+and the system's fonts. The store pictures were taken with richer data and the
+dashboard's own fonts, so the record of how stays below. `browser.mjs` covers
+the browser side of it, and the sizes, the presses and the checks still hold;
+the server side needs the answers below in place of the backend's, which the
+committed server does not give yet.
 
 *The server.* It listens on `127.0.0.1` only and serves one HTML page, the
 committed `ui/dist/index.mjs`, `fakeBackend` from `ui/test/sample.ts` (Node's
@@ -308,8 +320,9 @@ take them again:
 
 1. Serve the committed `ui/dist/index.mjs` from a small server on `127.0.0.1`,
    with the styles, fonts and components of an installed Kiro Crew, read from
-   its own files (it was 0.16.1). The server used for these is not kept here.
-   Ask no running app for anything.
+   its own files (it was 0.16.1). The server used for these is not kept here;
+   `qa/preview/serve.py` does the same today with a theme sheet and SDK stand-in
+   of its own and the backend's answers. Ask no running app for anything.
 2. Answer the page's calls with `fakeBackend` in `ui/test/sample.ts` and the
    examples in `tests/fixtures/factory/api/`: `requests.json`, `status.json`,
    and an empty list of actions.
