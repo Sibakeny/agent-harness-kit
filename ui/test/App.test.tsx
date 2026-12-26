@@ -183,15 +183,16 @@ describe('the factory tab', () => {
     render(<App />)
     const asked = () => gets.filter((path) => path.startsWith(FACTORY)).length
     await later(29000)
-    expect(gets.filter((path) => path.startsWith(FACTORY))).toEqual([`${FACTORY}/requests`])
+    // The requests and the QA runs, for the one number: nothing else.
+    expect(gets.filter((path) => path.startsWith(FACTORY))).toEqual([`${FACTORY}/requests`, `${FACTORY}/qa`])
     await later(1000)
-    expect(asked()).toBe(2)
+    expect(asked()).toBe(4)
     const hidden = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
     await later(90000)
-    expect(asked()).toBe(2) // nobody sees the page
+    expect(asked()).toBe(4) // nobody sees the page
     hidden.mockRestore()
     // The settings page waits for a save that is in the inbox: it asks again and again.
-    for (const page of ['list', 'create', 'settings', 'status']) {
+    for (const page of ['list', 'create', 'qa', 'settings', 'status']) {
       fireEvent.click(screen.getByTestId('tab-factory'))
       fireEvent.click(screen.getByTestId(`factory-page-${page}`))
       await later(1000)
@@ -235,7 +236,7 @@ describe('the factory tab', () => {
     render(<App />)
     await later(0)
     expect(screen.getByTestId('tab-live').getAttribute('aria-current')).toBe('page')
-    expect(screen.getByTestId('tab-factory').textContent).toBe('工場 2 件の依頼があなたを待っています')
+    expect(screen.getByTestId('tab-factory').textContent).toBe('工場 2 件があなたを待っています')
     // A role that may not start before the person allows it waits for the person too; the same run of a finished request does
     // not, nor one that only waits for a free place while the factory's warning is about the first.
     const starting = { ...example<RequestDetail>('request-detail.json').request.runs[0], status: 'starting' as const, ended_at: null, note: WAITS }

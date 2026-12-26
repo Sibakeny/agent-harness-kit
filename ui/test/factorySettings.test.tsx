@@ -49,7 +49,7 @@ describe('FactorySettings', () => {
     expect(text('factory-settings-effort-default-ahk-developer')).toBe('既定は high')
     expect(text('factory-settings-effort-default-ahk-quality')).toBe('既定は medium')
     expect(screen.queryByTestId('factory-settings-effort-ahk-crew')).toBeNull() // runs no stage
-    expect(screen.getByText(ja.cost.ceilingNote)).toBeTruthy()
+    expect(screen.getAllByText(ja.cost.ceilingNote)).toHaveLength(2) // under the requests' ceiling and under the QA runs'
   })
 
   it('says so when nothing changed, and sends nothing', async () => {
@@ -178,6 +178,9 @@ describe('FactorySettings', () => {
       merge_method: settings.merge_method,
       labels: { ...settings.labels },
       numbers: Object.fromEntries(Object.entries(settings).filter(([, value]) => typeof value === 'number').map(([key, value]) => [key, String(value)])) as Record<string, string>,
+      qa_on_pull_requests: settings.qa_on_pull_requests,
+      qa_factory_prs: settings.qa_factory_prs,
+      qa_tag_pattern: settings.qa_tag_pattern,
       role_models: {},
     }
     draft.numbers.cost_ceiling_usd = String(wanted.cost_ceiling_usd)
@@ -236,6 +239,9 @@ describe('FactorySettings', () => {
       merge_method: settings.merge_method,
       labels: { ...settings.labels },
       numbers: { ...(Object.fromEntries(Object.entries(settings).filter(([, value]) => typeof value === 'number').map(([key, value]) => [key, String(value)])) as Draft['numbers']), max_parallel_units: text },
+      qa_on_pull_requests: settings.qa_on_pull_requests,
+      qa_factory_prs: settings.qa_factory_prs,
+      qa_tag_pattern: settings.qa_tag_pattern,
       role_models: {},
       role_efforts: {},
     })
@@ -263,14 +269,14 @@ describe('FactorySettings', () => {
   /** What a field is marked with, and the sentence that mark leads to. */
   const marksOf = (name: string) => [field(name).getAttribute('aria-invalid'), (field(name).getAttribute('aria-describedby') ?? '').split(' ').filter(Boolean).map((id) => document.getElementById(id)?.textContent).join(' ')]
 
-  it('is one card in five groups, with the button in the bar at its end', async () => {
+  it('is one card in six groups, with the button in the bar at its end', async () => {
     await show()
     const form = screen.getByTestId('factory-settings-form')
     const dock = screen.getByTestId('factory-settings-dock')
     expect(form.matches('.ahk-screen-body > form.ahk-card')).toBe(true)
-    expect(groups()).toEqual([['リポジトリとマージ', true], ['ラベル', true], ['上限', true], ['役ごとのモデル', true], ['役ごとの effort', true]])
-    // How many fields each has, the repository that cannot change among them.
-    expect([...form.querySelectorAll('.ahk-f-group')].map((one) => one.querySelectorAll('.ahk-field').length)).toEqual([3, 4, 13, 10, 10])
+    expect(groups()).toEqual([['リポジトリとマージ', true], ['ラベル', true], ['上限', true], ['QA', true], ['役ごとのモデル', true], ['役ごとの effort', true]])
+    // How many fields each has, the repository that cannot change among them; the QA group has its seven (docs/factory.md, section 17.8).
+    expect([...form.querySelectorAll('.ahk-f-group')].map((one) => one.querySelectorAll('.ahk-field').length)).toEqual([3, 4, 13, 7, 10, 10])
     expect(form.lastElementChild).toBe(dock)
     expect(dock.contains(screen.getByTestId('factory-settings-save'))).toBe(true)
     expect(screen.getByTestId('factory-settings-save').getAttribute('type')).toBe('submit')

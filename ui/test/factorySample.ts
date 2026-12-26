@@ -3,7 +3,7 @@
 // answers it needs.
 
 import type { FactoryClient } from '../src/factory/api'
-import type { ActionAccepted, ActionList, FactoryStatus, RequestDetail, RequestList, RequestText, Settings, TextOf } from '../src/factoryTypes'
+import type { ActionAccepted, ActionList, FactoryStatus, QaDetail, QaList, QaText, RequestDetail, RequestList, RequestText, Settings, TextOf } from '../src/factoryTypes'
 
 const EXAMPLES = import.meta.glob<unknown>('../../tests/fixtures/factory/api/*.json', { eager: true, import: 'default' })
 
@@ -27,9 +27,9 @@ export interface Call {
 /** The example answers, with `over` replacing any of them; `calls` records every call in order. */
 export function fakeFactory(over: Partial<FactoryClient> = {}): { client: FactoryClient; calls: Call[] } {
   const calls: Call[] = []
-  const accepted = (kind: string, request_id: string | null, data: object = {}): ActionAccepted => {
+  const accepted = (kind: string, request_id: string | null, data: object = {}, qa_run_id: string | null = null): ActionAccepted => {
     const answer = example<ActionAccepted>('action-accepted.json')
-    return { action: { ...answer.action, kind: kind as ActionAccepted['action']['kind'], request_id, data: { ...data } } }
+    return { action: { ...answer.action, kind: kind as ActionAccepted['action']['kind'], request_id, data: { ...data }, qa_run_id } }
   }
   // The request last answered: its texts are the ones it records, as the backend gives them out.
   let request: RequestDetail['request'] | null = null
@@ -71,6 +71,32 @@ export function fakeFactory(over: Partial<FactoryClient> = {}): { client: Factor
     },
     async actions() {
       return example<ActionList>('actions.json')
+    },
+    // The QA mode: the three runs of the example list, the reported one whole, and its report.
+    async qa() {
+      return example<QaList>('qa-list.json')
+    },
+    async qaDetail(id) {
+      const whole = example<QaDetail>('qa-detail.json')
+      if (whole.run.id === id) return whole
+      // The other runs of the list, whole: no report and no outcomes yet.
+      const row = example<QaList>('qa-list.json').runs.find((one) => one.run.id === id)
+      if (!row) throw refusal(404, 'not_found', 'no such QA run')
+      return { now: whole.now, run: row.run, folder_path: whole.folder_path.replace(whole.run.folder, row.run.folder), cost: row.cost, stages: row.stages, has_report: false, outcomes: [] }
+    },
+    async qaText(id, of) {
+      const report = example<QaText>('qa-text.json')
+      if (of === 'report') return report.id === id ? report : { id, of, status: 'none', parts: {} }
+      return { id, of, status: 'recorded', parts: { title: 'Show the cost of each request on the list', body: 'The list shows what each request cost so far.\n' } }
+    },
+    async qaCreate(body) {
+      return accepted('qa_create', null, body)
+    },
+    async qaCancel(id) {
+      return accepted('qa_cancel', null, {}, id)
+    },
+    async qaResume(id) {
+      return accepted('qa_resume', null, {}, id)
     },
   }
   const client = Object.fromEntries(

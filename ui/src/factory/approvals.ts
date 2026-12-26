@@ -4,7 +4,7 @@
 // `questionOf` says which one, if any, belongs to a run. Nothing here refuses, and nothing calls `allow` by itself.
 
 import type { AppApi } from '@kirocrew/app-sdk'
-import type { Request, StageRun } from '../factoryTypes'
+import type { QaRun, Request, StageRun } from '../factoryTypes'
 import { FOUND, STAGE_ROLE } from './parts'
 
 const APPROVALS = '/api/approvals'
@@ -71,9 +71,10 @@ export const newResponseId = () => Array.from(crypto.getRandomValues(new Uint8Ar
  * The question that asks about this run, or null when that is not certain; then there is no button. The question names no
  * role. What ties it to one is the id, which the factory got as the answer to starting that role; so a run it only found by
  * the first line of its task (`FOUND`) has none. That line has to say the same request, unit, stage and attempt as the
- * record, and the record's role has to be the one that stage has.
+ * record, and the record's role has to be the one that stage has. A QA run's line has `-` where a request's has the unit
+ * (`Factory run: <run id>/-/<stage>/<attempt>`), which is what `unit_id` null gives.
  */
-export function questionOf(request: Request, run: StageRun, questions: readonly Question[]): Question | null {
+export function questionOf(request: Pick<Request | QaRun, 'id'>, run: StageRun, questions: readonly Question[]): Question | null {
   if (run.status !== 'starting' || !run.ref?.id || run.note.includes(FOUND)) return null
   const same = questions.filter(({ id }) => id === questionId(run.ref!.id))
   if (same.length !== 1) return null

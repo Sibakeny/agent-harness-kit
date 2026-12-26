@@ -11,7 +11,7 @@ import { example, fakeFactory, NO_ACTIONS } from './factorySample'
 import { fakeBackend, setApi } from './sample-app'
 
 const FACTORY = '/apps/agent-harness-kit/api/factory'
-const PAGES = ['factory-page-list', 'factory-page-create', 'factory-page-settings', 'factory-page-status']
+const PAGES = ['factory-page-list', 'factory-page-create', 'factory-page-qa', 'factory-page-settings', 'factory-page-status']
 const REQUEST = 'req-00000000cafe'
 
 /** The page on the example answers: two of the factory's requests wait for the person, and it runs. */
@@ -59,7 +59,7 @@ describe('the nav', () => {
     expect(here()).toEqual(['factory-page-create'])
   })
 
-  it('has the factory’s four pages right after the factory while it is open, not without it, and the number in both cases once', async () => {
+  it('has the factory’s five pages right after the factory while it is open, not without it, and the number in both cases once', async () => {
     open()
     const closed = ['tab-live', 'tab-factory', 'tab-agents', 'tab-spend', 'tab-kit']
     await screen.findByTestId('tab-factory-waiting')
@@ -67,15 +67,15 @@ describe('the nav', () => {
     for (const view of ['live', 'agents', 'spend', 'kit']) {
       press(`tab-${view}`)
       expect(items()).toEqual(closed)
-      expect(said()).toEqual(['工場 2 件の依頼があなたを待っています'])
+      expect(said()).toEqual(['工場 2 件があなたを待っています'])
     }
     press('tab-factory')
     expect(items()).toEqual(['tab-live', 'tab-factory', ...PAGES, 'tab-agents', 'tab-spend', 'tab-kit'])
-    expect(said()).toEqual(['工場 2 件の依頼があなたを待っています'])
+    expect(said()).toEqual(['工場 2 件があなたを待っています'])
     // The heading of the row on a narrow page is for the eye only: the list has a name of its own.
     const [heading, ...pages] = screen.getByRole('list', { name: '工場のページ' }).children
     expect([heading.textContent, heading.getAttribute('aria-hidden')]).toEqual(['工場', 'true'])
-    expect(pages.map((one) => [one.textContent, one.hasAttribute('aria-hidden')])).toEqual(['依頼の一覧', '依頼を作る', '設定', '工場の状態'].map((name) => [name, false]))
+    expect(pages.map((one) => [one.textContent, one.hasAttribute('aria-hidden')])).toEqual(['依頼の一覧', '依頼を作る', 'QA', '設定', '工場の状態'].map((name) => [name, false]))
   })
 
   it('brings the factory back at the page it was left on, and leads to its list when the factory is open already', async () => {

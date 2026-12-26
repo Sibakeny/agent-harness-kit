@@ -1,4 +1,4 @@
-// The part of a request's page where the person allows a role to start: one box for each run that waits, with what Kiro
+// The part of a request's page, and of a QA run's, where the person allows a role to start: one box for each run that waits, with what Kiro
 // Crew asks and a button. The yes is sent from the button's own `onClick` and from nowhere else: no effect, no clock and
 // no reading of the page may send it. Where a run cannot be tied to its question for certain there is no button, and the
 // page says to answer under Approvals in the dashboard, as it did before there were buttons.
@@ -6,7 +6,7 @@
 import { Btn } from '@kirocrew/app-sdk/ui'
 import { useId, useLayoutEffect, useRef, useState, type FocusEvent } from 'react'
 import { failure } from '../api'
-import type { FactoryStatus, Request, StageRun } from '../factoryTypes'
+import type { FactoryStatus, QaRun, Request, StageRun } from '../factoryTypes'
 import { Failure, Loading } from '../Screen'
 import type { Words } from '../words'
 import { newResponseId, questionOf, type ApprovalsClient, type Question } from './approvals'
@@ -20,7 +20,8 @@ const APP_PAGE = '/apps/detail/agent-harness-kit'
 export interface StartApprovalsProps {
   /** Null on a Kiro Crew too old for it: nothing is read, and there is no button. */
   approvals: ApprovalsClient | null
-  request: Request
+  /** The request, or the QA run: its id names the runs' tasks, its state and runs say which wait. */
+  request: Pick<Request | QaRun, 'id' | 'state' | 'runs'>
   status: FactoryStatus | null
   words: FactoryWords
   base: Words
@@ -115,7 +116,7 @@ function boxOf(run: StageRun, question: Question | null, press: Press | undefine
 
 export function StartApprovals({ approvals, request, status, words, base, shown, cancelling }: StartApprovalsProps) {
   const say = words.approval
-  const over = request.state === 'done' || request.state === 'cancelled'
+  const over = request.state === 'done' || request.state === 'reported' || request.state === 'cancelled'
   const starting = over ? [] : request.runs.filter((run) => run.status === 'starting')
   const ids = starting.flatMap((run) => (run.ref ? [run.ref.id] : []))
   const { read, thrown, denied } = useQuestions(approvals, ids, shown, base)

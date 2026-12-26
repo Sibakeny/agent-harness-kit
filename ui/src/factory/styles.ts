@@ -122,6 +122,12 @@ li[data-current="true"] > .ahk-f-stepname { color: var(--text-strong, var(--text
 .ahk-card .ahk-f-big { font-size: 22px; font-weight: 700; letter-spacing: -0.01em; color: var(--text-strong, var(--text)); }
 .ahk-card .ahk-f-big[data-tone="warn"] { color: var(--ahk-bad); }
 .ahk-card .ahk-f-big[data-tone="ok"] { color: var(--ahk-good); }
+.ahk-card .ahk-f-qa-heading { margin: 0 0 8px; font-size: 15px; font-weight: 600; color: var(--text-strong, var(--text)); }
+.ahk-f-qa-title { font-weight: 400; }
+.ahk-f-tab .ahk-f-qa-owner { margin: 12px 0 0; }
+.ahk-f-check { flex-direction: row; align-items: center; gap: 8px; font-size: 13px; color: var(--text); }
+.ahk-page .ahk-f-check > input[type="checkbox"] { width: auto; margin: 0; accent-color: var(--accent); }
+.ahk-table td.ahk-f-cell-summary { min-width: 220px; white-space: normal; }
 @keyframes ahk-f-pulse { 0% { box-shadow: 0 0 0 3px var(--accent-subtle); } 50% { box-shadow: 0 0 0 6px var(--accent-subtle); } 100% { box-shadow: 0 0 0 3px var(--accent-subtle); } }
 @media (prefers-reduced-motion: reduce) { li[data-moving="true"] > .ahk-f-step { animation: none; } }
 `
@@ -138,11 +144,11 @@ export const FACTORY_NARROW_STYLES = `
   .ahk-f-headline > .ahk-grow { flex-basis: 100%; order: 1; }
   .ahk-f-steps[data-size="large"] .ahk-f-stepname { display: none; }
   .ahk-f-steps[data-size="large"] li + li::before { width: 7px; }
-  .ahk-f-plan, .ahk-f-plan tbody, .ahk-f-plan tr, .ahk-f-plan td { display: block; }
-  .ahk-f-plan thead { display: none; }
-  .ahk-f-plan tr { padding: 8px 0; border-bottom: 1px solid var(--ahk-line); }
-  .ahk-table.ahk-f-plan td { min-width: 0; padding: 2px 0; border-bottom: 0; white-space: normal; }
-  .ahk-f-plan td::before { content: attr(data-label) ": "; font-family: var(--font-body, inherit); color: var(--ahk-quiet); }
+  .ahk-f-plan, .ahk-f-plan tbody, .ahk-f-plan tr, .ahk-f-plan td, .ahk-f-qa-stages, .ahk-f-qa-stages tbody, .ahk-f-qa-stages tr, .ahk-f-qa-stages td { display: block; }
+  .ahk-f-plan thead, .ahk-f-qa-stages thead { display: none; }
+  .ahk-f-plan tr, .ahk-f-qa-stages tr { padding: 8px 0; border-bottom: 1px solid var(--ahk-line); }
+  .ahk-table.ahk-f-plan td, .ahk-table.ahk-f-qa-stages td { min-width: 0; padding: 2px 0; border-bottom: 0; white-space: normal; }
+  .ahk-f-plan td::before, .ahk-f-qa-stages td::before { content: attr(data-label) ": "; font-family: var(--font-body, inherit); color: var(--ahk-quiet); }
   .ahk-f-unitrow { grid-template-columns: auto minmax(0, 1fr); }
   .ahk-f-unitrow > .ahk-f-since { grid-column: 2; white-space: normal; }
 }

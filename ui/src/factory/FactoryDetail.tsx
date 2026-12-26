@@ -12,7 +12,7 @@ import { dollars, type Words } from '../words'
 import type { FactoryClient } from './api'
 import type { ApprovalsClient } from './approvals'
 import { marked } from './marked'
-import { at, costNotes, costText, Detail, Each, filled, isLive, NotRunning, nowOf, Outward, RequestSteps, requestTone, said, saysMore, short, startNoteId, StartPermissionNote, StateBadge, UnitSteps, unitTone, useEvery, useInOrder, useSettings, useStatus, Waiting } from './parts'
+import { at, costNotes, costText, Detail, Each, eventTone, filled, IN_FORM, isLive, NotRunning, nowOf, Outward, RequestSteps, requestTone, said, saysMore, short, startNoteId, StartPermissionNote, StateBadge, UnitSteps, unitTone, useEvery, useInOrder, useSettings, useStatus, Waiting, whoSaid } from './parts'
 import { useText, WholeText, type TextRead } from './FactoryText'
 import { StartApprovals } from './StartApprovals'
 import { nameOf, README_BEFORE, type FactoryWords } from './words'
@@ -30,18 +30,8 @@ export interface FactoryDetailProps {
   onStatus: () => void
 }
 
-/** What the factory notes of every run that went well: the badge beside it says so already. */
-const IN_FORM = 'ended with its outputs in form'
-
 /** Failed reads in a row after which the plan on screen is too old to approve. */
 const UNREAD = 2
-
-/** The events that are a stop or a failure are drawn in the danger colour; the ones that finish something, in the ok colour. */
-function eventTone(kind: string): 'warn' | 'ok' | undefined {
-  if (/not_ready|failed|timed_out|blocked|cancelled|cost_ceiling|not_possible|unavailable|pr_closed|ci_red|input_changed/.test(kind)) return 'warn'
-  if (/ready|passed|merged|approved|done|green|resumed/.test(kind)) return 'ok'
-  return undefined
-}
 
 /** The plan's units as the person approved them, or as they were planned before approval. */
 const specsOf = ({ units, plan_units }: Request): UnitSpec[] => (units?.length ? units.map((unit) => unit.spec) : (plan_units ?? []))
@@ -61,15 +51,6 @@ function findingsOf({ attention, runs }: Request): string[] {
 
 /** A path as a shell takes it: in quotes when it has a blank or another letter that means something there. */
 const pasted = (path: string) => (/^[\w@%+=:,./-]+$/.test(path) ? path : `'${path.replaceAll("'", "'\\''")}'`)
-
-/** Who did a thing, in words: `person:<login>`, `person:page`, `factory`, `role:<name>`, `github` or `clock`. */
-function whoSaid(who: string, words: FactoryWords): string {
-  if (who === 'person:page') return words.detail.who.page
-  if (who.startsWith('person:')) return words.detail.who.person(who.slice('person:'.length))
-  if (who.startsWith('role:')) return words.detail.who.role(who.slice('role:'.length))
-  if (who === 'factory' || who === 'github' || who === 'clock') return words.detail.who[who]
-  return who
-}
 
 export function FactoryDetail({ client, approvals = null, words, base, id, shown, onBack, onStatus }: FactoryDetailProps) {
   /** The answer as it may be shown, with how many marks the table of the plan has (`marked.ts`). */

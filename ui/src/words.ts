@@ -227,7 +227,7 @@ const JA: Words = {
     spend: '費用',
     kit: 'キット',
   },
-  tabWaiting: '件の依頼があなたを待っています',
+  tabWaiting: '件があなたを待っています',
   tabsLabel: '見るもの',
   project: {
     none: 'プロジェクトは選んでいません（この機械の全部を見ています）',
