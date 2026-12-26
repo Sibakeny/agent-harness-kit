@@ -56,6 +56,15 @@ and leaves your presses in a folder for it. As long as that program does not
 run, the view says so, and its page "Factory status" gives the command that
 starts it.
 
+The page "QA" lists every QA run (see "QA mode" below) with its target, the
+commit it is pinned to, its state and its verdict; a row opens the run, with
+the verdict and one-line summary of each of the five stages, the whole report,
+and the Resume and Cancel buttons when it stopped. "Run QA" beside the heading
+takes a pull request number, a tag, a branch or a commit, and says plainly that
+the checked code runs under your account. The QA group of the settings page
+holds the mode's switches, the tag pattern, its time and cost limits, and its
+two labels.
+
 ## What a role can do on your machine
 
 The roles run under your account. All of them can read files outside their own

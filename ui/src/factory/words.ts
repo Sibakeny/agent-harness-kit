@@ -89,6 +89,33 @@ export interface FactoryWords {
     resume: string
     /** What the factory writes to GitHub, and what it never does. */
     writesNote: string
+    /** After it, for a run from the page. */
+    pageWritesNothing: string
+    /** Under the empty list: how a run comes about, with the label that asks for one, or null while it is not known. */
+    emptyNext: (label: string | null) => string
+    openTitle: (title: string) => string
+    /** Over the table of the list and the detail's first line: the whole run's verdict. */
+    verdictHeading: string
+    /** A run that ended without a verdict: cancelled. */
+    noVerdictEver: string
+    /** What is wrong with the form. */
+    needTarget: string
+    badTarget: string
+    /** After the factory took the run: open it, or ask for another. */
+    openNew: string
+    another: string
+    /** The pull request's text, or the tag's, behind its heading. */
+    prHeading: string
+    tagHeading: string
+    textUnreadable: string
+    textNone: string
+    cancelConfirm: string
+    /** The head of a run that is not of a pull request: pinned, with no label to set again. */
+    checked: (head: string) => string
+    /** The facts of a run. */
+    base: string
+    startedBy: string
+    createdAt: string
   }
   attention: Record<AttentionReason, Attention>
   /** For a reason this table has no words for: the backend's name is shown beside these. */
@@ -420,6 +447,8 @@ export interface FactoryWords {
     nothingChanged: string
     badNumber: (field: string, low: number, high: number) => string
     badAmount: (field: string, high: number) => string
+    /** The tag pattern is at most `high` characters. */
+    badPattern: (field: string, high: number) => string
     saved: string
   }
   status: {
@@ -671,6 +700,24 @@ const JA: FactoryWords = {
     cancel: '取り消す',
     resume: '再開する',
     writesNote: 'GitHub に書くのは、PR へのコメント 1 つとラベル（tag なら commit へのコメント 1 つ）だけです。レビューも、承認も、マージも、push もしません。',
+    pageWritesNothing: 'この画面から走らせた実行は、GitHub に何も書きません。報告はここにだけ出ます。',
+    emptyNext: (label) => `保守者の PR がレビューに出るか、PR に${label ? `「${label}」ラベル` : '設定にある、QA を頼むラベル'}を付けるか、設定の形に合う tag が push されると始まります。「QA を走らせる」で、この画面からも頼めます。`,
+    openTitle: (title) => `${title} の詳細を開く`,
+    verdictHeading: '総合の判定',
+    noVerdictEver: '判定なし',
+    needTarget: '対象を書いてください。PR の番号、tag の名前、branch の名前、または commit です。',
+    badTarget: '対象に使えるのは英数字と # . _ / - だけで、200 字までです。先頭の - や /、末尾の /、「..」、@ は使えません。',
+    openNew: 'この実行を開く',
+    another: 'もう 1 件走らせる',
+    prHeading: 'PR の題名と本文',
+    tagHeading: 'tag の文',
+    textUnreadable: '工場の写しを画面に出せません。記録のフォルダで、ファイルの権限、文字コード（UTF-8）、大きさ（1 MB まで）を確かめてください。',
+    textNone: '工場の記録に、この文の写しがまだありません。',
+    cancelConfirm: 'この QA の実行を取り消しますか。工場はこの実行に何もしなくなり、PR の進み具合のコメントは「取り消し」に変わります。動いている役は、止められる始め方なら工場が止めます。',
+    checked: (head) => `検分するのは commit ${head} です。`,
+    base: '差分の比べ先',
+    startedBy: '始めたのは',
+    createdAt: '受け付け',
   },
   attention: {
     ci_red_repeatedly: {
@@ -1040,7 +1087,7 @@ const JA: FactoryWords = {
     reading: '全文を読んでいます',
     again: '5 秒ごとに読み直しています。',
     lines: (count) => `全 ${count} 行`,
-    parts: { 'requirements.md': '要件', 'design.md': '設計', 'design.json': '設計（プログラム用）', 'plan.md': '計画', 'units.json': 'unit の一覧（プログラム用）', title: '題名', body: '本文' },
+    parts: { 'requirements.md': '要件', 'design.md': '設計', 'design.json': '設計（プログラム用）', 'plan.md': '計画', 'units.json': 'unit の一覧（プログラム用）', title: '題名', body: '本文', report: '報告', message: 'tag の文' },
   },
   settings: {
     heading: '設定',
@@ -1090,6 +1137,7 @@ const JA: FactoryWords = {
     nothingChanged: '変わった項目がありません。',
     badNumber: (field, low, high) => `「${field}」は ${low} から ${high} の整数で書いてください。`,
     badAmount: (field, high) => `「${field}」は 0 より大きく ${high} 以下の数で書いてください。`,
+    badPattern: (field, high) => `「${field}」は ${high} 字までです。空にすると、tag では走らせません。`,
     saved: '工場が設定を受け取りました。',
   },
   status: {
@@ -1317,6 +1365,24 @@ const EN: FactoryWords = {
     cancel: 'Cancel',
     resume: 'Resume',
     writesNote: 'The factory writes one comment and labels to the pull request (one comment on the commit for a tag), nothing else: no review, no approval, no merge, no push.',
+    pageWritesNothing: 'A run started from this page writes nothing to GitHub. Its report is here alone.',
+    emptyNext: (label) => `One starts when a maintainer's pull request is opened for review, when the label ${label ? `"${label}"` : 'that asks for QA (in the settings)'} is put on a pull request, or when a tag that fits the settings is pushed. "Run QA" asks for one from this page.`,
+    openTitle: (title) => `Open ${title}`,
+    verdictHeading: 'Verdict',
+    noVerdictEver: 'no verdict',
+    needTarget: 'Name the target: a pull request number, a tag, a branch, or a commit.',
+    badTarget: 'A target has letters, digits and # . _ / - only, at most 200 characters; it cannot start with - or /, end with /, or hold ".." or @.',
+    openNew: 'Open the run',
+    another: 'Run another',
+    prHeading: 'The pull request (title and body)',
+    tagHeading: 'The tag message',
+    textUnreadable: "The factory's copy cannot be shown. In the record folder, check its permissions, that it is UTF-8 text, and that it is at most 1 MB.",
+    textNone: "The factory's record has no copy of this text yet.",
+    cancelConfirm: 'Cancel this QA run? The factory does nothing more for it, and the progress comment on the pull request says so. A role that is running is stopped by the factory where the way it was started allows that.',
+    checked: (head) => `Commit ${head} is checked.`,
+    base: 'Diff against',
+    startedBy: 'Started by',
+    createdAt: 'Received',
   },
   attention: {
     ci_red_repeatedly: {
@@ -1686,7 +1752,7 @@ const EN: FactoryWords = {
     reading: 'Reading the whole text',
     again: 'Trying again every 5 seconds.',
     lines: (count) => `${count} line${count === 1 ? '' : 's'}`,
-    parts: { 'requirements.md': 'Requirements', 'design.md': 'Design', 'design.json': 'Design (for programs)', 'plan.md': 'Plan', 'units.json': 'Units (for programs)', title: 'Title', body: 'Body' },
+    parts: { 'requirements.md': 'Requirements', 'design.md': 'Design', 'design.json': 'Design (for programs)', 'plan.md': 'Plan', 'units.json': 'Units (for programs)', title: 'Title', body: 'Body', report: 'Report', message: 'Message' },
   },
   settings: {
     heading: 'Settings',
@@ -1736,6 +1802,7 @@ const EN: FactoryWords = {
     nothingChanged: 'Nothing changed.',
     badNumber: (field, low, high) => `"${field}" must be a whole number from ${low} to ${high}.`,
     badAmount: (field, high) => `"${field}" must be more than 0 and at most ${high}.`,
+    badPattern: (field, high) => `"${field}" is at most ${high} characters. Empty runs no tag.`,
     saved: 'The factory accepted the settings.',
   },
   status: {

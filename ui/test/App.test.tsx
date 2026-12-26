@@ -183,15 +183,16 @@ describe('the factory tab', () => {
     render(<App />)
     const asked = () => gets.filter((path) => path.startsWith(FACTORY)).length
     await later(29000)
-    expect(gets.filter((path) => path.startsWith(FACTORY))).toEqual([`${FACTORY}/requests`])
+    // The requests and the QA runs, for the one number: nothing else.
+    expect(gets.filter((path) => path.startsWith(FACTORY))).toEqual([`${FACTORY}/requests`, `${FACTORY}/qa`])
     await later(1000)
-    expect(asked()).toBe(2)
+    expect(asked()).toBe(4)
     const hidden = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
     await later(90000)
-    expect(asked()).toBe(2) // nobody sees the page
+    expect(asked()).toBe(4) // nobody sees the page
     hidden.mockRestore()
     // The settings page waits for a save that is in the inbox: it asks again and again.
-    for (const page of ['list', 'create', 'settings', 'status']) {
+    for (const page of ['list', 'create', 'qa', 'settings', 'status']) {
       fireEvent.click(screen.getByTestId('tab-factory'))
       fireEvent.click(screen.getByTestId(`factory-page-${page}`))
       await later(1000)

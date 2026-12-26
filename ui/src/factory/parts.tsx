@@ -6,7 +6,7 @@
 import { Btn } from '@kirocrew/app-sdk/ui'
 import { Children, Fragment, useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { failure } from '../api'
-import { REQUEST_STATES, UNIT_STATES, type Action, type Cost, type Current, type FactoryStatus, type Outcome, type Request, type RequestState, type Settings, type Stage, type StageRun, type Unit, type UnitState } from '../factoryTypes'
+import { QA_STATES, REQUEST_STATES, UNIT_STATES, type Action, type Cost, type Current, type FactoryStatus, type Outcome, type QaRun, type Request, type RequestState, type Settings, type Stage, type StageRun, type Unit, type UnitState } from '../factoryTypes'
 import { Dock } from '../Screen'
 import { dollars, credits, when, type Words } from '../words'
 import type { FactoryClient } from './api'
@@ -65,6 +65,15 @@ export function requestTone(state: string): Tone {
   if (state === 'needs_attention') return 'warn'
   if (state === 'awaiting_approval') return 'aim'
   if (state === 'done') return 'ok'
+  if (state === 'cancelled' || state === 'received') return 'muted'
+  return 'plain'
+}
+
+/** The tone of a QA run's state (docs/factory.md, section 17.4): stopped in the danger colour, reported in the ok one. */
+export function qaTone(state: string): Tone {
+  if (!(QA_STATES as readonly string[]).includes(state)) return 'unknown'
+  if (state === 'needs_attention') return 'warn'
+  if (state === 'reported') return 'ok'
   if (state === 'cancelled' || state === 'received') return 'muted'
   return 'plain'
 }
@@ -186,8 +195,11 @@ export function costText(cost: Cost, base: Words): string {
   return inDollars || inCredits || base.spend.noAmount
 }
 
+/** What a request and a QA run share, as far as the helpers here read them (`machine.Tracked` in backend/factory/machine.py). */
+export type Tracked = Pick<Request | QaRun, 'state' | 'runs'>
+
 /** What the amount does not say by itself, one short sentence each: that it is so far, runs still going, runs and answers whose cost is not known, credits the ceiling does not see. */
-export function costNotes(request: Request, cost: Cost, words: FactoryWords): string[] {
+export function costNotes(request: Tracked, cost: Cost, words: FactoryWords): string[] {
   const over = isOver(request)
   // A run is over and counted, still going, or over with no usage row found (docs/factory.md, the cost section).
   const unknown = request.runs.length - cost.runs_counted - cost.runs_pending
@@ -235,7 +247,27 @@ export function Each({ texts, by }: { texts: string[]; by: string }) {
 export const isLive = (run: StageRun) => run.status === 'running' || run.status === 'starting'
 const isRunning = (run: StageRun) => run.status === 'running'
 
-const isOver = (request: Request) => request.state === 'done' || request.state === 'cancelled'
+/** At an end: a request done or cancelled, a QA run reported or cancelled. */
+const isOver = (tracked: Tracked) => tracked.state === 'done' || tracked.state === 'reported' || tracked.state === 'cancelled'
+
+/** What the factory notes of every run that went well: the badge beside it says so already. */
+export const IN_FORM = 'ended with its outputs in form'
+
+/** The events that are a stop or a failure are drawn in the danger colour; the ones that finish something, in the ok colour. */
+export function eventTone(kind: string): 'warn' | 'ok' | undefined {
+  if (/not_ready|failed|timed_out|blocked|cancelled|cost_ceiling|not_possible|unavailable|pr_closed|ci_red|input_changed/.test(kind)) return 'warn'
+  if (/ready|passed|merged|approved|done|green|resumed/.test(kind)) return 'ok'
+  return undefined
+}
+
+/** Who did a thing, in words: `person:<login>`, `person:page`, `factory`, `role:<name>`, `github` or `clock`. */
+export function whoSaid(who: string, words: FactoryWords): string {
+  if (who === 'person:page') return words.detail.who.page
+  if (who.startsWith('person:')) return words.detail.who.person(who.slice('person:'.length))
+  if (who.startsWith('role:')) return words.detail.who.role(who.slice('role:'.length))
+  if (who === 'factory' || who === 'github' || who === 'clock') return words.detail.who[who]
+  return who
+}
 
 /** The factory's note on a run while a person has to allow its start (`WAITS` in backend/factory/resident.py). */
 export const WAITS = 'waits for a person to approve its start'
@@ -250,10 +282,10 @@ export const FOUND = 'found by the first line of its task'
  * Whether a run may only start once the person allows it. The factory's warning is about all its runs, and one that waits for
  * a free place is `starting` too: the run's own note tells them apart. What a factory that stopped saw last is not said as now.
  */
-const runAsks = (run: StageRun, status: FactoryStatus | null) => !!status?.alive && !!status.warnings?.includes('runs_waiting_for_start_approval') && run.status === 'starting' && run.note.startsWith(WAITS)
+export const runAsks = (run: StageRun, status: FactoryStatus | null) => !!status?.alive && !!status.warnings?.includes('runs_waiting_for_start_approval') && run.status === 'starting' && run.note.startsWith(WAITS)
 
-/** Whether a role of this request waits for that. */
-export const asksToStart = (request: Request, status: FactoryStatus | null) => !isOver(request) && request.runs.some((run) => runAsks(run, status))
+/** Whether a role of this request or QA run waits for that. */
+export const asksToStart = (request: Tracked, status: FactoryStatus | null) => !isOver(request) && request.runs.some((run) => runAsks(run, status))
 
 /** Whether nothing goes on before the person does something: it is stopped, its plan waits for approval, or a role for the permission to start. */
 export const waitsForPerson = (request: Request, status: FactoryStatus | null) => request.state === 'needs_attention' || request.state === 'awaiting_approval' || asksToStart(request, status)
@@ -382,9 +414,10 @@ export function useStatus(client: FactoryClient, on: boolean): FactoryStatus | n
 }
 
 /**
- * How many requests wait for the person, for the number beside the factory in the nav; 0 while it is not known. The one thing
- * of the factory that is read while another view is shown, so it is read seldom, and not at all while nobody sees the page.
- * `shown` is whether the factory is the view shown: moving to it or away reads at once.
+ * How many requests wait for the person, and how many QA runs stopped for one, for the number beside the factory in the
+ * nav; 0 while it is not known. The one thing of the factory that is read while another view is shown, so it is read
+ * seldom, and not at all while nobody sees the page. `shown` is whether the factory is the view shown: moving to it or
+ * away reads at once. The QA runs are read in the same round; when they cannot be, the requests' number stands alone.
  */
 export function useWaitingCount(client: FactoryClient, shown: boolean): number {
   const [count, setCount] = useState(0)
@@ -394,9 +427,11 @@ export function useWaitingCount(client: FactoryClient, shown: boolean): number {
     async () => {
       if (document.visibilityState === 'hidden') return
       const lands = begin()
-      const rows = (await client.requests().catch(() => null))?.requests ?? []
-      const status = rows.length ? await client.status().catch(() => null) : null
-      if (lands()) setCount(rows.filter(({ request }) => waitsForPerson({ ...request, runs: request.runs ?? [] }, status)).length)
+      const [rows, qaRuns] = await Promise.all([client.requests().catch(() => null), client.qa().catch(() => null)])
+      const requests = rows?.requests ?? []
+      const status = requests.length ? await client.status().catch(() => null) : null
+      const stopped = (qaRuns?.runs ?? []).filter((row) => row?.run?.state === 'needs_attention').length
+      if (lands()) setCount(requests.filter(({ request }) => waitsForPerson({ ...request, runs: request.runs ?? [] }, status)).length + stopped)
     },
     [client, shown],
     COUNT_MS,

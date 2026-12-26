@@ -1,4 +1,4 @@
-// The factory's screen shows one of its five pages, the nav beside it names four, and both follow the dashboard's language.
+// The factory's screen shows one of its pages, the nav beside it names five, and both follow the dashboard's language.
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import type { FactoryClient } from '../src/factory/api'
@@ -37,9 +37,9 @@ describe('FactoryTab', () => {
   it('starts on the list and moves between the pages with real buttons', async () => {
     await show()
     expect(screen.getByTestId('factory-list')).toBeTruthy()
-    const buttons = ['list', 'create', 'settings', 'status'].map((name) => screen.getByTestId(`factory-page-${name}`))
-    expect(buttons.map((one) => one.tagName)).toEqual(['BUTTON', 'BUTTON', 'BUTTON', 'BUTTON'])
-    expect(buttons.map((one) => one.textContent)).toEqual(['依頼の一覧', '依頼を作る', '設定', '工場の状態'])
+    const buttons = ['list', 'create', 'qa', 'settings', 'status'].map((name) => screen.getByTestId(`factory-page-${name}`))
+    expect(buttons.map((one) => one.tagName)).toEqual(['BUTTON', 'BUTTON', 'BUTTON', 'BUTTON', 'BUTTON'])
+    expect(buttons.map((one) => one.textContent)).toEqual(['依頼の一覧', '依頼を作る', 'QA', '設定', '工場の状態'])
     expect(buttons[0].getAttribute('aria-current')).toBe('page')
     await act(async () => {
       fireEvent.click(buttons[1])
@@ -49,9 +49,13 @@ describe('FactoryTab', () => {
     await act(async () => {
       fireEvent.click(buttons[2])
     })
-    expect(screen.getByTestId('factory-settings')).toBeTruthy()
+    expect(screen.getByTestId('factory-qa')).toBeTruthy()
     await act(async () => {
       fireEvent.click(buttons[3])
+    })
+    expect(screen.getByTestId('factory-settings')).toBeTruthy()
+    await act(async () => {
+      fireEvent.click(buttons[4])
     })
     expect(screen.getByTestId('factory-status')).toBeTruthy()
     await act(async () => {

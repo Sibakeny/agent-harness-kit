@@ -2,7 +2,7 @@
 // while it is open. A list of buttons, reached with Tab one after the other. At
 // the left on a wide page, above the content on a narrow one (NARROW_STYLES).
 
-import { PAGES, type FactoryPlace, type Page } from './factory/place'
+import { navPageOf, PAGES, type FactoryPlace, type Page } from './factory/place'
 import { Icon } from './icons'
 import type { FactoryWords } from './factory/words'
 import type { Words } from './words'
@@ -24,8 +24,8 @@ export interface SideNavProps {
 }
 
 export function SideNav({ words, factoryWords, view, page, waiting, onView, onPage }: SideNavProps) {
-  // One request is no item of its own: it belongs to the list.
-  const at = page === 'detail' ? 'list' : page
+  // One request is no item of its own: it belongs to the list; one QA run to the QA page.
+  const at = navPageOf(page)
   return (
     <nav className="ahk-nav" aria-label={words.tabsLabel}>
       <ul>

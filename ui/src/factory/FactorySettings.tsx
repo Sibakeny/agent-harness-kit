@@ -1,9 +1,10 @@
 // The factory's settings: the repository and its default branch, the merge
-// method, the four labels, the limits, and a model and a reasoning effort per
-// role. Saving sends only the fields that changed, as an action the resident
-// process takes on its next round; the box waits for it and reads the settings again.
+// method, the four labels, the limits, the QA mode's seven items, and a model
+// and a reasoning effort per role. Saving sends only the fields that changed,
+// as an action the resident process takes on its next round; the box waits for
+// it and reads the settings again.
 //
-// The form is the card itself, in five groups, and its last part is the bar that stays in sight with the button and what
+// The form is the card itself, in six groups, and its last part is the bar that stays in sight with the button and what
 // is wrong. While a save waits there is no form, and what the backend refused is said at the top of the card.
 
 import { Btn } from '@kirocrew/app-sdk/ui'
@@ -27,8 +28,8 @@ export interface FactorySettingsProps {
 
 /**
  * The numbers in the order the form shows them, each with the least and the most the factory takes
- * (`Settings` in backend/factory/model.py). `cost_ceiling_usd` may have a fraction and must be above
- * its least; the rest are whole numbers.
+ * (`Settings` in backend/factory/model.py). The two ceilings may have a fraction and must be above
+ * their least; the rest are whole numbers. The last two stand in the QA group.
  */
 const RANGES = {
   cost_ceiling_usd: [0, 100000],
@@ -44,22 +45,41 @@ const RANGES = {
   poll_seconds: [5, 3600],
   max_parallel_runs: [1, 8],
   max_parallel_units: [1, 12],
+  qa_stage_timeout_seconds: [60, 86400],
+  qa_cost_ceiling_usd: [0, 100000],
 } as const satisfies Partial<Record<keyof Settings, readonly [number, number]>>
 type NumberField = keyof typeof RANGES
 const NUMBERS = Object.keys(RANGES) as NumberField[]
+/** The numbers of the QA group (docs/factory.md, section 17.8); the others are the limits. */
+const QA_NUMBERS: readonly NumberField[] = ['qa_stage_timeout_seconds', 'qa_cost_ceiling_usd']
+const LIMIT_NUMBERS = NUMBERS.filter((key) => !QA_NUMBERS.includes(key))
+/** The two ceilings: a fraction is fine, and 0 is not. */
+const AMOUNTS: readonly NumberField[] = ['cost_ceiling_usd', 'qa_cost_ceiling_usd']
+/** The most a tag pattern may be (`qa_tag_pattern` in backend/factory/model.py). */
+const MAX_TAG_PATTERN = 64
+/** The two switches of the QA group. */
+const QA_SWITCHES = ['qa_on_pull_requests', 'qa_factory_prs'] as const
+type Switch = (typeof QA_SWITCHES)[number]
 /** The roles the factory runs, which is not every role of the kit: `ahk-crew` runs no stage. */
 const RUN_ROLES = ROLES.filter((role) => Object.values(STAGE_ROLE).includes(role))
-const LABEL_KEYS: { key: keyof Labels; word: 'labelTrigger' | 'labelApprove' | 'labelStop' | 'labelStatePrefix' }[] = [
+type LabelKey = { key: keyof Labels; word: 'labelTrigger' | 'labelApprove' | 'labelStop' | 'labelStatePrefix' | 'labelQaTrigger' | 'labelQaPrefix' }
+const LABEL_KEYS: LabelKey[] = [
   { key: 'trigger', word: 'labelTrigger' },
   { key: 'approve', word: 'labelApprove' },
   { key: 'stop', word: 'labelStop' },
   { key: 'state_prefix', word: 'labelStatePrefix' },
+]
+/** The two labels of the QA mode, in its group. */
+const QA_LABEL_KEYS: LabelKey[] = [
+  { key: 'qa_trigger', word: 'labelQaTrigger' },
+  { key: 'qa_prefix', word: 'labelQaPrefix' },
 ]
 
 /** The ids that tie a heading to its group, and a field that is wrong to the sentence that says how. */
 const REPO = 'ahk-f-settings-repo'
 const LABELS = 'ahk-f-settings-labels'
 const LIMITS = 'ahk-f-settings-limits'
+const QA = 'ahk-f-settings-qa'
 const MODELS = 'ahk-f-settings-models'
 const EFFORT = 'ahk-f-settings-efforts'
 const TOLD = 'ahk-f-settings-told'
@@ -70,9 +90,15 @@ interface Draft {
   merge_method: string
   labels: Record<keyof Labels, string>
   numbers: Record<NumberField, string>
+  qa_on_pull_requests: boolean
+  qa_factory_prs: boolean
+  qa_tag_pattern: string
   role_models: Record<string, string>
   role_efforts: Record<string, string>
 }
+
+/** The field the sentence in the bar is about: a number out of its range, or the tag pattern too long. */
+type Bad = NumberField | 'qa_tag_pattern'
 
 function draftOf(settings: Settings): Draft {
   return {
@@ -80,6 +106,9 @@ function draftOf(settings: Settings): Draft {
     merge_method: settings.merge_method,
     labels: { ...settings.labels },
     numbers: Object.fromEntries(NUMBERS.map((key) => [key, String(settings[key])])) as Record<NumberField, string>,
+    qa_on_pull_requests: !!settings.qa_on_pull_requests,
+    qa_factory_prs: !!settings.qa_factory_prs,
+    qa_tag_pattern: settings.qa_tag_pattern ?? '',
     role_models: Object.fromEntries(RUN_ROLES.map((role) => [role, settings.role_models[role] ?? ''])),
     role_efforts: Object.fromEntries(RUN_ROLES.map((role) => [role, settings.role_efforts[role] ?? ''])),
   }
@@ -92,22 +121,27 @@ function perRole(before: Record<string, string>, drawn: Record<string, string>):
   return changed ? after : null
 }
 
-/** What changed between the settings read and the form, as the body to send; `bad` names the first number the factory would refuse. */
-export function changes(settings: Settings, draft: Draft): { body: SettingsBody; bad: NumberField | null } {
+/** What changed between the settings read and the form, as the body to send; `bad` names the first field the factory would refuse. */
+export function changes(settings: Settings, draft: Draft): { body: SettingsBody; bad: Bad | null } {
   const body: SettingsBody = {}
   if (draft.default_branch.trim() && draft.default_branch.trim() !== settings.default_branch) body.default_branch = draft.default_branch.trim()
   if (draft.merge_method !== settings.merge_method && (MERGE_METHODS as readonly string[]).includes(draft.merge_method)) body.merge_method = draft.merge_method as Settings['merge_method']
-  const labels: Labels = { ...settings.labels, trigger: draft.labels.trigger.trim(), approve: draft.labels.approve.trim(), stop: draft.labels.stop.trim(), state_prefix: draft.labels.state_prefix.trim() }
-  // A label left blank keeps its old value: every label is always sent, the two of the QA mode as they were (the QA page's work).
-  if (LABEL_KEYS.some(({ key }) => labels[key] && labels[key] !== settings.labels[key])) body.labels = { ...settings.labels, ...Object.fromEntries(Object.entries(labels).filter(([, value]) => value)) }
+  const labels: Labels = { ...settings.labels }
+  for (const key of Object.keys(draft.labels) as (keyof Labels)[]) labels[key] = draft.labels[key].trim()
+  // A label left blank keeps its old value: every label is always sent, the six together.
+  if ([...LABEL_KEYS, ...QA_LABEL_KEYS].some(({ key }) => labels[key] && labels[key] !== settings.labels[key])) body.labels = { ...settings.labels, ...Object.fromEntries(Object.entries(labels).filter(([, value]) => value)) }
   for (const key of NUMBERS) {
     const text = draft.numbers[key].trim()
     const value = Number(text)
     const [low, high] = RANGES[key]
-    const fits = key === 'cost_ceiling_usd' ? value > low && value <= high : Number.isInteger(value) && value >= low && value <= high
+    const fits = AMOUNTS.includes(key) ? value > low && value <= high : Number.isInteger(value) && value >= low && value <= high
     if (!text || !fits) return { body, bad: key }
     if (value !== settings[key]) body[key] = value
   }
+  for (const key of QA_SWITCHES) if (draft[key] !== !!settings[key]) body[key] = draft[key]
+  const pattern = draft.qa_tag_pattern.trim()
+  if (pattern.length > MAX_TAG_PATTERN) return { body, bad: 'qa_tag_pattern' }
+  if (pattern !== (settings.qa_tag_pattern ?? '')) body.qa_tag_pattern = pattern
   // A model or an effort set for a role the form does not show is kept as it is.
   const models = perRole(settings.role_models, draft.role_models)
   if (models) body.role_models = models
@@ -120,9 +154,9 @@ export function FactorySettings({ client, words, base, shown = true, onStatus }:
   const [settings, setSettings] = useState<Settings | null>(null)
   const [draft, setDraft] = useState<Draft | null>(null)
   const [thrown, setThrown] = useState<unknown>(null)
-  const [told, setTold] = useState<'nothingChanged' | { badNumber: NumberField } | null>(null)
-  // The number that sentence is about, until something is typed in it. The sentence stays: it says the range.
-  const [wrong, setWrong] = useState<NumberField | null>(null)
+  const [told, setTold] = useState<'nothingChanged' | { bad: Bad } | null>(null)
+  // The field that sentence is about, until something is typed in it. The sentence stays: it says the range.
+  const [wrong, setWrong] = useState<Bad | null>(null)
   const [busy, setBusy] = useState(false)
   const [action, setAction] = useState<Action | null>(null)
   const [outcome, setOutcome] = useState<Outcome | null | undefined>(undefined)
@@ -158,7 +192,7 @@ export function FactorySettings({ client, words, base, shown = true, onStatus }:
     const { body, bad } = changes(settings, draft)
     setWrong(bad)
     if (bad) {
-      setTold({ badNumber: bad })
+      setTold({ bad })
       return focus.refused()
     }
     if (!Object.keys(body).length) return setTold('nothingChanged')
@@ -181,10 +215,43 @@ export function FactorySettings({ client, words, base, shown = true, onStatus }:
     if (result?.ok) void read()
   }
 
-  const badText = (field: NumberField) => {
+  const badText = (field: Bad) => {
+    if (field === 'qa_tag_pattern') return words.settings.badPattern(words.settings[field], MAX_TAG_PATTERN)
     const [low, high] = RANGES[field]
-    return field === 'cost_ceiling_usd' ? words.settings.badAmount(words.settings[field], high) : words.settings.badNumber(words.settings[field], low, high)
+    return AMOUNTS.includes(field) ? words.settings.badAmount(words.settings[field], high) : words.settings.badNumber(words.settings[field], low, high)
   }
+  /** A number's field: its range, its step, and the mark while it is the one that is wrong. */
+  const numberField = (key: NumberField) => (
+    <label key={key} className="ahk-field">
+      {words.settings[key]}
+      <input
+        type="number"
+        min={RANGES[key][0]}
+        max={RANGES[key][1]}
+        step={AMOUNTS.includes(key) ? 0.5 : 1}
+        value={draft?.numbers[key] ?? ''}
+        onChange={(event) => {
+          set((before) => ({ ...before, numbers: { ...before.numbers, [key]: event.target.value } }))
+          setWrong((before) => (before === key ? null : before))
+        }}
+        {...wrongBy(wrong === key && TOLD)}
+        data-testid={`factory-settings-${key}`}
+      />
+      {AMOUNTS.includes(key) ? <span className="ahk-note">{words.cost.ceilingNote}</span> : null}
+    </label>
+  )
+  const labelField = ({ key, word }: LabelKey) => (
+    <label key={key} className="ahk-field">
+      {words.settings[word]}
+      <input type="text" value={draft?.labels[key] ?? ''} onChange={(event) => set((before) => ({ ...before, labels: { ...before.labels, [key]: event.target.value } }))} data-testid={`factory-settings-label-${key}`} />
+    </label>
+  )
+  const switchField = (key: Switch) => (
+    <label key={key} className="ahk-field ahk-f-check">
+      <input type="checkbox" checked={draft?.[key] ?? false} onChange={(event) => set((before) => ({ ...before, [key]: event.target.checked }))} data-testid={`factory-settings-${key}`} />
+      {words.settings[key]}
+    </label>
+  )
   const set = (change: (before: Draft) => Draft) => setDraft((before) => (before ? change(before) : before))
 
   const errorNotice = thrown ? <Failure data-testid="factory-settings-error">{said(thrown, words, base)}</Failure> : null
@@ -222,37 +289,32 @@ export function FactorySettings({ client, words, base, shown = true, onStatus }:
           </div>
           <div className="ahk-f-group" role="group" aria-labelledby={LABELS}>
             <h3 id={LABELS}>{words.settings.labels}</h3>
-            <div className="ahk-f-form">
-              {LABEL_KEYS.map(({ key, word }) => (
-                <label key={key} className="ahk-field">
-                  {words.settings[word]}
-                  <input type="text" value={draft.labels[key]} onChange={(event) => set((before) => ({ ...before, labels: { ...before.labels, [key]: event.target.value } }))} data-testid={`factory-settings-label-${key}`} />
-                </label>
-              ))}
-            </div>
+            <div className="ahk-f-form">{LABEL_KEYS.map(labelField)}</div>
           </div>
           <div className="ahk-f-group" role="group" aria-labelledby={LIMITS}>
             <h3 id={LIMITS}>{words.settings.limits}</h3>
+            <div className="ahk-f-form">{LIMIT_NUMBERS.map(numberField)}</div>
+          </div>
+          <div className="ahk-f-group" role="group" aria-labelledby={QA} data-testid="factory-settings-qa">
+            <h3 id={QA}>{words.settings.groupQa}</h3>
             <div className="ahk-f-form">
-              {NUMBERS.map((key) => (
-                <label key={key} className="ahk-field">
-                  {words.settings[key]}
-                  <input
-                    type="number"
-                    min={RANGES[key][0]}
-                    max={RANGES[key][1]}
-                    step={key === 'cost_ceiling_usd' ? 0.5 : 1}
-                    value={draft.numbers[key]}
-                    onChange={(event) => {
-                      set((before) => ({ ...before, numbers: { ...before.numbers, [key]: event.target.value } }))
-                      setWrong((before) => (before === key ? null : before))
-                    }}
-                    {...wrongBy(wrong === key && TOLD)}
-                    data-testid={`factory-settings-${key}`}
-                  />
-                  {key === 'cost_ceiling_usd' ? <span className="ahk-note">{words.cost.ceilingNote}</span> : null}
-                </label>
-              ))}
+              {QA_SWITCHES.map(switchField)}
+              <label className="ahk-field">
+                {words.settings.qa_tag_pattern}
+                <input
+                  type="text"
+                  value={draft.qa_tag_pattern}
+                  maxLength={MAX_TAG_PATTERN}
+                  onChange={(event) => {
+                    set((before) => ({ ...before, qa_tag_pattern: event.target.value }))
+                    setWrong((before) => (before === 'qa_tag_pattern' ? null : before))
+                  }}
+                  {...wrongBy(wrong === 'qa_tag_pattern' && TOLD)}
+                  data-testid="factory-settings-qa_tag_pattern"
+                />
+              </label>
+              {QA_NUMBERS.map(numberField)}
+              {QA_LABEL_KEYS.map(labelField)}
             </div>
           </div>
           <div className="ahk-f-group" role="group" aria-labelledby={MODELS}>
@@ -297,7 +359,7 @@ export function FactorySettings({ client, words, base, shown = true, onStatus }:
             messages={[
               told ? (
                 <Failure id={TOLD} data-testid="factory-settings-told">
-                  {told === 'nothingChanged' ? words.settings.nothingChanged : badText(told.badNumber)}
+                  {told === 'nothingChanged' ? words.settings.nothingChanged : badText(told.bad)}
                 </Failure>
               ) : null,
               errorNotice,

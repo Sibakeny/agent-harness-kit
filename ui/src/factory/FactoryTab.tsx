@@ -1,6 +1,6 @@
-// The factory's screen: five pages, one at a time. The list opens a request's
-// detail; the detail goes back to the list. Which one is shown is held by the
-// page around it (`place.ts`), whose nav names the other four:
+// The factory's screen: its pages, one at a time. The list opens a request's
+// detail, the QA page a run's; each goes back to where it came from. Which one
+// is shown is held by the page around it (`place.ts`), whose nav names the five:
 //
 //   <FactoryTab client={factoryClient(api)} approvals={approvalsClient(api)} place={useFactoryPlace()} useWords={useWords} shown={view === 'factory'} />
 
@@ -14,6 +14,8 @@ import { FactoryList } from './FactoryList'
 import { FactorySettings } from './FactorySettings'
 import { FactoryStatus } from './FactoryStatus'
 import type { FactoryPlace } from './place'
+import { QaDetail } from './QaDetail'
+import { QaPage } from './QaPage'
 import { FACTORY_NARROW_STYLES, FACTORY_STYLES } from './styles'
 import { factoryWordsFor } from './words'
 
@@ -32,10 +34,14 @@ export interface FactoryTabProps {
 export function FactoryTab({ client, approvals = null, place, useWords, shown = true }: FactoryTabProps) {
   const base = useWords()
   const words = factoryWordsFor(base)
-  const { page, opened, jumps, jump, open } = place
-  // Once opened, the create page is kept while another is shown, so a half-written request is not lost.
+  const { page, opened, jumps, jump, open, openQa } = place
+  // Once opened, the create page is kept while another is shown, so a half-written request is not lost; the QA page too, for its form.
   const [created, setCreated] = useState(false)
   if (page === 'create' && !created) setCreated(true)
+  const [qaSeen, setQaSeen] = useState(false)
+  if (page === 'qa' && !qaSeen) setQaSeen(true)
+  // The pages opened from another have a name of their own for the region, and none in the nav.
+  const label = page === 'qa-detail' ? words.qa.detailHeading : words.pages[page]
 
   // A button inside a page leads to another and goes away with its page: the focus moves to the new one, which `App` shows from its top.
   // The nav stays, so a press there keeps the focus where it is.
@@ -54,7 +60,7 @@ export function FactoryTab({ client, approvals = null, place, useWords, shown = 
         <summary>{words.about}</summary>
         <p>{words.intro}</p>
       </details>
-      <div ref={panel} tabIndex={-1} className="ahk-f-panel" role="region" aria-label={words.pages[page]} data-testid="factory-panel">
+      <div ref={panel} tabIndex={-1} className="ahk-f-panel" role="region" aria-label={label} data-testid="factory-panel">
         {page === 'list' ? <FactoryList client={client} words={words} base={base} shown={shown} onOpen={open} onCreate={() => jump('create')} onStatus={status} /> : null}
         {page === 'detail' && opened ? <FactoryDetail key={opened} client={client} approvals={approvals} words={words} base={base} id={opened} shown={shown} onBack={() => jump('list')} onStatus={status} /> : null}
         {created ? (
@@ -62,6 +68,12 @@ export function FactoryTab({ client, approvals = null, place, useWords, shown = 
             <FactoryCreate client={client} words={words} base={base} shown={shown && page === 'create'} onOpen={open} onStatus={status} />
           </div>
         ) : null}
+        {qaSeen ? (
+          <div hidden={page !== 'qa'}>
+            <QaPage client={client} words={words} base={base} shown={shown && page === 'qa'} onOpen={openQa} onStatus={status} />
+          </div>
+        ) : null}
+        {page === 'qa-detail' && opened ? <QaDetail key={opened} client={client} approvals={approvals} words={words} base={base} id={opened} shown={shown} onBack={() => jump('qa')} onStatus={status} /> : null}
         {page === 'settings' ? <FactorySettings client={client} words={words} base={base} shown={shown} onStatus={status} /> : null}
         {page === 'status' ? <FactoryStatus client={client} words={words} base={base} shown={shown} /> : null}
       </div>

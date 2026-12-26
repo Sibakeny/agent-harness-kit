@@ -4,7 +4,7 @@
 // reads it.
 
 import type { AppApi } from '@kirocrew/app-sdk'
-import type { ActionAccepted, ActionList, ApproveBody, CreateBody, FactoryStatus, RequestDetail, RequestList, RequestText, Settings, SettingsBody, TextOf } from '../factoryTypes'
+import type { ActionAccepted, ActionList, ApproveBody, CreateBody, FactoryStatus, QaBody, QaDetail, QaList, QaText, QaTextOf, RequestBody, RequestDetail, RequestList, RequestText, Settings, SettingsBody, TextOf } from '../factoryTypes'
 
 const BASE = '/apps/agent-harness-kit/api/factory'
 
@@ -30,6 +30,16 @@ export interface FactoryClient {
   saveSettings(changes: SettingsBody): Promise<ActionAccepted>
   status(): Promise<FactoryStatus>
   actions(): Promise<ActionList>
+  // The QA mode (docs/factory.md, section 17.10): the runs, one whole, its texts, and the three buttons.
+  /** Every QA run, those that need a person first, then the newest first: the backend orders them. */
+  qa(): Promise<QaList>
+  qaDetail(id: string): Promise<QaDetail>
+  /** The composed report, or the text of the pull request or tag the run is of; the factory's own copies, hidden characters marked. */
+  qaText(id: string, of: QaTextOf): Promise<QaText>
+  /** Run QA on a pull request (`#12` or `12`), a tag, a branch or a commit. The outcome names the run, in `actions()`. */
+  qaCreate(body: QaBody): Promise<ActionAccepted>
+  qaCancel(id: string): Promise<ActionAccepted>
+  qaResume(id: string): Promise<ActionAccepted>
 }
 
 /**
@@ -60,5 +70,12 @@ export function factoryClient(api: Pick<AppApi, 'get' | 'post'>): FactoryClient 
     saveSettings: (changes) => there(api.post<ActionAccepted>(`${BASE}/settings`, changes)),
     status: () => there(api.get<FactoryStatus>(`${BASE}/status`)),
     actions: () => there(api.get<ActionList>(`${BASE}/actions`)),
+    qa: () => there(api.get<QaList>(`${BASE}/qa`)),
+    qaDetail: (id) => api.get<QaDetail>(`${BASE}/qa/detail?${new URLSearchParams({ id })}`),
+    // Asked only for a run whose detail was just read, so it is the route that is missing.
+    qaText: (id, of) => there(api.get<QaText>(`${BASE}/qa/text?${new URLSearchParams({ id, of })}`)),
+    qaCreate: (body) => there(api.post<ActionAccepted>(`${BASE}/qa`, body)),
+    qaCancel: (id) => api.post<ActionAccepted>(`${BASE}/qa/cancel`, { id } satisfies RequestBody),
+    qaResume: (id) => api.post<ActionAccepted>(`${BASE}/qa/resume`, { id } satisfies RequestBody),
   }
 }
