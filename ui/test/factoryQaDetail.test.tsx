@@ -97,6 +97,46 @@ describe('QaDetail', () => {
     expect(calls.filter((call) => call.name === 'qaText').map((call) => call.args)).toEqual([[REPORTED, 'report']])
   })
 
+  it("says over the report of a tag's run where it stands with GitHub: on its way, or given up with the error, and nothing once sent", async () => {
+    const detail = example<QaDetailAnswer>('qa-detail.json')
+    detail.run.source = { ...detail.run.source, kind: 'tag', pr_number: null, tag: 'v0.3.0', url: 'https://github.com/example-org/example-app/releases/tag/v0.3.0' }
+    detail.report = 'failed'
+    detail.report_error = 'comment_on_commit: HTTP 502'
+    await show({ qaDetail: async () => detail })
+    expect(text('factory-qa-detail-report-failed')).toBe('報告は 3 回試しても GitHub に書けませんでした: comment_on_commit: HTTP 502。報告はこのページに在ります。')
+    expect(screen.getByTestId('factory-qa-detail-report-failed').getAttribute('role')).toBe('note')
+    expect(screen.queryByTestId('factory-qa-detail-report-sending')).toBeNull()
+    expect(screen.getByTestId('factory-qa-text-report').getAttribute('data-state')).toBe('recorded') // the report itself is still here
+    cleanup()
+    detail.report_error = null // a ledger that says `failed` without the error: the sentence without it
+    await show({ qaDetail: async () => detail })
+    expect(text('factory-qa-detail-report-failed')).toBe('報告は 3 回試しても GitHub に書けませんでした。報告はこのページに在ります。')
+    cleanup()
+    detail.report = 'sending'
+    await show({ qaDetail: async () => detail })
+    expect(text('factory-qa-detail-report-sending')).toBe('報告を GitHub に送っています。')
+    expect(screen.queryByTestId('factory-qa-detail-report-failed')).toBeNull()
+    cleanup()
+    for (const report of ['sent', null] as const) {
+      detail.report = report
+      await show({ qaDetail: async () => detail })
+      expect(screen.queryByTestId('factory-qa-detail-report-sending')).toBeNull()
+      expect(screen.queryByTestId('factory-qa-detail-report-failed')).toBeNull()
+      cleanup()
+    }
+    // A run from the page writes nothing to GitHub, so nothing is said of a report there, whatever the ledger holds.
+    detail.run.source = { ...detail.run.source, kind: 'page', tag: null, ref: 'feature/cost-column' }
+    detail.report = 'failed'
+    detail.report_error = 'x'
+    await show({ qaDetail: async () => detail })
+    expect(screen.queryByTestId('factory-qa-detail-report-failed')).toBeNull()
+    cleanup()
+    // In English, on a pull request's run.
+    detail.run.source = { ...detail.run.source, kind: 'pull_request', pr_number: 7, ref: null }
+    await show({ qaDetail: async () => detail }, REPORTED, 'en')
+    expect(text('factory-qa-detail-report-failed')).toBe('The report could not be posted to GitHub after three tries: x. It is on this page.')
+  })
+
   it('marks what is drawn as nothing in the report, like the plan, and counts the marks', async () => {
     const answer = example<QaText>('qa-text.json')
     answer.parts.report = `Verdict: READY${String.fromCodePoint(0x202e)}\nsee docs${String.fromCodePoint(0x200b)}/x`

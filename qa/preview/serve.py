@@ -370,16 +370,27 @@ def write_qa_record(folder: Path, runs: tuple) -> None:
 
 def report_text(run) -> str:
     """A reported run's report in the form the resident process composes it (`_qa_report` in backend/factory/resident.py):
-    what it is of, the whole run's verdict, the table of the five stages, and each stage's report in a block of code."""
-    from factory.model import STAGES
+    what it is of, the whole run's verdict and what it means, the table of the five stages, and each stage's report in a block of
+    code. A stage is named as the report names it: its plain name from the model, then its id and its role."""
+    import factory_sample as sample
+    from factory.model import QA_STAGE_NAMES, STAGES
 
+    settings = sample.SETTINGS
     source = run.source
     target = f"on pull request #{source.pr_number}" if source.pr_number is not None else f"on tag {source.tag}" if source.tag is not None else f"on {source.ref}"
-    lines = ["Written by the Agent Harness Kit software factory.", f"Run: {run.id}/report/1", "", f"QA of {run.head} {target}.", f"Verdict: {run.verdict}", "", "| Stage | Role | Verdict | Summary |", "|---|---|---|---|"]
-    lines += [f"| {one.stage} | {STAGES[one.stage]['role']} | {one.verdict} | {one.summary} |" for one in run.verdicts]
+    if source.pr_number is not None:
+        again = f"After a fix, set the label `{settings.labels.qa_trigger}` on the pull request again (take it off first when it is still on) to check the new commit."
+    elif source.tag is not None and settings.qa_tag_pattern:
+        again = "After a fix, the next tag that fits the factory's pattern is checked by itself; or run QA on a commit from the factory's page."
+    else:
+        again = "After a fix, run QA on the new commit from the factory's page."
+    means = f"READY: all five roles found this commit fit to release. NOT-READY: at least one did not; its findings are in its section below. {again} This is a report, not a review or an approval."
+    title = {stage: f"{QA_STAGE_NAMES[stage]} ({stage}, {STAGES[stage]['role']})" for stage in QA_STAGE_NAMES}
+    lines = ["Written by the Agent Harness Kit software factory.", f"Run: {run.id}/report/1", "", f"QA of {run.head} {target}.", f"Verdict: {run.verdict}", "", means, "", "| Stage | Verdict | Summary |", "|---|---|---|"]
+    lines += [f"| {title[one.stage]} | {one.verdict} | {one.summary} |" for one in run.verdicts]
     for one in run.verdicts:
-        finding = "| - | - | - | No finding. | - |" if one.verdict == "READY" else f"| 1 | Major | {one.stage} | {one.summary} | Fix it before the release. |"
-        lines += ["", f"### {one.stage} ({STAGES[one.stage]['role']})", "", "```", one.verdict, one.summary, "", "| # | Severity | Where | What | To do |", "|---|---|---|---|---|", finding, "", one.verdict, "```"]
+        finding = "| - | - | - | No finding. | - |" if one.verdict == "READY" else f"| 1 | Major | The change | {one.summary} | Fix it before the release. |"
+        lines += ["", f"### {title[one.stage]}", "", "```", one.verdict, one.summary, "", "| # | Severity | Where | What | To do |", "|---|---|---|---|---|", finding, "", one.verdict, "```"]
     return "\n".join(lines) + "\n"
 
 

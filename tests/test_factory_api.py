@@ -106,6 +106,25 @@ class ReadingTest(Refusals):
         (folder / factory_store.RECORD / "qa" / sample.QA_ID / "report.md").write_text("READY\n", encoding="utf-8")
         self.assertTrue(api.qa_detail(store, folder, sample.QA_ID, zero_cost, NOW).has_report)
         self.assertEqual(api.qa_detail(store, folder, sample.QA_ID, zero_cost, NOW).folder_path, str(folder.absolute() / "qa" / sample.QA_ID))
+        # How far the report got to GitHub, from the resident process's mirror.json: said as it is, or not at all.
+        self.assertEqual((detail.report, detail.report_error), (None, None))  # no mirror.json at all
+        mirror = folder / factory_store.RECORD / "qa" / sample.QA_ID / "mirror.json"
+        for written, expected in (
+            ('{"report": "sending"}', ("sending", None)),
+            ('{"report": "sent"}', ("sent", None)),
+            ('{"report": "failed", "report_attempts": 3, "report_error": "comment_on_commit: HTTP 502"}', ("failed", "comment_on_commit: HTTP 502")),
+            ('{"report": "failed"}', ("failed", None)),
+            ('{"report": "sent", "report_error": "stale"}', ("sent", None)),  # an error goes with `failed` alone
+            ('{"report": null, "report_attempts": 1}', (None, None)),
+            ('{"comment_id": 12, "label": "qa:ready"}', (None, None)),  # a pull request's ledger says nothing of a report
+            ('{"report": "lost"}', (None, None)),
+            ("not json", (None, None)),
+            ("[]", (None, None)),
+        ):
+            with self.subTest(written=written):
+                mirror.write_text(written, encoding="utf-8")
+                answer = api.qa_detail(store, folder, sample.QA_ID, zero_cost, NOW)
+                self.assertEqual((answer.report, answer.report_error), expected)
         listed = api.list_qa(store, zero_cost, NOW)
         self.assertEqual([to_json(dataclasses.replace(row, cost=None)) for row in listed.runs], [{**row, "cost": None} for row in example("qa-list.json")["runs"]])
         for run_id in ("qa-ffffffffffff", sample.issue_request().id, "../x", None, [], 5):

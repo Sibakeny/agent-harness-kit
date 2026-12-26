@@ -103,13 +103,14 @@ a release tag appears, five of the kit's roles check that commit, side by side
 when `max_parallel_runs` allows it and one after another at its default of 1:
 they run the project's checks, operate its screens as the repository's
 `.factory/qa.md` describes, read it for security and release readiness, and say
-`READY` or `NOT-READY`. QA checks out the pull request's code and runs it on
-your machine with your rights (its build, its checks, its product and a
-browser): by itself when the author has write permission, and for anyone else
-only after a maintainer sets `factory:qa`. The result is a comment and a label
-on the pull request, or a comment on the tagged commit, and a report on the QA
-page; QA changes no code and merges nothing
-([details](docs/running-the-factory.md#qa-mode)).
+`READY` or `NOT-READY`.
+
+QA checks out the pull request's code and runs it on your machine with your
+rights (its build, its checks, its product and a browser): by itself when the
+author has write permission, and for anyone else only after a maintainer sets
+`factory:qa`. The result is a comment and a label on the pull request, or a
+comment on the tagged commit, and a report on the QA page; QA changes no code
+and merges nothing ([details](docs/running-the-factory.md#qa-mode)).
 
 ## Install
 

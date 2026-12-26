@@ -102,6 +102,9 @@ export type QaSourceKind = (typeof QA_SOURCE_KINDS)[number]
 /** The two words a QA report begins and ends with, and the whole run's verdict: READY only when all five stages say so. */
 export const QA_VERDICTS = ['READY', 'NOT-READY'] as const
 export type QaVerdictWord = (typeof QA_VERDICTS)[number]
+/** How far the report of a tag's run got to GitHub: on its way, there, or given up after three attempts. */
+export const QA_REPORT_STATES = ['sending', 'sent', 'failed'] as const
+export type QaReportState = (typeof QA_REPORT_STATES)[number]
 /** What a `QaText` can be of: the composed report, or the text of the pull request (a tag's message) the run is of. */
 export const QA_TEXTS = ['report', 'pr'] as const
 export type QaTextOf = (typeof QA_TEXTS)[number]
@@ -467,6 +470,10 @@ export interface QaDetail {
   has_report: boolean
   /** The outcomes of the person's actions on this run, newest first. */
   outcomes: Outcome[]
+  /** How far the report of a tag's run got to GitHub, or null: a pull request's goes with its comment, a page run's goes nowhere. */
+  report: QaReportState | null
+  /** With `failed`: what GitHub answered the last time, redacted. */
+  report_error: string | null
 }
 
 /** GET /api/factory/qa/text?id=&of=: the whole report, or the text of the pull request or tag the run is of, hidden characters marked. */

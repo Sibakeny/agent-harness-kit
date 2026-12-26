@@ -997,6 +997,17 @@ class QaTests(unittest.TestCase):
         report = (world.qa_kept / "report.md").read_text(encoding="utf-8")
         self.assertIn("After a fix, run QA on the new commit from the factory's page.", report)
         self.assertNotIn("factory:qa", report)
+        # A tag checked from the page while no tag starts a run (`qa_tag_pattern` empty): the next tag is not checked by itself.
+        world = self.ready(qa_tag_pattern="")
+        world.tag("v1.1.0", HEAD_U)
+        world.tick()
+        self.assertEqual(world.store.load().qa_runs, ())
+        world.press("qa_create", target="v1.1.0")
+        world.until_qa("reported")
+        self.assertEqual((world.qa.source.kind, world.qa.source.tag), ("page", "v1.1.0"))
+        report = (world.qa_kept / "report.md").read_text(encoding="utf-8")
+        self.assertIn("After a fix, run QA on the new commit from the factory's page.", report)
+        self.assertNotIn("the next tag that fits the factory's pattern", report)
 
     def test_a_tags_report_that_github_refuses_is_sent_three_times_and_then_written_down_as_failed(self):
         world = self.ready()
@@ -1039,14 +1050,14 @@ class QaTests(unittest.TestCase):
 
     def test_the_never_section_keeps_its_code_blocks_and_sub_headings_and_ends_at_the_next_section(self):
         world = self.ready()
-        never = "## Never\n### Files\n```sh\n# a comment, not a heading\nrm -rf /tmp/ahk-qa\n```\n"
+        never = "## Never\n### Files\n```sh\n# a comment, not a heading\nrm -rf /tmp/ahk-qa\n```\n~~~\n# TILDE-FENCED-COMMENT\n~~~\n"
         world.trees.recipe_text = RECIPE.replace("## Never\n", never) + "\n## Notes\n- NOT-A-RULE\n\n# Appendix\n- NOT-A-RULE-EITHER\n"
         world.open_pr()
         world.until_qa("reported")
         self.assertTrue(world.qa.recipe)
         for run in world.host.runs.values():
             task = run["task"]
-            for kept in ("### Files", "# a comment, not a heading", "rm -rf /tmp/ahk-qa", "NEVER-WRITE-UNDER-HOME", "Never restart Kiro Crew."):
+            for kept in ("### Files", "# a comment, not a heading", "rm -rf /tmp/ahk-qa", "# TILDE-FENCED-COMMENT", "NEVER-WRITE-UNDER-HOME", "Never restart Kiro Crew."):
                 self.assertIn(kept, task)
             for left in ("NOT-A-RULE", "NOT-A-RULE-EITHER", "## Notes", "# Appendix"):
                 self.assertNotIn(left, task)

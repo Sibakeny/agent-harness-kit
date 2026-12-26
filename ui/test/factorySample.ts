@@ -82,7 +82,7 @@ export function fakeFactory(over: Partial<FactoryClient> = {}): { client: Factor
       // The other runs of the list, whole: no report and no outcomes yet.
       const row = example<QaList>('qa-list.json').runs.find((one) => one.run.id === id)
       if (!row) throw refusal(404, 'not_found', 'no such QA run')
-      return { now: whole.now, run: row.run, folder_path: whole.folder_path.replace(whole.run.folder, row.run.folder), cost: row.cost, stages: row.stages, has_report: false, outcomes: [] }
+      return { now: whole.now, run: row.run, folder_path: whole.folder_path.replace(whole.run.folder, row.run.folder), cost: row.cost, stages: row.stages, has_report: false, outcomes: [], report: null, report_error: null }
     },
     async qaText(id, of) {
       const report = example<QaText>('qa-text.json')

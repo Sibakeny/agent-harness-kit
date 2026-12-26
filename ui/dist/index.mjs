@@ -1802,9 +1802,11 @@ var lt = "~/.kiro/crew/apps/agent-harness-kit", ut = "https://github.com/Sibaken
 			tagHeading: "tag の文",
 			textUnreadable: "工場の写しを画面に出せません。記録のフォルダで、ファイルの権限、文字コード（UTF-8）、大きさ（1 MB まで）を確かめてください。",
 			textNone: "工場の記録に、この文の写しがまだありません。",
-			cancelConfirm: (e) => e === "page" ? "この QA の実行を取り消しますか。工場はこの実行に何もしなくなります。GitHub には何も書きません。動いている役は、止められる始め方なら工場が止めます。" : e === "tag" ? "この QA の実行を取り消しますか。工場はこの実行に何もしなくなります。GitHub には何も書きません（tag の commit へのコメントは、報告ができた時にだけ書きます）。動いている役は、止められる始め方なら工場が止めます。" : "この QA の実行を取り消しますか。工場はこの実行に何もしなくなり、PR の進み具合のコメントは「取り消し」に変わり、QA のラベルは外れます。動いている役は、止められる始め方なら工場が止めます。",
+			cancelConfirm: (e) => e === "page" ? "この QA の実行を取り消しますか。工場はこの実行に何もしなくなります。GitHub には何も書きません。動いている役は、止められる始め方なら工場が止めます。" : e === "tag" ? "この QA の実行を取り消しますか。工場はこの実行に何もしなくなります。GitHub には何も書きません（tag の commit へのコメントは、報告ができた時にだけ書きます）。動いている役は、止められる始め方なら工場が止めます。" : "この QA の実行を取り消しますか。工場はこの実行に何もしなくなり、PR の進み具合のコメントは「取り消し」に変わり、QA のラベルは外れます（その PR にもっと新しい実行があれば、ラベルはそちらの物なので残ります）。動いている役は、止められる始め方なら工場が止めます。",
 			eventCreated: "QA の実行を記録した",
 			ceilingSetting: "この実行の上限は、「設定」の「QA の実行 1 件の費用の上限（ドル）」です。",
+			reportSending: "報告を GitHub に送っています。",
+			reportFailed: (e) => `報告は 3 回試しても GitHub に書けませんでした${e ? `: ${e}` : ""}。報告はこのページに在ります。`,
 			checked: (e) => `検分するのは commit ${e} です。`,
 			base: "差分の比べ先",
 			startedBy: "始めたのは",
@@ -2534,9 +2536,11 @@ var lt = "~/.kiro/crew/apps/agent-harness-kit", ut = "https://github.com/Sibaken
 			tagHeading: "The tag message",
 			textUnreadable: "The factory's copy cannot be shown. In the record folder, check its permissions, that it is UTF-8 text, and that it is at most 1 MB.",
 			textNone: "The factory's record has no copy of this text yet.",
-			cancelConfirm: (e) => e === "page" ? "Cancel this QA run? The factory does nothing more for it. Nothing is written to GitHub. A role that is running is stopped by the factory where the way it was started allows that." : e === "tag" ? "Cancel this QA run? The factory does nothing more for it. Nothing is written to GitHub: a tag run gets its one comment on the commit only when its report is sent. A role that is running is stopped by the factory where the way it was started allows that." : "Cancel this QA run? The factory does nothing more for it; the progress comment on the pull request says so, and the QA label is taken off. A role that is running is stopped by the factory where the way it was started allows that.",
+			cancelConfirm: (e) => e === "page" ? "Cancel this QA run? The factory does nothing more for it. Nothing is written to GitHub. A role that is running is stopped by the factory where the way it was started allows that." : e === "tag" ? "Cancel this QA run? The factory does nothing more for it. Nothing is written to GitHub: a tag run gets its one comment on the commit only when its report is sent. A role that is running is stopped by the factory where the way it was started allows that." : "Cancel this QA run? The factory does nothing more for it; the progress comment on the pull request says so, and the QA label is taken off unless a newer run of the pull request owns it. A role that is running is stopped by the factory where the way it was started allows that.",
 			eventCreated: "QA run recorded",
 			ceilingSetting: "The ceiling of this run is \"Cost ceiling per QA run (US dollars)\" in Settings.",
+			reportSending: "Posting the report to GitHub.",
+			reportFailed: (e) => `The report could not be posted to GitHub after three tries${e ? `: ${e}` : ""}. It is on this page.`,
 			checked: (e) => `Commit ${e} is checked.`,
 			base: "Diff against",
 			startedBy: "Started by",
@@ -6555,6 +6559,18 @@ function df({ client: e, approvals: t = null, words: r, base: i, id: a, shown: o
 				className: "ahk-card",
 				children: [
 					/* @__PURE__ */ g("h2", { children: r.qa.reportHeading }),
+					G.kind !== "page" && u.report === "sending" ? /* @__PURE__ */ g("p", {
+						className: "ahk-note",
+						"data-testid": "factory-qa-detail-report-sending",
+						children: r.qa.reportSending
+					}) : null,
+					G.kind !== "page" && u.report === "failed" ? /* @__PURE__ */ g("p", {
+						className: "ahk-notice",
+						"data-tone": "warn",
+						role: "note",
+						"data-testid": "factory-qa-detail-report-failed",
+						children: r.qa.reportFailed(u.report_error)
+					}) : null,
 					u.has_report ? /* @__PURE__ */ g(uf, {
 						of: "report",
 						read: F,
@@ -8730,6 +8746,7 @@ var n_ = "var(--text-strong, var(--text))", r_ = {
 .ahk-notice { border: 1px solid var(--ahk-line); border-radius: 10px; padding: 10px 12px; margin: 0 0 12px; font-size: 13px; background: var(--ahk-card); color: var(--text); }
 .ahk-card .ahk-notice { background: var(--ahk-inset); }
 .ahk-notice[data-tone="error"] { border-color: var(--danger); box-shadow: inset 3px 0 0 var(--danger); }
+.ahk-notice[data-tone="warn"] { border-color: var(--warn, var(--danger)); box-shadow: inset 3px 0 0 var(--warn, var(--danger)); }
 .ahk-failure { overflow-wrap: anywhere; }
 .ahk-card .ahk-failure { margin: 6px 0; }
 .ahk-notice[data-tone="ok"] { border-color: var(--ok, var(--border-strong, var(--border))); box-shadow: inset 3px 0 0 var(--ok, var(--border-strong, var(--border))); }

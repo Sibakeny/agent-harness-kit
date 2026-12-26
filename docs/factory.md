@@ -761,7 +761,7 @@ cd <app>/backend && python3 -m factory.resident --data <app>/data --repo owner/n
 - 段 1 と段 2 の役は、`qa/<run id>/` の互いの物を読めるが、工場が置く物（`record/qa/<run id>/`）は書けない。段 2 が読む `qa-function.md` は役の物で、書き換えられうる（§11 の「役が自分で書く物は、役の物」と同じ限界）。
 - 報告の言葉は、レシピの言葉。レシピが無ければ英語。
 - **生きている `qa_function` は、全実行を通して 1 つまで**（手順 5。ほかの実行の `qa_function` が `starting` か `running` なら、この実行の `qa_function` は起動せず、ほかの 2 工程は起動する）。製品の port とブラウザを、2 つの実行で取り合わないため。
-- **5 つの task 文に共通の文が 2 つ。** 「これは code のレビューではない。所見は、リリースを止める事か、使う人に見える影響を、証拠と共に名指す物。書き方、構成、実装の選び方は所見ではない。」と、「始めた物（サーバー、ブラウザ、子プロセス）は、終わる前に止める。失敗した時も。」。レシピの `## Never` の節は、task 文にそのまま写す（既定ブランチの保守者の文なので、データではなく決まりとして渡す、唯一の物。§11 の例外。2 KB で切り、伏せ字を通す。`briefs.task` の引数 `never`）。節は、行頭の `# ` か `## ` の次の見出しまで（`resident._never_of`）: ``` の枠の中の行は見出しに数えず（シェルの `# comment` はそのまま）、`###` 以下の小見出しは節の中。
+- **5 つの task 文に共通の文が 2 つ。** 「これは code のレビューではない。所見は、リリースを止める事か、使う人に見える影響を、証拠と共に名指す物。書き方、構成、実装の選び方は所見ではない。」と、「始めた物（サーバー、ブラウザ、子プロセス）は、終わる前に止める。失敗した時も。」。レシピの `## Never` の節は、task 文にそのまま写す（既定ブランチの保守者の文なので、データではなく決まりとして渡す、唯一の物。§11 の例外。2 KB で切り、伏せ字を通す。`briefs.task` の引数 `never`）。節は、行頭の `# ` か `## ` の次の見出しまで（`resident._never_of`）: ``` か ~~~ の枠の中の行は見出しに数えず（シェルの `# comment` はそのまま）、`###` 以下の小見出しは節の中。
 
 ### 17.3 レシピ `.factory/qa.md`
 
@@ -945,7 +945,7 @@ worktree が作れなかった回（GitHub が答えない、commit が取れな
 | 口 | 何 |
 |---|---|
 | `GET /api/factory/qa` | QA の実行の一覧 → `QaList`（1 件 1 行 `QaRow`: `run`（対象、head、状態、総合の判定、時刻を持つ）、`cost`、`stages`（今の状態で動く工程）。並びは API が決める: 要注意が先、次に新しい順） |
-| `GET /api/factory/qa/detail?id=` | 1 件の全部 → `QaDetail`（`run` に 5 工程の判定と要約、PR か tag へのリンク、要注意、実行、出来事。`has_report` は報告の有無、`cost`、`stages`、`outcomes`） |
+| `GET /api/factory/qa/detail?id=` | 1 件の全部 → `QaDetail`（`run` に 5 工程の判定と要約、PR か tag へのリンク、要注意、実行、出来事。`has_report` は報告の有無、`cost`、`stages`、`outcomes`。`report` は `mirror.json` の `report`（`sending`、`sent`、`failed`、それ以外は null。§17.5）、`report_error` は `failed` の伏せ字にした誤り） |
 | `GET /api/factory/qa/text?id=&of=report\|pr` | 報告の全文、または PR の題名と本文か tag の文（見えない文字の印付き。§4） → `QaText`（`status` は `recorded`、`unreadable`、`none` だけ。工場自身の写しなので `changed` は無い） |
 | `POST /api/factory/qa` `{target}` | 画面から走らせる（Action `qa_create`。`QaBody`） |
 | `POST /api/factory/qa/cancel` `{id}` | 取り消す（`qa_cancel`） |
@@ -953,7 +953,7 @@ worktree が作れなかった回（GitHub が答えない、commit が取れな
 | `GET/POST /api/factory/settings` | §17.8 の項目が増える |
 
 - 答えの形は Python と TypeScript の両方（`QaSource`、`QaRun`、`QaRow`、`QaList`、`QaDetail`、`QaText`、`QaBody`。名前の一覧は `QA_STATES`、`QA_SOURCE_KINDS`）。見本は `tests/fixtures/factory/api/qa-*.json`。
-- 画面「QA」は、主ナビの「工場」の下、「依頼を作る」の次。工場のページは 6 つになる（依頼の一覧、依頼を作る、依頼の詳細、QA、設定、工場の状態）。QA のページの並びは、フォーム「QA を走らせる」（`target` 1 欄と送るボタン。送った後は「工場が受け取るまで待っている」と、`settled` の結果）、一覧（対象、head の先頭 12 桁、状態、総合の判定、費用、いつ。要注意が先、次に新しい順。5 秒ごとに読み直す）、一覧から開く詳細（ナビは「QA」のまま。5 工程の判定と要約の表、報告の全文、PR か tag へのリンク、要注意の枠と「再開」「取り消し」、実行の表、費用）。設定のページに「QA」の組（§17.8 の 7 項目）。「工場」の横の数は、`needs_attention` の QA の実行も数える。開始の許可の枠（§11 の 5 条件）は QA の実行にも出す: `ui/src/factory/approvals.ts` は今 `request.id` から 1 行目を組むので、QA の詳細では `Factory run: <run id>/-/<工程>/<attempt>` を組むように変える。フォームには、検分する code が持ち主のアカウントで動く事（外の人の PR も）を、はっきり書く。
+- 画面「QA」は、主ナビの「工場」の下、「依頼を作る」の次。工場のページは 6 つになる（依頼の一覧、依頼を作る、依頼の詳細、QA、設定、工場の状態）。QA のページの並びは、フォーム「QA を走らせる」（`target` 1 欄と送るボタン。送った後は「工場が受け取るまで待っている」と、`settled` の結果）、一覧（対象、head の先頭 12 桁、状態、総合の判定、費用、いつ。要注意が先、次に新しい順。5 秒ごとに読み直す）、一覧から開く詳細（ナビは「QA」のまま。5 工程の判定と要約の表、報告の全文、PR か tag へのリンク、要注意の枠と「再開」「取り消し」、実行の表、費用。報告の上に 1 行、tag か PR の実行で `report` が `sending` なら「報告を GitHub に送っています」、`failed` なら「報告は 3 回試しても GitHub に書けませんでした: <誤り>。報告はこのページに在ります」。`sent` と null では何も出さず、画面から頼んだ実行にも出さない）。設定のページに「QA」の組（§17.8 の 7 項目）。「工場」の横の数は、`needs_attention` の QA の実行も数える。開始の許可の枠（§11 の 5 条件）は QA の実行にも出す: `ui/src/factory/approvals.ts` は今 `request.id` から 1 行目を組むので、QA の詳細では `Factory run: <run id>/-/<工程>/<attempt>` を組むように変える。フォームには、検分する code が持ち主のアカウントで動く事（外の人の PR も）を、はっきり書く。
 - 言葉は `ui/src/factory/words.ts` の 2 表に足す（状態、工程、起点、判定、ページの文）。
 
 ### 17.11 安全の規則（QA）
@@ -977,7 +977,6 @@ worktree が作れなかった回（GitHub が答えない、commit が取れな
 - `--repo` のほかのリポジトリの QA。
 - GitHub の Checks や commit status として判定を出す事。コメントとラベルだけ。
 - 画面の操作を、レシピの無いリポジトリで役に探させる事。レシピが無ければ、画面は見ない。
-- tag の報告が GitHub に送れなかった事（`mirror.json` の `report: failed`。§17.5）を画面に出す事。`QaDetail` の欄と TypeScript の型を一緒に足す時に。それまではログと工場の状態の警告（`github_unreachable`）で分かる。
 
 ### 17.13 部品の分担
 
