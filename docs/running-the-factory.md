@@ -509,6 +509,91 @@ Nobody has run the factory with a real fine-grained token yet. GitHub's list of
 permissions does not name Workflows for a merge, and nobody has tried it with a
 pull request that changes `.github/workflows`.
 
+## QA mode
+
+The factory has a second kind of work. A QA run takes one commit of your
+repository and has five of the kit's roles look at it at the same time, to say
+whether it is of release quality. It is not the review of a unit: it changes no
+code, pushes nothing, merges nothing, closes nothing and approves nothing. What
+comes out is a report on the QA page and, for a pull request or a tag, one
+comment and a label on GitHub. Nobody is asked anything; the permission to start
+a role that Kiro Crew asks for applies as it does to a request.
+
+**What starts a run.** Each run is of one target at one commit.
+
+- A pull request is opened (not as a draft), marked ready for review, or
+  reopened, and its author is a person with write permission or more. Bots,
+  Dependabot among them, start nothing. A new push to the pull request does not
+  start a run by itself. The factory's own pull requests (`factory/...`
+  branches) are skipped unless the setting `qa_factory_prs` is on. Turn this
+  trigger off with `qa_on_pull_requests`.
+- Someone with write permission puts the label `factory:qa` on a pull request.
+  This runs on the commit the pull request had when the label was put on, also
+  when an earlier commit was checked before, and also when the author is an
+  outside contributor. A push after the label makes it stale: nothing runs, and
+  the log says so; label again. It is
+  the only way an outside contributor's pull request is checked: the roles run
+  that code under your account, so a maintainer has to ask for it. To run
+  again after a push, take the label off and put it back.
+- A new tag whose name fits `qa_tag_pattern` (`v*` by default; empty turns it
+  off). The first time the factory runs with this on, it only remembers the
+  tags that exist.
+- The form "Run QA" on the QA page: a pull request number, a tag name, a
+  branch or a commit. A run from the page reports to the page only.
+
+On the first tick, pull requests that are already open are only noted, not
+checked, and so is one whose opening is older than a day when the factory
+reads it. Put the label on the ones you want checked.
+
+**What the roles do.** Three run side by side: `ahk-quality` runs the project's
+whole check command, starts the product as the recipe says, operates every flow
+in a browser and takes a screenshot of each; `ahk-devsecops` reads the tree and
+the commits for secrets, audits the dependencies and looks for weakened checks
+or changed permissions; `ahk-pipeline-deploy` checks that version, release
+notes, docs, manifest and kept build artifacts agree with the change and that
+the CI of the commit is green. Then two more read what the first three wrote and
+the screenshots: `ahk-design` with a user's eyes (is the next step clear, is
+the text legible in both languages, does it respect reduced motion), and
+`ahk-product-lead` for whether the commit delivers what the pull request or the
+tag promises and whether README, docs and spec agree with what was seen. Each
+writes one file whose first and last line is `READY` or `NOT-READY`. The run
+is `READY` only when all five are.
+
+**The recipe.** The roles learn how to start and operate your product from
+`.factory/qa.md` in your repository, read from the default branch, never from
+the commit under check, so that a pull request cannot change what the roles
+run. It has four headings:
+
+- `## Start`: how to start the product for QA (commands, URL, what to wait
+  for, how to stop it), and the command that drives a browser and takes a
+  screenshot.
+- `## Flows`: numbered; for each, the steps to operate and what must be seen.
+- `## Release`: what a release means here: the version file, release notes,
+  kept build artifacts, store listing.
+- `## Never`: what a QA role must never do on this repository.
+
+Without the file, `ahk-quality` runs the check command, reads the code and says
+that no screen was operated.
+
+**What it writes.** For a pull request: one comment when the run starts (`QA is
+checking <commit>`), replaced with the report when it ends, and one label,
+`qa:checking` while it runs and then `qa:ready` or `qa:not-ready`. For a tag:
+one comment on the tagged commit with the report. For a run from the page:
+nothing on GitHub. The report has a table with the five verdicts and each
+role's file, with secrets taken out. These writes count against the hourly
+budget `github_writes_per_hour`. A run stops as "Needs attention" for the same
+reasons as a request (a role that keeps failing or runs longer than
+`qa_stage_timeout_seconds`, an hour by default, the cost ceiling
+`qa_cost_ceiling_usd`, a start that was not allowed), and you resume or cancel
+it on the QA page. A pull request that is closed without a merge cancels its
+run.
+
+**What it never does.** It does not touch the pull request's branch: the roles
+work in a checkout of their own, with no branch to push. It does not fix what
+it finds; ask for that as a request. It does not gate the factory's own merges,
+and it does not run on pull requests whose author has no write permission
+unless a maintainer labels them.
+
 ## What it does not do
 
 - Close the issue, or notice that a merged pull request was reverted.
