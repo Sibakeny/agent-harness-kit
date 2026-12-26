@@ -97,6 +97,15 @@ The Factory view shows where each request stands, its plan, its pull requests,
 its cost, and what waits for you. There you send, approve, resume and cancel
 requests. The work itself needs [a program that you start](#run-the-factory).
 
+The factory also has a QA mode. When a pull request is opened by someone with
+write permission, when a maintainer puts the label `factory:qa` on one, or when
+a release tag appears, five of the kit's roles check that commit at once: they
+run the project's checks, operate its screens as the repository's `.factory/qa.md`
+describes, read it for security and release readiness, and say `READY` or
+`NOT-READY`. The result is a comment and a label on the pull request, or a
+comment on the tagged commit, and a report on the QA page; QA changes no code
+and merges nothing ([details](docs/running-the-factory.md#qa-mode)).
+
 ## Install
 
 It needs Kiro Crew 0.16.1 or later.
