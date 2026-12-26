@@ -87,8 +87,9 @@ describe('QaDetail', () => {
     expect(report.getAttribute('data-state')).toBe('recorded')
     const pre = report.querySelector('pre')!
     expect(pre.textContent).toContain('Verdict: READY')
-    expect(pre.textContent).toContain('<details><summary>qa_function (ahk-quality)</summary>') // characters, not HTML
-    expect(pre.querySelector('details')).toBeNull()
+    expect(pre.textContent).toContain('| qa_function | ahk-quality | READY |') // the Markdown as characters
+    expect(pre.textContent).toContain('### qa_function (ahk-quality)')
+    expect(pre.querySelector('table, h3, details')).toBeNull() // not drawn as HTML
     expect(report.querySelector('summary')!.textContent).toContain('報告')
     expect(calls.filter((call) => call.name === 'qaText').map((call) => call.args)).toEqual([[REPORTED, 'report']])
   })
