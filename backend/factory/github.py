@@ -452,6 +452,11 @@ class GitHub(GitHubApi):
             with _shape(f"pull request {number}"):
                 if pull["state"] != "open":
                     continue
+                # A `committed` entry stands where the commit's own date puts it, and the pusher sets that date. On a fork, whose
+                # author may push a backdated commit, the label is stale too once the fork was pushed to after it (the server's time).
+                head_repo = pull["head"].get("repo") or {}
+                if not _same(head_repo.get("full_name"), self.repo) and head_repo.get("pushed_at") is not None:
+                    stale = stale or _iso(head_repo["pushed_at"]) > event.at
                 found.append(QaLabel(event, pull["head"]["sha"], _name(pull["html_url"]), (pull["title"] or "")[:512], stale))
         return sorted(found, key=lambda one: (one.event.at, one.event.event_id))
 

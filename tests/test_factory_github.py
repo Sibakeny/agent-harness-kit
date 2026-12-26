@@ -106,7 +106,7 @@ class Gh:
         """A pull request; GitHub lists it as an issue too, with a `pull_request` key."""
         self.pulls[number] = {
             "number": number, "html_url": f"https://github.com/{self.repo}/pull/{number}", "state": state, "draft": draft, "merged_at": None,
-            "merge_commit_sha": "e" * 40, "head": {"ref": branch, "sha": head, "repo": {"full_name": repo or self.repo}},
+            "merge_commit_sha": "e" * 40, "head": {"ref": branch, "sha": head, "repo": {"full_name": repo or self.repo, "pushed_at": stamp(at)}},
             "base": {"ref": base or self.default_branch}, "title": title, "body": body, "user": {"login": author, "type": author_type},
             "created_at": stamp(at), "updated_at": stamp(at),
         }
@@ -418,9 +418,12 @@ class GitHubOnGh(GitHub):
         for index in range(total):
             self.gh.add_run(head, failed[index] if index < len(failed) else f"other {index}", "failure" if index < len(failed) else "success")
 
-    def push(self, number, head):
+    def push(self, number, head, backdated=False):
         self.gh.pulls[number]["head"]["sha"] = head
+        self.gh.pulls[number]["head"]["repo"]["pushed_at"] = stamp(self.now)
         self.gh.entry(number, "committed", self.now, sha=head)
+        if backdated:  # GitHub places the entry by the commit's own date, which the pusher chose: here, before everything else
+            self.gh.timelines[number].insert(0, self.gh.timelines[number].pop())
 
     def close(self, number):
         self.gh.pulls[number]["state"] = "closed"
@@ -428,8 +431,8 @@ class GitHubOnGh(GitHub):
             self.gh.issues[number]["state"] = "closed"
 
     def add_pull_request(self, number, title="A change", body="What changes.", author="author", author_type="User", permission="write",
-                         branch="feature", head=HEAD_1, draft=False, at=None, base="main"):
-        self.gh.add_pull(number, branch, head, draft=draft, base=base, title=title, body=body, author=author, author_type=author_type,
+                         branch="feature", head=HEAD_1, draft=False, at=None, base="main", fork=None):
+        self.gh.add_pull(number, branch, head, repo=fork, draft=draft, base=base, title=title, body=body, author=author, author_type=author_type,
                          permission=permission, at=self.now if at is None else at)
         return self.pr(number)
 
@@ -443,6 +446,7 @@ class GitHubOnGh(GitHub):
 
     def force_push(self, number, head):
         self.gh.pulls[number]["head"]["sha"] = head
+        self.gh.pulls[number]["head"]["repo"]["pushed_at"] = stamp(self.now)
         self.gh.entry(number, "head_ref_force_pushed", self.now)
 
     def add_tag(self, name, sha, message=""):
