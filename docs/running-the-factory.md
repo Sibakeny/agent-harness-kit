@@ -521,12 +521,18 @@ pull request that changes `.github/workflows`.
 ## QA mode
 
 The factory has a second kind of work. A QA run takes one commit of your
-repository and has five of the kit's roles look at it at the same time, to say
-whether it is of release quality. It is not the review of a unit: it changes no
-code, pushes nothing, merges nothing, closes nothing and approves nothing. What
-comes out is a report on the QA page and, for a pull request or a tag, one
-comment and a label on GitHub. Nobody is asked anything; the permission to start
-a role that Kiro Crew asks for applies as it does to a request.
+repository and has five of the kit's roles look at it, to say whether it is of
+release quality. It is not the review of a unit: it changes no code, pushes
+nothing, merges nothing, closes nothing and approves nothing. What comes out is
+a report on the QA page and, for a pull request or a tag, one comment and a
+label on GitHub. Nobody is asked anything; the permission to start a role that
+Kiro Crew asks for applies as it does to a request.
+
+It is on whenever the factory runs; the settings below narrow it. Each run
+starts five roles and stops at `qa_cost_ceiling_usd`, 10 US dollars by default;
+the run's cost is on its page. The roles run side by side only when
+`max_parallel_runs` allows; at its default of 1 they run one after another,
+after the requests' work.
 
 **What starts a run.** Each run is of one target at one commit.
 
@@ -554,7 +560,8 @@ On the first tick, pull requests that are already open are only noted, not
 checked, and so is one whose opening is older than a day when the factory
 reads it. Put the label on the ones you want checked.
 
-**What the roles do.** Three run side by side: `ahk-quality` runs the project's
+**What the roles do.** Three go first, side by side where `max_parallel_runs`
+allows it: `ahk-quality` runs the project's
 whole check command, starts the product as the recipe says, operates every flow
 in a browser and takes a screenshot of each; `ahk-devsecops` reads the tree and
 the commits for secrets, audits the dependencies and looks for weakened checks
@@ -565,8 +572,9 @@ the screenshots: `ahk-design` with a user's eyes (is the next step clear, is
 the text legible in both languages, does it respect reduced motion), and
 `ahk-product-lead` for whether the commit delivers what the pull request or the
 tag promises and whether README, docs and spec agree with what was seen. Each
-writes one file whose first and last line is `READY` or `NOT-READY`. The run
-is `READY` only when all five are.
+gives one report whose first and last line is `READY` or `NOT-READY` (two of
+the roles have no file-writing tool, so the factory writes their answer down).
+The run is `READY` only when all five are.
 
 **The recipe.** The roles learn how to start and operate your product from
 `.factory/qa.md` in your repository, read from the default branch, never from
@@ -580,6 +588,26 @@ run. It has four headings:
 - `## Release`: what a release means here: the version file, release notes,
   kept build artifacts, store listing.
 - `## Never`: what a QA role must never do on this repository.
+
+The smallest recipe looks like this; one line under each heading is enough to
+begin with:
+
+```markdown
+## Start
+1. `npm start` serves the app at `http://127.0.0.1:3000`; stop it with `kill $(cat /tmp/app.pid)`.
+
+## Flows
+1. Open the home page: the heading reads "Orders" and the list has at least one row.
+
+## Release
+- `package.json` has a version above the last tag, and `CHANGELOG.md` names it.
+
+## Never
+- Never push, never comment on GitHub, never write outside the checkout and `/tmp`.
+```
+
+A full one is this repository's own `.factory/qa.md`, with
+`qa/preview/README.md` explaining the tools it uses.
 
 Without the file, `ahk-quality` runs the check command, reads the code and says
 that no screen was operated.

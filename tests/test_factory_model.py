@@ -389,6 +389,17 @@ class TypeScriptTest(unittest.TestCase):
             self.assertEqual(set(re.findall(r"^\s+(\w+)\??:", block.group(1), re.M)), expected, name)
 
 
+class QaTargetTest(unittest.TestCase):
+    """The page's `target` is checked before GitHub is asked anything with it (`docs/factory.md`, section 17.1)."""
+
+    def test_a_target_is_letters_digits_and_four_signs_without_a_dot_dot_or_an_option(self):
+        for good in ("#12", "12", "v1.2.3", "feature/x-y_z.1", "a" * 40, "a" * 200):
+            self.assertEqual(model.check_qa_target(good), good)
+        for bad in ("", "a b", "-x", "/x", "x/", "a..b", "..", "v1..v2", "x@{1}", "HEAD@", "a" * 201, 12, None):
+            with self.subTest(bad=bad), self.assertRaises(model.Malformed):
+                model.check_qa_target(bad)
+
+
 class DesignDocumentTest(unittest.TestCase):
     """docs/factory.md names every state, stage, event kind, label and reason the code has, so the two cannot drift silently."""
 

@@ -99,12 +99,17 @@ requests. The work itself needs [a program that you start](#run-the-factory).
 
 The factory also has a QA mode. When a pull request is opened by someone with
 write permission, when a maintainer puts the label `factory:qa` on one, or when
-a release tag appears, five of the kit's roles check that commit at once: they
-run the project's checks, operate its screens as the repository's `.factory/qa.md`
-describes, read it for security and release readiness, and say `READY` or
-`NOT-READY`. The result is a comment and a label on the pull request, or a
-comment on the tagged commit, and a report on the QA page; QA changes no code
-and merges nothing ([details](docs/running-the-factory.md#qa-mode)).
+a release tag appears, five of the kit's roles check that commit, side by side
+when `max_parallel_runs` allows it and one after another at its default of 1:
+they run the project's checks, operate its screens as the repository's
+`.factory/qa.md` describes, read it for security and release readiness, and say
+`READY` or `NOT-READY`. QA checks out the pull request's code and runs it on
+your machine with your rights (its build, its checks, its product and a
+browser): by itself when the author has write permission, and for anyone else
+only after a maintainer sets `factory:qa`. The result is a comment and a label
+on the pull request, or a comment on the tagged commit, and a report on the QA
+page; QA changes no code and merges nothing
+([details](docs/running-the-factory.md#qa-mode)).
 
 ## Install
 
@@ -272,6 +277,11 @@ what you can do ([every step](docs/running-the-factory.md#what-happens)).
 - **A role with a shell has to use it without being asked.** Where Kiro Crew is
   set to ask before an agent uses a tool, the factory stops the request at the
   first such role and says so.
+- **QA runs the pull request's code.** When someone with write permission opens
+  a pull request, or a maintainer sets `factory:qa` on one, the QA roles check
+  out that commit and run its build, its checks, its product and a browser on
+  your machine, with your rights. For anyone else's pull request nothing runs
+  until a maintainer sets the label: read the change before you do.
 
 ### What it needs
 

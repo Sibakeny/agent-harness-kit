@@ -23,9 +23,9 @@ from unittest import mock
 import backend_path  # noqa: F401
 
 import kit
-from factory import api, machine, resident, runner
+from factory import api, machine, resident, runner, texts
 from factory.disk_store import DiskStore
-from factory.model import STAGES, Action, Cost, Settings, empty_state
+from factory.model import QA_STAGE_NAMES, STAGES, Action, Cost, Settings, empty_state
 from factory.ports import MIRROR_WRITES, STATE_MOVING_WRITES, BranchProtection, FakeGitHub, GitHubError, WriteBudget, WriteDeferred, zero_cost
 from factory.redact import Redactor
 from factory.store import RECORD, MemoryStore, StaleState
@@ -579,13 +579,15 @@ class QaTests(unittest.TestCase):
         self.assertEqual(report, (world.qa_kept / "report-github.md").read_text(encoding="utf-8"))
         page = (world.qa_kept / "report.md").read_text(encoding="utf-8")  # the same report for the page, as plain Markdown
         self.assertEqual(page.split("\n")[:8], report.split("\n")[:8])
-        self.assertIn("| qa_function | ahk-quality | READY | SUMMARY-OF-qa_function |", page)
-        self.assertIn("| qa_function | ahk-quality | READY | <code>SUMMARY&#45;OF&#45;qa&#95;function</code> |", report)
+        self.assertIn("| Stage | Verdict | Summary |\n|---|---|---|\n| Does it work (qa_function, ahk-quality) | READY | SUMMARY-OF-qa_function |", page)
+        self.assertIn("| Does it work (qa_function, ahk-quality) | READY | <code>SUMMARY&#45;OF&#45;qa&#95;function</code> |", report)
         for sign in ("&#", "<code>", "<details>", "</details>", "<summary>"):
             self.assertNotIn(sign, page)
         self.assertEqual(page.count("\n### "), 5)
         for stage in QA_WAY:
-            self.assertIn(f"### {stage.split('/')[1]} ({STAGES[stage.split('/')[1]]['role']})", page)
+            name = stage.split("/")[1]
+            self.assertIn(f"### {QA_STAGE_NAMES[name]} ({name}, {STAGES[name]['role']})", page)
+            self.assertIn(f"<details><summary>{QA_STAGE_NAMES[name]} ({name}, {STAGES[name]['role']})</summary>", report)
         self.assertIn(f"Run: {run.id}/report/1", report)
         self.assertIn(f"QA of {HEAD_A} on pull request #7.", report)
         self.assertIn("Verdict: READY", report)
@@ -904,7 +906,7 @@ class QaTests(unittest.TestCase):
         self.assertEqual(world.hub.issue_labels[7], {"qa:not-ready"})
         report = (world.qa_kept / "report.md").read_text(encoding="utf-8")
         self.assertIn("Verdict: NOT-READY", report)
-        self.assertIn("| qa_release | ahk-pipeline-deploy | NOT-READY |", report)
+        self.assertIn("| Shape of a release (qa_release, ahk-pipeline-deploy) | NOT-READY |", report)
         self.assertEqual(world.host.labels(), QA_WAY)  # a NOT-READY is a report, not a failure: nothing is done again
 
     def test_a_report_out_of_form_is_done_again_and_a_run_that_keeps_failing_waits_for_a_person(self):
@@ -915,7 +917,11 @@ class QaTests(unittest.TestCase):
         run = world.qa
         self.assertEqual((run.attention.reason, run.resume_to), ("run_failed_repeatedly", "checking"))
         self.assertEqual([one.status for one in run.runs if one.stage == "qa_security"], ["failed", "failed"])
-        self.assertIn("QA stopped and waits for a person on the factory's page. Why: `run_failed_repeatedly`.", world.qa_comment())
+        comment = world.qa_comment()
+        self.assertIn(f"QA of {HEAD_A} stopped: a role failed again and again. qa_security, attempt 2: the run ended with an error", comment)
+        self.assertIn("The person who runs the factory sees this on its QA page and resumes or cancels the check there; the label `qa:checking` stays on until then.", comment)
+        self.assertIn(resident.BEFORE_RESUMING_QA["run_failed_repeatedly"], comment)
+        self.assertNotIn("run_failed_repeatedly", comment)  # the reason in plain words, not by its name
         self.assertEqual(world.hub.issue_labels[7], {"qa:checking"})
         wrong = world.press("qa_cancel", qa_run_id="qa-000000000000")
         early = world.press("qa_resume", qa_run_id=run.id)
@@ -966,6 +972,135 @@ class QaTests(unittest.TestCase):
         self.assertIn(resident.MATERIALS_FAILED, run.attention.detail)
         self.assertEqual(world.host.runs, {})  # no role was started
         self.assertEqual(world.hub.issue_labels[7], {"qa:checking"})
+
+    def test_the_report_says_what_its_verdict_means_and_how_a_fix_is_checked_for_each_kind_of_target(self):
+        world = self.ready()
+        world.open_pr()
+        world.until_qa("reported")
+        lines = (world.qa_kept / "report.md").read_text(encoding="utf-8").split("\n")
+        self.assertEqual(lines[4:6], ["Verdict: READY", ""])
+        self.assertTrue(lines[6].startswith("READY: all five roles found this commit fit to release. NOT-READY: at least one did not; its findings are in its section below. "))
+        self.assertIn("After a fix, set the label `factory:qa` on the pull request again (take it off first when it is still on) to check the new commit.", lines[6])
+        self.assertTrue(lines[6].endswith(" This is a report, not a review or an approval."))
+        self.assertEqual(lines[7:9], ["", "| Stage | Verdict | Summary |"])
+        self.assertIn(lines[6], world.qa_comment())  # the same paragraph on GitHub
+        # A tag has no label to set; a branch or a commit from the page is run again from there.
+        world = self.ready()
+        world.tag("v1.1.0", HEAD_U)
+        world.until_qa("reported")
+        report = (world.qa_kept / "report.md").read_text(encoding="utf-8")
+        self.assertNotIn("factory:qa", report)
+        self.assertIn("After a fix, the next tag that fits the factory's pattern is checked by itself; or run QA on a commit from the factory's page.", report)
+        world.hub.add_branch("topic", HEAD_B)
+        world.press("qa_create", target="topic")
+        world.until(lambda: len(world.store.load().qa_runs) == 2 and world.qa.state == "reported")
+        report = (world.qa_kept / "report.md").read_text(encoding="utf-8")
+        self.assertIn("After a fix, run QA on the new commit from the factory's page.", report)
+        self.assertNotIn("factory:qa", report)
+
+    def test_a_tags_report_that_github_refuses_is_sent_three_times_and_then_written_down_as_failed(self):
+        world = self.ready()
+        world.hub.broken = ("comment_on_commit",)
+        world.tag("v1.1.0", HEAD_U)
+        world.until_qa("reported")  # the first attempt is in the tick that reported it
+        ledger = json.loads((world.qa_kept / "mirror.json").read_text(encoding="utf-8"))
+        self.assertEqual(ledger, {"report": None, "report_attempts": 1})  # not `sending`: the next tick sends again
+        for _ in range(4):
+            world.tick()
+        ledger = json.loads((world.qa_kept / "mirror.json").read_text(encoding="utf-8"))
+        self.assertEqual(ledger, {"report": "failed", "report_attempts": 3, "report_error": "comment_on_commit: HTTP 502"})
+        self.assertEqual(sum("GitHub did not do it: comment_on_commit: HTTP 502" in line for line in world.logged), 2)  # the guard says the first two
+        given_up = [line for line in world.logged if "is not sent again" in line]
+        self.assertEqual(len(given_up), 1)  # the third is said once, by the run
+        self.assertIn(f"{world.qa.id}: the report was not put on the commit of tag v1.1.0 in 3 attempts", given_up[0])
+        self.assertIn("HTTP 502", given_up[0])
+        self.assertEqual(world.hub.commit_comments.get(HEAD_U, []), [])
+        self.assertEqual(world.qa.state, "reported")  # the run itself is done; its report is on the page
+        self.assertTrue((world.qa_kept / "report.md").is_file())
+        world.hub.broken = ()
+        world.tick()
+        world.tick()
+        self.assertEqual(world.hub.commit_comments.get(HEAD_U, []), [])  # given up: not sent once GitHub answers again
+        self.assertEqual(len(given_up), 1)
+        # A write the hourly budget holds back is no attempt.
+        world = self.ready()
+        world.open_pr()
+        world.until_qa("checking")  # its label and its comment are the two writes of this hour
+        world.hub.budget.per_hour = 2
+        world.tag("v1.1.0", HEAD_U)
+        world.until(lambda: len(world.store.load().qa_runs) == 2 and world.qa.state == "reported")
+        for _ in range(4):
+            world.tick()
+        self.assertEqual(json.loads((world.qa_kept / "mirror.json").read_text(encoding="utf-8")), {"report": None})
+        self.assertIn("github_writes_waiting", world.status.warnings)
+        world.hub.budget.per_hour = 1000
+        world.tick()
+        self.assertEqual(json.loads((world.qa_kept / "mirror.json").read_text(encoding="utf-8")), {"report": "sent"})
+
+    def test_the_never_section_keeps_its_code_blocks_and_sub_headings_and_ends_at_the_next_section(self):
+        world = self.ready()
+        never = "## Never\n### Files\n```sh\n# a comment, not a heading\nrm -rf /tmp/ahk-qa\n```\n"
+        world.trees.recipe_text = RECIPE.replace("## Never\n", never) + "\n## Notes\n- NOT-A-RULE\n\n# Appendix\n- NOT-A-RULE-EITHER\n"
+        world.open_pr()
+        world.until_qa("reported")
+        self.assertTrue(world.qa.recipe)
+        for run in world.host.runs.values():
+            task = run["task"]
+            for kept in ("### Files", "# a comment, not a heading", "rm -rf /tmp/ahk-qa", "NEVER-WRITE-UNDER-HOME", "Never restart Kiro Crew."):
+                self.assertIn(kept, task)
+            for left in ("NOT-A-RULE", "NOT-A-RULE-EITHER", "## Notes", "# Appendix"):
+                self.assertNotIn(left, task)
+
+    def test_a_report_the_page_could_not_read_whole_is_cut_per_stage_and_each_stages_file_keeps_the_whole(self):
+        world = self.ready()
+        filler = "x" * 450_000
+
+        def big(run_id: str) -> None:
+            stage = world.host.label(run_id).split("/")[1]
+            (world.qa_home / runner.outputs_of(stage, None)[0]).write_text(f"READY\nSUMMARY-OF-{stage}\n\n{filler}\n\nREADY\n", encoding="utf-8")
+            world.host.complete(run_id, "Done.\n")
+
+        for stage in ("qa_function", "qa_release", "qa_experience"):
+            world.host.scripts[f"-/{stage}"] = [big]
+        world.open_pr()
+        world.until_qa("reported")
+        page = (world.qa_kept / "report.md").read_bytes()
+        self.assertLessEqual(len(page), resident.PAGE_REPORT_LIMIT)
+        self.assertGreater(len(page), resident.PAGE_REPORT_LIMIT // 2)  # cut to a share each, not thrown away
+        text = page.decode("utf-8")
+        self.assertEqual(text.count("(Cut here: the whole report of this stage is in the factory's folder, `"), 3)
+        for name in ("qa-function.md", "qa-release.md", "qa-experience.md"):
+            self.assertIn(f"`{world.qa.folder}/{name}`.)", text)
+            self.assertGreater(len((world.qa_home / name).read_text(encoding="utf-8")), 450_000)  # the whole, where the role left it
+        self.assertNotIn("Cut here", text.split("### Safety")[1].split("### Shape")[0])  # a short report is whole
+        self.assertEqual(texts.qa_text(world.store, world.root, world.qa.id, "report").status, "recorded")  # the page reads it
+        github = (world.qa_kept / "report-github.md").read_text(encoding="utf-8")
+        self.assertLessEqual(len(github), resident.GITHUB_COMMENT_LIMIT)
+        self.assertEqual(github.count("(Cut here: the rest is on the factory's page.)"), 3)
+
+    def test_github_failing_one_source_of_qa_runs_keeps_the_others_of_the_tick_from_nothing(self):
+        world = self.ready()
+        world.open_pr(author="stranger", permission="read")
+        world.tick()
+
+        def refused(since):
+            raise GitHubError("openings: HTTP 502")
+
+        world.hub.pull_request_openings = refused
+        world.qa_label()
+        world.tag("v1.1.0", HEAD_U)
+        world.tick()
+        self.assertEqual(sorted(run.source.kind for run in world.store.load().qa_runs), ["label", "tag"])
+        self.assertIn("the QA openings: GitHub did not do it: openings: HTTP 502", world.logged)
+        self.assertIn("github_unreachable", world.status.warnings)
+
+    def test_every_reason_a_qa_run_stops_with_has_its_plain_words(self):
+        reasons = {row.reason for row in machine.QA_TRANSITIONS if row.reason is not None}
+        self.assertEqual(set(resident.QA_STOPPED), reasons)
+        self.assertEqual(set(resident.BEFORE_RESUMING_QA), set(resident.BEFORE_RESUMING))
+        self.assertIn("qa_cost_ceiling_usd", resident.BEFORE_RESUMING_QA["cost_ceiling"])
+        self.assertNotIn("request", resident.BEFORE_RESUMING_QA["cost_ceiling"])
+        self.assertEqual(resident.QA_STOPPED["cost_ceiling"], "this QA run reached its cost ceiling")
 
 
 class WholeWayTests(unittest.TestCase):

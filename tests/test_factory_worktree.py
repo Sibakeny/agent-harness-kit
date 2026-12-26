@@ -2340,6 +2340,32 @@ class QaTests(WorktreeCase):
         self.git(self.side, "push", "--quiet", "origin", f"{unrelated}:refs/heads/orphan")
         self.assertIsNone(self.trees.merge_base(unrelated))
 
+    def test_a_change_past_the_limit_is_cut_at_a_line_and_the_last_line_says_how_much_more_there_was(self):
+        start = self.git(self.origin, "rev-parse", "main")
+        head = self.feature("one.txt", "two.txt")
+        self.trees.fresh_qa(QA_RUN, head)  # the factory makes the worktree before it reads the change
+        whole = self.trees.qa_diff(start, head)
+        self.assertNotIn("Cut here", whole)
+        with mock.patch.object(worktree, "MAX_DIFF_BYTES", 200):
+            cut = self.trees.qa_diff(start, head)
+        lines = cut.splitlines()
+        self.assertRegex(lines[-1], r"^\(Cut here: \d+ bytes more\)$")
+        kept = "\n".join(lines[:-1]) + "\n"
+        self.assertTrue(whole.startswith(kept))  # whole lines, as git printed them
+        self.assertLessEqual(len(kept.encode()), 200)
+        self.assertEqual(len(kept.encode()) + int(re.search(r"\d+", lines[-1]).group()), len(whole.encode()))
+        # The unit's diff goes the same way.
+        _path, pushed = self.pushed_unit()
+        self.assertNotIn("Cut here", self.trees.diff(REQUEST, "u1", pushed))
+        with mock.patch.object(worktree, "MAX_DIFF_BYTES", 40):
+            self.assertRegex(self.trees.diff(REQUEST, "u1", pushed).splitlines()[-1], r"^\(Cut here: \d+ bytes more\)$")
+        # The helper by itself: within the limit whole, past it the whole lines within it; a line too long for it is cut as it is.
+        self.assertEqual(worktree.cut_diff(b"a\nb\n", 4), "a\nb\n")
+        with mock.patch.object(worktree, "MAX_DIFF_BYTES", 4):
+            self.assertEqual(worktree.cut_diff(b"ab\ncd\nef\n"[:5], 9), "ab\n(Cut here: 6 bytes more)\n")
+            self.assertEqual(worktree.cut_diff(b"abcdefgh"[:5], 8), "abcd(Cut here: 4 bytes more)\n")
+            self.assertEqual(worktree.cut_diff("é\n".encode() * 2, 6), "é\n(Cut here: 3 bytes more)\n")  # cut at a line, never inside a character
+
     def test_tags_are_read_peeled_and_the_nearest_ancestor_tag_is_the_base(self):
         first = self.git(self.origin, "rev-parse", "main")
         self.git(self.side, "tag", "-a", "v1.0.0", "-m", "Release 1.0.0")  # annotated: the tag object is not the commit
