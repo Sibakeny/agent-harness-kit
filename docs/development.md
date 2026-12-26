@@ -154,13 +154,12 @@ The committed way to open the page outside Kiro Crew is the QA preview under
 backend on the test fixtures; `browser.mjs shots` drives a headless Chromium and
 takes every view in light and dark, and `browser.mjs eval` reads something off
 the page. It leans on nothing inside Kiro Crew and on no network. It is also the
-base of the QA recipe, `.factory/qa.md`. Its pictures show the fixtures' data,
-which is smaller than the data of the store pictures described below, and the
-system's fonts rather than the dashboard's. So the record of how the store
-pictures were taken stays here: the browser side of it is what `browser.mjs`
-does (the sizes, the presses and the checks below still hold), and the server
-side needs the answers below in place of the backend's, which the committed
-server does not give yet.
+base of the QA recipe, `.factory/qa.md`. Its pictures show the fixtures' data
+and the system's fonts. The store pictures were taken with richer data and the
+dashboard's own fonts, so the record of how stays below. `browser.mjs` covers
+the browser side of it, and the sizes, the presses and the checks still hold;
+the server side needs the answers below in place of the backend's, which the
+committed server does not give yet.
 
 *The server.* It listens on `127.0.0.1` only and serves one HTML page, the
 committed `ui/dist/index.mjs`, `fakeBackend` from `ui/test/sample.ts` (Node's

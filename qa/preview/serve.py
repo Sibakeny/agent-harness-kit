@@ -19,9 +19,10 @@ serves, on 127.0.0.1 only:
 
 The backend reads a temporary home built from tests/fixtures (agents, sessions, subagents) with made-up usage
 rows, and a temporary data folder with a factory record made from the examples in tests/fixtures/factory/api.
-Both are removed when the server stops, unless `--home` names a folder to build them in. Nothing under ~/.kiro
-is read or written: AHK_KIRO_HOME and AHK_DATA_DIR are set before any backend module is imported, and the
-server refuses to start if they did not take.
+Both are removed when the server stops, unless `--home` names a folder to build them in (then they stay, and the
+folder must not exist yet). `--pid-file <path>` writes the process id at start and removes the file at stop. The
+machine's own agents folder and records are neither read nor written: AHK_KIRO_HOME and AHK_DATA_DIR are set
+before any backend module is imported, and the server refuses to start if they did not take.
 
 The clock stands still at the moment of the examples, 2026-12-23T06:26:40Z, so what is running stays running and
 every screenshot shows the same times. `?theme=light|dark` and `?lang=en|ja` on the page address choose the look.
@@ -66,20 +67,21 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Serve the app's page on made-up data, outside Kiro Crew.")
     parser.add_argument("--port", type=int, default=8765, help="the port on 127.0.0.1; 0 picks a free one (default 8765)")
     parser.add_argument("--home", help="build the made-up home and data in this folder (it must not exist yet) and keep them; without it, a temporary folder that is removed at the end")
+    parser.add_argument("--pid-file", help="write the server's process id to this file at start and remove it at stop")
     parser.add_argument("--verbose", action="store_true", help="print one line per request")
     args = parser.parse_args()
 
     if args.home:
-        base = Path(args.home).expanduser().resolve()
+        base = Path(args.home).expanduser().absolute()  # not resolve(): the folder is named as given, so /tmp stays /tmp on macOS
         if base.exists():
             print(f"--home {base} exists already; name a folder that does not", file=sys.stderr)
             return 2
         base.mkdir(parents=True)
-        cleanup = None
+        keep = True
     else:
-        made = tempfile.mkdtemp(prefix="ahk-qa-preview-")
-        base = Path(made).resolve()
-        cleanup = lambda: shutil.rmtree(base, ignore_errors=True)  # noqa: E731
+        base = Path(tempfile.mkdtemp(prefix="ahk-qa-preview-")).resolve()
+        keep = False
+    remove = lambda: shutil.rmtree(base, ignore_errors=True)  # noqa: E731
 
     home, data, project = base / "kiro", base / "data", base / "project-a"
     # Before any backend module is imported: where it reads and writes.
@@ -99,12 +101,10 @@ def main() -> int:
         requests = build_factory(data)
         build_home(home, project, requests)
     except Exception:
-        if cleanup:
-            cleanup()
+        remove()
         raise
 
     backend = server.Server(("127.0.0.1", 0), secret=signing.SECRET, clock=lambda: NOW, alive=lambda _pid: True)
-    threading.Thread(target=backend.serve_forever, name="ahk-backend", daemon=True).start()
     version = json.loads((ROOT / "app.json").read_text(encoding="utf-8"))["version"]
 
     class Handler(Preview):
@@ -114,8 +114,19 @@ def main() -> int:
         sign = staticmethod(signing.gateway_headers)
         verbose = args.verbose
 
-    front = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
+    try:
+        front = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
+    except OSError as error:  # the port is taken, or cannot be listened on
+        print(f"cannot listen on 127.0.0.1:{args.port}: {error.strerror or error}", file=sys.stderr)
+        backend.server_close()
+        remove()
+        return 2
     front.daemon_threads = True
+    threading.Thread(target=backend.serve_forever, name="ahk-backend", daemon=True).start()
+    pid_file = Path(args.pid_file).expanduser() if args.pid_file else None
+    if pid_file:
+        pid_file.parent.mkdir(parents=True, exist_ok=True)
+        pid_file.write_text(f"{os.getpid()}\n", encoding="utf-8")
 
     def stop(*_):
         threading.Thread(target=front.shutdown, daemon=True).start()
@@ -129,8 +140,10 @@ def main() -> int:
         front.server_close()
         backend.shutdown()
         backend.server_close()
-        if cleanup:
-            cleanup()
+        if pid_file:
+            pid_file.unlink(missing_ok=True)
+        if not keep:
+            remove()
     return 0
 
 
@@ -232,7 +245,7 @@ BODY = {
 }
 
 
-def build_factory(data: Path) -> None:
+def build_factory(data: Path) -> list:
     """The factory's record under the data folder: the five example requests with texts whose hashes they record, the
     status of a live resident process, and one settled action."""
     from factory import texts
@@ -413,6 +426,7 @@ class Preview(BaseHTTPRequestHandler):
     def body(self) -> bytes:
         length = self.headers.get("Content-Length") or "0"
         if not length.isdigit() or int(length) > 1024 * 1024:
+            self.close_connection = True  # the body is not read, so the connection is closed after the answer: what is left could not be taken for the next request
             return b""
         return self.rfile.read(int(length))
 

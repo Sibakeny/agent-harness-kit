@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import unittest
 import urllib.error
@@ -18,14 +19,21 @@ APP = json.loads((ROOT / "app.json").read_text(encoding="utf-8"))
 API = "/apps/agent-harness-kit/api"
 
 
+def clean_env() -> dict:
+    """The environment for a server of the test: without a home or data folder the test runner may have set."""
+    env = {key: value for key, value in os.environ.items() if key not in ("KIRO_HOME", "AHK_KIRO_HOME", "AHK_DATA_DIR")}
+    env["PYTHONUNBUFFERED"] = "1"
+    return env
+
+
 class PreviewServerTest(unittest.TestCase):
     """One server for the class, on port 0, as a process of its own so its environment is its own."""
 
     @classmethod
     def setUpClass(cls):
-        env = {key: value for key, value in os.environ.items() if key not in ("KIRO_HOME", "AHK_KIRO_HOME", "AHK_DATA_DIR")}
-        env["PYTHONUNBUFFERED"] = "1"
-        cls.process = subprocess.Popen([sys.executable, str(SERVE), "--port", "0"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env, cwd=ROOT)
+        cls.scratch = Path(tempfile.mkdtemp(prefix="ahk-qa-test-"))
+        cls.pid_file = cls.scratch / "serve.pid"
+        cls.process = subprocess.Popen([sys.executable, str(SERVE), "--port", "0", "--pid-file", str(cls.pid_file)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=clean_env(), cwd=ROOT)
         line = ""
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline and not line.startswith("ready ") and cls.process.poll() is None:
@@ -44,6 +52,22 @@ class PreviewServerTest(unittest.TestCase):
         except subprocess.TimeoutExpired:
             cls.process.kill()
             cls.process.wait()
+        cls.pid_file_after = cls.pid_file.exists()
+        shutil.rmtree(cls.scratch, ignore_errors=True)
+        if cls.pid_file_after:
+            raise AssertionError("the pid file was not removed at stop")
+
+    def test_the_pid_file_names_the_server_while_it_runs(self):
+        self.assertEqual(self.pid_file.read_text(encoding="utf-8").strip(), str(self.process.pid))
+
+    def test_a_taken_port_is_refused_on_one_line_and_leaves_no_home(self):
+        port = int(self.base.rsplit(":", 1)[1])
+        home = self.scratch / "second-home"
+        done = subprocess.run([sys.executable, str(SERVE), "--port", str(port), "--home", str(home)], capture_output=True, text=True, env=clean_env(), cwd=ROOT, timeout=60)
+        self.assertEqual(done.returncode, 2, done.stderr)
+        self.assertEqual(len(done.stderr.strip().splitlines()), 1, done.stderr)
+        self.assertIn(f"cannot listen on 127.0.0.1:{port}", done.stderr)
+        self.assertFalse(home.exists())
 
     def get(self, path, method="GET", data=None):
         request = urllib.request.Request(self.base + path, data=data, method=method, headers={"Content-Type": "application/json"} if data else {})

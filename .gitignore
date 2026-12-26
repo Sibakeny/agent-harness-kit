@@ -12,7 +12,6 @@ __pycache__/
 aidlc/
 aidlc.settings.json
 
-# The QA preview (qa/preview/): its built host modules, browser profiles and the pictures it takes.
+# The QA preview's built host modules (qa/preview/README.md). Its browser profiles go to the system's temporary
+# folder, and its pictures wherever they are asked for; neither is written into the repository.
 qa/preview/dist/
-qa/preview/profile-*/
-qa/preview/shots*/
