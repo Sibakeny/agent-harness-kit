@@ -528,8 +528,10 @@ a role that Kiro Crew asks for applies as it does to a request.
   branches) are skipped unless the setting `qa_factory_prs` is on. Turn this
   trigger off with `qa_on_pull_requests`.
 - Someone with write permission puts the label `factory:qa` on a pull request.
-  This runs on the pull request's current commit, also when an earlier commit
-  was checked before, and also when the author is an outside contributor. It is
+  This runs on the commit the pull request had when the label was put on, also
+  when an earlier commit was checked before, and also when the author is an
+  outside contributor. A push after the label makes it stale: nothing runs, and
+  the log says so; label again. It is
   the only way an outside contributor's pull request is checked: the roles run
   that code under your account, so a maintainer has to ask for it. To run
   again after a push, take the label off and put it back.
@@ -540,7 +542,8 @@ a role that Kiro Crew asks for applies as it does to a request.
   branch or a commit. A run from the page reports to the page only.
 
 On the first tick, pull requests that are already open are only noted, not
-checked. Put the label on the ones you want checked.
+checked, and so is one whose opening is older than a day when the factory
+reads it. Put the label on the ones you want checked.
 
 **What the roles do.** Three run side by side: `ahk-quality` runs the project's
 whole check command, starts the product as the recipe says, operates every flow
@@ -579,7 +582,8 @@ one comment on the tagged commit with the report. For a run from the page:
 nothing on GitHub. The report has a table with the five verdicts and each
 role's file, with secrets taken out. These writes count against the hourly
 budget `github_writes_per_hour`. A run stops as "Needs attention" for the same
-reasons as a request (a role that keeps failing, the cost ceiling
+reasons as a request (a role that keeps failing or runs longer than
+`qa_stage_timeout_seconds`, an hour by default, the cost ceiling
 `qa_cost_ceiling_usd`, a start that was not allowed), and you resume or cancel
 it on the QA page. A pull request that is closed without a merge cancels its
 run.

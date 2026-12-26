@@ -75,7 +75,7 @@ Kiro Crew は、正常に終わったサブエージェントの記録（`subage
 | `POST /api/factory/requests/approve` `{id, plan_hash}` | 画面が見せていた計画を承認する |
 | `POST /api/factory/requests/resume` `{id}` | 要注意で止まった依頼を再開する |
 | `POST /api/factory/requests/cancel` `{id}` | 依頼を取り消す |
-| `GET /api/factory/settings`、`POST /api/factory/settings` | 工場の設定。POST は変える項目だけ。`repo` は変えられない。QA の項目（`qa_on_pull_requests`、`qa_factory_prs`、`qa_tag_pattern`、`qa_cost_ceiling_usd`、`labels.qa_trigger`、`labels.qa_prefix`）も同じ口 |
+| `GET /api/factory/settings`、`POST /api/factory/settings` | 工場の設定。POST は変える項目だけ。`repo` は変えられない。QA の項目（`qa_on_pull_requests`、`qa_factory_prs`、`qa_tag_pattern`、`qa_stage_timeout_seconds`、`qa_cost_ceiling_usd`、`labels.qa_trigger`、`labels.qa_prefix`）も同じ口 |
 | `GET /api/factory/status` | 常駐プロセスが動いているか、警告 |
 | `GET /api/factory/actions` | 本人の操作: 待っているものと、受け取られたか断られたもの |
 | `GET /api/factory/qa` | QA の実行の一覧（対象、head、状態、総合の判定、費用） |

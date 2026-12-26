@@ -733,16 +733,16 @@ cd <app>/backend && python3 -m factory.resident --data <app>/data --repo owner/n
 | `source.kind` | 何が始めるか | 誰の権限で | head | 報告の先 |
 |---|---|---|---|---|
 | `pull_request` | PR が draft でなく開かれた、draft から ready にされた、開き直された | PR の作者（`user`）が `User`（bot ではない。dependabot を含めて bot は除く）で、write 以上の権限を持つ時だけ | 読んだ時の PR の head | PR のコメントとラベル、画面 |
-| `label` | ラベル `factory:qa`（`labels.qa_trigger`）が PR に付いた | 付けた人が write 以上の `User`（§3 と同じ読み方） | 読んだ時の PR の head | 同上 |
+| `label` | ラベル `factory:qa`（`labels.qa_trigger`）が PR に付いた | 付けた人が write 以上の `User`（§3 と同じ読み方） | ラベルが付いた時の PR の head。その後に push が在れば、ラベルは古く、走らない | 同上 |
 | `tag` | 名前が `qa_tag_pattern`（glob。既定 `v*`）に合う新しい tag | 確かめない: tag を push できるのは write 以上の人だけ | tag の指す commit（annotated なら剥いた先） | tag の commit へのコメント、画面 |
 | `page` | 画面のフォーム「QA を走らせる」: PR の番号、tag の名前、branch か commit | 持ち主（署名付き principal） | GitHub に解決させた sha | 画面だけ |
 
-- `pull_request`: PR への新しい push だけでは走らない（費用）。新しい head を見たい人は `factory:qa` を付ける（付いていれば、外して付け直す）。工場自身の branch（`factory/` で始まる）の PR は、設定 `qa_factory_prs` が on の時だけ。設定 `qa_on_pull_requests`（既定 on）が off なら、この起点は読まない。起点の出来事は、PR のタイムラインの `ready_for_review`・`reopened` と、PR の作成（draft でなく作られた時）のうち、最後の物。その出来事 1 つに 1 件（起点の文字列は `qa:<repo>:pull:<番号>:<出来事 id>`。作成は出来事 id の代わりに `open`）。読む範囲は `cursor.qa_pr_since` から、見た出来事は `cursor.qa_pr_seen`（§7 手順 3(a) の `trigger_since`・`trigger_seen` と同じ作法）。**初めの tick は、今開いている PR を見ただけで走らせない**（`qa_pr_since` を今にする）。前から開いていた PR は、ラベルで頼む。
-- `label`: §3 のラベルの規則をそのまま使う。見るのは、今付いているラベルを付けた最後の `labeled` イベント。外して付け直せば、付け直した人と時刻で数える。write の無い人や bot が付けた物は無視し、常駐プロセスのログにだけ書く（PR にはまだ工場のコメントが無い）。前の head の実行が終わっていても走る（出来事 id が違うので別の実行。起点の文字列は `qa:<repo>:label:<番号>:<出来事 id>`）。作者が外の人の PR も、保守者がこのラベルを付ければ走る。これが、外の人の PR を見る唯一の道。
-- `tag`: tag に時刻が無い。だから、設定を on にして初めの tick に、ある tag の名前を全部 `cursor.qa_tags_seen` に覚え、走らせない。次からは、覚えに無い名前の tag が走る（起点の文字列は `qa:<repo>:tag:<名前>`）。動かされた tag（同じ名前で別の commit）は見ない（限界。ラベルか画面で頼む）。`qa_tag_pattern` を空にすると読まない。合わない名前は覚えだけする。
-- `page`: `POST /api/factory/qa` `{target}`。`target` は `#12` か `12`（PR）、tag の名前、branch の名前、commit の名前（40 桁）。文字は英数字と `# . _ / -` だけ、200 字まで（ほかは `Malformed`）。常駐プロセスが GitHub に聞いて sha にし（`pulls/<n>`、`git/ref/tags/<名前>`、`commits/<ref>` の順）、見つからなければ `Outcome.code` は `qa_target_not_found`。対象が PR でも、コメントもラベルも書かない。作者の権限も見ない（頼んだのは持ち主）。起点の文字列は `qa:<repo>:page:<action id>`。
+- `pull_request`: PR への新しい push だけでは走らない（費用）。新しい head を見たい人は `factory:qa` を付ける（付いていれば、外して付け直す）。工場自身の branch（`factory/` で始まる）の PR は、設定 `qa_factory_prs` が on の時だけ。設定 `qa_on_pull_requests`（既定 on）が off なら、この起点は読まない。起点の出来事は、PR のタイムラインの `ready_for_review`・`reopened` と、PR の作成（draft でなく作られた時）のうち、最後の物。その出来事 1 つに 1 件（起点の文字列は `qa:<repo>:pull:<番号>:<出来事 id>`。作成は出来事 id の代わりに `open`）。読む範囲は `cursor.qa_pr_since` から、見た出来事は `cursor.qa_pr_seen`（§7 手順 3(a) の `trigger_since`・`trigger_seen` と同じ作法）。**初めの tick は、今開いている PR を見ただけで走らせない**（`qa_pr_since` を今にする）。前から開いていた PR は、ラベルで頼む。読んだ時に 24 時間より古い出来事（工場を長く止めていた後など）も走らせず、ログに 1 行書いて、見た事にする: 止めていた間の分が一度に走らないように。ラベルは古さを問わず効く。head は読んだ時の PR の head。
+- `label`: §3 のラベルの規則をそのまま使う。見るのは、今付いているラベルを付けた最後の `labeled` イベント。外して付け直せば、付け直した人と時刻で数える。write の無い人や bot が付けた物は無視し、常駐プロセスのログにだけ書く（PR にはまだ工場のコメントが無い）。**head は、保守者がラベルを付けた時の物。** `labeled` の後に、タイムラインに `committed` か `head_ref_force_pushed` の項目が在れば、ラベルは古い: 走らせず、ログに 1 行書き、保守者が付け直す（付けた人が見た code だけが動く。読んだ時の head を取るのは、作者に write が在る `pull_request` だけ）。読む範囲は `cursor.qa_label_since` から、見た出来事は `cursor.qa_label_seen`。前の head の実行が終わっていても走る（出来事 id が違うので別の実行。起点の文字列は `qa:<repo>:label:<番号>:<出来事 id>`）。作者が外の人の PR も、保守者がこのラベルを付ければ走る。これが、外の人の PR を見る唯一の道。
+- `tag`: tag は tick に 1 度、工場の写しで `git ls-remote --tags` を読む（剥いた `^{}` の行が commit。API の頁送りは無い。§17.7）。tag に時刻が無い。だから、設定を on にして初めの tick に、ある tag の名前を全部 `cursor.qa_tags_seen` に覚え、走らせない。次からは、覚えに無い名前の tag が走る（起点の文字列は `qa:<repo>:tag:<名前>`）。動かされた tag（同じ名前で別の commit）は見ない（限界。ラベルか画面で頼む）。`qa_tag_pattern` を空にすると読まない。合わない名前は覚えだけする。
+- `page`: `POST /api/factory/qa` `{target}`。`target` は `#12` か `12`（PR）、tag の名前、branch の名前、commit の名前（40 桁）。文字は英数字と `# . _ / -` だけ、200 字まで。`..` の区切り、先頭か末尾の `/`、`@` は断る（どれも `Malformed`）。区切りごとに `_part` で percent-encode してから API の道に置く。常駐プロセスが sha にし（`pulls/<n>`、`ls-remote` の tag の一覧、`commits/<ref>` の順）、見つからなければ `Outcome.code` は `qa_target_not_found`。対象が PR でも、コメントもラベルも書かない。作者の権限も見ない（頼んだのは持ち主）。起点の文字列は `qa:<repo>:page:<action id>`。
 - **権限は安全の規則。** 役は、検分する code を持ち主の権限で動かす（`ahk-quality` はその code の検査コマンドを走らせ、製品を起動する）。だから外の人の code は、保守者のラベルの後でしか動かない。
-- 同じ (対象, head) に終端でない実行が在る間は、どの起点からも 2 件目を作らない（`page` なら `qa_running` で断り、ほかはログに書く）。終わった後なら、`label` と `page` は同じ head をもう一度走らせられる。`pull_request` と `tag` は、1 つの出来事・1 つの名前に 1 件まで。
+- 同じ (対象, head) に実行が在る時（生きていても、終わっていても）、`pull_request` と `label` の出来事は走らせず、ログに 1 行書き、`_triggers` と同じに「見た」として cursor（`qa_pr_seen`、`qa_label_seen`）に書く。同じ出来事は二度と走らせない。次に走るのは、新しい `labeled` の出来事（外して付け直す）か、画面の操作。同じ head をもう一度走らせられるのは `page` だけで、生きている実行が在れば `qa_running` で断る。`tag` は 1 つの名前に 1 件まで。
 
 ### 17.2 盤
 
@@ -760,6 +760,8 @@ cd <app>/backend && python3 -m factory.resident --data <app>/data --repo owner/n
 - `READY` の意味は「この head をこのまま出せる」。直せる物は `NOT-READY` の所見で、願いは所見にしない。段 1 の 3 つがそろって形を満たすと `checking_done`、段 2 の 2 つで `judging_done`。片方が形を満たさなければ、その工程だけ `run_failed` でやり直す（§2.3 の数え方）。判定の中身で止まる事は無い: `NOT-READY` は報告であって失敗ではない。
 - 段 1 と段 2 の役は、`qa/<run id>/` の互いの物を読めるが、工場が置く物（`record/qa/<run id>/`）は書けない。段 2 が読む `qa-function.md` は役の物で、書き換えられうる（§11 の「役が自分で書く物は、役の物」と同じ限界）。
 - 報告の言葉は、レシピの言葉。レシピが無ければ英語。
+- **生きている `qa_function` は、全実行を通して 1 つまで**（手順 5。ほかの実行の `qa_function` が `starting` か `running` なら、この実行の `qa_function` は起動せず、ほかの 2 工程は起動する）。製品の port とブラウザを、2 つの実行で取り合わないため。
+- **5 つの task 文に共通の文が 2 つ。** 「これは code のレビューではない。所見は、リリースを止める事か、使う人に見える影響を、証拠と共に名指す物。書き方、構成、実装の選び方は所見ではない。」と、「始めた物（サーバー、ブラウザ、子プロセス）は、終わる前に止める。失敗した時も。」。レシピの `## Never` の節は、task 文にそのまま写す（既定ブランチの保守者の文なので、データではなく決まりとして渡す、唯一の物）。
 
 ### 17.3 レシピ `.factory/qa.md`
 
@@ -769,7 +771,7 @@ cd <app>/backend && python3 -m factory.resident --data <app>/data --repo owner/n
 
 | 見出し | 中身 | 読む工程 |
 |---|---|---|
-| `## Start` | QA のために製品を起動する方法: コマンド、URL、何が出たら動いていると見るか、止め方。画面を操作して撮る道具のコマンド | `qa_function` |
+| `## Start` | QA のために製品を起動する方法: まず、前の実行が残したサーバーを見つけて止める方法、次にコマンド、URL、何が出たら動いていると見るか、止め方。画面を操作して撮る道具のコマンド | `qa_function` |
 | `## Flows` | 番号付き。流れごとに、操作の手順と、見えるべき物 | `qa_function`、`qa_experience` |
 | `## Release` | このリポジトリで「リリース」が何を指すか: 版のファイル、リリースノート、保つ生成物、ストアの文 | `qa_release`、`qa_acceptance` |
 | `## Never` | QA の役がこのリポジトリで決してしない事 | 5 工程すべて |
@@ -778,9 +780,11 @@ cd <app>/backend && python3 -m factory.resident --data <app>/data --repo owner/n
 
 ```markdown
 ## Start
-- `cd qa/preview && python3 serve.py --port 8765` shows the built page with made-up records.
-  Wait for the line `ready` on stdout, 60 seconds at most. URL: http://127.0.0.1:8765/ . Stop it with SIGTERM.
-- `python3 qa/preview/drive.py <flow> <png>` drives one flow in a browser and leaves a screenshot.
+- First stop a server an earlier run may have left: `pkill -f 'qa/preview/serve.py' || true`.
+- `python3 qa/preview/serve.py --port 8765` shows the built page with made-up records. Wait for the line `ready`
+  on stdout, 60 seconds at most. URL: http://127.0.0.1:8765/ . Stop it with SIGTERM when you end, also when you fail.
+- `node qa/preview/browser.mjs shots http://127.0.0.1:8765 <out dir>` leaves a screenshot of every view in both themes in <out dir>.
+- `node qa/preview/browser.mjs eval <url> <javascript>` runs the javascript on that page and prints what it returns: read a text or a count with it.
 
 ## Flows
 1. Factory, the list of requests: five columns; a request that needs attention has the "your turn" mark and comes first.
@@ -816,7 +820,8 @@ cd <app>/backend && python3 -m factory.resident --data <app>/data --repo owner/n
 - コードは `backend/factory/machine.py` の `QA_TRANSITIONS`。`apply_qa(run, event, settings)` が `apply` と同じ決まりで 1 つの出来事を当てる（表に無い組み合わせ、条件の成り立たない行、起こす者の違う出来事は `IllegalTransition`）。`state_since`、`stage_failures`、`stages_due`、`run_started`、再開で数を 0 に戻す規則は、依頼の物をそのまま使う（§2.3、§2.4）。
 - **head に固定。** PR に新しい push が来ても、実行は止まらず、変わらない。報告は検分した head を名指す。新しい head を見るのは、人がラベルを付け直した時だけ。
 - 足す出来事は 4 つ: `qa_started`、`checking_done`、`judging_done`、`qa_cancelled`（人と GitHub）。ほかは依頼と共通: `run_failed`、`run_timed_out`、`run_blocked_on_approval`、`unattended_not_possible`、`model_unavailable`、`cost_ceiling_reached`、`resumed`。止まる理由も共通で、新しい物は無い: `run_failed_repeatedly`、`awaiting_tool_approval`、`unattended_not_possible`、`model_unavailable`、`cost_ceiling`。人ができる事は §2.4 の表のまま（「再開」「取り消し」）。
-- 数え方は §2.3 と同じ: `stage_retries`、`start_retries`、`machine.MAX_UNCOUNTED`、役のせいでない終わり。費用の上限だけは `qa_cost_ceiling_usd`（§17.8）。
+- 数え方は §2.3 と同じ: `stage_retries`、`start_retries`、`machine.MAX_UNCOUNTED`、役のせいでない終わり。時間の上限は `qa_stage_timeout_seconds`、費用の上限は `qa_cost_ceiling_usd`（§17.8）。
+- `qa_cancelled` は、人からでも GitHub からでも、その実行の生きている役を、止められる始め方（`Launcher.stops_runs`）なら Kiro Crew に止めるよう頼む。依頼の取り消しと同じ: 先に記録、次に `_stop`（§7 手順 4）。止まるまで `cursor` の `watch` で見張り、その間は `timed_out_run_still_alive` を出す。
 
 #### QA の遷移（`QA_TRANSITIONS`）
 
@@ -859,7 +864,7 @@ worktree が作れなかった回（GitHub が答えない、commit が取れな
 ### 17.5 報告と GitHub への書き込み
 
 - **報告はコードが組む**（役は使わない。決定 4 と同じ理由）。材料は 5 つの報告ファイル。先頭に出所の 2 行（`Written by the Agent Harness Kit software factory.` と `Run: <run id>/report/1`）、対象と head（`QA of <head> on pull request #12`、`on tag v1.2.3`、`on <ref>`）、総合の判定 `Verdict: READY` か `Verdict: NOT-READY`（5 つが全部 `READY` の時だけ `READY`）、レシピが無かった事（無ければ）。次に表 1 つ: 工程、役、判定、2 行目の要約。その下に 5 つのファイルの全文を、1 つずつ折りたたみ（`<details>`）の中のコードの枠に入れる。§11 の伏せ字と §4 の印（見えない文字、長い空白、100 桁の折り返し、`[6 empty lines]`）を通してから。GitHub の上限（65,536 字）を越える時は、長い物から順に切り、`(Cut here: ...)` と書く。画面には切らない全文（`GET /api/factory/qa/text?of=report`）。
-- **PR への書き込み**は 4 つ。始まる時にコメント 1 つを作る（`QA is checking <head>.`）。終わる時にそれを報告で置き換える（`upsert_qa_comment(pr, text_path, comment_id)`。id は `record/qa/<run id>/mirror.json`。無ければ `find_qa_comment(pr, run_id)`: 自分のログインが書いた、`<!-- agent-harness-kit factory qa <run id> -->` で始まるコメント。状態コメントの `STATUS_COMMENT_MARK` と同じ作法）。ラベル `qa:checking` を始まりに、`qa:ready` か `qa:not-ready` を終わりに（`labels.qa_prefix`、既定 `qa:`。`set_qa_label` は前置きの付いたほかのラベルを外す。`state_prefix` と同じ作法）。取り消しでは、コメントを `QA of <head> was cancelled.` に置き換え、`qa:` のラベルを外す。PR に 2 件目の実行（新しい head）が走ると、コメントは実行ごとに 1 つずつ残り、ラベルは一番新しい実行の物になる。
+- **PR への書き込み**は 4 つ。始まる時にコメント 1 つを作る（`QA is checking <head>.`）。終わる時にそれを報告で置き換える（`upsert_qa_comment(pr, text_path, comment_id)`。id は `record/qa/<run id>/mirror.json`。無ければ `find_qa_comment(pr, run_id)`: 自分のログインが書いた、`<!-- agent-harness-kit factory qa <run id> -->` で始まるコメント。状態コメントの `STATUS_COMMENT_MARK` と同じ作法）。ラベル `qa:checking` を始まりに、`qa:ready` か `qa:not-ready` を終わりに（`labels.qa_prefix`、既定 `qa:`。`set_qa_label` は前置きの付いたほかのラベルを外す。`state_prefix` と同じ作法）。要注意の間は、コメントを `QA stopped and waits for a person on the factory's page. Why: ` `<reason>` `. <detail>` の形に置き換え（ラベルは `qa:checking` のまま）、再開すると `QA is checking <head>.` に戻す。取り消しでは `QA of <head> was cancelled.` に置き換え、`qa:` のラベルを外す。PR に 2 件目の実行（新しい head）が走ると、コメントは実行ごとに 1 つずつ残り、ラベルは一番新しい実行の物になる。
 - **tag への書き込み**は 1 つ: 終わる時に、tag の commit へのコメント（`comment_on_commit(sha, text_path)`。REST の commit comments）。始まりには書かない。
 - **page の実行は GitHub に何も書かない。**
 - どれも `github_writes_per_hour` に数える（§7 手順 6）。全部が鏡（`MIRROR_WRITES` に足す）: 予算で待たされても状態は進み、次の tick に書く。報告を送った事は `mirror.json` に「送る」と書いてから 1 度だけ送る（最終報告と同じ。§7 手順 6）。ラベル 3 つ（`qa:checking`、`qa:ready`、`qa:not-ready`）と `factory:qa` は、`ensure_labels` が初めの回と名前が変わった時に作る。
@@ -885,11 +890,13 @@ worktree が作れなかった回（GitHub が答えない、commit が取れな
 
 `record/qa/` は `record/` の中なので、役に閉じている（決定 8）。`qa/` と `worktrees/qa/` は役が書く所で、開いたまま。やり直しの前に、その工程の出力は消す（依頼と同じ）。
 
+前の版の `state.json` には `qa_runs` も、`qa_*` の設定も、`labels.qa_trigger`・`labels.qa_prefix` も無い。`disk_store._load` が、`_LATER_SETTINGS` と同じ流儀で埋める: `qa_runs` は空、設定とラベルは `Settings()`・`Labels()` の既定値。値の在るファイルは、その値のまま。
+
 ### 17.7 code の checkout
 
 - 実行ごとに worktree 1 つ、`<data>/factory/worktrees/qa/<run id>/`。HEAD は head の commit に **detached**。branch は作らない: push する物が無く、ただの `git push` はどこへも行かない。作り方は unit と同じ（§11 の「工場の git は」: 閉じた所で作り、改名 1 回で出す。自分の `.git` を持つ）。
-- 取り方は commit の名前で（`_fetch(copy, head)`。写しがその名前で持つ commit は、その commit）。PR の head は、fork からの PR でも GitHub が `refs/pull/<n>/head` に持つので、その名前で取れる。tag は GitHub に `git/ref/tags/<名前>` を聞き、annotated なら `git/tags/<sha>` で剥く。`page` の branch と commit は `commits/<ref>` で sha にする。工場の写しは `--no-tags` のままで、tag の名前は取り込まない。
-- base: PR と `page` は、既定ブランチの先頭との merge-base（写しの中で `git merge-base refs/factory/base <head>`）。tag は、同じ pattern に合う tag のうち、commit の時刻が直前の物の commit。無ければ head 自身（差分は空で、役は木を読む）。
+- 取り方は commit の名前で（`_fetch(copy, head)`。写しがその名前で持つ commit は、その commit）。PR の head は、fork からの PR でも GitHub が `refs/pull/<n>/head` に持つので、その名前で取れる。tag は、tick に 1 度、写しで `git ls-remote --tags -- <remote>` を読む: 剥いた `^{}` の行が在ればその commit、無ければ行の commit。`page` の branch と commit は `commits/<ref>` で sha にする。工場の写しは `--no-tags` のままで、tag の名前は取り込まない。
+- base: PR と `page` は、既定ブランチの先頭との merge-base（写しの中で `git merge-base refs/factory/base <head>`）。tag は、`ls-remote` の名前順で新しい 50 個のうち、同じ pattern に合い、head の先祖である（`git merge-base --is-ancestor`）一番近い tag の commit。無ければ差分は作らず（`diff.patch` も `commits.txt` も無い）、役は木を読む。
 - `tidy` が、終端（`reported`、`cancelled`）になった実行の worktree を、生きている実行が無くなってから消す（§7 の worktree の片付けと同じ道。`gone/` 経由）。`needs_attention` の物は残す。
 
 ### 17.8 設定とラベル
@@ -899,22 +906,23 @@ worktree が作れなかった回（GitHub が答えない、commit が取れな
 | `qa_on_pull_requests` | `true` | 真偽 | `pull_request` の起点を読むか |
 | `qa_factory_prs` | `false` | 真偽 | 工場自身の branch（`factory/`）の PR も `pull_request` の起点にするか |
 | `qa_tag_pattern` | `v*` | glob（`fnmatch`）、64 字まで。空で off | `tag` の起点に合わせる名前 |
+| `qa_stage_timeout_seconds` | 3600 | 60〜86400 | QA の工程 1 回の壁時計の上限（`run_timed_out`）と、生きたままの前の実行を待つ時間（§7 手順 4 の `_blocked` の QA の分）。製品を起動して画面を操作する `qa_function` のために、依頼の `stage_timeout_seconds` とは別に持つ |
 | `qa_cost_ceiling_usd` | 10 | 0 より上、100000 まで | QA の実行 1 件の費用の上限。§9 と同じ見方（工程の起動の前に見る。越える幅は、同時に動く工程の分、最大 3 回分） |
 | `labels.qa_trigger` | `factory:qa` | §3 のラベルの形 | 人が PR に付けて QA を頼む |
 | `labels.qa_prefix` | `qa:` | 同上 | 鏡: `qa:checking`、`qa:ready`、`qa:not-ready` |
 
-- 共通に使う物: `stage_timeout_seconds`、`stage_retries`、`start_retries`、`start_approval_wait_seconds`、`max_parallel_runs`（依頼と QA をまたいだ総数。依頼の工程を先に起動し、残りの空きに QA の実行を古い順）、`github_writes_per_hour`、`role_models`、`role_efforts`、`default_branch`。
-- ラベルの規則（§3 に足す）: 人が付ける 4 つ（`trigger`、`approve`、`stop`、`qa_trigger`）は、状態ラベルの形にも、QA のラベルの形（前置き + `checking`、`ready`、`not-ready`）にもできない。4 つは互いに違う名前。`qa_prefix` は `state_prefix` と違う値（同じなら `Malformed`）。
-- `qa_function` は製品を起動して画面を操作するので、`stage_timeout_seconds`（既定 1800 秒）で足りない事がある。その時は設定で上げる。QA だけの時間の上限は置いていない（§17.12）。
+- 共通に使う物: `stage_retries`、`start_retries`、`start_approval_wait_seconds`、`max_parallel_runs`（依頼と QA をまたいだ総数。依頼の工程を先に起動し、残りの空きに QA の実行を古い順）、`github_writes_per_hour`、`role_models`、`role_efforts`、`default_branch`。`stage_timeout_seconds` は QA には使わない。
+- `max_parallel_runs` が 1（既定）なら、QA の実行は依頼の後ろで、5 役が 1 つずつ順に動く。QA に実のある数は 3（段 1 の 3 工程が並ぶ）。
+- ラベルの規則（§3 に足す）: 人が付ける 4 つ（`trigger`、`approve`、`stop`、`qa_trigger`）は、状態ラベルの形にも、QA のラベルの形にもできない: どちらの前置きの後でも、`checking`、`ready`、`not-ready` と、状態の名前で終われない。4 つは互いに違う名前。`qa_prefix` と `state_prefix` は、大文字と小文字を区別せずに、一方が他方の先頭になってはいけない（同じ値も、`qa:` と `qa:x` も `Malformed`）。`set_qa_label` が外すのは `qa_prefix` の付いたラベルだけで、人が付ける 4 つは必ず残す。
 
 ### 17.9 tick の中の QA、費用
 
 §7 の 1 tick に、次を足す。依頼の手順の後に、同じ番号の手順で。
 
-- 手順 2（要求ファイル）: `qa_create`、`qa_cancel`、`qa_resume` の Action（`ACTION_KINDS` に足す）。`qa_create` は GitHub に対象を解決させてから `received` の実行を作る（断りは `qa_target_not_found`、`qa_running`、`duplicate`、`other_repo`、`not_valid`）。`qa_cancel` は `qa_cancelled`（`person:page`）、`qa_resume` は `resumed`。終端なら `terminal`、止まっていなければ `not_needs_attention`、無い id は `unknown_qa_run`（`OUTCOME_CODES` に 3 つ足す）。
-- 手順 3（GitHub を読む）: (g) `pull_request` の起点（`pull_request_openings(since)`: 開いていて draft でない PR の、最後の作成・ready・開き直しの出来事と、作者の `type` と権限、head、branch 名）、`label` の起点（`qa_label_events(since)`: 今 `qa_trigger` が付いている open な PR の、付けた最後の `labeled`）、`tag` の起点（`tags()`: 名前と commit。annotated は剥く）。(h) 終端でない PR の実行について PR を読み（その tick に読んだ答えがあれば、それを使う）、マージされずに閉じられていれば `qa_cancelled`（GitHub）。マージされた PR の実行は続け、報告はマージ済みの PR に付く。既定ブランチの名前が食い違う間（`default_branch_mismatch`）は、QA も何も始めない。
+- 手順 2（要求ファイル）: `qa_create`、`qa_cancel`、`qa_resume` の Action（`ACTION_KINDS` に足す）。`Action` と `Outcome` に `qa_run_id: str | None` を足し、`request_id` とは一方だけが在る（両方在れば `Malformed`。`qa_create` は両方無し）。TypeScript の `Action`・`Outcome` も同じ欄を持つ（欄のテストが見る）。`qa_create` は GitHub に対象を解決させてから `received` の実行を作る（断りは `qa_target_not_found`、`qa_running`、`duplicate`、`other_repo`、`not_valid`）。GitHub につながる前に inbox から取った `qa_create` は `Later` で、次の tick にもう一度取る（§7 手順 2 の承認と同じ）。`qa_cancel` は `qa_cancelled`（`person:page`）、`qa_resume` は `resumed`。終端なら `terminal`、止まっていなければ `not_needs_attention`、無い id は `unknown_qa_run`（`OUTCOME_CODES` に 3 つ足す）。
+- 手順 3（GitHub を読む）: (g) `pull_request` の起点（`pull_request_openings(since)`: 開いていて draft でない PR の、最後の作成・ready・開き直しの出来事と、作者の `type` と権限、head、branch 名）、`label` の起点（`qa_label_events(since)`: 今 `qa_trigger` が付いている open な PR の、付けた最後の `labeled`）、`tag` の起点（写しの `git ls-remote --tags`: 名前と、剥いた commit。§17.7）。(h) 終端でない PR の実行について PR を読み（その tick に読んだ答えがあれば、それを使う）、マージされずに閉じられていれば `qa_cancelled`（GitHub）。マージされた PR の実行は続け、報告はマージ済みの PR に付く。既定ブランチの名前が食い違う間（`default_branch_mismatch`）は、QA も何も始めない。
 - 手順 4（回収）: 依頼と同じ。書く道具の無い役（`qa_security`、`qa_acceptance`）の答えは `result.txt` から取り、伏せ字にして `record/qa/<run id>/` に置く。実行が `needs_attention` の間は回収しない。
-- 手順 5（起動）: 依頼の工程を全部見た後、空きが残れば、QA の実行を `created_at` の古い順に、`stages_due` の返す工程を起動する。`received` の実行には `qa_started` を当てる。`checking` の最初の起動の直前に、worktree と `record/qa/<run id>/` の材料（`diff.patch`、`commits.txt`、`ci.txt`、`recipe.md`。§17.6）を作る。作れなければ、その工程の実行を `run_failed` と書く（§17.4 の表の後）。起動の前に (b) 費用（`qa_cost_ceiling_usd`）、(c) 無人運転の事前判定（§7 手順 5）。task 文の 1 行目は `Factory run: <run id>/-/<工程>/<attempt>`（unit の所は `-`）。
+- 手順 5（起動）: 依頼の工程を全部見た後、空きが残れば、QA の実行を `created_at` の古い順に、`stages_due` の返す工程を起動する。`received` の実行には `qa_started` を当てる。`checking` の最初の起動の直前に、worktree と `record/qa/<run id>/` の材料（`diff.patch`、`commits.txt`、`ci.txt`、`recipe.md`。§17.6）を作る。作れなければ、その工程の実行を `run_failed` と書く（§17.4 の表の後）。起動の前に (b) 費用（`qa_cost_ceiling_usd`）、(c) 無人運転の事前判定（§7 手順 5）、(d) ほかの実行に生きている `qa_function` が在れば、この実行の `qa_function` は起動しない（§17.2）。時間切れと、生きたままの前の実行を待つ時間（`_blocked`）は `qa_stage_timeout_seconds` で数える。task 文の 1 行目は `Factory run: <run id>/-/<工程>/<attempt>`（unit の所は `-`）。`runner._LABEL` は今 `req-` の id しか受けないので、`qa-` も受けるように変える。
 - 手順 6（鏡）: §17.5 の書き込み。
 - `tidy`: §17.7。
 - 費用は依頼と同じ読み方（§9。`cost_of_runs(runs, now) -> Cost` を足し、依頼の `cost_of` もそれを呼ぶ。実行の `ref` の行を足す）。一覧と詳細に 1 件の合計。上限は `qa_cost_ceiling_usd`。上限で止まった実行は、上限が使った額より上に上げられると、次の tick に工場が自分で `resumed` を当てる（§9 と同じ）。
@@ -932,14 +940,14 @@ worktree が作れなかった回（GitHub が答えない、commit が取れな
 | `GET/POST /api/factory/settings` | §17.8 の項目が増える |
 
 - 答えの形は Python と TypeScript の両方（`QaSource`、`QaRun`、`QaRow`、`QaList`、`QaDetail`、`QaText`、`QaBody`。名前の一覧は `QA_STATES`、`QA_SOURCE_KINDS`）。見本は `tests/fixtures/factory/api/qa-*.json`。
-- 画面「QA」は、主ナビの「工場」の下、「依頼を作る」の次。工場のページは 6 つになる（依頼の一覧、依頼を作る、依頼の詳細、QA、設定、工場の状態）。QA のページの並びは、フォーム「QA を走らせる」（`target` 1 欄と送るボタン。送った後は「工場が受け取るまで待っている」と、`settled` の結果）、一覧（対象、head の先頭 12 桁、状態、総合の判定、費用、いつ。要注意が先、次に新しい順。5 秒ごとに読み直す）、一覧から開く詳細（ナビは「QA」のまま。5 工程の判定と要約の表、報告の全文、PR か tag へのリンク、要注意の枠と「再開」「取り消し」、実行の表、費用）。設定のページに「QA」の組（§17.8 の 6 項目）。「工場」の横の数は、`needs_attention` の QA の実行も数える。開始の許可の枠（§11 の 5 条件）は QA の実行にも出す: task の 1 行目の id が `qa-` でも合わせる。
+- 画面「QA」は、主ナビの「工場」の下、「依頼を作る」の次。工場のページは 6 つになる（依頼の一覧、依頼を作る、依頼の詳細、QA、設定、工場の状態）。QA のページの並びは、フォーム「QA を走らせる」（`target` 1 欄と送るボタン。送った後は「工場が受け取るまで待っている」と、`settled` の結果）、一覧（対象、head の先頭 12 桁、状態、総合の判定、費用、いつ。要注意が先、次に新しい順。5 秒ごとに読み直す）、一覧から開く詳細（ナビは「QA」のまま。5 工程の判定と要約の表、報告の全文、PR か tag へのリンク、要注意の枠と「再開」「取り消し」、実行の表、費用）。設定のページに「QA」の組（§17.8 の 6 項目）。「工場」の横の数は、`needs_attention` の QA の実行も数える。開始の許可の枠（§11 の 5 条件）は QA の実行にも出す: `ui/src/factory/approvals.ts` は今 `request.id` から 1 行目を組むので、QA の詳細では `Factory run: <run id>/-/<工程>/<attempt>` を組むように変える。フォームには、検分する code が持ち主のアカウントで動く事（外の人の PR も）を、はっきり書く。
 - 言葉は `ui/src/factory/words.ts` の 2 表に足す（状態、工程、起点、判定、ページの文）。
 
 ### 17.11 安全の規則（QA）
 
 §11 に足す物。§11 の規則は、QA にもそのまま掛かる。
 
-- **外の人の code は、保守者のラベルの後でしか動かない。** `pull_request` の起点は作者の権限で選び、`label` は付けた人の権限で選ぶ。役は持ち主の権限で検査コマンドを走らせ、製品を起動する。§11 の「シェルを持つ役が worktree の外を触ることは止められない」と同じ重さで、だから権限が入口に在る。
+- **外の人の code は、保守者のラベルの後でしか動かない。** `pull_request` の起点は作者の権限で選び、`label` は付けた人の権限で選ぶ。`label` の実行の head は、保守者がラベルを付けた時の物で、その後に push された物ではない（§17.1）。役は持ち主の権限で検査コマンドを走らせ、製品を起動する。§11 の「シェルを持つ役が worktree の外を触ることは止められない」と同じ重さで、だから権限が入口に在る。
 - **レシピは既定ブランチの物。** 検分する head の `.factory/qa.md` は読まない。head がレシピを変える PR なら、変更は差分に見え、`qa_security` と `qa_acceptance` が読む。
 - **役は worktree の中だけで働き、push も、コメントも、レビューも、承認もしない。** task 文に書き、GitHub への書き込みはコードだけ（§17.5）。worktree に branch が無いので、ただの `git push` は行き先が無い。それでも役は持ち主の git と `gh` のログインを持つ（§11 の限界）。
 - **PR の題名・本文・差分・tag の文は、データのファイル。** task 文にもコマンドラインにも置かない。先頭にデータの印。`target` の文字は検査してから GitHub に聞き、sha にしてからコマンドラインに置く。
@@ -954,7 +962,6 @@ worktree が作れなかった回（GitHub が答えない、commit が取れな
 - 盤の変更（工程の足し引き、役の差し替え）。固定の 5 工程。
 - QA を工場自身の unit のマージの門にする事。QA の判定は報告で、`merging` には関わらない。
 - `--repo` のほかのリポジトリの QA。
-- QA だけの時間の上限（`stage_timeout_seconds` を共用）。
 - GitHub の Checks や commit status として判定を出す事。コメントとラベルだけ。
 - 画面の操作を、レシピの無いリポジトリで役に探させる事。レシピが無ければ、画面は見ない。
 
@@ -964,8 +971,19 @@ worktree が作れなかった回（GitHub が答えない、commit が取れな
 
 | PR | 持つファイル | 中身 | 自分だけで通すテスト |
 |---|---|---|---|
-| A. backend | `backend/factory/model.py`、`machine.py`、`runner.py`、`briefs.py`、`resident.py`、`github.py`、`ports.py`、`worktree.py`、`cost.py`、`api.py`、`disk_store.py`、`redact.py`、`backend/server.py`（ルート）、`tests/test_factory_*.py`、`tests/fixtures/factory/api/qa-*.json`、`ui/src/factoryTypes.ts`、`ui/src/factory/words.ts`（名前の言葉と、B の画面が使う文）、この文書の §17 の表 | `QA_STATES`、`QA_SOURCE_KINDS`、`STAGES` の 5 工程、`EVENT_KINDS` の 4 つ、`QaSource`・`QaRun` と `FactoryState.qa_runs`、`Settings`・`Labels` の項目、`ACTION_KINDS` の 3 つ、`OUTCOME_CODES` の 3 つ、`QA_TRANSITIONS` と `apply_qa`、`OUTPUTS`・`VERDICTS` の 5 工程、5 つの task 文、`GitHubApi` の口（`pull_request_openings`、`qa_label_events`、`tags`、`pull_request_text`、`tag_text`、`resolve`、`comment_on_commit`、`upsert_qa_comment`、`find_qa_comment`、`set_qa_label`）と `FakeGitHub` の同じ物、`Worktrees.fresh_qa`／`remove_qa`、`cost_of_runs`、`api.py` の 6 つの関数、tick の手順（§17.9）、鏡と報告 | `DesignDocumentTest` が `QA_TRANSITIONS` の行も §17 の表に見つける。偽の GitHub と偽の役で、PR の実行を `received` から `reported` まで進め、コメントが 2 回とラベルが 2 回だけ書かれる。外の作者の PR は走らず、ラベルで走る。工場の branch の PR は `qa_factory_prs` が off なら走らない。初めの tick は tag も PR も走らせない。新しい push で実行が変わらない。PR の close で `qa_cancelled`。`page` の実行は GitHub に書かない。PR の本文が task 文とコマンドラインに無い。レシピは既定ブランチから読み、head の物を読まない。5 つの報告の判定を読み、`READY` が 5 つの時だけ総合が `READY`。`TypeScriptTest` と `factoryWords.test.ts` が通る |
+| A. backend | `backend/factory/model.py`、`machine.py`、`runner.py`、`briefs.py`、`resident.py`、`github.py`、`ports.py`、`worktree.py`、`cost.py`、`api.py`、`disk_store.py`、`redact.py`、`backend/server.py`（ルート）、`tests/test_factory_*.py`、`tests/fixtures/factory/api/qa-*.json`、`ui/src/factoryTypes.ts`、`ui/src/factory/words.ts`（名前の言葉と、B の画面が使う文）、`ui/src/factory/parts.tsx`（`STAGE_ROLE: Record<Stage, string>` に 5 工程。無いと型検査が落ちる）、`ui/dist`（build し直す）、この文書の §17 の表 | `QA_STATES`、`QA_SOURCE_KINDS`、`STAGES` の 5 工程、`EVENT_KINDS` の 4 つ、`QaSource`・`QaRun` と `FactoryState.qa_runs`、`Settings`・`Labels` の項目、`ACTION_KINDS` の 3 つ、`OUTCOME_CODES` の 3 つ、`QA_TRANSITIONS` と `apply_qa`、`OUTPUTS`・`VERDICTS` の 5 工程、5 つの task 文、`GitHubApi` の口（`pull_request_openings`、`qa_label_events`、`tags`、`pull_request_text`、`tag_text`、`resolve`、`comment_on_commit`、`upsert_qa_comment`、`find_qa_comment`、`set_qa_label`）と `FakeGitHub` の同じ物、`Worktrees.fresh_qa`／`remove_qa`、`cost_of_runs`、`api.py` の 6 つの関数、tick の手順（§17.9）、鏡と報告 | `DesignDocumentTest` が `QA_TRANSITIONS` の行も §17 の表に見つける。偽の GitHub と偽の役で、PR の実行を `received` から `reported` まで進め、コメントが 2 回とラベルが 2 回だけ書かれる。外の作者の PR は走らず、ラベルで走る。工場の branch の PR は `qa_factory_prs` が off なら走らない。初めの tick は tag も PR も走らせない。新しい push で実行が変わらない。PR の close で `qa_cancelled`。`page` の実行は GitHub に書かない。PR の本文が task 文とコマンドラインに無い。レシピは既定ブランチから読み、head の物を読まない。5 つの報告の判定を読み、`READY` が 5 つの時だけ総合が `READY`。`TypeScriptTest` と `factoryWords.test.ts` が通る |
 | B. pages | `ui/src/factory/QaPage.tsx`、`QaList.tsx`、`QaDetail.tsx`、`QaForm.tsx`、`FactoryTab.tsx`（ページの追加）、`FactorySettings.tsx`（QA の組）、`api.ts`（`FactoryClient` の 6 つ）、`approvals.ts`（`qa-` の id）、`ui/src/App.tsx`（ナビと数）、`ui/test/factoryQa*.test.tsx`、`ui/dist` | 「QA」のページ、設定の組、ナビ、「工場」の数。言葉は A が置いた表を使う | 見本 JSON を返す偽の client で、一覧・フォーム・詳細が描ける。送信後に `pending`。5 つの判定と総合の判定の言葉。要注意の枠と 2 つのボタン。「工場」の数に QA の要注意が入る。日本語と英語 |
 | C. recipe and preview | `.factory/qa.md`、`qa/preview/serve.py`、`qa/preview/drive.py`、`qa/preview/README.md`、`qa/preview/fixtures/*.json`、`tests/test_qa_preview.py` | このリポジトリのレシピ（§17.3）と、作った画面を架空の記録で出すサーバー、流れを操作して PNG を残すブラウザの運転手。Kiro Crew の外で、`qa_function` がこのアプリ自身の画面を操作できるようにする | サーバーが `ready` を言い、6 つの流れが PNG を残す（ブラウザの無い CI では、サーバーの応答と運転手の引数の検査まで） |
 
-順序: A が先（型と言葉）。B は A の branch の上で作り、A がマージされてから出す。C はいつでも。A は `ui/dist` を build し直さない: 画面の変更は B が運ぶ。レシピの `## Start` のコマンドは、C が置く物と同じにする（違えば C がレシピを直す）。
+順序は直列: A が先（型、言葉、`parts.tsx`、`ui/dist`）。B は A がマージされてから始め、`ui/dist` をもう一度 build し直す（`ui/dist` だけは A と B が順に持つ。同時には持たない）。C はどちらとも独立で、いつでも。レシピの `## Start` のコマンドは、C が置く物と同じにする（違えば C がレシピを直す）。
+
+### 17.14 実装の注意
+
+実装する人が推し量らずに済むように、決めてある事。
+
+- **`machine` の、`Request` を取る助け手。** `stages_of`、`stages_due`、`run_started`、`uncounted_ends`、`blocked_starts` は、`Request` と `QaRun` が共に持つ欄（`state`、`state_since`、`runs`、`events`、`stage_failures`、`resume_to`）だけを読む。だから 1 つの `Protocol`（`machine.Tracked`）を切り、どちらも渡せるようにする。`isinstance` で分けない。`building` の枝（unit ごとの `state_since`）は `Request` にしか無いので、`QaRun` では `STAGES_OF_STATE[state]` の工程を unit 無しで返す。`units_in_flight`、`next_units`、`apply` は `Request` のまま。
+- **常駐プロセスの、`state.requests` だけを回す所。** `_alive_runs`（取られている場所の数）、`_blocked`（生きたままの前の実行）、`_collect`（回収）、`_hear`（起動時に動いていた実行の覚え）、`_see_waits`（起動した回の一覧の読み直し）、`_tidy`（worktree の片付け）と、`cursor` の `watch`（`[依頼 id, 実行 id]` の組）は、どれも `state.qa_runs` も回す。`watch` の組の 1 つ目は QA の実行の id にもなる。`_label`（task の 1 行目）、`_stop`、`_time_out`、`_not_approved`、`_fail` は `Tracked` を取る形に広げる。
+- **PR の起点の読み方。** `GET repos/<repo>/pulls?state=open&sort=updated&direction=desc&per_page=100` を頁ごとに読み、`updated_at` が `qa_pr_since` より 1 秒以上前の PR で止める（更新の新しい順なので、それより後ろは全部古い）。`draft` の物と、`qa_factory_prs` が off なら `head.ref` が `factory/` で始まる物を飛ばす。残った PR ごとに `issues/<n>/timeline` を読み、`ready_for_review` と `reopened` の最後の項目を探す。無ければ起点の出来事は作成（`created_at`、id は `open`）で、「draft でなく開かれた」は、`ready_for_review` の項目が 1 つも無く、今 `draft` でない事から導く。作者は `user.login` と `user.type`（`User` だけ）、権限は `collaborators/<login>/permission`（§3 と同じ読み方、1 tick に 1 度）。
+- **`Attention.resume_to`。** `Attention.__post_init__` は `REQUEST_STATES` と `QA_STATES` の和で確かめる。`Request.__post_init__` が `attention.resume_to in REQUEST_STATES` を、`QaRun.__post_init__` が `in QA_STATES` を確かめる。`unit_id` は `QaRun` では必ず無し。
+- **`check_tables`。** `(QA_TRANSITIONS, QA_STATES)` も回す。`TypeScriptTest` は `QA_STATES`、`QA_SOURCE_KINDS`、新しい型の欄も比べる。`DesignDocumentTest` は `QA_TRANSITIONS` の行も §17.4 の表に探す。
+- **書く道具の無い役の答え。** `_keep_answer` が置く先は、QA では `record/qa/<run id>/`。`runner.OUTPUTS` の QA の 5 工程は `qa/<run id>/` からの相対で名付け、`_left_in` が工程ごとに役の物か工場の物かを選ぶ（依頼の `plan-check-*.md` と同じ）。
