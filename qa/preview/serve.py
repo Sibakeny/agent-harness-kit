@@ -71,6 +71,7 @@ TYPES = {".html": "text/html; charset=utf-8", ".mjs": "text/javascript; charset=
 AGENT_FIELDS = ("description", "model", "prompt", "tools", "allowedTools")
 MAX_BODY_BYTES = 1024 * 1024
 MAX_DEPTH = 20  # lists and objects inside each other in a body; the page sends a few
+MAX_NAME_BYTES, MAX_PATH_BYTES = 255, 1023  # of one name in a path and of the whole: what macOS opens, and Linux takes no longer name
 WRITES = ("POST", "PATCH")
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}\Z")
 _ID = re.compile(r"[A-Za-z0-9_.-]{1,80}\Z")
@@ -436,6 +437,21 @@ def read_json(body: bytes) -> object:
     return data
 
 
+def cannot_open(path: str) -> bool:
+    """Whether no file can have this path, as it is written or with its links followed: a name in it or the whole is too long,
+    or it is text without bytes. Judged by the text and not by asking the system, where Python 3.12 raises for such a path and
+    later versions say that nothing is there."""
+
+    def too_long(text: str) -> bool:
+        written = text.encode("utf-8")
+        return len(written) > MAX_PATH_BYTES or any(len(name) > MAX_NAME_BYTES for name in written.split(b"/"))
+
+    try:
+        return too_long(path) or too_long(os.path.realpath(path))
+    except (OSError, ValueError):  # a NUL byte, or half of a surrogate pair
+        return True
+
+
 class Preview(BaseHTTPRequestHandler):
     """The page, its host files, the forwarder, and the stand-in for the dashboard's own routes, all behind one gate (`answer`)."""
 
@@ -475,7 +491,8 @@ class Preview(BaseHTTPRequestHandler):
         """Who is asking: the preview's own page, or a program that names the preview as it is."""
         port = self.server.server_address[1]  # the one really listened on, also with --port 0
         own = (f"127.0.0.1:{port}", f"localhost:{port}")
-        hosts = self.headers.get_all("Host", [])
+        # HTTP/0.9 has no headers; Python 3.14 then gives a plain dict, without `get_all`.
+        hosts = [] if self.request_version == "HTTP/0.9" else self.headers.get_all("Host", [])
         if len(hosts) != 1 or hosts[0] not in own:
             return Refusal(403, "preview_refused", f"this preview answers only as {own[0]} or {own[1]}; open http://{own[0]}/")
         origins = self.headers.get_all("Origin", [])
@@ -485,23 +502,34 @@ class Preview(BaseHTTPRequestHandler):
 
     def unfit(self, body: bytes) -> Refusal | None:
         """What the backend is asked for. The query and the body are read here as the backend reads them (`_handle` and
-        `_object` in backend/server.py), so that it finds no `project` that was not looked at here."""
+        `_object` in backend/server.py), so that it finds no `project` or `path` that was not looked at here."""
         if not self.path.startswith(PREFIX + "/"):
             return None
         target = self.target()
         if not all("!" <= letter <= "~" for letter in target):  # cannot be sent on as it is
             return Refusal(400, "bad_request", "the address has a character that has to be percent-encoded")
-        for project in parse_qs(urlsplit(target).query, keep_blank_values=True).get("project", []):
-            refusal = self.outside(project)
-            if refusal:
-                return refusal
-        if self.command not in WRITES:
-            return None
+        query = parse_qs(urlsplit(target).query, keep_blank_values=True)
+        refusal = self.misnamed(query.get("project", []), query.get("path", []))
+        if refusal or self.command not in WRITES:
+            return refusal
         try:
             data = read_json(body)
         except ValueError:  # refused here, not left to the backend: it might follow a body this could not
             return Refusal(400, "bad_request", "the request is not JSON, or is nested too deep")
-        return self.outside(data.get("project")) if isinstance(data, dict) else None
+        return self.misnamed([data.get("project")], [data.get("path")]) if isinstance(data, dict) else None
+
+    def misnamed(self, projects: list, files: list) -> Refusal | None:
+        """The refusal of what one part of a request names: a `project` outside the folder of this run, or a `project` or `path`
+        that no file can have. The backend looks for a `path` in the agents folder of the home and in the project's."""
+        for project in projects:
+            refusal = self.outside(project)
+            if refusal:
+                return refusal
+        folders = [os.path.join(project, ".kiro", "agents") for project in projects if project]
+        roots = [str(self.agents_dir), *folders[:1]]  # a second project is refused by the backend before it opens anything
+        if any(map(cannot_open, folders)) or any(cannot_open(os.path.join(root, file)) for root in roots for file in files if isinstance(file, str)):
+            return Refusal(400, "bad_request", "no file can have this project or path: it, or one name in it, is too long, or it has a character no name can hold")
+        return None
 
     def outside(self, project: object) -> Refusal | None:
         """The refusal of a project that is not in the folder built for this run. The value itself is never changed: the
@@ -535,7 +563,7 @@ class Preview(BaseHTTPRequestHandler):
             if "/" in name or not name or name.startswith("."):
                 return self.send(404, b"not found\n", "text/plain")
             built = HERE / "dist" / name
-            if not built.is_file():
+            if not os.path.isfile(built):  # not built.is_file(), which in Python 3.12 raises for a name that is too long
                 return self.send(404, b"the host modules are not built: run `npm run qa:build` in ui/\n", "text/plain")
             return self.file(built)
         if path == "/favicon.ico":
@@ -618,10 +646,11 @@ class Preview(BaseHTTPRequestHandler):
 
     @staticmethod
     def agent_file(definition: dict) -> bytes | None:
-        """The bytes of a definition's file, or None for one that has none: nested too deep to be written out, or with half of a
-        surrogate pair in a text. Made whole before the file is opened, so a refused write leaves the file as it was."""
+        """The bytes of a definition's file, or None for one that has none: nested too deep to be written out, with half of a
+        surrogate pair in a text, or with a number JSON has no word for (NaN, or 1e999, which is read as infinity). Made whole
+        before the file is opened, so a refused write leaves the file as it was."""
         try:
-            return (json.dumps(definition, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+            return (json.dumps(definition, indent=2, ensure_ascii=False, allow_nan=False) + "\n").encode("utf-8")
         except (ValueError, RecursionError):
             return None
 
