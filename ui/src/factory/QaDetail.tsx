@@ -230,7 +230,7 @@ export function QaDetail({ client, approvals = null, words, base, id, shown, onB
               {inState}
             </p>
           ) : null}
-          <FactoryPulse status={status} now={detail.now} words={words} base={base} testId="factory-qa-detail-pulse" />
+          <FactoryPulse status={status} now={detail.now} words={words} base={base} testId="factory-qa-detail-pulse" banner={free} />
         </div>
         <p className="ahk-note" data-testid="factory-qa-detail-pinned">
           {ofPull ? words.qa.pinned(shortHead(run.head)) : words.qa.checked(shortHead(run.head))} <span className="ahk-mono" title={run.head}>{run.head}</span>

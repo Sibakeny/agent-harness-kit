@@ -23,7 +23,7 @@ from unittest import mock
 import backend_path  # noqa: F401
 
 import kit
-from factory import api, machine, resident, runner, texts
+from factory import api, machine, resident, runner, starts, texts
 from factory.disk_store import DiskStore
 from factory.model import QA_STAGE_NAMES, STAGES, Action, Cost, QaWait, Settings, empty_state
 from factory.ports import MIRROR_WRITES, STATE_MOVING_WRITES, BranchProtection, FakeGitHub, GitHubError, WriteBudget, WriteDeferred, zero_cost
@@ -961,6 +961,43 @@ class QaTests(unittest.TestCase):
         self.assertEqual(running.count("-/qa_function/1"), 1)
         self.assertEqual(sorted(running), ["-/qa_function/1", "-/qa_release/1", "-/qa_release/1", "-/qa_security/1", "-/qa_security/1"])
         self.assertEqual({run.state for run in world.store.load().qa_runs}, {"checking"})
+
+    def test_a_start_the_apps_backend_did_not_take_is_said_so_on_every_stage_and_keeps_its_time(self):
+        """A start refused by `starts.BackendNotTaking` (`--start-with app`): the stage it was for and the stages after it in the same round
+        wait for `backend_not_taking`, not for the warning's `kiro_crew_busy`, and the time stands over the rounds."""
+        world = self.ready()
+        world.process.launcher.start = mock.Mock(side_effect=starts.BackendNotTaking("the app's backend did not take the start in time"))
+        world.open_pr()
+        rounds = []
+        for _ in range(3):
+            rounds.append(world.now)
+            world.tick(work=False)
+            self.assertEqual([(one.stage, one.reason, one.since) for one in world.qa.waits], [(stage, "backend_not_taking", rounds[0]) for stage in ("qa_function", "qa_security", "qa_release")])
+            self.assertEqual((world.qa.runs, "kiro_crew_busy" in world.status.warnings), ((), True))
+        board = api.list_qa(world.store, zero_cost, world.now).runs[0].board
+        self.assertEqual([(one.state, one.waiting, one.waiting_since) for one in board[:3]], [("waiting", "backend_not_taking", rounds[0])] * 3)
+
+    def test_a_look_at_the_default_branch_that_failed_is_no_mismatch_on_the_qa_page(self):
+        """Only the two names of the default branch are `default_branch_mismatch`; GitHub not answering is `github_unreachable`; a look that
+        failed for another reason (`request_step_failed`) writes nothing and leaves the reasons of the round before."""
+        world = self.ready(max_parallel_runs=1)
+        world.open_pr()
+        world.tick(work=False)  # `qa_function` takes the one place, the two others wait for it
+        before = world.qa.waits
+        self.assertEqual([(one.stage, one.reason) for one in before], [("qa_security", "no_place"), ("qa_release", "no_place")])
+        world.hub.default_branch = mock.Mock(side_effect=RuntimeError("boom"))
+        world.tick(work=False)
+        self.assertEqual((world.qa.waits, "request_step_failed" in world.status.warnings, "default_branch_mismatch" in world.status.warnings), (before, True, False))
+        world.hub.default_branch = mock.Mock(side_effect=GitHubError("HTTP 502"))
+        world.tick(work=False)
+        self.assertEqual([(one.stage, one.reason) for one in world.qa.waits], [("qa_security", "github_unreachable"), ("qa_release", "github_unreachable")])
+        world.hub.default_branch = mock.Mock(return_value="master")
+        world.tick(work=False)
+        self.assertEqual([(one.stage, one.reason) for one in world.qa.waits], [("qa_security", "default_branch_mismatch"), ("qa_release", "default_branch_mismatch")])
+        self.assertIn("default_branch_mismatch", world.status.warnings)
+        del world.hub.default_branch
+        world.tick(work=False)
+        self.assertEqual([(one.stage, one.reason) for one in world.qa.waits], [("qa_security", "no_place"), ("qa_release", "no_place")])
 
     def test_why_a_due_stage_waits_is_written_down_once_and_taken_off_when_it_starts(self):
         """The QA page says beside each stage what it waits for (docs/factory.md, section 17.15), from what the resident process writes

@@ -269,6 +269,8 @@ class Resident:
         self._protection: tuple[float, bool | None] | None = None
         self._goes_into: str | None = None  # the default branch as GitHub named it last
         self._one_base = False  # whether that is, in this tick, the branch the settings name
+        self._busy_wait = "kiro_crew_busy"  # why a start was refused in this tick, as the QA page names it: Kiro Crew itself, or the app's backend (`Busy.wait`)
+        self._waited: dict[tuple[str, str], QaWait] = {}  # the wait a stage started in this tick had before, given back when the start is refused for the same reason
         self._said_base: tuple[str, str] | None = None  # the two names the log has
         self._two_bases_at = self.now  # when the two were last seen to differ; before this process nobody knows. Until then nothing could go on
         self._merged = False  # whether a merge went in in this tick, or may have
@@ -300,6 +302,8 @@ class Resident:
         self._behind = behind >= START_GRACE
         # A request may stand still for as long. The page's words for this code send a person to the log, which has the reason.
         self._warnings = self._always | self._late | ({"request_step_failed"} if self._behind else set())
+        self._busy_wait = "kiro_crew_busy"
+        self._waited = {}
         self._late = set()
         self._notes = {}
         self._heard = set()
@@ -1587,14 +1591,18 @@ class Resident:
         running alone; a QA run under its own limits (`_timeout`, `_ceiling`), and with `qa_function`, which starts the product and drives its
         screens, alive once across all the QA runs."""
         if self.github is None or not self._one_base or _of_before(request):
-            # Without GitHub nothing could be finished (the status says there is no token). A QA run writes down why its stages wait.
-            self._wait(request, None, "no_github" if self.github is None else "github_unreachable" if "github_unreachable" in self._warnings else "default_branch_mismatch")
+            # Without GitHub nothing could be finished (the status says there is no token). A QA run writes down why its stages wait: no
+            # token, GitHub not answering, or the two names of the default branch. A look at the branch that failed for another reason
+            # (`request_step_failed`) is none of these, and leaves what was written before.
+            reason = "no_github" if self.github is None else "github_unreachable" if "github_unreachable" in self._warnings else "default_branch_mismatch" if "default_branch_mismatch" in self._warnings else None
+            if reason is not None:
+                self._wait(request, None, reason)
             return
         if isinstance(request, Request) and request.approval is None and request.input is None:
             return  # without a snapshot there is nothing to read
         for stage, unit_id in machine.stages_due(request):
             if "kiro_crew_busy" in self._warnings:
-                self._wait(request, None, "kiro_crew_busy")
+                self._wait(request, None, self._busy_wait)  # the reason the refused start gave, not the warning's name for it
                 return  # it said so in this tick, and would say it again
             request = self._request(request.id)
             if (stage, unit_id) not in machine.stages_due(request):
@@ -1637,8 +1645,9 @@ class Resident:
                 self._wait(request, stage, "retry_pause")
                 continue  # the first is made up for at once; what is in the way of the others may need a person, so each wait is longer
             request = dataclasses.replace(request, runs=(*request.runs, run))
-            if isinstance(request, QaRun):
-                request = dataclasses.replace(request, waits=tuple(one for one in request.waits if one.stage != stage))  # it waits no more
+            if isinstance(request, QaRun):  # it waits no more; should the start be refused, `_begin` writes the reason, with the time it had for the same one
+                self._waited.update({(request.id, stage): one for one in request.waits if one.stage == stage})
+                request = dataclasses.replace(request, waits=tuple(one for one in request.waits if one.stage != stage))
             self._save(request)
             self._spawn(request, run)
 
@@ -1655,10 +1664,10 @@ class Resident:
         """Whether a `qa_function` run of another QA run is starting or running."""
         return any(one.stage == "qa_function" and one.status in LIVE for run in self.state.qa_runs if run.id != but for one in run.runs)
 
-    def _wait(self, request: Tracked, stage: str | None, reason: str) -> None:
+    def _wait(self, request: Tracked, stage: str | None, reason: str, since: float | None = None) -> None:
         """Write down why a due stage of a QA run (`stage`, or every due stage with None) is not started in this tick, for the QA page
         (`QaRun.waits`, one of `QA_WAIT_REASONS`). Saved only when the reason is new or another: the same one, round after round, keeps
-        its first time. A request's stages have no such record yet."""
+        its first time (`since`, when a caller knows it, else now). A request's stages have no such record yet."""
         if not isinstance(request, QaRun):
             return
         assert reason in QA_WAIT_REASONS, reason
@@ -1669,7 +1678,7 @@ class Resident:
             return
         for stage in stages:
             if stage not in waits or waits[stage].reason != reason:
-                waits[stage] = QaWait(stage, reason, self.now)
+                waits[stage] = QaWait(stage, reason, self.now if since is None else since)
         self._save(dataclasses.replace(request, waits=tuple(waits[one] for one in QA_STAGES if one in waits)))
 
     def _see_waits(self) -> None:
@@ -1718,8 +1727,10 @@ class Resident:
         except Busy as error:
             # Nothing began, so the run goes off the record again: no attempt, no failure, and the stage is due in the next tick.
             self._warnings.add("kiro_crew_busy")
+            self._busy_wait = error.wait  # the stages after this one in the tick wait for the same
             self._save(dataclasses.replace(request, runs=tuple(one for one in request.runs if one.id != run.id)))
-            self._wait(request, run.stage, error.wait)  # a QA run's page says why: Kiro Crew itself, or the app's backend not taking the start
+            had = self._waited.pop((request.id, run.stage), None)  # a QA run's page says why: Kiro Crew itself, or the app's backend not taking the start
+            self._wait(request, run.stage, error.wait, since=had.since if had is not None and had.reason == error.wait else None)
             self._say(f"{request.id}: {run.id} waits for Kiro Crew: {error}")
             return
         except Unsure as error:

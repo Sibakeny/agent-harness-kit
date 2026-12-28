@@ -2618,7 +2618,7 @@ var lt = "~/.kiro/crew/apps/agent-harness-kit", ut = "https://github.com/Sibaken
 				what: "The last start ended without beginning, so the factory waits a little before it tries again."
 			},
 			backend_not_taking: {
-				short: "app",
+				short: "app backend",
 				what: "The app's backend did not take the start. The factory asks again on its next round."
 			}
 		},
@@ -6350,7 +6350,7 @@ function np({ run: e, now: t, words: n, base: r, testId: i }) {
 		children: n.qa.lastMove(tp(a, r), n.time.ago(n.time.duration(Math.max(0, of(t) - a))))
 	}) : null;
 }
-function rp({ status: e, now: t, words: n, base: r, testId: i }) {
+function rp({ status: e, now: t, words: n, base: r, testId: i, banner: a = !1 }) {
 	if (!e) return null;
 	if (e.last_tick === null) return /* @__PURE__ */ g("p", {
 		className: "ahk-note ahk-f-pulse",
@@ -6358,13 +6358,13 @@ function rp({ status: e, now: t, words: n, base: r, testId: i }) {
 		"data-testid": i,
 		children: n.qa.lastRoundNever
 	});
-	let a = n.time.ago(n.time.duration(Math.max(0, of(t) - e.last_tick)));
+	let o = n.time.ago(n.time.duration(Math.max(0, of(t) - e.last_tick))), s = !e.alive && !a;
 	return /* @__PURE__ */ _("p", {
-		className: e.alive ? "ahk-note ahk-f-pulse" : "ahk-note ahk-f-pulse ahk-warn",
-		role: e.alive ? void 0 : "status",
+		className: s ? "ahk-note ahk-f-pulse ahk-warn" : "ahk-note ahk-f-pulse",
+		role: s ? "status" : void 0,
 		"data-alive": e.alive ? "true" : "false",
 		"data-testid": i,
-		children: [n.qa.lastRound(tp(e.last_tick, r), a), e.alive ? null : /* @__PURE__ */ _("strong", { children: [" · ", n.qa.maybeStopped] })]
+		children: [n.qa.lastRound(tp(e.last_tick, r), o), s ? /* @__PURE__ */ _("strong", { children: [" · ", n.qa.maybeStopped] }) : null]
 	});
 }
 var ip = (e, t) => e.started_at === null ? null : ni(e.started_at, t);
@@ -6671,7 +6671,8 @@ function up({ client: e, approvals: t = null, words: r, base: i, id: a, shown: o
 							now: u.now,
 							words: r,
 							base: i,
-							testId: "factory-qa-detail-pulse"
+							testId: "factory-qa-detail-pulse",
+							banner: re
 						})]
 					}),
 					/* @__PURE__ */ _("p", {
@@ -7615,7 +7616,8 @@ function im({ client: e, words: t, base: r, shown: i, onOpen: a, onStatus: o }) 
 				now: s?.now ?? null,
 				words: t,
 				base: r,
-				testId: "factory-qa-pulse"
+				testId: "factory-qa-pulse",
+				banner: !0
 			}),
 			y > 0 ? /* @__PURE__ */ g("div", {
 				id: rm,

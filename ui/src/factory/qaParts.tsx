@@ -172,9 +172,10 @@ export function LastMove({ run, now, words, base, testId }: { run: QaRun; now: s
 /**
  * The factory's own sign of life, over the list and the detail: the time of its last round and how long ago that was, from
  * the status the page reads anyway. When the backend says the process is not alive (its last round is older than three
- * rounds, or it wrote its end), the line is in the warning colour and says the factory may have stopped.
+ * rounds, or it wrote its end), the line is in the warning colour and says the factory may have stopped, unless the page
+ * has the `NotRunning` notice on it (`banner`): then that one warns, and this line keeps to the time.
  */
-export function FactoryPulse({ status, now, words, base, testId }: { status: FactoryStatus | null; now: string | null; words: FactoryWords; base: Words; testId: string }) {
+export function FactoryPulse({ status, now, words, base, testId, banner = false }: { status: FactoryStatus | null; now: string | null; words: FactoryWords; base: Words; testId: string; banner?: boolean }) {
   if (!status) return null
   if (status.last_tick === null) {
     return (
@@ -184,10 +185,11 @@ export function FactoryPulse({ status, now, words, base, testId }: { status: Fac
     )
   }
   const ago = words.time.ago(words.time.duration(Math.max(0, secondsOf(now) - status.last_tick)))
+  const warns = !status.alive && !banner
   return (
-    <p className={status.alive ? 'ahk-note ahk-f-pulse' : 'ahk-note ahk-f-pulse ahk-warn'} role={status.alive ? undefined : 'status'} data-alive={status.alive ? 'true' : 'false'} data-testid={testId}>
+    <p className={warns ? 'ahk-note ahk-f-pulse ahk-warn' : 'ahk-note ahk-f-pulse'} role={warns ? 'status' : undefined} data-alive={status.alive ? 'true' : 'false'} data-testid={testId}>
       {words.qa.lastRound(clockOf(status.last_tick, base), ago)}
-      {status.alive ? null : <strong> · {words.qa.maybeStopped}</strong>}
+      {warns ? <strong> · {words.qa.maybeStopped}</strong> : null}
     </p>
   )
 }

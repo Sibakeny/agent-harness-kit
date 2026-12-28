@@ -1006,7 +1006,7 @@ worktree が作れなかった回（GitHub が答えない、commit が取れな
 
 一覧と詳細が「本当に動いているか」を一目で言えるようにする。盤の 5 工程それぞれに、どこまで来たか、動いているなら何分、待っているなら何を待っているかを出し、工場自身が生きているかを同じ画面で言う。
 
-**記録。** 常駐プロセスは、起動すべき工程（`stages_due`）を起動しなかった時、その理由を実行に書く: `QaRun.waits`（工程ごとに 1 つの `QaWait(stage, reason, since)`。§17.9 手順 5 の判断の場所で書く）。同じ理由が続く間は `since` を動かさず、保存もしない。工程を起動した時（`StageRun` を書く時）に、その工程の分を消す。これより前の `state.json` は `waits` 無しで読める（`disk_store._load` が空を補う）。依頼の工程には、まだ書かない。
+**記録。** 常駐プロセスは、起動すべき工程（`stages_due`）を起動しなかった時、その理由を実行に書く: `QaRun.waits`（工程ごとに 1 つの `QaWait(stage, reason, since)`。§17.9 手順 5 の判断の場所で書く）。同じ理由が続く間は `since` を動かさず、保存もしない。工程を起動した時（`StageRun` を書く時）に、その工程の分を消す。状態が変わった時（段が閉じた、要注意になった、取り消し・報告済みの終端）は全部消す（`machine.apply_qa`）: 待っていたのは前の状態の工程で、再開や次の段では新しく書く。起動を断られた理由（`Busy.wait`: Kiro Crew 自身か、アプリのバックエンド）は tick の間覚えておき、同じ tick の後の工程にも同じ理由を書く。既定ブランチを見る手順が GitHub 以外の理由で失敗した tick（警告 `request_step_failed`）には何も書かず、前の理由が残る。これより前の `state.json` は `waits` 無しで読める（`disk_store._load` が空を補う）。依頼の工程には、まだ書かない。
 
 **口。** `QaRow` と `QaDetail` に `board`（`QaStage` の 5 つ、盤の順）を足す: `stage`、`state`（下の表）、`verdict`（報告が形を満たした時から）、`attempt`（記録にある実行の数。無ければ 0）、`status`（最後の実行の `StageRun.status`）、`started_at`、`ended_at`（最後の実行の）、`waiting`（待つ理由。`state` が `waiting` で、常駐プロセスが書いた時だけ）、`waiting_since`。`api._board` が記録だけから出す。TypeScript は `QaStage`、`QaWait`、`QA_STAGE_STATES`、`QA_WAIT_REASONS`。
 

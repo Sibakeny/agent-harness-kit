@@ -86,7 +86,7 @@ export function QaPage({ client, words, base, shown, onOpen, onStatus }: QaPageP
       }
     >
       <NotRunning status={status} words={words} onStatus={onStatus} />
-      <FactoryPulse status={status} now={list?.now ?? null} words={words} base={base} testId="factory-qa-pulse" />
+      <FactoryPulse status={status} now={list?.now ?? null} words={words} base={base} testId="factory-qa-pulse" banner />
       {/* The form stays drawn once opened, so a half-typed target is there when it is opened again. */}
       {openings > 0 ? (
         <div id={FORM} hidden={!formOpen} data-testid="factory-qa-form-box">

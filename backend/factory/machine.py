@@ -665,6 +665,8 @@ def apply_qa(run: QaRun, event: Event, settings: Settings) -> QaRun:
             changes["verdict"] = "READY" if all(one.verdict == "READY" for one in changes["verdicts"]) else "NOT-READY"
     if to == "cancelled":
         changes.update(attention=None, resume_to=None)
+    if to != run.state:
+        changes["waits"] = ()  # the reasons its due stages waited are of the state it leaves: a stop, an end, or a phase that closed (section 17.15)
     if to == "needs_attention" and run.state != "needs_attention":
         changes["attention"] = Attention(row.reason or "run_failed_repeatedly", _detail(event), event.at, None, row.resume or run.state, ATTENTION_ACTIONS)
         changes["resume_to"] = row.resume or run.state

@@ -413,11 +413,21 @@ describe('QaDetail', () => {
     expect(pulse.textContent).toMatch(/^工場の最後の見回り: \d{1,2}:\d{2}:\d{2}（1 時間 38 分前）$/) // the example status is 98 minutes before the answer
     expect(pulse.textContent).not.toContain(ja.qa.maybeStopped)
     cleanup()
+    // With the notice that the factory is not running on the page, the line keeps to the time: one warning, not two.
     await show({ status: async () => running(false) }, CHECKING)
     const stopped = screen.getByTestId('factory-qa-detail-pulse')
     expect(stopped.getAttribute('data-alive')).toBe('false')
-    expect(stopped.textContent).toContain(ja.qa.maybeStopped)
-    expect(stopped.className).toContain('ahk-warn')
+    expect(stopped.textContent).not.toContain(ja.qa.maybeStopped)
+    expect(stopped.className).not.toContain('ahk-warn')
+    expect(screen.getByTestId('factory-not-running')).toBeTruthy()
+    cleanup()
+    // While a press waits for the factory, the notice gives way to the waiting box, and the line warns itself.
+    const pending = { ...example<ActionAccepted>('action-accepted.json').action, kind: 'qa_cancel' as const, request_id: null, qa_run_id: CHECKING }
+    await show({ status: async () => running(false), actions: async () => ({ pending: [pending], settled: [] }) }, CHECKING)
+    expect(screen.queryByTestId('factory-not-running')).toBeNull()
+    const alone = screen.getByTestId('factory-qa-detail-pulse')
+    expect(alone.textContent).toContain(ja.qa.maybeStopped)
+    expect(alone.className).toContain('ahk-warn')
     cleanup()
     await show({ status: async () => ({ ...running(false), last_tick: null }) }, CHECKING)
     expect(text('factory-qa-detail-pulse')).toBe(ja.qa.lastRoundNever)
