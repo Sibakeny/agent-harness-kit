@@ -316,7 +316,7 @@ class Starter:
             raise Refused("no_record") from None
         given_up = {
             name_of(runner.label(request.id, run.unit_id, run.stage, run.attempt)): run
-            for request in _tracked(state) for run in request.runs if run.status in GIVEN_UP and run.ref is not None
+            for request in _tracked(state) for run in request.runs if run.ref is not None and _given_up_on(request, run)
         }
         run = given_up.get(name)
         if run is None or run.ref.id != run_id:
@@ -343,6 +343,12 @@ def _tracked(state: FactoryState) -> tuple[Request | QaRun, ...]:
 def _stands_still(one: Request | QaRun) -> bool:
     """Whether nothing is started for this request or QA run: it is over, or it waits for a person."""
     return one.state in (QA_STANDS_STILL if isinstance(one, QaRun) else STANDS_STILL)
+
+
+def _given_up_on(one: Request | QaRun, run: StageRun) -> bool:
+    """Whether the record has this run as one the resident process gave up on: it timed out or waited too long for a person, or it
+    was still starting or running when its QA run was cancelled (`resident._cancel_qa` asks to end those)."""
+    return run.status in GIVEN_UP or (isinstance(one, QaRun) and one.state == "cancelled" and run.status in ("starting", "running"))
 
 
 def _unstarted(state: FactoryState) -> dict[str | None, tuple[Request | QaRun, StageRun]]:

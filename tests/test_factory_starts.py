@@ -24,9 +24,9 @@ from pathlib import Path
 from unittest import mock
 
 import backend_path
-from factory_sample import QA_ID, event, issue_request, qa_run, qa_stage_run, qa_stopped_for_cost, qa_to_checking, to_approval
+from factory_sample import QA_ID, event, issue_request, qa_run, qa_stage_run, qa_stopped_for_cost, qa_to_checking, qa_to_reported, to_approval
 from kiro_home import fixture_home
-from test_factory_resident import REPO, T0, WHOLE_WAY, Crash, World, status_comment
+from test_factory_resident import HEAD_A, QA_WAY, REPO, T0, WHOLE_WAY, Crash, World, status_comment
 
 import kit
 import server
@@ -363,6 +363,19 @@ class WholeWayTests(unittest.TestCase):
         self.assertEqual((world.logged, world.status.warnings), ([], ()))
         self.assertNotIn("ahk-factory", (world.root / RECORD / "state.json").read_text(encoding="utf-8"))
         self.assertEqual(world.starts.stat().st_mode & 0o777, 0o700)
+
+    def test_a_qa_run_is_checked_by_the_backends_starts_and_by_no_command(self):
+        world = AppWorld(self)
+        world.tick()  # the first tick runs nothing of what is open then
+        world.hub.set_checks(HEAD_A, "green", total=2)
+        world.open_pr()
+        world.until_qa("reported")
+        self.assertEqual(world.host.labels(), QA_WAY)
+        self.assertEqual(world.host.starts(), [])
+        self.assertEqual(world.begun, [(run.role, run.model, f"Factory run: {world.qa.id}/{run.id.replace(':', '/')}") for run in world.qa.runs])
+        self.assertEqual(world.efforts, [run.effort for run in world.qa.runs])
+        self.assertTrue(all(run.status == "finished" for run in world.qa.runs))
+        self.assertEqual(world.status.warnings, ())
 
     def test_a_role_runs_at_the_effort_the_settings_name_and_the_record_says_which(self):
         world = AppWorld(self, role_efforts={"ahk-product": "low"}).intake()
@@ -1020,7 +1033,7 @@ class QaRecordTests(unittest.TestCase):
             "another model": lambda desk: desk.qa(model="opus"),
             "another attempt": lambda desk: desk.qa(id="-:qa_function:2", attempt=2),
             "the run was cancelled": lambda desk: desk.qa(run=dataclasses.replace(qa_to_checking(qa_run(), desk.settings), state="cancelled")),
-            "the run was reported": lambda desk: desk.qa(run=dataclasses.replace(qa_to_checking(qa_run(), desk.settings), state="reported")),
+            "the run was reported": lambda desk: desk.qa(run=qa_to_reported(qa_run(), settings=desk.settings)),
             "the run waits for a person": lambda desk: desk.qa(run=qa_stopped_for_cost(qa_run(), desk.settings)),
         }
         for name, record in records.items():
@@ -1050,13 +1063,39 @@ class QaRecordTests(unittest.TestCase):
         self.assertEqual(json.loads(place(desk.folder, QA_NAME, "stopped").read_text(encoding="utf-8")), {"id": RUN_ID, "code": "stopped", "note": "", "at": desk.now})
         self.assertEqual(ended, [RUN_ID])
 
-    def test_the_files_of_a_settled_qa_start_go_with_time(self):
-        desk = Desk(self)
-        for what in ("taken", "answer", "withdrawn"):
-            place(desk.folder, QA_NAME, what).write_text("{}", encoding="utf-8")
-            os.utime(place(desk.folder, QA_NAME, what), (desk.now - starter.KEEP - 60, desk.now - starter.KEEP - 60))
-        desk.starter.look()
-        self.assertEqual([one for one in os.listdir(desk.folder) if one.startswith("qa-")], [])
+    def test_the_files_of_a_settled_qa_start_go_with_time_and_those_of_one_that_waits_stay(self):
+        for waits in (False, True):
+            with self.subTest(waits=waits):
+                desk = Desk(self)
+                if waits:
+                    desk.qa()
+                for what in ("taken", "answer", "withdrawn"):
+                    place(desk.folder, QA_NAME, what).write_text("{}", encoding="utf-8")
+                    os.utime(place(desk.folder, QA_NAME, what), (desk.now - starter.KEEP - 60, desk.now - starter.KEEP - 60))
+                desk.starter.look()
+                left = sorted(one for one in os.listdir(desk.folder) if one.startswith("qa-"))
+                self.assertEqual(left, [f"{QA_NAME}.{what}.json" for what in ("answer", "taken", "withdrawn")] if waits else [])
+
+    def test_the_roles_of_a_cancelled_qa_run_are_ended_and_of_no_other(self):
+        cancelled = lambda desk: dataclasses.replace(qa_to_checking(qa_run(), desk.settings), state="cancelled")  # noqa: E731
+        records = {
+            "a running role of a cancelled run": (lambda desk: desk.qa("running", run=cancelled(desk), ref=RunRef("subagent", RUN_ID)), "stopped"),
+            "a starting role of a cancelled run": (lambda desk: desk.qa("starting", run=cancelled(desk), ref=RunRef("subagent", RUN_ID)), "stopped"),
+            "a role that timed out": (lambda desk: desk.qa("timed_out", ref=RunRef("subagent", RUN_ID)), "stopped"),
+            "a running role of a run that goes on": (lambda desk: desk.qa("running", ref=RunRef("subagent", RUN_ID)), "not_on_record"),
+            "a finished role of a cancelled run": (lambda desk: desk.qa("finished", run=cancelled(desk), ref=RunRef("subagent", RUN_ID)), "not_on_record"),
+            "a running role of a cancelled run, under another id": (lambda desk: desk.qa("running", run=cancelled(desk), ref=RunRef("subagent", "fedcba9876543210")), "not_on_record"),
+        }
+        for name, (record, code) in records.items():
+            with self.subTest(name):
+                desk = Desk(self)
+                ended: list[str] = []
+                desk.starter = Starter(desk.data, desk.begin, lambda: desk.now, lambda run_id: (ended.append(run_id), "stopped")[1])
+                record(desk)
+                place(desk.folder, QA_NAME, "stop").write_text(json.dumps({"id": RUN_ID, "at": desk.now}), encoding="utf-8")
+                desk.starter.look()
+                said = json.loads(place(desk.folder, QA_NAME, "stopped").read_text(encoding="utf-8"))
+                self.assertEqual((said["code"], ended), (code, [RUN_ID] if code == "stopped" else []))
 
 
 class ModeTests(unittest.TestCase):
