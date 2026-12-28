@@ -140,7 +140,6 @@ export const STYLES = `${SURFACES}
 /* An agent's name breaks between its words only (after a hyphen), never inside one, so that the table fits its frame beside the open pane where it can. */
 .ahk-table td.ahk-name { overflow-wrap: normal; word-break: normal; }
 .ahk-named { display: inline-flex; align-items: flex-start; gap: 8px; max-width: 100%; }
-.ahk-named .ahk-avatar { margin: 0; }
 .ahk-named .ahk-rowbtn { min-width: 0; overflow-wrap: normal; padding-top: 2px; }
 .ahk-scroll { overflow-x: auto; background-image: linear-gradient(to right, var(--ahk-card) 40%, transparent), linear-gradient(to left, var(--ahk-card) 40%, transparent), linear-gradient(to right, color-mix(in srgb, var(--text-strong, var(--text)) 18%, transparent), transparent), linear-gradient(to left, color-mix(in srgb, var(--text-strong, var(--text)) 18%, transparent), transparent); background-position: left center, right center, left center, right center; background-size: 48px 100%, 48px 100%, 16px 100%, 16px 100%; background-repeat: no-repeat; background-attachment: local, local, scroll, scroll; }
 .ahk-scroll:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
