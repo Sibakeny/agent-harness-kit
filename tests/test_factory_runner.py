@@ -382,8 +382,8 @@ class FormTests(unittest.TestCase):
     def test_a_plan(self):
         self.put("plan.md", "x")
         for units, why in (
-            ([], "1 to 12 units"),
-            ([self.unit(n) for n in range(1, 14)], "1 to 12 units"),
+            ([self.unit(n) for n in range(1, 14)], "at most 12 units"),
+            ("u1", "at most 12 units"),
             ([self.unit(1, kind="magic")], "form of a unit"),
             ([self.unit(1, slug="a; rm -rf /")], "form of a unit"),
             ([self.unit(1, extra=1)], "form of a unit"),
@@ -396,6 +396,11 @@ class FormTests(unittest.TestCase):
                 self.refused("split", why, None)
         self.put("units.json", {"units": [self.unit(1), self.unit(2, depends_on=["u1"])]})
         runner.check_form("split", self.folder, None)
+        self.assertEqual(len(runner.read_plan(self.folder)), 2)
+        # No unit is in form too: the plan found nothing to build, and the resident process stops the request for a person.
+        self.put("units.json", {"units": []})
+        runner.check_form("split", self.folder, None)
+        self.assertEqual(runner.read_plan(self.folder), [])
 
     REVIEWS = (("plan_check_product", None), ("plan_check_architecture", None), ("review", "u1"), ("security", "u1"))
 

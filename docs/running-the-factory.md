@@ -22,7 +22,8 @@ of an issue.
    repository of its own that has the whole history:
    - `ahk-design` specifies the screen when there is one.
    - `ahk-developer` builds, `ahk-quality` and `ahk-devsecops` check, and
-     `ahk-pipeline-deploy` pushes the branch.
+     `ahk-pipeline-deploy` gets the branch ready for a pull request. The
+     factory itself pushes the branch; no role does.
    - The factory opens a draft pull request and waits for its checks.
    - `ahk-architecture-reviewer` reviews it, and the factory merges the commit
      that was reviewed.
@@ -69,8 +70,9 @@ two labels.
 
 The roles run under your account. All of them can read files outside their own
 folder, and all but the two reviewers can change files there, with a shell or
-with the file-writing tool. A role with a shell can also push with your git
-login, and set a label with your `gh` login.
+with the file-writing tool. A role with a shell could also push with your git
+login, and set a label with your `gh` login; no role is asked to push, the
+factory pushes a unit's branch itself.
 
 **What is closed to them.** Kiro Crew keeps agents from writing in
 `data/factory/record/`, the folder with the factory's record and your presses on
@@ -490,8 +492,7 @@ it still merges.
 This belongs to [A token of its own](../README.md#a-token-of-its-own). As long
 as the factory uses your own `gh` login, its status page says so. The factory
 hands the token to `gh` for its work on GitHub, and not to `git`. The factory's
-own `git` uses the login you gave `gh`, and the push, which a role makes, uses
-your git login.
+own `git`, which pushes each unit's branch, uses the login you gave `gh`.
 
 | Permission | Access |
 |---|---|

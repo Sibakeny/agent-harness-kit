@@ -137,12 +137,14 @@ _UNIT_STAGE_STATES = ("designing", "implementing", "fixing", "verifying", "prepa
 # A stage run that ended without a result: the factory saw it fail, or the clock ran out on it.
 _RUN_ENDINGS = (("run_failed", WHO_FACTORY), ("run_timed_out", WHO_CLOCK))
 # The results of the request-level stages, each read from what every stage of the state wrote.
-_STAGE_RESULTS = ("intake_done", "plan_done", "plan_check_ready", "plan_check_not_ready")
+_STAGE_RESULTS = ("intake_done", "plan_done", "plan_empty", "plan_check_ready", "plan_check_not_ready")
 
 REQUEST_TRANSITIONS: tuple[Transition, ...] = (
     Transition("received", "intake_started", "intake", WHO_FACTORY),
     Transition("intake", "intake_done", "planning", _role("ahk-product")),
     Transition("planning", "plan_done", "plan_check", _role("ahk-delivery")),
+    # The plan lists no unit: nothing for the factory to build. A person reads it and cancels, or has it planned again.
+    Transition("planning", "plan_empty", "needs_attention", WHO_FACTORY, "always", "plan_has_no_units", "planning"),
     # The factory emits the plan verdict after reading both reviewers' files: READY needs both.
     Transition("plan_check", "plan_check_ready", "awaiting_approval", WHO_FACTORY),
     Transition("plan_check", "plan_check_not_ready", "planning", WHO_FACTORY, "under_not_ready_limit"),
@@ -502,6 +504,10 @@ def _apply_request(request: Request, row: Transition, event: Event) -> Request:
         changes.update(attention=None, resume_to=None, plan_not_ready_count=0, stage_failures=0)
         if request.attention is not None and request.attention.unit_id is not None:
             changes["units"] = tuple(_resumed(unit) if unit.spec.id == request.attention.unit_id else unit for unit in request.units)
+        if request.attention is not None and request.attention.reason == "plan_has_no_units":
+            # An empty plan is planned again, from the design on: the clock of `planning` starts now, so the runs that made
+            # the empty plan do not count as this visit's. (The run that wrote it ended the moment the request stopped.)
+            changes["state_since"] = event.at
     elif to == SAME:
         to = request.state
         if event.kind in ("run_failed", "run_timed_out") and not uncounted(event):
@@ -569,7 +575,8 @@ def _apply_request(request: Request, row: Transition, event: Event) -> Request:
         if to == "needs_attention":
             # A stop is not a visit of a new state: a request that comes back to the same state keeps its clock, so the
             # stages that had finished before the stop are not run again (`Attention.since` says when it stopped). A stop
-            # that resumes elsewhere (plan_not_ready_twice: plan_check -> planning) starts that state's clock now.
+            # that resumes elsewhere (plan_not_ready_twice: plan_check -> planning) starts that state's clock now. An
+            # empty plan (plan_has_no_units) is the one stop whose `resume` restarts the clock of the same state, above.
             if (row.resume or request.state) != request.state:
                 changes["state_since"] = event.at
         elif row.to != RESUME:

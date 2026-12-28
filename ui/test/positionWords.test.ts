@@ -28,6 +28,8 @@ const FACTORY_EXCEPTIONS: Record<string, Exception> = {
   'attention.review_not_ready_twice.before': { ja: ['下の'], en: [], why: RUNS },
   'attention.plan_not_ready_twice.before': { ja: ['下の'], en: [], why: RUNS },
   'attention.plan_not_ready_twice.beforeFromPage': { ja: ['下の'], en: [], why: RUNS },
+  'attention.plan_has_no_units.before': { ja: ['下の'], en: [], why: RUNS },
+  'attention.plan_has_no_units.beforeFromPage': { ja: ['下の'], en: [], why: RUNS },
   'attention.verify_failed_repeatedly.before': { ja: ['下の'], en: [], why: RUNS },
   'attention.run_failed_repeatedly.before': { ja: ['下の'], en: [], why: RUNS },
   'attention.run_failed_repeatedly.beforeQa': { ja: ['下の'], en: [], why: RUNS },

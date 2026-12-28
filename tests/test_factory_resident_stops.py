@@ -169,12 +169,14 @@ class ShopTrees(GitTrees):
         self.git(tree, "add", ".")
         self.git(tree, "commit", "--quiet", "--allow-empty", "-m", f"{title} {stage}")
 
-    def push(self, request_id: str, unit_id: str, branch: str) -> str:
+    def prepared(self, request_id: str, unit_id: str, branch: str) -> str:
+        """What the role that gets the pull request ready does in the worktree: takes the default branch in, and leaves the branch
+        at the merge, which the factory pushes."""
         tree = self.path(request_id, unit_id)
         self.git(tree, "fetch", "--quiet", "origin")
         self.git(tree, "merge", "--quiet", "-m", "take main in", "origin/main")
         self.checked(request_id, unit_id)
-        return super().push(request_id, unit_id, branch)
+        return super().prepared(request_id, unit_id, branch)
 
     def checked(self, request_id: str, unit_id: str) -> None:
         self.world.checks = "green" if self.passes(self.path(request_id, unit_id)) else "red"
