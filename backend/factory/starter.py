@@ -35,7 +35,7 @@ import store as app_store
 
 from . import runner
 from .disk_store import DiskStore, UnreadableState
-from .model import EFFORTS, MODEL_NAME, TERMINAL_REQUEST_STATES, FactoryState, Request, StageRun
+from .model import EFFORTS, MODEL_NAME, TERMINAL_QA_STATES, TERMINAL_REQUEST_STATES, FactoryState, QaRun, Request, StageRun
 from .redact import MASK
 from .starts import FOLDER, GIVEN_UP, GOOD_FOR, IN_USE, ROLES_STARTED, UNSURE, age, clear, is_time, label_of, name_of, place
 from .worktree import in_place
@@ -47,8 +47,9 @@ MAX_NOTE = 600
 TIDY_EVERY = 600.0
 KEEP = 3600.0  # seconds the files of a start that is settled stay
 STANDS_STILL = (*TERMINAL_REQUEST_STATES, "needs_attention")  # nothing is started for a request in one of these
+QA_STANDS_STILL = (*TERMINAL_QA_STATES, "needs_attention")  # nor for a QA run in one of these
 
-_NAME = r"(req-[0-9a-f]{12}\.(?:-|u[1-9][0-9]?)\.[a-z_]{1,40}\.[1-9][0-9]?)"  # what `starts.name_of` makes
+_NAME = r"((?:req|qa)-[0-9a-f]{12}\.(?:-|u[1-9][0-9]?)\.[a-z_]{1,40}\.[1-9][0-9]?)"  # what `starts.name_of` makes, of a request's run or a QA run's
 _ASK = re.compile(rf"{_NAME}\.ask\.json\Z")
 _STOP = re.compile(rf"{_NAME}\.stop\.json\Z")
 _LEFT = re.compile(rf"{_NAME}\.(?:taken|answer|withdrawn|stopping|stopped)\.json\Z")
@@ -273,11 +274,11 @@ class Starter:
         except UnreadableState:
             raise Refused("no_record") from None
         request, run = _unstarted(state).get(name, (None, None))
-        if run is None or request.state in STANDS_STILL or (run.role, run.model, run.effort) != (role, model, effort):
+        if run is None or _stands_still(request) or (run.role, run.model, run.effort) != (role, model, effort):
             raise Refused("not_on_record")  # also an ask that would give a role more effort than the record says
         if _at_work(state) >= state.settings.max_parallel_runs:
             raise Refused("places")
-        if sum(one.started_at > self._clock() - 3600 for each in state.requests for one in each.runs if one is not run) >= STARTS_AN_HOUR:
+        if sum(one.started_at > self._clock() - 3600 for each in _tracked(state) for one in each.runs if one is not run) >= STARTS_AN_HOUR:
             raise Refused("hour")
         return self._begin(role, model, task, in_time, effort)
 
@@ -315,7 +316,7 @@ class Starter:
             raise Refused("no_record") from None
         given_up = {
             name_of(runner.label(request.id, run.unit_id, run.stage, run.attempt)): run
-            for request in state.requests for run in request.runs if run.status in GIVEN_UP and run.ref is not None
+            for request in _tracked(state) for run in request.runs if run.ref is not None and _given_up_on(request, run)
         }
         run = given_up.get(name)
         if run is None or run.ref.id != run_id:
@@ -334,18 +335,34 @@ class Starter:
                 clear(self._folder / one)
 
 
-def _unstarted(state: FactoryState) -> dict[str | None, tuple[Request, StageRun]]:
-    """The runs that are written down and have no id yet, by the names of their files."""
+def _tracked(state: FactoryState) -> tuple[Request | QaRun, ...]:
+    """The requests and the QA runs: a start, a stop or a place may be of either."""
+    return (*state.requests, *state.qa_runs)
+
+
+def _stands_still(one: Request | QaRun) -> bool:
+    """Whether nothing is started for this request or QA run: it is over, or it waits for a person."""
+    return one.state in (QA_STANDS_STILL if isinstance(one, QaRun) else STANDS_STILL)
+
+
+def _given_up_on(one: Request | QaRun, run: StageRun) -> bool:
+    """Whether the record has this run as one the resident process gave up on: it timed out or waited too long for a person, or it
+    was still starting or running when its QA run was cancelled (`resident._cancel_qa` asks to end those)."""
+    return run.status in GIVEN_UP or (isinstance(one, QaRun) and one.state == "cancelled" and run.status in ("starting", "running"))
+
+
+def _unstarted(state: FactoryState) -> dict[str | None, tuple[Request | QaRun, StageRun]]:
+    """The runs of the requests and of the QA runs that are written down and have no id yet, by the names of their files."""
     return {
         name_of(runner.label(request.id, run.unit_id, run.stage, run.attempt)): (request, run)
-        for request in state.requests for run in request.runs if run.status == "starting" and run.ref is None
+        for request in _tracked(state) for run in request.runs if run.status == "starting" and run.ref is None
     }
 
 
 def _at_work(state: FactoryState) -> int:
     """The runs that surely work now. Never more than the resident process counts itself, or a start it has a place for would
     wait for ever: a run of a request that stands still may be over without the record saying so."""
-    return sum(run.status == "running" for request in state.requests if request.state not in STANDS_STILL for run in request.runs)
+    return sum(run.status == "running" for request in _tracked(state) if not _stands_still(request) for run in request.runs)
 
 
 @contextmanager
