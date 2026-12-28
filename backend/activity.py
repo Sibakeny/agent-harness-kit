@@ -124,10 +124,16 @@ def iso(when: float | None) -> str | None:
     return (EPOCH + timedelta(seconds=when)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+WINDOWS = os.name == "nt"  # there `os.kill(pid, 0)` ends the process instead of asking whether it lives
+
+
 def pid_alive(pid: int) -> bool:
-    """Whether a process with that id exists. A process of another user counts as alive."""
+    """Whether a process with that id exists. A process of another user counts as alive, and so does every id on
+    Windows, where the question is not asked: the probe below would end the process there."""
     if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
         return False
+    if WINDOWS:
+        return True
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
