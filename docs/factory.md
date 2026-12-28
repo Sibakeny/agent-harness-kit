@@ -702,7 +702,7 @@ cd <app>/backend && python3 -m factory.resident --data <app>/data --repo owner/n
 
 ## 16. 置いていないこと・開いている点
 
-- 本物での実走は、このアプリ自身のリポジトリだけ。実績は [`releases/0.2.0.md`](releases/0.2.0.md)。よそのリポジトリ、launchd と systemd、fine-grained token では試していない（launchd への登録 `factory.autostart` は偽の `launchctl` でだけ試した）。本物の役が `record/` に書こうとして断られる所も、まだ見ていない（Kiro Crew のコードと、その規則の文で確かめただけ）。
+- 本物での実走は、このアプリ自身のリポジトリだけ。実績は [`releases/0.3.0.md`](releases/0.3.0.md) の 4 章。よそのリポジトリ、launchd と systemd、fine-grained token では試していない（launchd への登録 `factory.autostart` は偽の `launchctl` でだけ試した）。本物の役が `record/` に書こうとして断られる所も、まだ見ていない（Kiro Crew のコードと、その規則の文で確かめただけ）。
 - 承認と開始のラベルを、持ち主のログインで付けた役と本人とで見分けること（§11 の限界）。
 - `gh` の設定と、持ち主のホームのほかのファイルを、役から守ること（§11 の限界）。
 - 前の版の worktree を読む分（`worktree.py` の `_before_us`）を消すこと。1 つ後の版でよい。

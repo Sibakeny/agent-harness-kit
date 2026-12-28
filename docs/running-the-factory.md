@@ -524,9 +524,9 @@ The factory has a second kind of work. A QA run takes one commit of your
 repository and has five of the kit's roles look at it, to say whether it is of
 release quality. It is not the review of a unit: it changes no code, pushes
 nothing, merges nothing, closes nothing and approves nothing. What comes out is
-a report on the QA page and, for a pull request or a tag, one comment and a
-label on GitHub. Nobody is asked anything; the permission to start a role that
-Kiro Crew asks for applies as it does to a request.
+a report on the QA page and, on GitHub, one comment and a label for a pull
+request, one comment for a tag. Nobody is asked anything; the permission to
+start a role that Kiro Crew asks for applies as it does to a request.
 
 It is on whenever the factory runs; the settings below narrow it. Each run
 starts five roles and stops at `qa_cost_ceiling_usd`, 10 US dollars by default;
