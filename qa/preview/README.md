@@ -52,5 +52,6 @@ Pictures stand still: the driver turns animations off on the page before each on
 - The machine's own agents folder `~/.kiro/agents`, Kiro Crew's records under `~/.kiro/crew/` (sessions, subagents, usage) and the app's data folder: the backend is pointed at the made-up home before it is imported, and the server refuses to start if that did not take.
 - The app's data folder, the repository's files, GitHub, Kiro Crew's API, the network. The only outside call is `npm ci`, once.
 - The browser opens nothing but the addresses it is given, in a profile made in the system's temporary folder and removed at the end.
+- The preview answers only as `127.0.0.1:<port>` and `localhost:<port>`. It refuses another host name, a write from another origin, and a `project` outside the folder built for this run; a project the browser remembers from an earlier run is refused too, so press Clear.
 
 `tests/test_qa_preview.py` starts the server on the fixtures in CI and checks that the page, the committed bundle and the forwarded backend answer; it needs no browser.
