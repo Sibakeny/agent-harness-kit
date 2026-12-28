@@ -24,6 +24,12 @@ folder must not exist yet). `--pid-file <path>` writes the process id at start a
 machine's own agents folder and records are neither read nor written: AHK_KIRO_HOME and AHK_DATA_DIR are set
 before any backend module is imported, and the server refuses to start if they did not take.
 
+Every GET, POST and PATCH passes one gate before anything is answered, signed or written. It refuses, with 403 and the
+code `preview_refused`: a `Host` other than 127.0.0.1:<port> and localhost:<port> (a page of another site that points
+its own name at this machine), a POST or PATCH whose `Origin` is not one of those two, and an API request whose
+`project` is outside the folder built for this run. The backend's own port is no way around it: each run signs with a
+new random secret that only the preview and its backend hold.
+
 The clock stands still at the moment of the examples, 2026-12-23T06:26:40Z, so what is running stays running and
 every screenshot shows the same times. `?theme=light|dark` and `?lang=en|ja` on the page address choose the look.
 
@@ -33,9 +39,11 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import functools
 import json
 import os
 import re
+import secrets
 import shutil
 import signal
 import sys
@@ -46,6 +54,8 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import NamedTuple
+from urllib.parse import parse_qs, urlsplit
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
@@ -59,6 +69,10 @@ NOW = 1798000000.0 + 7200
 TYPES = {".html": "text/html; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".json": "application/json; charset=utf-8", ".map": "application/json"}
 # What the dashboard lets the page change in an agent file (backend/kit.py FIELDS, and the edit's four).
 AGENT_FIELDS = ("description", "model", "prompt", "tools", "allowedTools")
+MAX_BODY_BYTES = 1024 * 1024
+MAX_DEPTH = 20  # lists and objects inside each other in a body; the page sends a few
+MAX_NAME_BYTES, MAX_PATH_BYTES = 255, 1023  # of one name in a path and of the whole: what macOS opens, and Linux takes no longer name
+WRITES = ("POST", "PATCH")
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}\Z")
 _ID = re.compile(r"[A-Za-z0-9_.-]{1,80}\Z")
 
@@ -104,14 +118,17 @@ def main() -> int:
         remove()
         raise
 
-    backend = server.Server(("127.0.0.1", 0), secret=signing.SECRET, clock=lambda: NOW, alive=lambda _pid: True)
+    secret = secrets.token_hex(32)  # of this run, and said nowhere: the one in tests/signing.py is public
+    backend = server.Server(("127.0.0.1", 0), secret=secret, clock=lambda: NOW, alive=lambda _pid: True)
     version = json.loads((ROOT / "app.json").read_text(encoding="utf-8"))["version"]
 
     class Handler(Preview):
         backend_port = backend.server_address[1]
         agents_dir = home / "agents"
+        folder = Path(os.path.realpath(base))
+        max_path = paths.MAX_PATH_LENGTH
         page = (HERE / "index.html").read_text(encoding="utf-8").replace("{{VERSION}}", version).replace("{{PROJECT}}", str(project))
-        sign = staticmethod(signing.gateway_headers)
+        sign = staticmethod(functools.partial(signing.gateway_headers, secret=secret))  # static: from Python 3.14 a partial on a class binds like a method
         verbose = args.verbose
 
     try:
@@ -397,12 +414,52 @@ def report_text(run) -> str:
 # --- the server in front
 
 
+class Refusal(NamedTuple):
+    """The answer to a request that goes no further."""
+
+    status: int
+    code: str
+    message: str
+
+
+def read_json(body: bytes) -> object:
+    """The JSON of a body, or ValueError, also for one nested deeper than MAX_DEPTH. The limit is counted here because Python's
+    own depends on the version: 3.14 follows 100,000 levels, and a file indented that deep takes gigabytes."""
+    try:
+        data = json.loads(body.decode("utf-8"))
+    except RecursionError:
+        raise ValueError("nested too deep") from None
+    level = [data]
+    for _ in range(MAX_DEPTH):
+        level = [inner for one in level if isinstance(one, (dict, list)) for inner in (one.values() if isinstance(one, dict) else one)]
+    if any(isinstance(one, (dict, list)) for one in level):
+        raise ValueError("nested too deep")
+    return data
+
+
+def cannot_open(path: str) -> bool:
+    """Whether no file can have this path, as it is written or with its links followed: a name in it or the whole is too long,
+    or it is text without bytes. Judged by the text and not by asking the system, where Python 3.12 raises for such a path and
+    later versions say that nothing is there."""
+
+    def too_long(text: str) -> bool:
+        written = text.encode("utf-8")
+        return len(written) > MAX_PATH_BYTES or any(len(name) > MAX_NAME_BYTES for name in written.split(b"/"))
+
+    try:
+        return too_long(path) or too_long(os.path.realpath(path))
+    except (OSError, ValueError):  # a NUL byte, or half of a surrogate pair
+        return True
+
+
 class Preview(BaseHTTPRequestHandler):
-    """The page, its host files, the forwarder, and the stand-in for the dashboard's own routes."""
+    """The page, its host files, the forwarder, and the stand-in for the dashboard's own routes, all behind one gate (`answer`)."""
 
     server_version = "ahk-qa-preview"
     backend_port: int
     agents_dir: Path
+    folder: Path  # what was built for this run, its links followed: the only place a project may be
+    max_path: int
     page: str
     sign: object
     verbose = False
@@ -412,9 +469,89 @@ class Preview(BaseHTTPRequestHandler):
             super().log_message(format, *args)
 
     def do_GET(self):
+        self.answer(self.get)
+
+    def do_POST(self):
+        self.answer(self.post)
+
+    def do_PATCH(self):
+        self.answer(self.patch)
+
+    # --- the gate
+
+    def answer(self, route) -> None:
+        """Every request comes through here, and a route has its body only from here, so none is reached around the checks."""
+        body, unread = self.body()  # read before anything is refused, so that the caller sees the answer and not a reset connection
+        refusal = self.stranger() or unread or self.unfit(body)
+        if refusal:
+            return self.json(refusal.status, {"error": refusal.code, "message": refusal.message})
+        route(body)
+
+    def stranger(self) -> Refusal | None:
+        """Who is asking: the preview's own page, or a program that names the preview as it is."""
+        port = self.server.server_address[1]  # the one really listened on, also with --port 0
+        own = (f"127.0.0.1:{port}", f"localhost:{port}")
+        # HTTP/0.9 has no headers; Python 3.14 then gives a plain dict, without `get_all`.
+        hosts = [] if self.request_version == "HTTP/0.9" else self.headers.get_all("Host", [])
+        if len(hosts) != 1 or hosts[0] not in own:
+            return Refusal(403, "preview_refused", f"this preview answers only as {own[0]} or {own[1]}; open http://{own[0]}/")
+        origins = self.headers.get_all("Origin", [])
+        if self.command in WRITES and origins and (len(origins) != 1 or origins[0] not in [f"http://{host}" for host in own]):
+            return Refusal(403, "preview_refused", f"this preview takes a change only from its own page; open http://{own[0]}/")
+        return None
+
+    def unfit(self, body: bytes) -> Refusal | None:
+        """What the backend is asked for. The query and the body are read here as the backend reads them (`_handle` and
+        `_object` in backend/server.py), so that it finds no `project` or `path` that was not looked at here."""
+        if not self.path.startswith(PREFIX + "/"):
+            return None
+        target = self.target()
+        if not all("!" <= letter <= "~" for letter in target):  # cannot be sent on as it is
+            return Refusal(400, "bad_request", "the address has a character that has to be percent-encoded")
+        query = parse_qs(urlsplit(target).query, keep_blank_values=True)
+        refusal = self.misnamed(query.get("project", []), query.get("path", []))
+        if refusal or self.command not in WRITES:
+            return refusal
+        try:
+            data = read_json(body)
+        except ValueError:  # refused here, not left to the backend: it might follow a body this could not
+            return Refusal(400, "bad_request", "the request is not JSON, or is nested too deep")
+        return self.misnamed([data.get("project")], [data.get("path")]) if isinstance(data, dict) else None
+
+    def misnamed(self, projects: list, files: list) -> Refusal | None:
+        """The refusal of what one part of a request names: a `project` outside the folder of this run, or a `project` or `path`
+        that no file can have. The backend looks for a `path` in the agents folder of the home and in the project's."""
+        for project in projects:
+            refusal = self.outside(project)
+            if refusal:
+                return refusal
+        folders = [os.path.join(project, ".kiro", "agents") for project in projects if project]
+        roots = [str(self.agents_dir), *folders[:1]]  # a second project is refused by the backend before it opens anything
+        if any(map(cannot_open, folders)) or any(cannot_open(os.path.join(root, file)) for root in roots for file in files if isinstance(file, str)):
+            return Refusal(400, "bad_request", "no file can have this project or path: it, or one name in it, is too long, or it has a character no name can hold")
+        return None
+
+    def outside(self, project: object) -> Refusal | None:
+        """The refusal of a project that is not in the folder built for this run. The value itself is never changed: the
+        backend finds a project's records by the path as it is written."""
+        if project is None or project == "":
+            return None
+        if not isinstance(project, str) or len(project) > self.max_path or "\x00" in project:
+            return Refusal(400, "bad_request", f"project is an absolute path of at most {self.max_path} characters")
+        try:
+            real = Path(os.path.realpath(project))
+        except (OSError, ValueError):  # half of a surrogate pair, for one, is in no path
+            return Refusal(400, "bad_request", "project is not a path this machine can read")
+        if not real.is_relative_to(self.folder):
+            return Refusal(403, "preview_refused", "this folder is outside the one this preview built; choose the sample project, or press Clear")
+        return None
+
+    # --- the routes
+
+    def get(self, body: bytes) -> None:
         path = self.path.split("?", 1)[0]
         if path.startswith(PREFIX + "/"):
-            return self.forward("GET")
+            return self.forward("GET", body)
         if path == "/":
             return self.send(200, self.page.encode("utf-8"), TYPES[".html"])
         if path == "/app.mjs":
@@ -426,7 +563,7 @@ class Preview(BaseHTTPRequestHandler):
             if "/" in name or not name or name.startswith("."):
                 return self.send(404, b"not found\n", "text/plain")
             built = HERE / "dist" / name
-            if not built.is_file():
+            if not os.path.isfile(built):  # not built.is_file(), which in Python 3.12 raises for a name that is too long
                 return self.send(404, b"the host modules are not built: run `npm run qa:build` in ui/\n", "text/plain")
             return self.file(built)
         if path == "/favicon.ico":
@@ -435,27 +572,28 @@ class Preview(BaseHTTPRequestHandler):
             return self.json(200, [])
         return self.send(404, b"not found\n", "text/plain")
 
-    def do_POST(self):
+    def post(self, body: bytes) -> None:
         path = self.path.split("?", 1)[0]
         if path.startswith(PREFIX + "/"):
-            return self.forward("POST")
+            return self.forward("POST", body)
         if path == "/api/agents/templates":
-            return self.new_agent(self.body_json())
-        self.body()
+            return self.new_agent(self.body_json(body))
         return self.json(404, {"error": "the preview has no dashboard for this route", "code": "not_found"})
 
-    def do_PATCH(self):
+    def patch(self, body: bytes) -> None:
         path = self.path.split("?", 1)[0]
         if path.startswith("/api/agents/detail/"):
-            return self.change_agent(path[len("/api/agents/detail/") :], self.body_json())
-        self.body()
+            return self.change_agent(path[len("/api/agents/detail/") :], self.body_json(body))
         return self.json(404, {"error": "the preview has no dashboard for this route", "code": "not_found"})
 
     # --- the app's backend, through a signed forward
 
-    def forward(self, method: str) -> None:
-        target = "/api" + self.path[len(PREFIX) :]  # as the gateway forwards it: /apps/<app>/api/<path> becomes /api/<path>
-        body = self.body()
+    def target(self) -> str:
+        """What the backend is asked, as the gateway forwards it: /apps/<app>/api/<path> becomes /api/<path>."""
+        return "/api" + self.path[len(PREFIX) :]
+
+    def forward(self, method: str, body: bytes) -> None:
+        target = self.target()
         headers = dict(self.sign(method, target, body, now=NOW))
         if method == "POST":
             headers["Content-Type"] = "application/json"
@@ -479,7 +617,10 @@ class Preview(BaseHTTPRequestHandler):
         if path.exists():
             return self.json(409, {"error": "an agent of this name exists", "code": "name_taken"})
         description = data.get("description") if isinstance(data.get("description"), str) else ""
-        path.write_text(json.dumps({"name": name, "description": description, "prompt": "", "tools": []}, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        content = self.agent_file({"name": name, "description": description, "prompt": "", "tools": []})
+        if content is None:
+            return self.json(400, {"error": "that was not accepted", "code": "bad_request"})
+        path.write_bytes(content)
         self.json(200, {"ok": True, "name": name})
 
     def change_agent(self, name: str, data: dict | None) -> None:
@@ -497,21 +638,40 @@ class Preview(BaseHTTPRequestHandler):
         for key in AGENT_FIELDS:
             if key in data:
                 current[key] = data[key]
-        path.write_text(json.dumps(current, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        content = self.agent_file(current)
+        if content is None:
+            return self.json(400, {"error": "that was not accepted", "code": "bad_request"})
+        path.write_bytes(content)
         self.json(200, {"ok": True})
+
+    @staticmethod
+    def agent_file(definition: dict) -> bytes | None:
+        """The bytes of a definition's file, or None for one that has none: nested too deep to be written out, with half of a
+        surrogate pair in a text, or with a number JSON has no word for (NaN, or 1e999, which is read as infinity). Made whole
+        before the file is opened, so a refused write leaves the file as it was."""
+        try:
+            return (json.dumps(definition, indent=2, ensure_ascii=False, allow_nan=False) + "\n").encode("utf-8")
+        except (ValueError, RecursionError):
+            return None
 
     # --- plumbing
 
-    def body(self) -> bytes:
+    def body(self) -> tuple[bytes, Refusal | None]:
+        """The request's body; or none of it, and the refusal of a length that is not taken."""
         length = self.headers.get("Content-Length") or "0"
-        if not length.isdigit() or int(length) > 1024 * 1024:
-            self.close_connection = True  # the body is not read, so the connection is closed after the answer: what is left could not be taken for the next request
-            return b""
-        return self.rfile.read(int(length))
+        if not (length.isascii() and length.isdigit()) or len(length) > 12:  # as in backend/server.py
+            unread = Refusal(400, "bad_request", "bad Content-Length")
+        elif int(length) > MAX_BODY_BYTES:
+            unread = Refusal(413, "too_large", "the request is too large")
+        else:
+            return self.rfile.read(int(length)), None
+        self.close_connection = True  # what is left could not be taken for the next request
+        return b"", unread
 
-    def body_json(self) -> dict | None:
+    @staticmethod
+    def body_json(body: bytes) -> dict | None:
         try:
-            data = json.loads(self.body().decode("utf-8") or "null")
+            data = read_json(body)
         except ValueError:
             return None
         return data if isinstance(data, dict) else None
