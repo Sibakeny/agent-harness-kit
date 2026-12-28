@@ -187,7 +187,9 @@ describe('the numbers said once more for the eye', () => {
 describe('the list of agents', () => {
   it('has the room of a detail nobody opened yet, and one column where the page is narrow', () => {
     // Beside an open detail the list keeps more of the width than the other views' panes do: at 1280px its last columns stay in sight.
-    expect(STYLES).toContain('.ahk-agents { grid-template-columns: minmax(0, 3fr) minmax(260px, 1.5fr); }')
+    expect(STYLES).toContain('.ahk-agents { grid-template-columns: minmax(0, 3fr) minmax(260px, 1.25fr); }')
+    // An agent's name may break after a hyphen, so that every column of the table fits beside the open pane at a laptop's width.
+    expect(STYLES).toContain('.ahk-table td.ahk-name { overflow-wrap: normal; word-break: normal; }')
     expect(STYLES).toContain('.ahk-agents:has(> .ahk-agentpane > .ahk-empty) { grid-template-columns: minmax(0, 1fr) minmax(200px, 260px); }')
     // The rule above is stronger than the one column of a narrow page: it is taken back there by name.
     expect(NARROW_STYLES).toContain('.ahk-layout, .ahk-agents:has(> .ahk-agentpane > .ahk-empty) { grid-template-columns: minmax(0, 1fr); }')
