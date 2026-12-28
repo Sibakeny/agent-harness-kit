@@ -74,6 +74,10 @@ export type Launcher = (typeof LAUNCHERS)[number]
 export const MERGE_METHODS = ['merge', 'squash'] as const
 export type MergeMethod = (typeof MERGE_METHODS)[number]
 
+/** What the factory writes in on GitHub, and tells its roles to write in: Japanese is the shipped default (`LANGUAGES` in backend/factory/model.py). */
+export const WRITING_LANGUAGES = ['ja', 'en'] as const
+export type WritingLanguage = (typeof WRITING_LANGUAGES)[number]
+
 /** The short names `FactoryStatus.warnings` carries; the status page has words for each. */
 export const WARNINGS = ['token_is_owner_login', 'default_branch_unprotected', 'github_writes_waiting', 'gateway_unreachable', 'timed_out_run_still_alive', 'timed_out_run_cannot_be_stopped', 'runs_waiting_for_start_approval', 'inbox_unreadable', 'github_unreachable', 'request_step_failed', 'default_branch_mismatch', 'kiro_crew_busy', 'start_way_now_cli', 'start_way_now_app', 'role_efforts_not_passed'] as const
 export type Warning = (typeof WARNINGS)[number]
@@ -127,6 +131,8 @@ export interface Settings {
   repo: string
   default_branch: string
   merge_method: MergeMethod
+  /** The language of the factory's comments and reports on GitHub, and of what the roles write for a person (pull request text, plans, reports). */
+  language: WritingLanguage
   labels: Labels
   cost_ceiling_usd: number
   stage_timeout_seconds: number

@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
+from . import wording
 from .model import _REPO, _SHA, MERGE_METHODS, QA_LABEL_WORDS, REQUEST_STATES, Labels, Malformed, _matches, approval_at_or_after, check_qa_target
 from .ports import (
     ACTOR_TYPES,
@@ -675,20 +676,22 @@ class GitHub(GitHubApi):
 
     # --- mirrors
 
-    def ensure_labels(self, labels: Labels) -> None:
-        """One write per missing label. When the budget ends in between, the next call goes on with the rest."""
+    def ensure_labels(self, labels: Labels, language: str = "en") -> None:
+        """One write per missing label, described in `language` (`wording`). When the budget ends in between, the next call goes on
+        with the rest."""
         with _shape("labels"):
             known = {label["name"].casefold() for label in self._list(f"repos/{self.repo}/labels")}  # GitHub ignores case in label names
+        said = wording.of(language)["labels"]
         wanted = {
-            labels.trigger: ("1d76db", "Start a factory request from this issue"),
-            labels.approve: ("0e8a16", "Approve the plan the factory made for this issue"),
-            labels.stop: ("b60205", "Cancel the factory request of this issue"),
-            labels.qa_trigger: ("5319e7", "Run the factory's QA on this pull request's head as it is now"),
+            labels.trigger: ("1d76db", said["trigger"]),
+            labels.approve: ("0e8a16", said["approve"]),
+            labels.stop: ("b60205", said["stop"]),
+            labels.qa_trigger: ("5319e7", said["qa_trigger"]),
         }
         for state in REQUEST_STATES:
-            wanted.setdefault(labels.of_state(state), ("ededed", "Set by the factory: where the request is"))
+            wanted.setdefault(labels.of_state(state), ("ededed", said["state"]))
         for word in QA_LABEL_WORDS:
-            wanted.setdefault(labels.of_qa(word), ("ededed", "Set by the factory: what its QA found"))
+            wanted.setdefault(labels.of_qa(word), ("ededed", said["qa"]))
         for name, (color, description) in wanted.items():
             if name.casefold() not in known:
                 self._write("ensure_labels", "POST", f"repos/{self.repo}/labels", {"name": name, "color": color, "description": description})

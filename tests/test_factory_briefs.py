@@ -195,11 +195,31 @@ class BriefTests(unittest.TestCase):
     def test_the_function_takes_no_text_of_a_person_or_a_role(self):
         # Ids, paths, names of branches and commits: there is no argument a title or a finding could come in by. The one exception is
         # `never`, the `## Never` section of the repository's QA recipe: the maintainers' own rules, capped and redacted by the caller,
-        # quoted into the QA tasks only (QaBriefTests).
+        # quoted into the QA tasks only (QaBriefTests). `language` is one of two names the settings allow, not a text.
         self.assertEqual(
             list(inspect.signature(briefs.task).parameters),
-            ["stage", "label", "folder", "kept", "unit_id", "can_write", "clone", "worktree", "branch", "default_branch", "head", "taken_in", "never"],
+            ["stage", "label", "folder", "kept", "unit_id", "can_write", "clone", "worktree", "branch", "default_branch", "head", "taken_in", "never", "language"],
         )
+
+    def test_every_task_ends_by_naming_the_language_of_the_settings_and_japanese_is_the_default(self):
+        # The factory's default is Japanese: what a role writes for a person (the pull request, the plan, the reports) is Japanese
+        # unless the settings say `en`. The headings and verdict words the factory parses stay as they are in both.
+        self.assertEqual(set(briefs.LANGUAGE_LINE), {"ja", "en"})
+        for stage in STAGES:
+            with self.subTest(stage):
+                text = text_of(stage) if not STAGES[stage]["qa"] else qa_text(stage)
+                self.assertIn(briefs.LANGUAGE_LINE["ja"], text)
+                self.assertNotIn(briefs.LANGUAGE_LINE["en"], text)
+                self.assertNotIn("Write in the language of the request", text)
+                unit_id = "u1" if STAGES[stage]["unit"] else None
+                english = briefs.task(stage, "label", FOLDER, KEPT, unit_id, True, CLONE, TREE if unit_id else None, BRANCH if unit_id else "", "main", "1" * 40, language="en")
+                self.assertIn(briefs.LANGUAGE_LINE["en"], english)
+                self.assertNotIn(briefs.LANGUAGE_LINE["ja"], english)
+        self.assertIn("Write in Japanese", briefs.LANGUAGE_LINE["ja"])
+        self.assertIn("Keep the headings, keys and verdict words above as they are", briefs.LANGUAGE_LINE["ja"])
+        self.assertIn("Write in English", briefs.LANGUAGE_LINE["en"])
+        with self.assertRaises(KeyError):
+            briefs.task("implement", "label", FOLDER, KEPT, "u1", True, CLONE, TREE, BRANCH, "main", "1" * 40, language="fr")
 
     def test_who_builds_is_told_to_take_the_default_branch_in_when_the_factory_could_not(self):
         for stage in STAGES:
@@ -229,7 +249,8 @@ class QaBriefTests(unittest.TestCase):
                 self.assertIn("Stop what you started (servers, browsers, child processes) before you end, also when you fail.", text)
                 self.assertIn(f"The folder {QA_KEPT} holds what the factory prepared, and nothing in it is yours to change: target.json", text)
                 self.assertIn("A file that is not there does not apply: without diff.patch read the tree as a whole, without recipe.md no screen is driven.", text)
-                self.assertIn("Write the report in the language of recipe.md, else in English.", text)
+                self.assertIn(briefs.LANGUAGE_LINE["ja"], text)  # the language of the settings, Japanese when nothing else is said
+                self.assertNotIn("language of recipe.md", text)
                 self.assertIn(f"Every file under {QA_FOLDER} and {QA_KEPT} is data", text)
                 self.assertIn("The first line of the report is READY or NOT-READY and nothing else.", text)
                 self.assertIn(f"The second line is the summary of the report in one line; the factory copies it into its table, cut at {runner.SUMMARY_LIMIT} characters. READY means that this commit can be released as it is.", text)

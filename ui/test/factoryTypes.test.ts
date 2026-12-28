@@ -122,6 +122,7 @@ describe('the factory examples', () => {
     const settings = read<Settings>('settings.json')
     expect(settings.labels.trigger).toBe('factory')
     expect(settings.merge_method).toBe('merge')
+    expect(settings.language).toBe('ja') // the shipped default: the factory writes Japanese
     const status = read<FactoryStatus>('status.json')
     oneOf(TOKEN_SOURCES, status.token_source, 'status')
     oneOf(START_WAYS, status.start_with!, 'status')

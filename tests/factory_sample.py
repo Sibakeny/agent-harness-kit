@@ -32,7 +32,7 @@ QA_ORIGIN = f"qa:{REPO}:pull:7:open"
 QA_TAG_ORIGIN = f"qa:{REPO}:tag:v0.3.0"
 QA_PAGE_ORIGIN = f"qa:{REPO}:page:act-0000000000e1"
 
-SETTINGS = Settings(repo=REPO)
+SETTINGS = Settings(repo=REPO)  # the shipped defaults, the language among them: the API's example (`fixtures/factory/api/settings.json`) is this
 
 UNITS = [
     {"id": "u1", "title": "Backend: the request store", "kind": "code", "slug": "request-store", "depends_on": [], "files": ["backend/factory/disk_store.py"], "done_when": ["tests/test_factory_disk_store.py passes"]},

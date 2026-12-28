@@ -164,6 +164,26 @@ class StateFileTest(Folder):
                 with self.assertRaises(disk_store.UnreadableState):
                     self.again().load()
 
+    def test_a_state_from_before_the_language_setting_is_read_with_japanese_and_a_value_that_is_there_stays(self):
+        """No `language`: the shipped default, Japanese. `en` stays `en`. Anything else is not read."""
+        self.store.save(dataclasses.replace(sample.sample_state(), revision=1))
+        data = json.loads((self.folder / "state.json").read_bytes())
+        self.assertEqual(data["settings"].pop("language"), "ja")
+        self.put("state.json", json.dumps(data))
+        state = self.again().load()
+        self.assertEqual(state.settings.language, "ja")
+        self.assertEqual(state.requests, sample.sample_state().requests)
+        store = self.again()
+        store.save(dataclasses.replace(store.load(), revision=2))
+        self.assertEqual(json.loads((self.folder / "state.json").read_bytes())["settings"]["language"], "ja")
+        self.put("state.json", json.dumps({**data, "settings": {**data["settings"], "language": "en"}}))
+        self.assertEqual(self.again().load().settings.language, "en")
+        for broken in ("fr", "", 1, None):
+            with self.subTest(broken=broken):
+                self.put("state.json", json.dumps({**data, "settings": {**data["settings"], "language": broken}}))
+                with self.assertRaises(disk_store.UnreadableState):
+                    self.again().load()
+
     def test_a_state_from_before_the_qa_mode_is_read_with_no_qa_runs_and_the_shipped_qa_settings(self):
         """No `qa_runs`, no `qa_*` setting, no `labels.qa_trigger` or `labels.qa_prefix`: empty and the shipped defaults. A value that is there stays."""
         self.store.save(dataclasses.replace(sample.sample_state(), revision=1))

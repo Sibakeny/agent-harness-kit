@@ -1,6 +1,6 @@
 // The factory's settings: the repository and its default branch, the merge
-// method, the four labels, the limits, the QA mode's seven items, and a model
-// and a reasoning effort per role. Saving sends only the fields that changed,
+// method, the language it writes in, the four labels, the limits, the QA mode's
+// seven items, and a model and a reasoning effort per role. Saving sends only the fields that changed,
 // as an action the resident process takes on its next round; the box waits for
 // it and reads the settings again.
 //
@@ -9,7 +9,7 @@
 
 import { Btn } from '@kirocrew/app-sdk/ui'
 import { useEffect, useState, type FormEvent } from 'react'
-import { EFFORTS, MERGE_METHODS, ROLE_EFFORTS, ROLES, type Action, type Labels, type Outcome, type Settings, type SettingsBody } from '../factoryTypes'
+import { EFFORTS, MERGE_METHODS, ROLE_EFFORTS, ROLES, WRITING_LANGUAGES, type Action, type Labels, type Outcome, type Settings, type SettingsBody } from '../factoryTypes'
 import { Failure, Loading, Screen } from '../Screen'
 import type { Words } from '../words'
 import type { FactoryClient } from './api'
@@ -88,6 +88,7 @@ const TOLD = 'ahk-f-settings-told'
 interface Draft {
   default_branch: string
   merge_method: string
+  language: string
   labels: Record<keyof Labels, string>
   numbers: Record<NumberField, string>
   qa_on_pull_requests: boolean
@@ -105,6 +106,7 @@ type Bad = NumberField | 'qa_tag_pattern'
  * leaves it out of its answer; the form then shows the default, which is what such a factory ran with, and sends nothing for it.
  */
 const DEFAULTS = {
+  language: 'ja',
   cost_ceiling_usd: 20,
   stage_timeout_seconds: 1800,
   stage_retries: 2,
@@ -139,6 +141,7 @@ function draftOf(given: Settings): Draft {
   return {
     default_branch: settings.default_branch,
     merge_method: settings.merge_method,
+    language: settings.language,
     labels: { ...settings.labels },
     numbers: Object.fromEntries(NUMBERS.map((key) => [key, String(settings[key])])) as Record<NumberField, string>,
     qa_on_pull_requests: settings.qa_on_pull_requests,
@@ -163,6 +166,7 @@ export function changes(given: Settings, draft: Draft): { body: SettingsBody; ba
   const body: SettingsBody = {}
   if (draft.default_branch.trim() && draft.default_branch.trim() !== settings.default_branch) body.default_branch = draft.default_branch.trim()
   if (draft.merge_method !== settings.merge_method && (MERGE_METHODS as readonly string[]).includes(draft.merge_method)) body.merge_method = draft.merge_method as Settings['merge_method']
+  if (draft.language !== settings.language && (WRITING_LANGUAGES as readonly string[]).includes(draft.language)) body.language = draft.language as Settings['language']
   const labels: Labels = { ...settings.labels }
   for (const key of Object.keys(draft.labels) as (keyof Labels)[]) labels[key] = draft.labels[key].trim()
   // A label left blank keeps its old value: every label is always sent, the six together.
@@ -321,6 +325,19 @@ export function FactorySettings({ client, words, base, shown = true, onStatus }:
                     </option>
                   ))}
                 </select>
+              </label>
+              <label className="ahk-field">
+                {words.settings.language}
+                <select value={draft.language} onChange={(event) => set((before) => ({ ...before, language: event.target.value }))} data-testid="factory-settings-language">
+                  {WRITING_LANGUAGES.map((language) => (
+                    <option key={language} value={language}>
+                      {words.writingLanguage[language]}
+                    </option>
+                  ))}
+                </select>
+                <span className="ahk-note" data-testid="factory-settings-language-note">
+                  {words.settings.languageNote}
+                </span>
               </label>
             </div>
           </div>

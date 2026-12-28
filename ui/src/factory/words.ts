@@ -9,7 +9,7 @@
 // Names the backend may send that this table has no word for (a state a newer
 // backend added, a reason, a warning) are shown as they are: `nameOf` below.
 
-import type { AttentionReason, EventKind, MergeMethod, QaSourceKind, QaState, QaVerdictWord, RequestState, RunStatus, Stage, StartWay, TextOf, TextStatus, TokenSource, UnitKind, UnitState } from '../factoryTypes'
+import type { AttentionReason, EventKind, MergeMethod, QaSourceKind, QaState, QaVerdictWord, RequestState, RunStatus, Stage, StartWay, TextOf, TextStatus, TokenSource, UnitKind, UnitState, WritingLanguage } from '../factoryTypes'
 import { languageOf, type Language, type Words } from '../words'
 
 export interface Attention {
@@ -43,6 +43,8 @@ export interface FactoryWords {
   via: { label: string; page: string }
   tokenSource: Record<TokenSource, string>
   mergeMethod: Record<MergeMethod, string>
+  /** The names of the two languages the factory can write in (`Settings.language`). */
+  writingLanguage: Record<WritingLanguage, string>
   /** The QA mode (docs/factory.md, section 17): the words of its names. */
   qaState: Record<QaState, string>
   qaSource: Record<QaSourceKind, string>
@@ -412,7 +414,7 @@ export interface FactoryWords {
   settings: {
     heading: string
     intro: string
-    /** Over the repository, its default branch and the merge method. */
+    /** Over the repository, its default branch, the merge method and the language the factory writes in. */
     groupRepo: string
     repo: string
     repoNote: string
@@ -420,6 +422,9 @@ export interface FactoryWords {
     repoUnset: string
     default_branch: string
     merge_method: string
+    language: string
+    /** Under the language: what it covers, and that the headings and verdict words stay. */
+    languageNote: string
     labels: string
     labelTrigger: string
     labelApprove: string
@@ -666,6 +671,7 @@ const JA: FactoryWords = {
   via: { label: 'issue のラベル', page: 'この画面' },
   tokenSource: { env: '専用トークン（AHK_FACTORY_GITHUB_TOKEN）', gh: 'この機械の gh のログイン（持ち主の全権限）', none: '無し（GitHub に触れません）' },
   mergeMethod: { merge: 'マージコミット', squash: 'スカッシュ' },
+  writingLanguage: { ja: '日本語', en: '英語' },
   qaState: {
     received: '受け付け',
     checking: '検分中（段 1）',
@@ -1134,6 +1140,8 @@ const JA: FactoryWords = {
     repoUnset: '工場を起動する時に決めます。',
     default_branch: '既定ブランチ',
     merge_method: 'マージの方式',
+    language: '書く言葉',
+    languageNote: '工場が GitHub に書くコメントと報告、役が書く PR の文・計画・報告の言葉です。見出しと判定の語（READY など）は変わりません。',
     labels: 'ラベル',
     labelTrigger: '依頼を始めるラベル',
     labelApprove: '承認のラベル',
@@ -1352,6 +1360,7 @@ const EN: FactoryWords = {
   via: { label: 'the issue label', page: 'this page' },
   tokenSource: { env: 'dedicated token (AHK_FACTORY_GITHUB_TOKEN)', gh: "this machine's gh login (the owner's full rights)", none: 'none (GitHub is not touched)' },
   mergeMethod: { merge: 'merge commit', squash: 'squash' },
+  writingLanguage: { ja: 'Japanese', en: 'English' },
   qaState: {
     received: 'Received',
     checking: 'Checking (phase 1)',
@@ -1820,6 +1829,8 @@ const EN: FactoryWords = {
     repoUnset: 'Set when the factory is started.',
     default_branch: 'Default branch',
     merge_method: 'Merge method',
+    language: 'Language it writes in',
+    languageNote: "The factory's comments and reports on GitHub, and the pull request text, plans and reports the roles write. Headings and verdict words (READY and so on) stay as they are.",
     labels: 'Labels',
     labelTrigger: 'Label that starts a request',
     labelApprove: 'Approval label',

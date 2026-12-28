@@ -13,6 +13,8 @@ requests; it has not been used for real outside this app's own repository yet.
 The page is in English and in Japanese and follows the dashboard's language. A
 link at the top of it opens the form for
 [requests and bug reports](docs/app.md#requests-and-bug-reports) on GitHub.
+What the factory writes on GitHub, and the pull requests its roles write, are in
+Japanese by default; English is a setting.
 
 The pictures show made-up data.
 

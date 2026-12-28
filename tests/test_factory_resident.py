@@ -370,7 +370,7 @@ class World:
         self.pushes: list[tuple[str, str]] = []
         self.logged: list[str] = []
         self.cost_of = zero_cost
-        self.settings = Settings(repo=REPO, **settings)
+        self.settings = Settings(repo=REPO, **{"language": "en", **settings})  # the tests read English; Japanese is the shipped default
         self.store = Store(self, dataclasses.replace(empty_state(), settings=self.settings))
         self.hub = MortalHub(REPO, per_hour=1000)
         self.hub.world, self.hub.now = self, self.now
@@ -5219,7 +5219,19 @@ class CostTests(unittest.TestCase):
         self.assertEqual(len(request.runs), 5)
         for amounts, wanted in cases.items():
             with self.subTest(amounts):
-                self.assertEqual(resident._cost_to_read(request, Cost(*amounts)), wanted)
+                self.assertEqual(resident._cost_to_read("en", request, Cost(*amounts)), wanted)
+                self.assertNotIn(" 0.00", wanted)
+        japanese = {  # the same sentences in the language the factory ships with
+            (1.234, 0, 0, 9, 0, 5, 0): "費用: 1.23 ドル。",
+            (1, 0.5, 0, 9, 2, 4, 0): "費用: 少なくとも 約 1.50 ドル。1 件の実行の費用は分かりません。2 件の答えに額がありません。",
+            (1.23, 0, 0, 9, 0, 3, 2): "費用: 少なくとも 1.23 ドル。2 件の実行がまだ動いています。",
+            (0, 0, 0, 0, 0, 0, 0): "費用: 記録に額がありません。5 件の実行の費用は分かりません。",
+            (0, 0.004, 0, 1, 0, 4, 0): "費用: 0.01 ドル未満。1 件の実行の費用は分かりません。",
+            (1.23, 0, 4.5, 9, 0, 5, 0): "費用: 1.23 ドル と 4.50 クレジット。 クレジットは費用の上限に数えません。",
+        }
+        for amounts, wanted in japanese.items():
+            with self.subTest(amounts, language="ja"):
+                self.assertEqual(resident._cost_to_read("ja", request, Cost(*amounts)), wanted)
                 self.assertNotIn(" 0.00", wanted)
 
     def test_the_report_says_it(self):
@@ -5712,6 +5724,62 @@ class GitTrees(Worktrees):
         self.git(self.side, "fetch", "--quiet", "origin", self.world.hub.pr_branches[number])
         self.git(self.side, "merge", "--quiet", "--no-ff", "-m", "merge", "FETCH_HEAD")
         self.git(self.side, "push", "--quiet", "origin", "HEAD:main")
+
+
+class JapaneseTests(unittest.TestCase):
+    """The factory ships writing Japanese (`Settings.language`, docs/factory.md section 10): what it puts on GitHub comes from the
+    Japanese table of `wording`, and every role is told to write for a person in Japanese. The other tests of this file read English,
+    which `World` asks for; here nothing is asked, as a person who installs the kit asks nothing."""
+
+    def test_the_shipped_default_is_japanese_and_the_world_of_the_tests_is_not(self):
+        self.assertEqual((Settings(repo=REPO).language, World(self).settings.language), ("ja", "en"))
+
+    def test_a_requests_comments_and_the_roles_tasks_are_japanese(self):
+        world = World(self, language="ja")
+        world.ask()
+        world.until_state("awaiting_approval")
+        comment = status_comment(world)
+        self.assertTrue(comment.startswith(f"Agent Harness Kit のソフトウェア工場が書きました。\nRun: {world.request.id}/status/1\n\n\n計画ができ、人を待っています。"), comment[:200])  # the origin's empty line, then the status's
+        self.assertIn("ラベル `factory:approved` を付けるか、工場のページで承認してください。それまで何も作りません。", comment)
+        self.assertIn("\n状態: `awaiting_approval`\n", comment)
+        self.assertIn("<details><summary>計画</summary>", comment)
+        self.assertIn("この計画の元になった要件と設計は、工場のページにあります。", comment)
+        self.assertNotIn("Written by", comment)
+        self.assertNotIn("The plan is ready", comment)
+        for run in world.host.runs.values():
+            self.assertIn(resident.briefs.LANGUAGE_LINE["ja"], run["task"])
+            self.assertNotIn(resident.briefs.LANGUAGE_LINE["en"], run["task"])
+        world.approve()
+        world.until_state("done")
+        comment = status_comment(world)
+        self.assertIn("すべての PR がマージされました。", comment)
+        self.assertIn("| unit | 何 | 状態 | PR |", comment)
+        (path,) = [path for path in world.hub.comments[42].values() if path.endswith("final-report.md")]
+        report = Path(path).read_text(encoding="utf-8")
+        self.assertIn("この依頼の PR はすべてマージされました。", report)
+        self.assertRegex(report, r"\n実行: \d+ 件。費用: ")
+        self.assertIn("| 工程 | unit | 役 | モデル | 実行 |", report)
+        body = (world.kept / "units/u1/pull-request/body.md").read_text(encoding="utf-8")
+        self.assertTrue(body.startswith("Agent Harness Kit のソフトウェア工場が書きました。\nRun: "))
+        self.assertIn(f"\n依頼: {world.request.id}\n", body)
+        self.assertEqual([write for write in world.hub.writes if write[0] == "ensure_labels"], [("ensure_labels", None, "factory")])
+
+    def test_a_qa_runs_comments_are_japanese(self):
+        world = World(self, language="ja")
+        world.tick()
+        world.hub.set_checks(HEAD_A, "green", total=2)
+        world.open_pr()
+        world.until_qa("reported")
+        report = world.qa_comment()
+        self.assertTrue(report.startswith(f"Agent Harness Kit のソフトウェア工場が書きました。\nRun: {world.qa.id}/report/1\n\nPR #7 の commit {HEAD_A} の QA。\n判定: READY\n"), report[:300])
+        self.assertIn("READY は、5 役ともこの commit をこのまま出せると見た事です。", report)
+        self.assertIn("直した後は、PR にラベル `factory:qa` をもう一度付けると", report)
+        self.assertIn("| 工程 | 判定 | 要約 |\n|---|---|---|\n| 動くか (qa_function, ahk-quality) | READY |", report)
+        for stage, name in resident.wording.JA["qa_stage_names"].items():
+            self.assertIn(f"<details><summary>{name} ({stage}, {STAGES[stage]['role']})</summary>", report)
+        self.assertNotIn("Does it work", report)
+        for run in world.host.runs.values():
+            self.assertIn(resident.briefs.LANGUAGE_LINE["ja"], run["task"])
 
 
 if __name__ == "__main__":

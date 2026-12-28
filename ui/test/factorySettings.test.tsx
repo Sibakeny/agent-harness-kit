@@ -32,6 +32,9 @@ describe('FactorySettings', () => {
     expect(text('factory-settings-repo')).toBe('example-org/example-app')
     expect(field('default_branch').value).toBe('main')
     expect(field('merge_method').value).toBe('merge')
+    expect(field('language').value).toBe('ja')
+    expect([...field('language').querySelectorAll('option')].map((option) => option.textContent)).toEqual(['日本語', '英語'])
+    expect(text('factory-settings-language-note')).toContain('役が書く PR の文・計画・報告の言葉です')
     expect(field('label-trigger').value).toBe('factory')
     expect(field('label-approve').value).toBe('factory:approved')
     expect(field('label-stop').value).toBe('factory:stop')
@@ -83,10 +86,12 @@ describe('FactorySettings', () => {
     type('effort-ahk-developer', 'xhigh')
     expect(screen.queryByTestId('factory-settings-effort-default-ahk-developer')).toBeNull() // no longer at the default
     type('merge_method', 'squash')
+    type('language', 'en')
     await save()
     expect(calls.find((call) => call.name === 'saveSettings')?.args).toEqual([
       {
         merge_method: 'squash',
+        language: 'en',
         labels: { trigger: 'factory', approve: 'factory:go', stop: 'factory:stop', state_prefix: 'factory:', qa_trigger: 'factory:qa', qa_prefix: 'qa:' },
         cost_ceiling_usd: 30,
         role_models: { 'ahk-developer': 'opus' },
@@ -176,6 +181,7 @@ describe('FactorySettings', () => {
     const draft = {
       default_branch: settings.default_branch,
       merge_method: settings.merge_method,
+      language: settings.language,
       labels: { ...settings.labels },
       numbers: Object.fromEntries(Object.entries(settings).filter(([, value]) => typeof value === 'number').map(([key, value]) => [key, String(value)])) as Record<string, string>,
       qa_on_pull_requests: settings.qa_on_pull_requests,
@@ -237,6 +243,7 @@ describe('FactorySettings', () => {
     const typed = (text: string): Draft => ({
       default_branch: settings.default_branch,
       merge_method: settings.merge_method,
+      language: settings.language,
       labels: { ...settings.labels },
       numbers: { ...(Object.fromEntries(Object.entries(settings).filter(([, value]) => typeof value === 'number').map(([key, value]) => [key, String(value)])) as Draft['numbers']), max_parallel_units: text },
       qa_on_pull_requests: settings.qa_on_pull_requests,
@@ -275,8 +282,8 @@ describe('FactorySettings', () => {
     const dock = screen.getByTestId('factory-settings-dock')
     expect(form.matches('.ahk-screen-body > form.ahk-card')).toBe(true)
     expect(groups()).toEqual([['リポジトリとマージ', true], ['ラベル', true], ['上限', true], ['QA', true], ['役ごとのモデル', true], ['役ごとの effort', true]])
-    // How many fields each has, the repository that cannot change among them; the QA group has its seven (docs/factory.md, section 17.8).
-    expect([...form.querySelectorAll('.ahk-f-group')].map((one) => one.querySelectorAll('.ahk-field').length)).toEqual([3, 4, 13, 7, 10, 10])
+    // How many fields each has, the repository that cannot change and the language among them; the QA group has its seven (docs/factory.md, section 17.8).
+    expect([...form.querySelectorAll('.ahk-f-group')].map((one) => one.querySelectorAll('.ahk-field').length)).toEqual([4, 4, 13, 7, 10, 10])
     expect(form.lastElementChild).toBe(dock)
     expect(dock.contains(screen.getByTestId('factory-settings-save'))).toBe(true)
     expect(screen.getByTestId('factory-settings-save').getAttribute('type')).toBe('submit')

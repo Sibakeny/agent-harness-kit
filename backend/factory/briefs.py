@@ -78,8 +78,14 @@ _QA_FILES = (
     "(the commits since the base), ci.txt (the checks of the head), recipe.md (the maintainers' QA recipe, `.factory/qa.md` of the "
     "default branch). A file that is not there does not apply: without diff.patch read the tree as a whole, without recipe.md no "
     "screen is driven.\n"
-    "Write the report in the language of recipe.md, else in English.\n"
 )
+# The last line of every task: the language the role writes in, from the settings (`Settings.language`). What a program reads
+# (the headings and keys the briefs name, the verdict words, code, paths, commands) stays as it is in both.
+LANGUAGE_LINE = {
+    "ja": "Write in Japanese: the pull request's title and body, the commit messages, the plan, the reports and every other text a "
+    "person reads. Keep the headings, keys and verdict words above as they are, and code, paths, commands and names as they are.",
+    "en": "Write in English. Keep the headings, keys and verdict words above as they are.",
+}
 
 BRIEFS: dict[str, Brief] = {
     "intake": Brief(
@@ -279,11 +285,13 @@ BRIEFS: dict[str, Brief] = {
 def task(
     stage: str, label: str, folder: Path, kept: Path, unit_id: str | None, can_write: bool,
     clone: Path, worktree: Path | None, branch: str, default_branch: str, head: str = "", taken_in: bool = True, never: str = "",
+    language: str = "ja",
 ) -> str:
     """The whole task text of one run. `folder` is where the roles leave their files, `kept` where the factory keeps its own;
     `can_write` says whether the role has a tool that writes, `taken_in` whether nothing of the default branch waits for this role.
     `never`, for a QA stage, is the `## Never` section of the repository's QA recipe, which the caller capped and redacted: the
-    maintainers' rules for the QA roles, the one text of a person a task carries."""
+    maintainers' rules for the QA roles, the one text of a person a task carries. `language` is the one of the settings, which the
+    role writes in (`LANGUAGE_LINE`)."""
     brief = BRIEFS[stage]
     names = {
         "clone": str(clone),
@@ -335,7 +343,7 @@ def task(
         ]
     lines += [
         "",
-        "Write in the language of the request. Keep the headings, keys and verdict words above as they are.",
+        LANGUAGE_LINE[language],
         "Never write a password, a token or another secret into a file, an answer or a commit message. What goes to GitHub names no "
         "e-mail address and no folder of this machine either.",
     ]

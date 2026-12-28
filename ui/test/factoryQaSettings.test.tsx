@@ -30,6 +30,7 @@ function drafted(settings: Settings, over: Partial<Draft> = {}): Draft {
   return {
     default_branch: settings.default_branch,
     merge_method: settings.merge_method,
+    language: settings.language,
     labels: { ...settings.labels },
     numbers: Object.fromEntries(Object.entries(settings).filter(([, value]) => typeof value === 'number').map(([key, value]) => [key, String(value)])) as Draft['numbers'],
     qa_on_pull_requests: settings.qa_on_pull_requests,
