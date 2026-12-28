@@ -129,7 +129,8 @@
         },
         "stage_failures": 0,
         "resume_to": "checking",
-        "state_since": 1798000121.0
+        "state_since": 1798000121.0,
+        "waits": []
       },
       "cost": {
         "cost": 1.23,
@@ -140,7 +141,64 @@
         "runs_counted": 3,
         "runs_pending": 0
       },
-      "stages": []
+      "stages": [],
+      "board": [
+        {
+          "stage": "qa_function",
+          "state": "finished",
+          "verdict": null,
+          "attempt": 1,
+          "status": "finished",
+          "started_at": 1798000122.0,
+          "ended_at": 1798000422.0,
+          "waiting": null,
+          "waiting_since": null
+        },
+        {
+          "stage": "qa_security",
+          "state": "finished",
+          "verdict": null,
+          "attempt": 1,
+          "status": "finished",
+          "started_at": 1798000122.0,
+          "ended_at": 1798000422.0,
+          "waiting": null,
+          "waiting_since": null
+        },
+        {
+          "stage": "qa_release",
+          "state": "finished",
+          "verdict": null,
+          "attempt": 1,
+          "status": "finished",
+          "started_at": 1798000122.0,
+          "ended_at": 1798000422.0,
+          "waiting": null,
+          "waiting_since": null
+        },
+        {
+          "stage": "qa_experience",
+          "state": "not_yet",
+          "verdict": null,
+          "attempt": 0,
+          "status": null,
+          "started_at": null,
+          "ended_at": null,
+          "waiting": null,
+          "waiting_since": null
+        },
+        {
+          "stage": "qa_acceptance",
+          "state": "not_yet",
+          "verdict": null,
+          "attempt": 0,
+          "status": null,
+          "started_at": null,
+          "ended_at": null,
+          "waiting": null,
+          "waiting_since": null
+        }
+      ]
     },
     {
       "run": {
@@ -244,7 +302,8 @@
         "attention": null,
         "stage_failures": 0,
         "resume_to": null,
-        "state_since": 1798000201.0
+        "state_since": 1798000201.0,
+        "waits": []
       },
       "cost": {
         "cost": 0.0,
@@ -259,6 +318,63 @@
         "qa_function",
         "qa_security",
         "qa_release"
+      ],
+      "board": [
+        {
+          "stage": "qa_function",
+          "state": "running",
+          "verdict": null,
+          "attempt": 1,
+          "status": "running",
+          "started_at": 1798000202.0,
+          "ended_at": null,
+          "waiting": null,
+          "waiting_since": null
+        },
+        {
+          "stage": "qa_security",
+          "state": "running",
+          "verdict": null,
+          "attempt": 1,
+          "status": "running",
+          "started_at": 1798000202.0,
+          "ended_at": null,
+          "waiting": null,
+          "waiting_since": null
+        },
+        {
+          "stage": "qa_release",
+          "state": "running",
+          "verdict": null,
+          "attempt": 1,
+          "status": "running",
+          "started_at": 1798000202.0,
+          "ended_at": null,
+          "waiting": null,
+          "waiting_since": null
+        },
+        {
+          "stage": "qa_experience",
+          "state": "not_yet",
+          "verdict": null,
+          "attempt": 0,
+          "status": null,
+          "started_at": null,
+          "ended_at": null,
+          "waiting": null,
+          "waiting_since": null
+        },
+        {
+          "stage": "qa_acceptance",
+          "state": "not_yet",
+          "verdict": null,
+          "attempt": 0,
+          "status": null,
+          "started_at": null,
+          "ended_at": null,
+          "waiting": null,
+          "waiting_since": null
+        }
       ]
     },
     {
@@ -480,7 +596,8 @@
         "attention": null,
         "stage_failures": 0,
         "resume_to": null,
-        "state_since": 1798000705.0
+        "state_since": 1798000705.0,
+        "waits": []
       },
       "cost": {
         "cost": 2.05,
@@ -491,7 +608,64 @@
         "runs_counted": 5,
         "runs_pending": 0
       },
-      "stages": []
+      "stages": [],
+      "board": [
+        {
+          "stage": "qa_function",
+          "state": "finished",
+          "verdict": "READY",
+          "attempt": 1,
+          "status": "finished",
+          "started_at": 1798000102.0,
+          "ended_at": 1798000402.0,
+          "waiting": null,
+          "waiting_since": null
+        },
+        {
+          "stage": "qa_security",
+          "state": "finished",
+          "verdict": "READY",
+          "attempt": 1,
+          "status": "finished",
+          "started_at": 1798000102.0,
+          "ended_at": 1798000402.0,
+          "waiting": null,
+          "waiting_since": null
+        },
+        {
+          "stage": "qa_release",
+          "state": "finished",
+          "verdict": "READY",
+          "attempt": 1,
+          "status": "finished",
+          "started_at": 1798000102.0,
+          "ended_at": 1798000402.0,
+          "waiting": null,
+          "waiting_since": null
+        },
+        {
+          "stage": "qa_experience",
+          "state": "finished",
+          "verdict": "READY",
+          "attempt": 1,
+          "status": "finished",
+          "started_at": 1798000404.0,
+          "ended_at": 1798000704.0,
+          "waiting": null,
+          "waiting_since": null
+        },
+        {
+          "stage": "qa_acceptance",
+          "state": "finished",
+          "verdict": "READY",
+          "attempt": 1,
+          "status": "finished",
+          "started_at": 1798000404.0,
+          "ended_at": 1798000704.0,
+          "waiting": null,
+          "waiting_since": null
+        }
+      ]
     }
   ]
 }

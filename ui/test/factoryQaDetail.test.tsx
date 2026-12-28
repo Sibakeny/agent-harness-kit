@@ -1,12 +1,13 @@
-// One QA run's page: the verdict and the five stages from the example answers, the report with its marks, the pull request's
-// text behind its heading, the stop with its two buttons, and the narrow layout of the stages table.
+// One QA run's page: the verdict and the five stages from the example answers, where each stage stands and why a due one
+// waits, the Now box, the factory's last round, the report with its marks, the pull request's text behind its heading, the
+// stop with its two buttons, and the narrow layout of the stages table.
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { questionOf, type Question } from '../src/factory/approvals'
 import { QaDetail } from '../src/factory/QaDetail'
 import { FACTORY_NARROW_STYLES } from '../src/factory/styles'
 import { FACTORY_TABLES } from '../src/factory/words'
-import type { ActionAccepted, ActionList, QaDetail as QaDetailAnswer, QaText, RequestBody } from '../src/factoryTypes'
+import type { ActionAccepted, ActionList, QaDetail as QaDetailAnswer, QaList, QaStage, QaText, RequestBody } from '../src/factoryTypes'
 import { dollars, TABLES } from '../src/words'
 import { example, fakeFactory, NO_ACTIONS, refusal, running } from './factorySample'
 
@@ -67,10 +68,15 @@ describe('QaDetail', () => {
     expect(rows.map((row) => row.getAttribute('data-testid'))).toEqual(BOARD.map((stage) => `factory-qa-stage-${stage}`))
     expect(rows.map((row) => row.children[0].textContent)).toEqual(['QA: 動くか', 'QA: 安全', 'QA: リリースの形', 'QA: 使う人の目', 'QA: 約束'])
     expect(rows.map((row) => row.children[1].textContent)).toEqual(['ahk-quality', 'ahk-devsecops', 'ahk-pipeline-deploy', 'ahk-design', 'ahk-product-lead'])
-    expect(rows.map((row) => row.children[2].textContent)).toEqual(Array(5).fill('READY（出せる）'))
-    expect(rows.map((row) => row.children[2].querySelector('[data-verdict]')!.getAttribute('data-tone'))).toEqual(Array(5).fill('ok'))
+    expect(rows.map((row) => row.children[2].textContent)).toEqual(Array(5).fill('終了'))
+    expect(rows.map((row) => row.children[6].textContent)).toEqual(Array(5).fill('READY（出せる）'))
+    expect(rows.map((row) => row.children[6].querySelector('[data-verdict]')!.getAttribute('data-tone'))).toEqual(Array(5).fill('ok'))
     const detail = example<QaDetailAnswer>('qa-detail.json')
-    expect(rows.map((row) => row.children[3].textContent)).toEqual(detail.run.verdicts.map((one) => one.summary))
+    expect(rows.map((row) => row.children[7].textContent)).toEqual(detail.run.verdicts.map((one) => one.summary))
+    // Each took five minutes, on its first attempt, and the table says when it started.
+    expect(rows.map((row) => row.children[4].textContent)).toEqual(Array(5).fill('5 分'))
+    expect(rows.map((row) => row.children[5].textContent)).toEqual(Array(5).fill('1 回目'))
+    expect(text('factory-qa-stage-started-qa_function')).not.toBe(ja.now.nothing)
     // A NOT-READY stage in the danger colour.
     cleanup()
     detail.run.verdicts[1] = { ...detail.run.verdicts[1], verdict: 'NOT-READY', summary: 'A token is in the tree.' }
@@ -206,7 +212,7 @@ describe('QaDetail', () => {
     // The factory's detail, said from its two amounts in the page's language, not as English in monospace.
     expect(text('factory-qa-detail-why')).toBe(`詳細: ${ja.cost.spentOfCeiling(dollars(10.42, TABLES.ja), dollars(10, TABLES.ja))}`)
     expect(text('factory-qa-detail-why')).not.toContain('US dollars')
-    expect(text('factory-qa-detail-now')).toBe('いま: 止まっています')
+    expect(text('factory-qa-detail-now')).toContain('止まっています')
     expect(text('factory-qa-detail-resume')).toBe('再開する')
     expect(screen.getByTestId('factory-qa-detail-resume').hasAttribute('data-primary')).toBe(false) // offered, not urged
     expect(text('factory-qa-detail-cancel')).toBe('取り消す')
@@ -295,8 +301,15 @@ describe('QaDetail', () => {
     expect(text('factory-qa-detail-now')).toContain('QA: 安全（ahk-devsecops')
     expect(text('factory-qa-detail-now')).toContain('QA: リリースの形（ahk-pipeline-deploy')
     expect(text('factory-qa-detail-verdict')).toBe('判定はまだ')
-    expect(text('factory-qa-stage-verdict-qa_function')).toBe(ja.runStatus.running)
+    expect(text('factory-qa-stage-state-qa_function')).toBe(ja.qaStageState.running)
+    expect(text('factory-qa-stage-verdict-qa_function')).toBe(ja.qa.noSummary)
+    expect(text('factory-qa-stage-state-qa_experience')).toBe(ja.qaStageState.not_yet)
     expect(text('factory-qa-stage-verdict-qa_experience')).toBe(ja.qa.noSummary)
+    // The Now box: the three roles with their time so far, and no stage waiting.
+    expect(screen.getByTestId('factory-qa-detail-now-running').querySelectorAll('li')).toHaveLength(3)
+    expect(text('factory-qa-detail-now-run-qa_security')).toContain('ahk-devsecops、始めてから')
+    expect(screen.queryByTestId('factory-qa-detail-now-waiting')).toBeNull()
+    expect(screen.queryByTestId('factory-qa-detail-now-nothing')).toBeNull()
     expect(text('factory-qa-stage-summary-qa_function')).toBe(ja.qa.noSummary)
     expect(stageRows().map((row) => row.children[1].textContent)).toEqual(['ahk-quality', 'ahk-devsecops', 'ahk-pipeline-deploy', 'ahk-design', 'ahk-product-lead'])
     expect(text('factory-qa-detail-since')).toContain('「検分中（段 1）」になって')
@@ -322,10 +335,95 @@ describe('QaDetail', () => {
   it('names every cell of the stages table for a narrow page, where the table is stacked', async () => {
     await show()
     const heads = [...screen.getByTestId('factory-qa-detail-stages').querySelectorAll('th')].map((one) => one.textContent)
-    expect(heads).toEqual(['工程', '役', '判定', '要約'])
+    expect(heads).toEqual(['工程', '役', '状態', '開始', '経過', '回', '判定', '要約'])
     for (const stage of BOARD) expect([...screen.getByTestId(`factory-qa-stage-${stage}`).querySelectorAll('td')].map((one) => one.getAttribute('data-label')), stage).toEqual(heads)
     expect(FACTORY_NARROW_STYLES).toContain('.ahk-f-qa-stages td::before { content: attr(data-label)')
     expect(FACTORY_NARROW_STYLES).toContain('.ahk-f-qa-stages thead { display: none; }')
+  })
+
+  it('says where each stage stands and why a due one waits, in the table and in the Now box, from the board the backend sends', async () => {
+    const detail = example<QaDetailAnswer>('qa-detail.json')
+    const now = Date.parse(detail.now) / 1000
+    const at = (stage: QaStage['stage'], over: Partial<QaStage>): QaStage => ({ stage, state: 'not_yet', verdict: null, attempt: 0, status: null, started_at: null, ended_at: null, waiting: null, waiting_since: null, ...over })
+    const running = example<QaDetailAnswer>('qa-detail.json')
+    running.run = { ...detail.run, id: 'qa-000000000009', state: 'checking', verdict: null, attention: null, verdicts: [{ stage: 'qa_security', verdict: 'READY', summary: 'Nothing leaks.' }] }
+    running.run.runs = detail.run.runs.slice(0, 1).map((one) => ({ ...one, status: 'running', ended_at: null, started_at: now - 540 }))
+    running.has_report = false
+    running.board = [
+      at('qa_function', { state: 'running', attempt: 1, status: 'running', started_at: now - 540 }),
+      at('qa_security', { state: 'finished', verdict: 'READY', attempt: 1, status: 'finished', started_at: now - 1260, ended_at: now - 960 }),
+      at('qa_release', { state: 'waiting', waiting: 'one_at_a_time', waiting_since: now - 180 }),
+      at('qa_experience', { state: 'waiting' }),
+      at('qa_acceptance', { state: 'failed', attempt: 2, status: 'timed_out', started_at: now - 4000, ended_at: now - 400 }),
+    ]
+    await show({ qaDetail: async () => running }, 'qa-000000000009')
+    // The table: state, start, time, attempt; the reason under the state of a stage that waits.
+    expect(BOARD.map((stage) => text(`factory-qa-stage-state-${stage}`))).toEqual(['動作中', '終了', '待ち', '待ち', '失敗'])
+    expect(BOARD.map((stage) => text(`factory-qa-stage-elapsed-${stage}`))).toEqual(['9 分経過', '5 分', '3 分待ち', '—', '1 時間 0 分'])
+    expect(BOARD.map((stage) => text(`factory-qa-stage-attempt-${stage}`))).toEqual(['1 回目', '1 回目', '—', '—', '2 回目'])
+    expect(text('factory-qa-stage-started-qa_function')).not.toBe('—')
+    expect(text('factory-qa-stage-started-qa_release')).toBe('—')
+    expect(text('factory-qa-stage-why-qa_release')).toBe(ja.qaWait.one_at_a_time.what)
+    expect(screen.getByTestId('factory-qa-stage-why-qa_release').getAttribute('data-reason')).toBe('one_at_a_time')
+    expect(text('factory-qa-stage-why-qa_experience')).toBe(ja.qa.waitNext.what) // due, and the factory has not said yet
+    expect(screen.queryByTestId('factory-qa-stage-why-qa_function')).toBeNull()
+    expect(screen.getByTestId('factory-qa-stage-qa_acceptance').textContent).toContain(ja.runStatus.timed_out) // how it ended, beside the one word
+    expect(text('factory-qa-stage-verdict-qa_security')).toBe('READY（出せる）')
+    // The Now box: the role that runs with its time, the two stages that wait with their reasons.
+    expect(screen.getByTestId('factory-qa-detail-now-running').querySelectorAll('li')).toHaveLength(1)
+    expect(text('factory-qa-detail-now-run-qa_function')).toBe('QA: 動くか（ahk-quality、始めてから 9 分）')
+    expect(screen.getByTestId('factory-qa-detail-now-waiting').querySelectorAll('li')).toHaveLength(2)
+    expect(text('factory-qa-detail-now-wait-qa_release')).toBe(`QA: リリースの形: ${ja.qaWait.one_at_a_time.what} (3 分待ち)`)
+    expect(text('factory-qa-detail-now-wait-qa_experience')).toBe(`QA: 使う人の目: ${ja.qa.waitNext.what}`)
+    expect(screen.queryByTestId('factory-qa-detail-now-nothing')).toBeNull()
+    // A reason this page has no words for is shown as the backend named it.
+    cleanup()
+    running.board[2] = at('qa_release', { state: 'waiting', waiting: 'moon_phase' as QaStage['waiting'], waiting_since: now - 60 })
+    await show({ qaDetail: async () => running }, 'qa-000000000009')
+    expect(text('factory-qa-stage-why-qa_release')).toBe(`${ja.qa.waitUnknown.what}moon_phase`)
+    // Nothing runs and nothing waits: between two rounds, and the box says so.
+    cleanup()
+    running.run.runs = []
+    running.board = BOARD.map((stage) => at(stage as QaStage['stage'], {}))
+    await show({ qaDetail: async () => running }, 'qa-000000000009')
+    expect(text('factory-qa-detail-now-nothing')).toBe(ja.qa.nowNothing)
+    expect(screen.queryByTestId('factory-qa-detail-now-running')).toBeNull()
+    expect(screen.queryByTestId('factory-qa-detail-now-waiting')).toBeNull()
+  })
+
+  it('works the board out itself from an answer without one, as a backend from before it sends', async () => {
+    const detail = example<QaDetailAnswer>('qa-detail.json')
+    delete detail.board
+    await show({ qaDetail: async () => detail })
+    expect(BOARD.map((stage) => text(`factory-qa-stage-state-${stage}`))).toEqual(Array(5).fill('終了'))
+    expect(BOARD.map((stage) => text(`factory-qa-stage-attempt-${stage}`))).toEqual(Array(5).fill('1 回目'))
+    cleanup()
+    // The checking run: three running, two due but not yet, and no reason, since that one is the factory's to write.
+    const list = example<QaList>('qa-list.json')
+    const row = list.runs.find((one) => one.run.id === CHECKING)!
+    await show({ qaDetail: async () => ({ ...detail, run: row.run, stages: ['qa_function', 'qa_security', 'qa_release'], has_report: false, outcomes: [] }) }, CHECKING)
+    expect(BOARD.map((stage) => text(`factory-qa-stage-state-${stage}`))).toEqual(['動作中', '動作中', '動作中', 'まだ', 'まだ'])
+    expect(screen.queryByTestId('factory-qa-detail-now-waiting')).toBeNull()
+  })
+
+  it('says over the run when the factory last looked, and that it may have stopped when the status says it is not alive', async () => {
+    await show({ status: async () => running(true) }, CHECKING)
+    const pulse = screen.getByTestId('factory-qa-detail-pulse')
+    expect(pulse.getAttribute('data-alive')).toBe('true')
+    expect(pulse.textContent).toMatch(/^工場の最後の見回り: \d{1,2}:\d{2}:\d{2}（1 時間 38 分前）$/) // the example status is 98 minutes before the answer
+    expect(pulse.textContent).not.toContain(ja.qa.maybeStopped)
+    cleanup()
+    await show({ status: async () => running(false) }, CHECKING)
+    const stopped = screen.getByTestId('factory-qa-detail-pulse')
+    expect(stopped.getAttribute('data-alive')).toBe('false')
+    expect(stopped.textContent).toContain(ja.qa.maybeStopped)
+    expect(stopped.className).toContain('ahk-warn')
+    cleanup()
+    await show({ status: async () => ({ ...running(false), last_tick: null }) }, CHECKING)
+    expect(text('factory-qa-detail-pulse')).toBe(ja.qa.lastRoundNever)
+    cleanup()
+    await show({ status: async () => Promise.reject(new Error('no')) }, CHECKING)
+    expect(screen.queryByTestId('factory-qa-detail-pulse')).toBeNull()
   })
 
   it('says when the default branch had no recipe, and that a run from the page writes nothing to GitHub', async () => {

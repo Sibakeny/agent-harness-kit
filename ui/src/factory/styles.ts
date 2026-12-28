@@ -4,7 +4,8 @@
 // Every colour is a theme variable or one of the `--ahk-*` made from them in
 // `surface.ts`, and every background is set with its text colour, as the page's
 // own styles do. Motion is one pulse on the step a role
-// is at work on, switched off by the reduced-motion media query.
+// is at work on, switched off by the reduced-motion media query; the marks of
+// a QA run's stages have none, only numbers that change as the list is read.
 
 export const FACTORY_STYLES = `
 .ahk-f-about { margin: 0 0 12px; font-size: 13px; color: var(--ahk-quiet); }
@@ -130,6 +131,30 @@ li[data-current="true"] > .ahk-f-stepname { color: var(--text-strong, var(--text
 .ahk-f-check { flex-direction: row; align-items: center; gap: 8px; font-size: 13px; color: var(--text); }
 .ahk-page .ahk-f-check > input[type="checkbox"] { width: auto; margin: 0; accent-color: var(--accent); }
 .ahk-table td.ahk-f-cell-summary { min-width: 220px; white-space: normal; }
+.ahk-table.ahk-f-qa-list td.ahk-f-cell-title { min-width: 250px; }
+.ahk-f-marks { display: flex; flex-wrap: wrap; gap: 2px 10px; margin: 6px 0 0; padding: 0; list-style: none; font-size: 12px; line-height: 18px; color: var(--ahk-quiet); }
+.ahk-f-marks li { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.ahk-f-mark-glyph { display: inline-block; min-width: 12px; text-align: center; font-weight: 700; color: var(--ahk-quiet); }
+.ahk-f-mark-says { padding: 0 5px; border-radius: 999px; border: 1px solid var(--ahk-line); background: var(--ahk-inset); color: var(--text); }
+.ahk-f-marks li[data-state="not_yet"] { opacity: 0.6; }
+.ahk-f-marks li[data-state="waiting"] { color: var(--text); }
+.ahk-f-marks li[data-state="waiting"] > .ahk-f-mark-says { border-style: dashed; background: var(--ahk-card); color: var(--ahk-quiet); }
+.ahk-f-marks li[data-state="starting"], .ahk-f-marks li[data-state="running"] { color: var(--text-strong, var(--text)); font-weight: 600; }
+.ahk-f-marks li[data-state="starting"] > .ahk-f-mark-glyph, .ahk-f-marks li[data-state="running"] > .ahk-f-mark-glyph { color: var(--accent); }
+.ahk-f-marks li[data-state="running"] > .ahk-f-mark-says { border-color: var(--accent); background: var(--accent-subtle); color: var(--text-strong, var(--text)); }
+.ahk-f-marks li[data-state="finished"] { color: var(--text); }
+.ahk-f-marks li[data-state="finished"] > .ahk-f-mark-glyph { color: var(--ahk-good); }
+.ahk-f-marks li[data-state="finished"][data-verdict="READY"] > .ahk-f-mark-says { border-color: var(--ok, var(--border-strong, var(--border))); color: var(--ahk-good); }
+.ahk-f-marks li[data-state="finished"][data-verdict="NOT-READY"] > .ahk-f-mark-glyph, .ahk-f-marks li[data-state="failed"] > .ahk-f-mark-glyph { color: var(--ahk-bad); }
+.ahk-f-marks li[data-state="finished"][data-verdict="NOT-READY"] > .ahk-f-mark-says, .ahk-f-marks li[data-state="failed"] > .ahk-f-mark-says { border-color: var(--danger); color: var(--ahk-bad); background: color-mix(in srgb, var(--danger) 10%, var(--ahk-inset)); }
+.ahk-f-moved { margin-top: 4px; }
+.ahk-card .ahk-f-pulse { margin: 0; }
+.ahk-f-tab .ahk-f-pulse[data-alive="false"] { font-weight: 600; }
+.ahk-f-now { margin: 8px 0; padding: 10px 14px; border: 1px solid var(--ahk-line); border-radius: 10px; background: var(--ahk-inset); color: var(--text); font-size: 13px; }
+.ahk-f-now h3 { margin: 0 0 4px; font-size: 13px; font-weight: 600; color: var(--text-strong, var(--text)); }
+.ahk-f-now p { margin: 4px 0 0; }
+.ahk-f-now ul { margin: 2px 0 0; padding-left: 20px; }
+.ahk-f-now li { margin: 2px 0; }
 @keyframes ahk-f-pulse { 0% { box-shadow: 0 0 0 3px var(--accent-subtle); } 50% { box-shadow: 0 0 0 6px var(--accent-subtle); } 100% { box-shadow: 0 0 0 3px var(--accent-subtle); } }
 @media (prefers-reduced-motion: reduce) { li[data-moving="true"] > .ahk-f-step { animation: none; } }
 `

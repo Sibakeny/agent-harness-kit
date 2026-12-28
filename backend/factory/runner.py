@@ -93,7 +93,10 @@ class NotStarted(Exception):
 
 class Busy(Exception):
     """Nothing was started, for a reason that passes by itself: no free place or memory, or Kiro Crew is starting, closing, or
-    cannot write the start down just now. The message is what the machine said."""
+    cannot write the start down just now. The message is what the machine said. `wait` is the reason as the QA page names it
+    (`model.QA_WAIT_REASONS`): Kiro Crew's own doing, unless a launcher says otherwise."""
+
+    wait = "kiro_crew_busy"
 
 
 class Unsure(Exception):

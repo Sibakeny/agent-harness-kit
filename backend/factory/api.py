@@ -38,6 +38,7 @@ from .model import (
     ACTION_KINDS,
     QA_LABEL_WORDS,
     QA_REPORT_STATES,
+    QA_STAGES,
     REQUEST_STATES,
     Action,
     ActionAccepted,
@@ -51,6 +52,7 @@ from .model import (
     QaList,
     QaRow,
     QaRun,
+    QaStage,
     Request,
     RequestDetail,
     RequestList,
@@ -117,7 +119,7 @@ def list_qa(store: Store, cost_of: CostOf, now: float) -> QaList:
     """Every QA run with its cost and the stages its state runs: the ones that need a person first, then the newest first."""
     state = _load(store)
     runs = sorted(state.qa_runs, key=lambda run: (run.state != "needs_attention", -run.created_at, run.id))
-    return QaList(activity.iso(now), tuple(QaRow(run, cost_of(run, now), _stages(run)) for run in runs))
+    return QaList(activity.iso(now), tuple(QaRow(run, cost_of(run, now), _stages(run), _board(run)) for run in runs))
 
 
 def qa_detail(store: Store, folder: Path, run_id: str, cost_of: CostOf, now: float) -> QaDetail:
@@ -128,7 +130,7 @@ def qa_detail(store: Store, folder: Path, run_id: str, cost_of: CostOf, now: flo
     outcomes = tuple(outcome for outcome in store.outcomes(skip_unreadable=True) if outcome.qa_run_id == run.id)
     kept = folder.absolute() / RECORD / "qa" / run.id
     report, report_error = _report_state(kept / "mirror.json")
-    return QaDetail(activity.iso(now), run, str(folder.absolute() / run.folder), cost_of(run, now), _stages(run), (kept / "report.md").is_file(), outcomes, report, report_error)
+    return QaDetail(activity.iso(now), run, str(folder.absolute() / run.folder), cost_of(run, now), _stages(run), (kept / "report.md").is_file(), outcomes, report, report_error, _board(run))
 
 
 def settings(store: Store) -> Settings:
@@ -272,6 +274,36 @@ def _qa_run(state: FactoryState, run_id: Any) -> QaRun:
 
 def _stages(run: QaRun) -> tuple[str, ...]:
     return tuple(stage for stage, _unit in machine.stages_of(run))
+
+
+def _board(run: QaRun) -> tuple[QaStage, ...]:
+    """Where each of the five stages stands, read from the record alone: a live run is `starting` or `running`; a stage with a
+    verdict, or whose last run finished since the run entered its state, is `finished`; a stage the state runs and nothing finished
+    yet is `waiting`, with the reason the resident process wrote down, if it did; a stage whose last run ended otherwise and that is
+    not due again (the run stopped, or is over) is `failed`; the rest is `not_yet`."""
+    due = {stage for stage, _unit in machine.stages_due(run)}
+    waits = {one.stage: one for one in run.waits}
+    board = []
+    for stage in QA_STAGES:
+        runs = [one for one in run.runs if one.stage == stage]
+        last = runs[-1] if runs else None
+        verdict = run.verdict_of(stage)
+        if last is not None and last.status in ("starting", "running"):
+            state = last.status
+        elif verdict is not None or (last is not None and last.status == "finished" and last.started_at >= run.state_since):
+            state = "finished"
+        elif stage in due:
+            state = "waiting"
+        elif last is not None and last.status != "finished":
+            state = "failed"
+        else:
+            state = "not_yet"
+        wait = waits.get(stage) if state == "waiting" else None
+        board.append(QaStage(
+            stage, state, verdict.verdict if verdict else None, last.attempt if last else 0, last.status if last else None,
+            last.started_at if last else None, last.ended_at if last else None, wait.reason if wait else None, wait.since if wait else None,
+        ))
+    return tuple(board)
 
 
 def _report_state(path: Path) -> tuple[str | None, str | None]:
