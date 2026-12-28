@@ -24,7 +24,7 @@ from pathlib import Path
 from unittest import mock
 
 import backend_path
-from factory_sample import event, issue_request, to_approval
+from factory_sample import QA_ID, event, issue_request, qa_run, qa_stage_run, qa_stopped_for_cost, qa_to_checking, to_approval
 from kiro_home import fixture_home
 from test_factory_resident import REPO, T0, WHOLE_WAY, Crash, World, status_comment
 
@@ -42,6 +42,8 @@ SECRET = "SECRET-OF-THE-APP-0123456789"
 TOKEN = "TOKEN+OF/THE=APP-0123456789"
 RUN_ID = "0123456789abcdef"
 REQUEST = "req-0123456789ab"
+QA_NAME = f"{QA_ID}.-.qa_function.1"  # the first stage run of the sample QA run, as its files are named
+QA_TASK = f"Factory run: {QA_ID}/-/qa_function/1\nCheck the commit."
 COPIES = backend_path.ROOT / "agents"
 
 
@@ -792,10 +794,20 @@ class Desk:
         self.efforts.append(effort)
         return RUN_ID
 
-    def write(self, request=None, more=(), **changes) -> None:
+    def write(self, request=None, more=(), qa_runs=(), **changes) -> None:
         store = DiskStore(self.data / "factory")
         request = dataclasses.replace(request or self.request, runs=(dataclasses.replace(self.run, **changes),))
-        store.save(dataclasses.replace(empty_state(), revision=store.load().revision + 1, settings=self.settings, requests=(request, *more)))
+        store.save(dataclasses.replace(empty_state(), revision=store.load().revision + 1, settings=self.settings, requests=(request, *more), qa_runs=tuple(qa_runs)))
+
+    def qa(self, status: str = "starting", run=None, **changes) -> StageRun:
+        """A QA run in the record beside the request: the sample's in `checking`, or `run`, with one `qa_function` stage run."""
+        run = qa_to_checking(qa_run(), self.settings) if run is None else run
+        stage = dataclasses.replace(qa_stage_run(run, "qa_function", T0 + 9, status), **changes)
+        self.write(qa_runs=(dataclasses.replace(run, runs=(stage,)),))
+        return stage
+
+    def ask_qa(self, **changes) -> None:
+        self.ask(QA_NAME, role="ahk-quality", reasoning_effort=ROLE_EFFORTS["ahk-quality"], task=QA_TASK, **changes)
 
     def ask(self, name: str | None = None, **changes) -> None:
         ask = {"role": "ahk-product", "model": "sonnet", "reasoning_effort": "medium", "task": f"Factory run: {REQUEST}/-/intake/1\nRead the request.", "good_until": self.now + GOOD_FOR, **changes}
@@ -976,15 +988,75 @@ class RecordTests(unittest.TestCase):
         self.assertEqual((desk.look()["code"], desk.begun), ("not_on_record", []))
 
     def test_every_label_the_factory_makes_has_a_name_and_nothing_else_has(self):
-        for unit in (None, "u1", "u99"):
-            for stage in STAGES:
-                for attempt in (1, 99):
-                    name = name_of(runner.label(REQUEST, unit, stage, attempt))
-                    self.assertRegex(name, r"\A[a-z0-9_.-]+\Z")
-                    self.assertTrue(starter._ASK.match(f"{name}.ask.json"))
+        for request_id in (REQUEST, QA_ID):
+            for unit in (None, "u1", "u99"):
+                for stage in STAGES:
+                    for attempt in (1, 99):
+                        name = name_of(runner.label(request_id, unit, stage, attempt))
+                        self.assertRegex(name, r"\A[a-z0-9_.-]+\Z")
+                        self.assertTrue(starter._ASK.match(f"{name}.ask.json"), name)
+                        self.assertTrue(starter._STOP.match(f"{name}.stop.json"), name)
+                        self.assertTrue(starter._LEFT.match(f"{name}.taken.json"), name)
         good = f"Factory run: {REQUEST}/-/intake/1"
-        for bad in ("", good[1:], good + "\n", good + "00", good.replace("/-/", "/../"), good.replace("intake", "in/take"), good.replace("req-", "REQ-"), good.replace("/1", "/0")):
+        for bad in ("", good[1:], good + "\n", good + "00", good.replace("/-/", "/../"), good.replace("intake", "in/take"), good.replace("req-", "REQ-"), good.replace("req-", "rq-"), good.replace("/1", "/0")):
             self.assertIsNone(name_of(bad), bad)
+
+
+class QaRecordTests(unittest.TestCase):
+    """A QA run's stage runs are started, counted and stopped like a request's: the backend reads both from the record."""
+
+    def test_a_qa_stage_the_record_has_is_started(self):
+        desk = Desk(self)
+        desk.qa()
+        desk.ask_qa()
+        self.assertEqual(desk.look(QA_NAME), {"id": RUN_ID})
+        self.assertEqual((desk.begun, desk.efforts), ([("ahk-quality", "sonnet", QA_TASK)], [ROLE_EFFORTS["ahk-quality"]]))
+
+    def test_a_qa_stage_the_record_does_not_have_is_not(self):
+        records = {
+            "no QA run": lambda desk: desk.write(),
+            "it runs already": lambda desk: desk.qa("running"),
+            "it has its id": lambda desk: desk.qa(ref=RunRef("subagent", RUN_ID)),
+            "another model": lambda desk: desk.qa(model="opus"),
+            "another attempt": lambda desk: desk.qa(id="-:qa_function:2", attempt=2),
+            "the run was cancelled": lambda desk: desk.qa(run=dataclasses.replace(qa_to_checking(qa_run(), desk.settings), state="cancelled")),
+            "the run was reported": lambda desk: desk.qa(run=dataclasses.replace(qa_to_checking(qa_run(), desk.settings), state="reported")),
+            "the run waits for a person": lambda desk: desk.qa(run=qa_stopped_for_cost(qa_run(), desk.settings)),
+        }
+        for name, record in records.items():
+            with self.subTest(name):
+                desk = Desk(self)
+                record(desk)
+                desk.ask_qa()
+                self.assertEqual((desk.look(QA_NAME)["code"], desk.begun), ("not_on_record", []))
+
+    def test_a_qa_stage_at_work_takes_a_place(self):
+        desk = Desk(self, max_parallel_runs=1)
+        desk.qa("running")
+        desk.ask()
+        self.assertEqual((desk.look()["code"], desk.begun), ("places", []))
+        desk = Desk(self, max_parallel_runs=1)
+        desk.qa("running", run=dataclasses.replace(qa_to_checking(qa_run(), desk.settings), state="cancelled"))
+        desk.ask()
+        self.assertEqual(desk.look(), {"id": RUN_ID})  # a run of a QA run that stands still may be over without the record saying so
+
+    def test_a_qa_stage_that_was_given_up_is_ended_under_its_id(self):
+        desk = Desk(self)
+        ended: list[str] = []
+        desk.starter = Starter(desk.data, desk.begin, lambda: desk.now, lambda run_id: (ended.append(run_id), "stopped")[1])
+        desk.qa("timed_out", ref=RunRef("subagent", RUN_ID))
+        place(desk.folder, QA_NAME, "stop").write_text(json.dumps({"id": RUN_ID, "at": desk.now}), encoding="utf-8")
+        desk.starter.look()
+        self.assertEqual(json.loads(place(desk.folder, QA_NAME, "stopped").read_text(encoding="utf-8")), {"id": RUN_ID, "code": "stopped", "note": "", "at": desk.now})
+        self.assertEqual(ended, [RUN_ID])
+
+    def test_the_files_of_a_settled_qa_start_go_with_time(self):
+        desk = Desk(self)
+        for what in ("taken", "answer", "withdrawn"):
+            place(desk.folder, QA_NAME, what).write_text("{}", encoding="utf-8")
+            os.utime(place(desk.folder, QA_NAME, what), (desk.now - starter.KEEP - 60, desk.now - starter.KEEP - 60))
+        desk.starter.look()
+        self.assertEqual([one for one in os.listdir(desk.folder) if one.startswith("qa-")], [])
 
 
 class ModeTests(unittest.TestCase):
@@ -1060,7 +1132,7 @@ class FolderTests(unittest.TestCase):
 
     def test_a_name_that_is_none_of_ours_is_left_alone(self):
         desk = Desk(self)
-        names = ["x.ask.json", f"{REQUEST}.ask.json", f"{REQUEST}.-.intake.1.ask.json.bak", f"{REQUEST}.-.intake.0.ask.json", f"{REQUEST}.-.intake.1.ask.json\n", "ä.ask.json"]
+        names = ["x.ask.json", f"{REQUEST}.ask.json", f"{QA_ID}.ask.json", f"{REQUEST}.-.intake.1.ask.json.bak", f"{REQUEST}.-.intake.0.ask.json", f"{REQUEST}.-.intake.1.ask.json\n", "ä.ask.json"]
         for name in names:
             (desk.folder / name).write_text("{}", encoding="utf-8")
         desk.starter.look()
