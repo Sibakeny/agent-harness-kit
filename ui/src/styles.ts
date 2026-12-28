@@ -114,7 +114,7 @@ export const STYLES = `${SURFACES}
 .ahk-empty-icon { display: grid; place-items: center; width: 40px; height: 40px; border: 1px solid var(--ahk-line); border-radius: 999px; background: var(--ahk-card); color: var(--ahk-quiet); }
 .ahk-card .ahk-empty-icon { background: var(--ahk-inset); color: var(--ahk-quiet); }
 .ahk-layout { display: grid; grid-template-columns: minmax(0, 3fr) minmax(260px, 2fr); gap: 16px; align-items: start; }
-.ahk-agents { grid-template-columns: minmax(0, 3fr) minmax(260px, 1.5fr); }
+.ahk-agents { grid-template-columns: minmax(0, 3fr) minmax(260px, 1.25fr); }
 .ahk-agents > .ahk-card:only-child { grid-column: 1 / -1; }
 .ahk-agents:has(> .ahk-agentpane > .ahk-empty) { grid-template-columns: minmax(0, 1fr) minmax(200px, 260px); }
 .ahk-agentpane { position: sticky; top: 0; min-width: 0; }
@@ -126,7 +126,7 @@ export const STYLES = `${SURFACES}
 .ahk-card .ahk-agenthead h2:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .ahk-agents-hint { display: none; }
 .ahk-table { border-collapse: collapse; width: 100%; font-size: 13px; }
-.ahk-table th, .ahk-table td { text-align: left; padding: 9px 14px 9px 0; border-bottom: 1px solid var(--ahk-line); vertical-align: top; }
+.ahk-table th, .ahk-table td { text-align: left; padding: 9px 12px 9px 0; border-bottom: 1px solid var(--ahk-line); vertical-align: top; }
 .ahk-table th { padding-top: 6px; padding-bottom: 7px; font-weight: 600; color: var(--ahk-quiet); font-size: 11px; letter-spacing: 0.04em; }
 .ahk-table tbody td { transition: background-color 0.12s ease; }
 .ahk-table tbody tr:not([aria-selected="true"]):not([data-attention="true"]):hover td { background-color: var(--ahk-inset); }
@@ -137,6 +137,10 @@ export const STYLES = `${SURFACES}
 .ahk-table td, .ahk-card dd { overflow-wrap: anywhere; }
 .ahk-table th, .ahk-nowrap { white-space: nowrap; }
 .ahk-table td.ahk-nowrap { overflow-wrap: normal; }
+/* An agent's name breaks between its words only (after a hyphen), never inside one, so that the table fits its frame beside the open pane where it can. */
+.ahk-table td.ahk-name { overflow-wrap: normal; word-break: normal; }
+.ahk-named { display: inline-flex; align-items: flex-start; gap: 8px; max-width: 100%; }
+.ahk-named .ahk-rowbtn { min-width: 0; overflow-wrap: normal; padding-top: 2px; }
 .ahk-scroll { overflow-x: auto; background-image: linear-gradient(to right, var(--ahk-card) 40%, transparent), linear-gradient(to left, var(--ahk-card) 40%, transparent), linear-gradient(to right, color-mix(in srgb, var(--text-strong, var(--text)) 18%, transparent), transparent), linear-gradient(to left, color-mix(in srgb, var(--text-strong, var(--text)) 18%, transparent), transparent); background-position: left center, right center, left center, right center; background-size: 48px 100%, 48px 100%, 16px 100%, 16px 100%; background-repeat: no-repeat; background-attachment: local, local, scroll, scroll; }
 .ahk-scroll:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .ahk-table th.ahk-num, .ahk-table td.ahk-num { text-align: right; padding-right: 16px; white-space: nowrap; overflow-wrap: normal; font-variant-numeric: tabular-nums; }
