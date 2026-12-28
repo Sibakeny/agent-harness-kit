@@ -819,6 +819,22 @@ class CancelStoppedTest(unittest.TestCase):
 
     ONCE = dataclasses.replace(SETTINGS, stage_retries=0, start_retries=0, max_ci_red=1, max_not_ready=1, max_verify_failed=1, max_merge_failed=1)
 
+    def test_a_plan_with_no_unit_stops_at_once_and_a_resume_plans_again(self):
+        """A request that asks for no change to the repository: the planner leaves no unit, and no retry would find one. The stop
+        is a person's to read; `resume` plans again, from the design on, instead of taking the finished runs for the answer."""
+        request = sample.issue_request()
+        for kind, who in (("intake_started", "factory"), ("intake_done", "role:ahk-product")):
+            request = machine.apply(request, event(kind, who, request.updated_at + 1), SETTINGS)
+        stopped = machine.apply(request, event("plan_empty", "factory", request.updated_at + 1, detail="split: units.json lists no unit"), SETTINGS)
+        self.assertEqual((stopped.state, stopped.resume_to, stopped.plan_units, stopped.stage_failures), ("needs_attention", "planning", (), 0))
+        self.assertEqual((stopped.attention.reason, stopped.attention.detail, stopped.attention.unit_id), ("plan_has_no_units", "split: units.json lists no unit", None))
+        self.assertEqual(stopped.state_since, request.state_since)  # the stop is no visit of a new state
+        resumed = machine.apply(stopped, event("resumed", "person:page", stopped.updated_at + 5), SETTINGS)
+        self.assertEqual((resumed.state, resumed.attention, resumed.state_since), ("planning", None, stopped.updated_at + 5))  # planned anew: the clock starts now
+        self.assertEqual(machine.stages_due(resumed), (("design_plan", None),))
+        with self.assertRaises(machine.IllegalTransition):  # only the planning says so, and only of this text
+            machine.apply(request, event("plan_empty", "role:ahk-delivery", request.updated_at + 1), SETTINGS)
+
     def stops(self):
         """(name, request in needs_attention) for every reason, at the request's level and in a unit, each reached by its events."""
         pr = {"number": 101, "url": f"https://github.com/{REPO}/pull/101", "head": HEAD_1}
@@ -843,6 +859,7 @@ class CancelStoppedTest(unittest.TestCase):
         ]
         paths += [("u1", in_unit[:3] + in_unit[3:] * machine.MAX_BRANCH_BEHIND, ("branch_behind", "github", {}))]
         paths += [("u1", in_unit[:steps], ("pr_closed_by_person", "github", {})) for steps in (3, 4, 5, 6)]
+        paths += [(None, whole[:2], ("plan_empty", "factory", {"detail": "split: units.json lists no unit"}))]
         for unit_id, steps, stop in paths:
             request = sample.issue_request() if unit_id is None else sample.to_building(sample.issue_request())
             for kind, who, data in (*steps, stop):

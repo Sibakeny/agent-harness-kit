@@ -40,6 +40,7 @@ const specsOf = ({ units, plan_units }: Request): UnitSpec[] => (units?.length ?
 const FINDINGS: Record<string, readonly Stage[]> = {
   review_not_ready_twice: ['review'],
   plan_not_ready_twice: ['plan_check_product', 'plan_check_architecture'],
+  plan_has_no_units: ['split'],
   verify_failed_repeatedly: ['verify', 'security'],
 }
 

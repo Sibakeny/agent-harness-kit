@@ -255,8 +255,9 @@ what you can do ([every step](docs/running-the-factory.md#what-happens)).
   reviewer role says READY. No person looks at them in between.
 - **It works with your rights.** The roles run on your machine as you. All of
   them can read your other files, all but the two reviewers can change them, and
-  a role with a shell can push with your git login. Their instructions tell them
-  not to stray; nothing on the machine stops them. See
+  a role with a shell could push with your git login, though none is asked to:
+  the factory itself pushes a unit's branch. Their instructions tell them not
+  to stray; nothing on the machine stops them. See
   [what a role can do](docs/running-the-factory.md#what-a-role-can-do-on-your-machine)
   and the ruleset on GitHub that limits it.
 - **It costs money.** Each request has a ceiling, 20 US dollars unless you
