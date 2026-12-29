@@ -218,6 +218,24 @@ Closing a pull request does not cancel its request either. The factory does not
 open it again: the request stops as "Needs attention", and "Resume" makes a new
 pull request, unless you have opened the old one again.
 
+## The language it writes in
+
+The factory writes Japanese unless its settings say otherwise. That covers what
+it puts on GitHub itself, which is the comments on an issue and a pull request,
+the QA report and the descriptions of the labels it makes from then on (a label
+that already exists keeps its description), and what it tells the roles to
+write for a person: the pull request's title and body, the commit messages, the
+plan and the reports. The setting is "Language it writes in" on the settings
+page, Japanese or English, and it counts from the next round. In both languages
+the words the factory reads stay as they are: READY and NOT-READY, the headings
+of a report, and code, paths, commands and names. The detail a comment quotes
+after a reason, such as the amounts spent or a stage's name and attempt, is the
+record's own line and stays English in both. The pages of the app follow the
+dashboard's language, not this setting.
+
+A factory from before this setting writes Japanese after the update. Choose
+English on the settings page to have it write as it did.
+
 ## Keep it running
 
 Nobody has run the launchd command or loaded the systemd service for real yet.

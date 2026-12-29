@@ -1405,6 +1405,19 @@ class LabelWriteTest(Case):
         self.api.ensure_labels(Labels())
         self.assertEqual(self.api.writes_last_hour(T0), before)
 
+    def test_labels_are_described_in_the_language_of_the_settings(self):
+        self.api.ensure_labels(Labels(), "ja")
+        described = {label["name"]: label["description"] for label in self.gh.repo_labels}
+        self.assertEqual(described["factory"], "この issue から工場の依頼を始める")
+        self.assertEqual(described["factory:qa"], "この PR の今の head に工場の QA を走らせる")
+        self.assertEqual(described["factory:building"], "工場が付ける: 依頼の今の状態")
+        self.assertEqual(described["qa:ready"], "工場が付ける: QA の結果")
+        self.gh.repo_labels = []
+        self.api.ensure_labels(Labels())  # English when nothing is said, as the tests of the resident read it
+        described = {label["name"]: label["description"] for label in self.gh.repo_labels}
+        self.assertEqual(described["factory"], "Start a factory request from this issue")
+        self.assertEqual(described["qa:ready"], "Set by the factory: what its QA found")
+
     def test_labels_people_set_stay_also_under_the_prefix(self):
         api = GitHub(REPO, Labels(trigger="bot:go", approve="bot:ok", stop="bot:stop", state_prefix="bot:"), run=self.gh, environ={})
         self.gh.labels_on[42] = {"bot:go", "bot:ok", "bot:stop", "Bot:Planning", "bot:古い 状態", "bug", "日本語"}

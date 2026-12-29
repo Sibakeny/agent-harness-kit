@@ -1087,6 +1087,15 @@ class RedactTests(unittest.TestCase):
                     self.assertIn(MASK, redact(text))
         self.assertTrue(redact("-----BEGIN PGP PRIVATE KEY BLOCK-----\nlQOYBF\n-----END PGP PRIVATE KEY BLOCK-----\nafter").endswith("\nafter"))
 
+    def test_japanese_touching_a_secret_or_a_path_does_not_hide_it(self):
+        """The roles write Japanese by default, and `\\b` counts a kana or a kanji as a word letter: so the edges are ASCII-only."""
+        redact = Redactor({})
+        for secret in ("npm_" + "aB3" * 12, "pypi-" + "aB3_" * 9, "sk_live_" + "4eC39Hq" * 3, "sk-ant-api03-" + "abc1" * 6, "AKIAIOSFODNN7EXAMPLE", "xoxb-" + "123456-" * 2 + "aB3" * 4, "AIza" + "Sy1_" * 9):
+            with self.subTest(secret[:8]):
+                self.assertEqual(redact(f"値は{secret}です"), f"値は{MASK}です")
+                self.assertEqual(redact(f"値は{secret}"), f"値は{MASK}")
+        self.assertEqual(redact("道は/Users/someone/x/です。道は/private/var/folders/zz/T/x です"), "道は~/x/です。道は<path> です")
+
     def test_a_value_that_holds_another_is_taken_whole(self):
         redact = Redactor({"A_TOKEN": "abcdefgh", "B_TOKEN": "abcdefgh-ijklmnop", "C_SECRET": "xx-abcdefgh"})
         self.assertEqual(redact("abcdefgh-ijklmnop and xx-abcdefgh and abcdefgh"), f"{MASK} and {MASK} and {MASK}")

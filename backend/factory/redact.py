@@ -31,14 +31,15 @@ _SHAPES = re.compile(
     r"|gh[pousr]_[A-Za-z0-9]{20,}"
     r"|ya29\.[A-Za-z0-9_-]{10,}"
     r"|glpat-[A-Za-z0-9_-]{16,}"
-    r"|\bnpm_[A-Za-z0-9]{30,}"
-    r"|\bpypi-[A-Za-z0-9_-]{30,}"
-    r"|\b[rs]k_(?:live|test)_[A-Za-z0-9]{10,}"
-    r"|\bsk-[A-Za-z0-9_-]{16,}"
-    r"|\b(?:AKIA|ASIA)[A-Z0-9]{16}\b"
-    r"|\bxox[abeoprs]-[A-Za-z0-9-]{10,}"
+    # The edges are ASCII-only, not `\b`: `\b` counts a kana or kanji as a word letter, so `値は<key>です` would pass unmasked.
+    r"|(?<![A-Za-z0-9])npm_[A-Za-z0-9]{30,}"
+    r"|(?<![A-Za-z0-9])pypi-[A-Za-z0-9_-]{30,}"
+    r"|(?<![A-Za-z0-9])[rs]k_(?:live|test)_[A-Za-z0-9]{10,}"
+    r"|(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{16,}"
+    r"|(?<![A-Za-z0-9])(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Za-z0-9])"
+    r"|(?<![A-Za-z0-9])xox[abeoprs]-[A-Za-z0-9-]{10,}"
     r"|(?<=hooks\.slack\.com/services/)[A-Za-z0-9/]+"
-    r"|\bAIza[A-Za-z0-9_-]{30,}"
+    r"|(?<![A-Za-z0-9])AIza[A-Za-z0-9_-]{30,}"
     r"|(?<=:)[0-9]{12}(?=:)"  # the account in the name of a thing at AWS, such as a model of Bedrock
     # A JWT, or another JSON object in base64. It is taken whole or not looked at again, so no text makes this slow.
     r"|(?<![A-Za-z0-9])eyJ[A-Za-z0-9_=-]{10,}(?:\.[A-Za-z0-9_-]+){0,4}",
@@ -107,11 +108,12 @@ _ORDINARY_ACCOUNTS = frozenset(
 )
 _CONTROLS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f\x80-\x9f\u2028\u2029]")
 
+# The edge before a path is ASCII-only too, so a path a Japanese sentence touches (`道は/Users/name/です`) is still found.
 _FOLDERS = re.compile(
-    r"(?<![\w.~-])(?:/private/(?:var|tmp|etc)|/var/folders|/Volumes)/[^\s\"'`<>|)\]},;:]+"
-    r"|(?<![\w.-])-(?:Users|home)-[^\s\"'`<>|)\]},;:/]+"  # a path as one name, as some tools call their folders
+    r"(?<![A-Za-z0-9_.~-])(?:/private/(?:var|tmp|etc)|/var/folders|/Volumes)/[^\s\"'`<>|)\]},;:]+"
+    r"|(?<![A-Za-z0-9_.-])-(?:Users|home)-[^\s\"'`<>|)\]},;:/]+"  # a path as one name, as some tools call their folders
 )
-_HOMES = re.compile(r"(?<![\w.~-])(?:/Users/[\w.-]+|/home/[\w.-]+(?=/[^\s/]+/)|[A-Za-z]:\\{1,2}Users\\{1,2}[^\\\s\"'`]+)")
+_HOMES = re.compile(r"(?<![A-Za-z0-9_.~-])(?:/Users/[\w.-]+|/home/[\w.-]+(?=/[^\s/]+/)|[A-Za-z]:\\{1,2}Users\\{1,2}[^\\\s\"'`]+)")
 
 
 class Redactor:

@@ -77,7 +77,7 @@ from pathlib import Path
 import kit
 import store as app_store
 
-from . import briefs, machine, runner
+from . import briefs, machine, runner, wording
 from .cost import unknown_of
 from .model import (
     LAUNCHERS,
@@ -161,37 +161,12 @@ RECIPE_HEADINGS = ("## Start", "## Flows", "## Release", "## Never")  # the fixe
 NO_RECIPE = "the default branch has no .factory/qa.md"  # the word of `target.json` when there is no recipe
 MATERIALS_FAILED = "the folder for the role could not be made"  # a QA stage run that failed before its role, as the design names it
 
-# What a person can do before pressing resume, by the reason the factory stopped.
-BEFORE_RESUMING = {
-    "ci_red_repeatedly": "Read the checks of the pull request. You can add a commit to its branch before you resume.",
-    "review_not_ready_twice": "Read the review's findings. When the plan is the problem, cancel and write a new request.",
-    "plan_not_ready_twice": "Read the findings on the plan, then make the issue's text clearer.",
-    "plan_has_no_units": "Read plan.md: the plan found nothing for the factory to build. When that is right, cancel. To have it planned again, "
-    "change the issue's text first, or resume as it is.",
-    "verify_failed_repeatedly": "Read the verification report.",
-    "run_failed_repeatedly": "Check on the factory's status page that Kiro Crew runs and that the kit is installed.",
-    "awaiting_tool_approval": "A role was not given permission to start. This is not the approval of the plan. The factory asked again as often as `start_retries` in its settings allows. "
-    "Keep the Kiro Crew dashboard open and resume. The new question appears on the request's page (the app's Factory view), where you can allow it. To refuse, or if there is no button there, answer under Approvals.",
-    "unattended_not_possible": "This machine asks a person before a role uses a tool, so the factory cannot run alone on it.",
-    "cost_ceiling": "Raise the cost ceiling in the factory's settings: the request goes on by itself in the next round, without a resume. Or cancel.",
-    "merge_failed_repeatedly": "Look at the pull request.",
-    "branch_behind_repeatedly": "The default branch moved on each time before this pull request could go in. Wait until the other merges are done.",
-    "pr_closed_by_person": "Somebody closed the pull request, so the factory left it. When you resume, it goes on with the same work and opens a new one.",
-    "model_unavailable": "Run Kiro Crew with the Claude harness, or write the full name of a model your Kiro Crew offers for this role under `role_models` in the factory's settings.",
-}
-# The same for a QA run, whose cost ceiling is its own setting.
-BEFORE_RESUMING_QA = {
-    **BEFORE_RESUMING,
-    "cost_ceiling": "Raise `qa_cost_ceiling_usd` in the factory's settings: the run goes on by itself in the next round, without a resume. Or cancel it.",
-}
-# What stopped a QA run, in plain words, for the comment on its pull request: one for every reason a QA run can stop with.
-QA_STOPPED = {
-    "run_failed_repeatedly": "a role failed again and again",
-    "awaiting_tool_approval": "a role was not allowed to start",
-    "unattended_not_possible": "this machine asks a person before a role uses a tool, so the roles cannot run alone on it",
-    "cost_ceiling": "this QA run reached its cost ceiling",
-    "model_unavailable": "Kiro Crew does not take the model a role was to run with",
-}
+# What a person can do before pressing resume, by the reason the factory stopped; the same for a QA run, whose cost ceiling is its
+# own setting; and what stopped a QA run, in plain words, for the comment on its pull request. In English here, as the names the
+# tests and the QA preview know them by; what goes to GitHub comes from `wording` in the language of the settings.
+BEFORE_RESUMING = wording.EN["before_resuming"]
+BEFORE_RESUMING_QA = wording.EN["before_resuming_qa"]
+QA_STOPPED = wording.EN["qa_stopped"]
 
 
 class Later(Exception):
@@ -385,8 +360,7 @@ class Resident:
         self._said_base = (ours, self._goes_into)
 
     def _two_bases(self) -> str:
-        ours, theirs = self.settings.default_branch, self._goes_into
-        return f"the factory's settings name the default branch `{ours}`, and on GitHub it is `{theirs}`. Correct the default branch in the factory's settings"
+        return self._text("two_bases", ours=self.settings.default_branch, theirs=self._goes_into)
 
     def _keep_writes(self, times: list[float]) -> None:
         try:
@@ -425,6 +399,15 @@ class Resident:
     @property
     def settings(self) -> Settings:
         return self.state.settings
+
+    @property
+    def _words(self) -> dict[str, Any]:
+        """The sentences the factory writes on GitHub, in the language of the settings (`wording`)."""
+        return wording.of(self.settings.language)
+
+    def _text(self, key: str, **names: object) -> str:
+        """One of those sentences, with its blanks filled in."""
+        return wording.text(self.settings.language, key, **names)
 
     def _open(self) -> list[Request]:
         return [request for request in self.state.requests if request.state not in TERMINAL_REQUEST_STATES]
@@ -1427,7 +1410,7 @@ class Resident:
         self._write(title, _no_closing_words(self._public(runner.handed_text(home / "pr-title.txt").strip())) + "\n")
         issue = f"Issue: {request.source.url}\n" if request.source.kind == "issue" else ""
         said = _no_closing_words(self._public(runner.handed_text(home / "pr-body.md").strip()))
-        self._write(body, f"{_origin(request.id, 'prepare_pr', run.attempt)}Request: {request.id}\n{issue}\n{said}\n")
+        self._write(body, f"{_origin(self.settings.language, request.id, 'prepare_pr', run.attempt)}{self._text('request_line', request=request.id)}\n{issue}\n{said}\n")
         try:
             known = self._reach().find_pr(unit.branch)
             if self._closed(request, known):
@@ -1801,7 +1784,7 @@ class Resident:
         for name in runner.outputs_of(run.stage, unit_id):
             self._clear(self._left_in(request, run.stage) / name)  # what is there after the run is this run's
         can_write = self._role(run.role)[1]
-        return briefs.task(run.stage, self._label(request, run), folder, kept, unit_id, can_write, trees.clone, worktree, branch, self.settings.default_branch, head, taken)
+        return briefs.task(run.stage, self._label(request, run), folder, kept, unit_id, can_write, trees.clone, worktree, branch, self.settings.default_branch, head, taken, language=self.settings.language)
 
     @staticmethod
     def _goes_on(request: Request, run: StageRun) -> bool:
@@ -2085,8 +2068,8 @@ class Resident:
         except NotInForm:
             note = None
         if not isinstance(note, str) or note == NO_RECIPE:
-            return "The default branch has no QA recipe (`.factory/qa.md`), so no screen was driven."
-        return f"The QA recipe of the default branch was not used, so no screen was driven: {note.partition('; it is not used')[0]}."
+            return self._text("no_recipe")
+        return self._text("recipe_unused", note=note.partition("; it is not used")[0])
 
     def _write_reports(self, run: QaRun) -> None:
         """The report whole for the page, as plain Markdown; and for GitHub, with its escaping, cut to what one comment may hold once
@@ -2102,36 +2085,38 @@ class Resident:
         it is plain Markdown: the cells as they are, a heading per stage. For GitHub (`for_github`) it has the escaping a comment
         needs: every sign of a cell an entity inside `<code>`, each report folded in `<details>`. A stage is named by its plain name
         first (`QA_STAGE_NAMES`), its id and its role after."""
-        lines = [_origin(run.id, "report", 1).rstrip("\n"), "", f"QA of {run.head} {self._qa_target(run)}.", f"Verdict: {run.verdict or 'NOT-READY'}", "", self._verdict_means(run)]
+        language = self.settings.language
+        lines = [_origin(language, run.id, "report", 1).rstrip("\n"), "", self._text("qa_of", head=run.head, target=self._qa_target(run)),
+                 self._text("verdict", verdict=run.verdict or "NOT-READY"), "", self._verdict_means(run)]
         if run.recipe is False:
             lines += ["", self._no_recipe_line(run)]
-        lines += ["", "| Stage | Verdict | Summary |", "|---|---|---|"]
+        lines += ["", self._text("qa_table"), "|---|---|---|"]
         for stage in QA_STAGES:
             got = run.verdict_of(stage)
             cell = (self._cell if for_github else self._plain_cell)(got.summary) if got else ""
-            lines.append(f"| {_qa_stage_title(stage)} | {got.verdict if got else ''} | {cell} |")
+            lines.append(f"| {_qa_stage_title(language, stage)} | {got.verdict if got else ''} | {cell} |")
         texts = []
         for stage in QA_STAGES:
             name = runner.outputs_of(stage, None)[0]
             try:
                 text = runner.handed_text(self._left_in(run, stage) / name).removeprefix(runner.as_data(""))
             except NotInForm:
-                text = "(The report of this stage cannot be read.)"
+                text = self._text("stage_unreadable")
             where = f"{_in_record(run) if stage in QA_KEPT else run.folder}/{name}"  # seen from the factory's folder, as `StageRun.outputs` names it
             texts.append((stage, *self._shown(text), where))
 
         def whole(room: int | None) -> str:
             made = list(lines)
             for stage, shown, hidden, where in texts:
-                title = _qa_stage_title(stage)
+                title = _qa_stage_title(language, stage)
                 made += ["", f"<details><summary>{title}</summary>", ""] if for_github else ["", f"### {title}", ""]
                 if hidden:
-                    made.append(f"Characters drawn as nothing or turning the text, and long runs of blanks: {hidden}, each shown as a mark such as `[U+202E]`.")
+                    made.append(self._text("hidden_chars", count=hidden))
                     made.append("")
                 code, cut = block(shown, room)
                 made.append(code)
                 if cut:
-                    made.append("(Cut here: the rest is on the factory's page.)" if for_github else f"(Cut here: the whole report of this stage is in the factory's folder, `{where}`.)")
+                    made.append(self._text("cut_github") if for_github else self._text("cut_page", where=where))
                 if for_github:
                     made += ["", "</details>"]
             return "\n".join(made) + "\n"
@@ -2158,22 +2143,21 @@ class Resident:
     def _verdict_means(self, run: QaRun) -> str:
         """The paragraph under the verdict: what the two words mean, how to have a fix checked, and what the report is not."""
         if run.source.pr_number is not None:
-            again = f"After a fix, set the label `{self.settings.labels.qa_trigger}` on the pull request again (take it off first when it is still on) to check the new commit."
+            again = self._text("again_pr", label=self.settings.labels.qa_trigger)
         elif run.source.tag is not None and self.settings.qa_tag_pattern:
             # Only while tags start runs: a tag checked from the page with `qa_tag_pattern` empty is checked again from there.
-            again = "After a fix, the next tag that fits the factory's pattern is checked by itself; or run QA on a commit from the factory's page."
+            again = self._text("again_tag")
         else:
-            again = "After a fix, run QA on the new commit from the factory's page."
-        return ("READY: all five roles found this commit fit to release. NOT-READY: at least one did not; its findings are in its section below. "
-                f"{again} This is a report, not a review or an approval.")
+            again = self._text("again_page")
+        return self._text("verdict_means", again=again)
 
     def _qa_target(self, run: QaRun) -> str:
         source = run.source
         if source.pr_number is not None:
-            return f"on pull request #{source.pr_number}"
+            return self._text("qa_target_pr", number=source.pr_number)
         if source.tag is not None:
-            return f"on tag {source.tag}"
-        return f"on {source.ref}"
+            return self._text("qa_target_tag", tag=source.tag)
+        return self._text("qa_target_ref", ref=source.ref)
 
     def _prepare_qa(self, run: QaRun, stage: StageRun) -> str:
         """The worktree at the head, the materials the factory makes once for the run (`_materials`), a clean place for the report; the
@@ -2192,7 +2176,7 @@ class Resident:
             self._clear(self._left_in(run, stage.stage) / name)  # what is there after the run is this run's
         never = self._never_of(kept / "recipe.md") if run.recipe else ""
         can_write = self._role(stage.role)[1]
-        return briefs.task(stage.stage, self._label(run, stage), folder, kept, None, can_write, trees.clone, worktree, "", self.settings.default_branch, run.head, True, never)
+        return briefs.task(stage.stage, self._label(run, stage), folder, kept, None, can_write, trees.clone, worktree, "", self.settings.default_branch, run.head, True, never, language=self.settings.language)
 
     def _materials(self, run: QaRun) -> QaRun:
         """Once per run, before its first role: the worktree at the head, and under `record/qa/<id>/` what the roles read and cannot
@@ -2347,16 +2331,16 @@ class Resident:
 
     def _qa_comment(self, run: QaRun) -> str:
         """The one comment of a QA run on its pull request, before the report takes its place."""
-        lines = [_origin(run.id, "status", 1).rstrip("\n"), ""]
+        lines = [_origin(self.settings.language, run.id, "status", 1).rstrip("\n"), ""]
         if run.state == "cancelled":
-            lines.append(f"QA of {run.head} was cancelled.")
+            lines.append(self._text("qa_cancelled", head=run.head))
         elif run.state == "needs_attention" and run.attention is not None:
             reason, label = run.attention.reason, self.settings.labels.of_qa("checking")
-            lines.append(f"QA of {run.head} stopped: {QA_STOPPED[reason]}. {self._public(run.attention.detail)}")
-            lines.append(f"The person who runs the factory sees this on its QA page and resumes or cancels the check there; the label `{label}` stays on until then.")
-            lines.append(BEFORE_RESUMING_QA[reason])
+            lines.append(self._text("qa_stopped_line", head=run.head, reason=self._words["qa_stopped"][reason], detail=self._public(run.attention.detail)))
+            lines.append(self._text("qa_stopped_person", label=label))
+            lines.append(self._words["before_resuming_qa"][reason])
         else:
-            lines.append(f"QA is checking {run.head}.")
+            lines.append(self._text("qa_checking", head=run.head))
         return "\n".join(lines) + "\n"
 
     # --- the issue --------------------------------------------------------------------------------------------------
@@ -2364,7 +2348,7 @@ class Resident:
     def _labels(self) -> None:
         wanted = {**to_json(self.settings.labels), "repo": self.settings.repo}
         if self.state.cursor.get("labels") != wanted:
-            self.github.ensure_labels(self.settings.labels)
+            self.github.ensure_labels(self.settings.labels, self.settings.language)
             self._save(cursor={"labels": wanted})
 
     def _ledger(self, request: Tracked) -> dict:
@@ -2427,49 +2411,37 @@ class Resident:
         return _calling_nobody(text), hidden
 
     def _comment(self, request: Request) -> str:
-        notes, labels = self._notes.get(request.id, set()), self.settings.labels
-        now = {
-            "received": "The factory has the request.",
-            "intake": "The factory is turning the request into requirements.",
-            "planning": "The factory is designing the change and splitting it into pull requests.",
-            "plan_check": "Two reviewers are reading the plan.",
-            "awaiting_approval": f"The plan is ready and waits for a person: read it below, then set the label `{labels.approve}` "
-            "or approve it on the factory's page. Nothing is built before that.",
-            "building": self._building_now(request),
-            "done": "Every pull request is merged.",
-            "needs_attention": "The factory stopped and waits for a person.",
-            "cancelled": "The request was cancelled.",
-        }[request.state]
-        lines = [_origin(request.id, "status", 1), now, "", f"Status: `{request.state}`"]
+        notes, labels, words = self._notes.get(request.id, set()), self.settings.labels, self._words
+        now = self._building_now(request) if request.state == "building" else words["now"][request.state].format(approve=labels.approve)
+        lines = [_origin(self.settings.language, request.id, "status", 1), now, "", self._text("status", state=request.state)]
         if request.attention is not None:
-            where = f" in unit {request.attention.unit_id}" if request.attention.unit_id else ""
-            lines.append(f"Why: `{request.attention.reason}`{where}. {self._public(request.attention.detail)}")
-            lines += [BEFORE_RESUMING[request.attention.reason], "Resume or cancel on the factory's page."]
+            where = self._text("in_unit", unit=request.attention.unit_id) if request.attention.unit_id else ""
+            lines.append(self._text("why", reason=request.attention.reason, where=where, detail=self._public(request.attention.detail)))
+            lines += [words["before_resuming"][request.attention.reason], self._text("resume_or_cancel")]
         if request.state not in TERMINAL_REQUEST_STATES:
             lines += [self._waiting_to_start(run) for run in request.runs if run.status == "starting" and run.note.startswith(WAITS)]
             if _plan_was_dropped(request):
-                lines.append(f"The issue's text changed after an earlier plan was ready, so that plan was dropped for a new one. The label `{labels.approve}` "
-                             "counts only when it is set after the new plan is ready: an earlier one does not count, so it has to be set again.")
+                lines.append(self._text("plan_dropped", approve=labels.approve))
         lost = [event for event in request.events if machine.uncounted(event)]
         if lost:
-            where = f", in unit {lost[-1].unit_id}" if lost[-1].unit_id else ""
-            lines.append(f"Runs that ended through no fault of their role: {len(lost)}. The last one{where}: {self._public(lost[-1].data['detail'])}.")
+            where = self._text("lost_in_unit", unit=lost[-1].unit_id) if lost[-1].unit_id else ""
+            lines.append(self._text("lost_runs", count=len(lost), where=where, detail=self._public(lost[-1].data["detail"])))
         if "approval_too_early" in notes:
-            lines.append(f"The label `{labels.approve}` was set before this plan was ready, so it does not count. Take it off and set it again.")
+            lines.append(self._text("approval_too_early", approve=labels.approve))
         if "approval_without_permission" in notes:
-            lines.append(f"The label `{labels.approve}` was set by someone without write permission here, so it does not count.")
+            lines.append(self._text("approval_without_permission", approve=labels.approve))
         if "stop_without_permission" in notes:
-            lines.append(f"The label `{labels.stop}` was set by someone without write permission here, so it does not count.")
+            lines.append(self._text("stop_without_permission", stop=labels.stop))
         if "plan_files_changed" in notes:
-            lines.append("The files of the plan or of the request's text are not the ones that were checked any more, so nothing was approved. Cancel the request and start it again.")
+            lines.append(self._text("plan_files_changed"))
         if request.edited_after_approval:
-            lines.append("The issue's text changed after the approval. The factory goes on with the text that was approved.")
+            lines.append(self._text("edited_after_approval"))
         if "default_branch_mismatch" in self._warnings and request.state not in TERMINAL_REQUEST_STATES:
-            lines.append(self._public(f"Nothing is started or merged now: {self._two_bases()}."))
+            lines.append(self._public(self._text("nothing_started", two_bases=self._two_bases())))
         if self.state.status.default_branch_protected is False and request.state not in TERMINAL_REQUEST_STATES:
-            lines.append(f"The branch `{self.settings.default_branch}` has no required check or allows force pushes. Only the factory's own checks guard it.")
+            lines.append(self._text("unprotected", branch=self.settings.default_branch))
         if request.units:
-            lines += ["", "| Unit | What | State | Pull request |", "|---|---|---|---|"]
+            lines += ["", self._text("unit_table"), "|---|---|---|---|"]
             lines += [f"| {unit.spec.id} | {self._cell(unit.spec.title)} | {unit.state} | {unit.pr.url if unit.pr else ''} |" for unit in request.units]
         elif request.state == "awaiting_approval":
             lines += self._plan_to_read(request)
@@ -2478,15 +2450,13 @@ class Resident:
     def _building_now(self, request: Request) -> str:
         """The one sentence of a request that is being built: with units side by side, which ones are in work now."""
         if self.settings.max_parallel_units == 1:
-            return "The plan is approved. The pull requests are made one after the other."
-        flying = ", ".join(unit.spec.id for unit in machine.units_in_flight(request)) or "none yet"
-        return f"The plan is approved. The pull requests are made up to {self.settings.max_parallel_units} at a time; in work now: {flying}."
+            return self._text("building_one")
+        flying = ", ".join(unit.spec.id for unit in machine.units_in_flight(request)) or self._text("none_yet")
+        return self._text("building_many", count=self.settings.max_parallel_units, flying=flying)
 
-    @staticmethod
-    def _waiting_to_start(run: StageRun) -> str:
-        what = f"`{run.stage}` of unit {run.unit_id}" if run.unit_id else f"`{run.stage}`"
-        return (f"Waiting for a person: {what} (`{run.role}`) may not start until somebody allows it under Approvals in the Kiro Crew dashboard. "
-                "This is not the approval of the plan.")
+    def _waiting_to_start(self, run: StageRun) -> str:
+        what = self._text("stage_of_unit", stage=run.stage, unit=run.unit_id) if run.unit_id else f"`{run.stage}`"
+        return self._text("waiting_to_start", what=what, role=run.role)
 
     def _plan_to_read(self, request: Request) -> list[str]:
         """The plan for the person who approves it, who may read nothing but this comment. It stands in blocks of code: there
@@ -2498,16 +2468,15 @@ class Resident:
                 raise NotInForm("the plan's files are not the ones on record")
             plan, more = self._shown(runner.decoded(files["plan.md"]).removeprefix(runner.as_data("")))
         except NotInForm:
-            plan, more = "(The file of the plan cannot be read.)", 0
+            plan, more = self._text("plan_unreadable"), 0
         lines = [""]
         if hidden + more:
-            lines += ["Characters in this plan that are drawn as nothing or turn the direction of the text, and long runs of blanks: "
-                      f"{hidden + more}. Each is shown as a mark, such as `[U+202E]` or `[blank x448]`.", ""]
+            lines += [self._text("plan_hidden", count=hidden + more), ""]
         whole, cut = block(plan, PLAN_EXCERPT)
-        lines += [block(units)[0], "", "<details><summary>The plan</summary>", "", whole, "", "</details>", ""]
+        lines += [block(units)[0], "", f"<details><summary>{self._text('plan_summary')}</summary>", "", whole, "", "</details>", ""]
         if cut:
-            lines += ["(The rest is on the factory's page.)", ""]
-        return [*lines, "The requirements and the design behind this plan are on the factory's page."]
+            lines += [self._text("plan_rest"), ""]
+        return [*lines, self._text("plan_behind")]
 
     def _cell(self, text: str) -> str:
         return literal(self._shown(text)[0])
@@ -2518,10 +2487,11 @@ class Resident:
         return " ".join(self._shown(text)[0].split()).replace("|", "\\|")
 
     def _report(self, request: Request) -> str:
-        lines = [_origin(request.id, "report", 1), "Every pull request of this request is merged.", ""]
+        lines = [_origin(self.settings.language, request.id, "report", 1), self._text("report_merged"), ""]
         lines += [f"- {unit.spec.id}: {self._cell(unit.spec.title)}: {unit.pr.url}" for unit in request.units]
-        lines += ["", f"Runs: {len(request.runs)}. {_cost_to_read(request, self.cost_of(request, self.now))}", ""]
-        lines += ["| Stage | Unit | Role | Model | Runs |", "|---|---|---|---|---|"]
+        cost = _cost_to_read(self.settings.language, request, self.cost_of(request, self.now))
+        lines += ["", self._text("report_runs", count=len(request.runs), cost=cost), ""]
+        lines += [self._text("report_table"), "|---|---|---|---|---|"]
         seen: dict[tuple, int] = {}
         for run in request.runs:
             key = (run.stage, run.unit_id or "", run.role, run.model)
@@ -2659,9 +2629,10 @@ def redactor(root: Path, repo: str) -> Redactor:
     return Redactor(os.environ, ((str(root), "<factory>"), (str(Path.home()), "~")), keep=repo)
 
 
-def _qa_stage_title(stage: str) -> str:
-    """How the report names a QA stage: its plain name, then its id and its role, `Does it work (qa_function, ahk-quality)`."""
-    return f"{QA_STAGE_NAMES[stage]} ({stage}, {STAGES[stage]['role']})"
+def _qa_stage_title(language: str, stage: str) -> str:
+    """How the report names a QA stage: its plain name in the language of the settings, then its id and its role,
+    `Does it work (qa_function, ahk-quality)`."""
+    return f"{wording.of(language)['qa_stage_names'][stage]} ({stage}, {STAGES[stage]['role']})"
 
 
 def _bytes(text: str) -> int:
@@ -2669,9 +2640,9 @@ def _bytes(text: str) -> int:
     return len(text.encode("utf-8"))
 
 
-def _origin(request_id: str, stage: str, attempt: int) -> str:
+def _origin(language: str, request_id: str, stage: str, attempt: int) -> str:
     """The two lines every text of the factory on GitHub starts with, and an empty one."""
-    return f"Written by the Agent Harness Kit software factory.\nRun: {request_id}/{stage}/{attempt}\n\n"
+    return wording.text(language, "origin", run=f"{request_id}/{stage}/{attempt}")
 
 
 def _still_found(run: StageRun, note: str) -> str:
@@ -2700,9 +2671,35 @@ def _unit_to_read(spec: UnitSpec) -> str:
     return f"{spec.id} ({spec.kind}): {line(spec.title)}{after}\n  files:{files}\n  done when:{done}"
 
 
-def _cost_to_read(request: Request, cost: Cost) -> str:
-    """What a request cost, in the words of the factory's page (`costText` and `costNotes` in `ui/src/factory/parts.tsx`). An
-    amount that is not known is said to be that, and never shown as 0.00."""
+def _cost_to_read(language: str, request: Request, cost: Cost) -> str:
+    """What a request cost, in the words of the factory's page (`costText` and `costNotes` in `ui/src/factory/parts.tsx`) and in
+    the language of the settings. An amount that is not known is said to be that, and never shown as 0.00."""
+    return (_cost_to_read_ja if language == "ja" else _cost_to_read_en)(request, cost)
+
+
+def _cost_to_read_ja(request: Request, cost: Cost) -> str:
+    def amount(value: float, unit: str, about: str = "") -> str:
+        return f"0.01 {unit}未満" if value < 0.01 else f"{about}{value:.2f} {unit}"
+
+    unknown, dollars, amounts, missing = unknown_of(request, cost), cost.cost + cost.estimated, [], []
+    if dollars > 0:
+        amounts.append(amount(dollars, "ドル", "約 " if cost.estimated else ""))
+    if cost.credits > 0:
+        amounts.append(amount(cost.credits, "クレジット"))
+    if cost.runs_pending:
+        missing.append(f"{cost.runs_pending} 件の実行がまだ動いています")
+    if unknown.runs:
+        missing.append(f"{unknown.runs} 件の実行の費用は分かりません")
+    if unknown.turns:
+        missing.append(f"{unknown.turns} 件の答えに額がありません")
+    known = " と ".join(amounts) or "記録に額がありません"
+    if missing and amounts and "未満" not in known:
+        known = f"少なくとも {known}"
+    ceiling = " クレジットは費用の上限に数えません。" if unknown.credits_not_in_ceiling else ""
+    return f"費用: {'。'.join([known, *missing])}。{ceiling}"
+
+
+def _cost_to_read_en(request: Request, cost: Cost) -> str:
     def amount(value: float, unit: str, about: str = "") -> str:
         return f"less than 0.01 {unit}" if value < 0.01 else f"{about}{value:.2f} {unit}"
 
@@ -2728,7 +2725,8 @@ def _many(count: int, one: str, more: str) -> str:
     return f"{count} {one if count == 1 else more}"
 
 
-_CLOSING = re.compile(r"(?i)\b(?:fix(?:e[sd])?|close[sd]?|resolve[sd]?)(:?\s+)(?=(?:[\w.-]+/[\w.-]+)?#\d|https?://\S+/issues/\d|GH-\d)")
+# The edge before the word is ASCII-only: `\b` would let the word pass when a Japanese letter touches it (`修正Fixes #42`).
+_CLOSING = re.compile(r"(?i)(?<![A-Za-z0-9])(?:fix(?:e[sd])?|close[sd]?|resolve[sd]?)(:?\s+)(?=(?:[\w.-]+/[\w.-]+)?#\d|https?://\S+/issues/\d|GH-\d)")
 
 
 _HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@")

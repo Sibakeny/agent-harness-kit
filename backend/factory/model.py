@@ -402,6 +402,9 @@ class Labels:
 
 # The three words `Labels.of_qa` puts behind `labels.qa_prefix`.
 QA_LABEL_WORDS = ("checking", "ready", "not-ready")
+# The languages the factory writes in (`Settings.language`): what it posts on GitHub (`wording`), and what it tells the roles to
+# write their pull requests, plans and reports in (`briefs.LANGUAGE_LINE`). Japanese is the shipped default.
+LANGUAGES = ("ja", "en")
 
 
 @dataclass(frozen=True)
@@ -411,6 +414,9 @@ class Settings:
     repo: str = ""  # owner/name; empty until set
     default_branch: str = "main"
     merge_method: str = "merge"
+    # What the factory writes in: its comments and reports on GitHub, the descriptions of its labels, and what the roles are told to
+    # write their pull requests, plans and reports in. Code, labels, states and the verdict words are the same in every language.
+    language: str = "ja"
     labels: Labels = field(default_factory=Labels)
     cost_ceiling_usd: float = 20.0  # per request, over every unit and stage run
     stage_timeout_seconds: int = 1800  # per stage run
@@ -449,6 +455,7 @@ class Settings:
             _matches(self.repo, _REPO, "repo")
         _matches(self.default_branch, re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,99}\Z"), "default_branch")
         _one_of(self.merge_method, MERGE_METHODS, "merge_method")
+        _one_of(self.language, LANGUAGES, "language")
         for name in ("cost_ceiling_usd", "qa_cost_ceiling_usd"):
             value = getattr(self, name)
             if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 < value <= 100000:

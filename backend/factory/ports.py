@@ -476,8 +476,8 @@ class GitHubApi:
 
     # --- mirrors: on WriteDeferred the caller moves the state on and writes the mirror next tick
 
-    def ensure_labels(self, labels: Labels) -> None:
-        """Create the trigger, approve, stop and state labels that the repository lacks."""
+    def ensure_labels(self, labels: Labels, language: str = "en") -> None:
+        """Create the trigger, approve, stop and state labels that the repository lacks, described in `language` (`wording`)."""
         raise NotImplementedError
 
     def set_state_label(self, issue: int, label: str) -> None:
@@ -825,7 +825,7 @@ class FakeGitHub(GitHubApi):
         self.prs[number] = PullRequestRef(number, current.url, current.head, False, sha)
         return MergeResult(number, "merged", sha)
 
-    def ensure_labels(self, labels: Labels) -> None:
+    def ensure_labels(self, labels: Labels, language: str = "en") -> None:
         self._write("ensure_labels", None, labels.trigger)
 
     def set_state_label(self, issue: int, label: str) -> None:

@@ -61,10 +61,11 @@ _ACTION_FILE = re.compile(r"(act-[0-9a-f]{12})\.json\Z")
 # The settings that came after the first records were written, read with their defaults from `Settings` when a file has no value for
 # them. For the first two that is what a factory without them did. `max_parallel_units` and the default of `github_writes_per_hour`
 # came together: a file from before them gets 2 units side by side and 120 writes an hour, the shipped defaults, so that an installed
-# factory speeds up with the update; a file that names a value, 60 writes an hour say, keeps it.
+# factory speeds up with the update; a file that names a value, 60 writes an hour say, keeps it. A file from before `language` gets
+# Japanese, the shipped default, as a new factory does.
 _LATER_SETTINGS = tuple((name, getattr(Settings(), name)) for name in (
     "start_approval_wait_seconds", "start_retries", "max_parallel_units", "github_writes_per_hour",
-    "qa_on_pull_requests", "qa_factory_prs", "qa_tag_pattern", "qa_stage_timeout_seconds", "qa_cost_ceiling_usd",
+    "qa_on_pull_requests", "qa_factory_prs", "qa_tag_pattern", "qa_stage_timeout_seconds", "qa_cost_ceiling_usd", "language",
 ))
 # The labels of the QA mode, which a file from before it does not name: the shipped defaults, as with the settings.
 _LATER_LABELS = tuple((name, getattr(Labels(), name)) for name in ("qa_trigger", "qa_prefix"))

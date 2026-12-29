@@ -2,6 +2,7 @@
   "repo": "example-org/example-app",
   "default_branch": "main",
   "merge_method": "merge",
+  "language": "ja",
   "labels": {
     "trigger": "factory",
     "approve": "factory:approved",

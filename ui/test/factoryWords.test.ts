@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest'
 import { FOUND, WAITS, asksToStart, meaning, nowOf, unattendedCause } from '../src/factory/parts'
 import { FACTORY_TABLES, factoryWordsFor, nameOf, README, README_BEFORE, README_BY_APP, README_STOP, README_UNASKED, startCommand } from '../src/factory/words'
-import { ATTENTION_REASONS, EVENT_KINDS, LAUNCHERS, MERGE_METHODS, OUTCOME_CODES, QA_STAGE_STATES, QA_WAIT_REASONS, REQUEST_STATES, RUN_STATUSES, STAGES, START_WAYS, TOKEN_SOURCES, UNIT_KINDS, UNIT_STATES, WARNINGS } from '../src/factoryTypes'
+import { ATTENTION_REASONS, EVENT_KINDS, LAUNCHERS, MERGE_METHODS, OUTCOME_CODES, QA_STAGE_STATES, QA_WAIT_REASONS, REQUEST_STATES, RUN_STATUSES, STAGES, START_WAYS, TOKEN_SOURCES, UNIT_KINDS, UNIT_STATES, WARNINGS, WRITING_LANGUAGES } from '../src/factoryTypes'
 import type { FactoryStatus, RequestDetail } from '../src/factoryTypes'
 import { TABLES } from '../src/words'
 import { example } from './factorySample'
@@ -57,6 +57,7 @@ describe('the two factory word tables', () => {
       expect(Object.keys(table.status.startWays).sort()).toEqual([...START_WAYS].sort())
       expect(Object.keys(table.status.launchers).sort()).toEqual([...LAUNCHERS].sort())
       expect(Object.keys(table.mergeMethod).sort()).toEqual([...MERGE_METHODS].sort())
+      expect(Object.keys(table.writingLanguage).sort()).toEqual([...WRITING_LANGUAGES].sort())
       // The marks of a QA run: a word for each of its five stages, each state, and each reason a due stage waits, with a sentence.
       expect(Object.keys(table.qaStageShort).sort()).toEqual(STAGES.filter((stage) => stage.startsWith('qa_')).sort())
       expect(Object.keys(table.qaStageState).sort()).toEqual([...QA_STAGE_STATES].sort())

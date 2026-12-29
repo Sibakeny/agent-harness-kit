@@ -99,8 +99,10 @@ class JsonTest(unittest.TestCase):
         defaults = model.to_json(model.Settings())
         self.assertEqual((defaults["start_approval_wait_seconds"], defaults["start_retries"]), (600, 3))
         self.assertEqual((defaults["max_parallel_units"], defaults["github_writes_per_hour"]), (2, 120))
+        self.assertEqual((defaults["language"], model.LANGUAGES), ("ja", ("ja", "en")))
         for key, bad in (
             ("cost_ceiling_usd", 0), ("stage_retries", 11), ("start_approval_wait_seconds", 59), ("start_retries", 11), ("start_retries", 2.0), ("poll_seconds", 1), ("merge_method", "rebase"), ("repo", "just-a-name"), ("max_parallel_runs", 0),
+            ("language", "fr"), ("language", ""), ("language", "JA"), ("language", None),
             ("max_parallel_units", 0), ("max_parallel_units", -1), ("max_parallel_units", "2"), ("max_parallel_units", 2.5), ("max_parallel_units", True), ("max_parallel_units", model.MAX_UNITS + 1), ("github_writes_per_hour", 0),
         ):
             with self.subTest(key=key), self.assertRaises(model.Malformed):
