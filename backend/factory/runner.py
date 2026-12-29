@@ -684,13 +684,18 @@ def read_plan(folder: Path) -> list[dict]:
 
 
 def mark_as_data(path: Path, write: Callable[[Path, str], None]) -> None:
-    """Put the data line first in a file a role wrote and another role will read. Doing it twice changes nothing."""
+    """Put the data line first in a file a role wrote and another role will read. Doing it twice changes nothing.
+    A `notice` the role wrote itself is not that line, and is replaced."""
     text = _text(path) if in_place(path) else None
     if text is None:
         return
     if path.suffix == ".json":
         data = _object(text)
-        if data is not None and next(iter(data), None) != "notice":
+        if data is None:
+            return
+        # A dict keeps only the last value of a repeated key, so the marks are counted in the pairs as the text has them.
+        marks = [value for key, value in json.loads(text, object_pairs_hook=list) if key == "notice"]
+        if next(iter(data), None) != "notice" or marks != [DATA_MARK]:
             data.pop("notice", None)
             write(path, json.dumps({"notice": DATA_MARK, **data}, ensure_ascii=False, indent=1) + "\n")
     elif not text.startswith(_MARK_LINE):
