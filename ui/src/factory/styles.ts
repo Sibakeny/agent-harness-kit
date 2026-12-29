@@ -131,6 +131,10 @@ li[data-current="true"] > .ahk-f-stepname { color: var(--text-strong, var(--text
 .ahk-f-check { flex-direction: row; align-items: center; gap: 8px; font-size: 13px; color: var(--text); }
 .ahk-page .ahk-f-check > input[type="checkbox"] { width: auto; margin: 0; accent-color: var(--accent); }
 .ahk-table td.ahk-f-cell-summary { min-width: 220px; white-space: normal; }
+.ahk-table.ahk-f-qa-stages td.ahk-f-cell-now { min-width: 130px; }
+.ahk-table.ahk-f-qa-stages td.ahk-f-cell-when { min-width: 104px; white-space: normal; overflow-wrap: normal; }
+.ahk-table.ahk-f-qa-stages td.ahk-f-cell-summary { min-width: 160px; }
+.ahk-table.ahk-f-qa-stages .ahk-f-why { white-space: normal; }
 .ahk-table.ahk-f-qa-list td.ahk-f-cell-title { min-width: 250px; }
 .ahk-f-marks { display: flex; flex-wrap: wrap; gap: 2px 10px; margin: 6px 0 0; padding: 0; list-style: none; font-size: 12px; line-height: 18px; color: var(--ahk-quiet); }
 .ahk-f-marks li { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }

@@ -75,7 +75,7 @@ describe('QaDetail', () => {
     expect(rows.map((row) => row.children[7].textContent)).toEqual(detail.run.verdicts.map((one) => one.summary))
     // Each took five minutes, on its first attempt, and the table says when it started.
     expect(rows.map((row) => row.children[4].textContent)).toEqual(Array(5).fill('5 分'))
-    expect(rows.map((row) => row.children[5].textContent)).toEqual(Array(5).fill('1 回目'))
+    expect(rows.map((row) => row.children[5].textContent)).toEqual(Array(5).fill('1'))
     expect(text('factory-qa-stage-started-qa_function')).not.toBe(ja.now.nothing)
     // A NOT-READY stage in the danger colour.
     cleanup()
@@ -360,7 +360,7 @@ describe('QaDetail', () => {
     // The table: state, start, time, attempt; the reason under the state of a stage that waits.
     expect(BOARD.map((stage) => text(`factory-qa-stage-state-${stage}`))).toEqual(['動作中', '終了', '待ち', '待ち', '失敗'])
     expect(BOARD.map((stage) => text(`factory-qa-stage-elapsed-${stage}`))).toEqual(['9 分経過', '5 分', '3 分待ち', '—', '1 時間 0 分'])
-    expect(BOARD.map((stage) => text(`factory-qa-stage-attempt-${stage}`))).toEqual(['1 回目', '1 回目', '—', '—', '2 回目'])
+    expect(BOARD.map((stage) => text(`factory-qa-stage-attempt-${stage}`))).toEqual(['1', '1', '—', '—', '2'])
     expect(text('factory-qa-stage-started-qa_function')).not.toBe('—')
     expect(text('factory-qa-stage-started-qa_release')).toBe('—')
     expect(text('factory-qa-stage-why-qa_release')).toBe(ja.qaWait.one_at_a_time.what)
@@ -400,7 +400,7 @@ describe('QaDetail', () => {
     delete detail.board
     await show({ qaDetail: async () => detail })
     expect(BOARD.map((stage) => text(`factory-qa-stage-state-${stage}`))).toEqual(Array(5).fill('終了'))
-    expect(BOARD.map((stage) => text(`factory-qa-stage-attempt-${stage}`))).toEqual(Array(5).fill('1 回目'))
+    expect(BOARD.map((stage) => text(`factory-qa-stage-attempt-${stage}`))).toEqual(Array(5).fill('1'))
     cleanup()
     // The checking run: three running, two due but not yet, and no reason, since that one is the factory's to write.
     const list = example<QaList>('qa-list.json')
@@ -417,12 +417,12 @@ describe('QaDetail', () => {
     expect(pulse.textContent).toMatch(/^工場の最後の見回り: \d{1,2}:\d{2}:\d{2}（1 時間 38 分前）$/) // the example status is 98 minutes before the answer
     expect(pulse.textContent).not.toContain(ja.qa.maybeStopped)
     cleanup()
-    // With the notice that the factory is not running on the page, the line keeps to the time: one warning, not two.
+    // With the notice that the factory is not running on the page, the line turns to the warn tone and keeps to the time: the notice says why.
     await show({ status: async () => running(false) }, CHECKING)
     const stopped = screen.getByTestId('factory-qa-detail-pulse')
     expect(stopped.getAttribute('data-alive')).toBe('false')
     expect(stopped.textContent).not.toContain(ja.qa.maybeStopped)
-    expect(stopped.className).not.toContain('ahk-warn')
+    expect(stopped.className).toContain('ahk-warn')
     expect(screen.getByTestId('factory-not-running')).toBeTruthy()
     cleanup()
     // While a press waits for the factory, the notice gives way to the waiting box, and the line warns itself.

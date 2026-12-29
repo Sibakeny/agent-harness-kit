@@ -142,11 +142,11 @@ describe('QaPage', () => {
     expect(pulse.textContent).toMatch(/^工場の最後の見回り: \d{1,2}:\d{2}:\d{2}（1 時間 38 分前）$/) // the example status is 98 minutes before the list's time
     expect(pulse.textContent).not.toContain(ja.qa.maybeStopped)
     cleanup()
-    // The notice above the line says that the factory is not running: the line keeps to the time and does not say it twice.
+    // The notice above the line says why the factory is not running: the line turns to the warn tone, keeps to the time, and does not say it twice.
     await show({ status: async () => running(false) })
     expect(screen.getByTestId('factory-qa-pulse').getAttribute('data-alive')).toBe('false')
     expect(text('factory-qa-pulse')).not.toContain(ja.qa.maybeStopped)
-    expect(screen.getByTestId('factory-qa-pulse').className).not.toContain('ahk-warn')
+    expect(screen.getByTestId('factory-qa-pulse').className).toContain('ahk-warn')
     expect(screen.getByTestId('factory-not-running')).toBeTruthy()
   })
 

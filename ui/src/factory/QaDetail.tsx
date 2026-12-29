@@ -352,14 +352,14 @@ export function QaDetail({ client, approvals = null, words, base, id, shown, onB
                         <span className="ahk-f-sub">{words.now.nothing}</span>
                       )}
                     </td>
-                    <td className="ahk-nowrap" data-label={words.qa.colStarted} data-testid={`factory-qa-stage-started-${stage}`}>
+                    <td className="ahk-f-cell-when" data-label={words.qa.colStarted} data-testid={`factory-qa-stage-started-${stage}`}>
                       {(place && startedText(place, base)) ?? words.now.nothing}
                     </td>
                     <td className="ahk-nowrap" data-label={words.qa.colElapsed} data-testid={`factory-qa-stage-elapsed-${stage}`}>
                       {elapsed ?? words.now.nothing}
                     </td>
                     <td className="ahk-nowrap" data-label={words.qa.colAttempt} data-testid={`factory-qa-stage-attempt-${stage}`}>
-                      {place && place.attempt > 0 ? words.detail.runAttempt(place.attempt) : words.now.nothing}
+                      {place && place.attempt > 0 ? String(place.attempt) : words.now.nothing}
                     </td>
                     <td className="ahk-nowrap" data-label={words.qa.colVerdict}>
                       {said ? (
