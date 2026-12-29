@@ -267,7 +267,7 @@ BODY = {
 
 
 def build_factory(data: Path) -> list:
-    """The factory's record under the data folder: the five example requests with texts whose hashes they record, four QA
+    """The factory's record under the data folder: the five example requests with texts whose hashes they record, five QA
     runs with the reports of the two that were reported, the status of a live resident process, and one settled action.
     Gives back the requests and the QA runs together, for their usage rows."""
     from factory import texts
@@ -277,7 +277,8 @@ def build_factory(data: Path) -> list:
     from factory.store import RECORD
 
     read = lambda name: json.loads((EXAMPLES / name).read_text(encoding="utf-8"))  # noqa: E731
-    settings = from_json(Settings, read("settings.json"))
+    # Two places for runs: two of the QA runs are at work beside each other, and the third waits for a place (`qa_runs`).
+    settings = dataclasses.replace(from_json(Settings, read("settings.json")), max_parallel_runs=2)
     requests = []
     root = data / "factory"
     for row in from_json(RequestList, read("requests.json")).requests:
@@ -340,9 +341,11 @@ def with_runs(requests: list) -> list:
 
 
 def qa_runs() -> tuple:
-    """Four QA runs, each a state the machine can reach (tests/factory_sample.py): the pull request run reported READY, the
-    tag run reported NOT-READY on its release stage, the page's run of a branch stopped for its cost, and a run a maintainer's
-    label asked for, in its first phase. Each run's stage runs get subagent ids of their own, so each has a cost of its own."""
+    """Five QA runs, each a state the machine can reach (tests/factory_sample.py): the pull request run reported READY, the
+    tag run reported NOT-READY on its release stage, the page's run of a branch stopped for its cost, a run a maintainer's label
+    asked for, in its first phase for a while (two stages finished, `qa_function` running for nine minutes), and the page's run of
+    another branch, asked for last, whose `qa_security` runs while its `qa_function` waits for the label run's and its `qa_release`
+    for a place (the settings give two). Each run's stage runs get subagent ids of their own, so each has a cost of its own."""
     import factory_sample as sample
     from factory.model import Event, QaSource, RunRef
 
@@ -356,11 +359,22 @@ def qa_runs() -> tuple:
         folder=f"qa/{sample.qa_id(origin)}",
         events=(Event(sample.T0 + 1800, "created", "person:maintainer", None, {"number": 12, "event_id": 9105, "at": "2026-12-23T04:56:40Z"}),),
     )
+    origin = f"qa:{sample.REPO}:page:act-0000000000e3"
+    waiting = dataclasses.replace(
+        sample.qa_run(NOW - 400),
+        id=sample.qa_id(origin),
+        source=QaSource("page", sample.REPO, None, None, "fix/stage-timeout", f"https://github.com/{sample.REPO}/commit/{'a' * 40}", "page", None, origin),
+        head="a" * 40,
+        title="fix/stage-timeout",
+        folder=f"qa/{sample.qa_id(origin)}",
+        events=(Event(NOW - 400, "created", "person:page", None, {"action": "act-0000000000e3", "head": "a" * 40}),),
+    )
     made = (
         sample.qa_to_reported(sample.qa_run()),
         sample.qa_to_reported(sample.qa_tag_run(), not_ready=("qa_release",)),
         sample.qa_stopped_for_cost(sample.qa_page_run()),
-        sample.qa_to_checking(label),
+        sample.qa_half_done(label, NOW),
+        sample.qa_waiting(waiting, NOW),
     )
     return tuple(
         dataclasses.replace(run, runs=tuple(dataclasses.replace(one, ref=RunRef("subagent", f"{0xa0 + index:02x}{one.ref.id[2:]}")) if one.ref is not None else one for one in run.runs))

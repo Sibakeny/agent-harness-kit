@@ -1309,6 +1309,23 @@ class QaRunTest(unittest.TestCase):
         with self.assertRaises(machine.IllegalTransition):
             machine.apply_qa(sample.qa_run(), event("unit_started", "factory", run.created_at + 1), SETTINGS)
 
+    def test_the_reasons_its_stages_wait_go_with_a_change_of_state(self):
+        """`QaRun.waits` (docs/factory.md, section 17.15) is of the stages due in the state the run is in: a cancel, a stop for a person
+        and a phase that closes take every entry with them; an event that leaves the state as it is leaves them."""
+        checking = sample.qa_to_checking(sample.qa_page_run())
+        now = checking.state_since + 600
+        run = sample.qa_waiting(sample.qa_page_run(), now)
+        self.assertEqual([one.stage for one in run.waits], ["qa_function", "qa_release"])
+        cancelled = machine.apply_qa(run, event("qa_cancelled", "person:page", now + 1), SETTINGS)
+        self.assertEqual((cancelled.state, cancelled.waits), ("cancelled", ()))
+        stopped = machine.apply_qa(run, event("cost_ceiling_reached", "factory", now + 1, detail="10.42 of 10.00 US dollars are spent", ceiling=10.0), SETTINGS)
+        self.assertEqual((stopped.state, stopped.waits), ("needs_attention", ()))
+        resumed = machine.apply_qa(stopped, event("resumed", "person:page", now + 2), SETTINGS)
+        self.assertEqual((resumed.state, resumed.waits), ("checking", ()))
+        going = dataclasses.replace(sample.qa_to_checking(sample.qa_page_run()), waits=run.waits)
+        judging = machine.apply_qa(going, event("checking_done", "factory", now + 1, verdicts=sample.qa_verdicts(model.QA_STAGES[:3])), SETTINGS)
+        self.assertEqual((judging.state, judging.waits), ("judging", ()))
+
     def test_the_whole_verdict_is_ready_only_when_all_five_are(self):
         self.assertEqual(sample.qa_to_reported(sample.qa_run()).verdict, "READY")
         for stage in model.QA_STAGES:

@@ -1,6 +1,7 @@
 // The QA page: the form that runs QA on a target, opened by the button beside
-// the heading and drawn above the list, and the list of every run, read again
-// every five seconds. A row opens the run's own page (`QaDetail`).
+// the heading and drawn above the list, the factory's own sign of life, and the
+// list of every run, read again every five seconds. A row opens the run's own
+// page (`QaDetail`).
 
 import { Btn } from '@kirocrew/app-sdk/ui'
 import { useState } from 'react'
@@ -11,7 +12,7 @@ import type { FactoryClient } from './api'
 import { NotRunning, said, useEvery, useInOrder, useSettings, useStatus } from './parts'
 import { QaForm } from './QaForm'
 import { QaList } from './QaList'
-import { filledQa } from './qaParts'
+import { FactoryPulse, filledQa } from './qaParts'
 import type { FactoryWords } from './words'
 
 export interface QaPageProps {
@@ -85,6 +86,7 @@ export function QaPage({ client, words, base, shown, onOpen, onStatus }: QaPageP
       }
     >
       <NotRunning status={status} words={words} onStatus={onStatus} />
+      <FactoryPulse status={status} now={list?.now ?? null} words={words} base={base} testId="factory-qa-pulse" banner />
       {/* The form stays drawn once opened, so a half-typed target is there when it is opened again. */}
       {openings > 0 ? (
         <div id={FORM} hidden={!formOpen} data-testid="factory-qa-form-box">

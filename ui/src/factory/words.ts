@@ -9,7 +9,7 @@
 // Names the backend may send that this table has no word for (a state a newer
 // backend added, a reason, a warning) are shown as they are: `nameOf` below.
 
-import type { AttentionReason, EventKind, MergeMethod, QaSourceKind, QaState, QaVerdictWord, RequestState, RunStatus, Stage, StartWay, TextOf, TextStatus, TokenSource, UnitKind, UnitState } from '../factoryTypes'
+import type { AttentionReason, EventKind, MergeMethod, QaSourceKind, QaStageState, QaState, QaVerdictWord, QaWaitReason, RequestState, RunStatus, Stage, StartWay, TextOf, TextStatus, TokenSource, UnitKind, UnitState } from '../factoryTypes'
 import { languageOf, type Language, type Words } from '../words'
 
 export interface Attention {
@@ -47,6 +47,12 @@ export interface FactoryWords {
   qaState: Record<QaState, string>
   qaSource: Record<QaSourceKind, string>
   qaVerdict: Record<QaVerdictWord, string>
+  /** The five stages of a QA run in a word each, for the marks on a list row (docs/factory.md, section 17.15). */
+  qaStageShort: Record<string, string>
+  /** Where a stage of a QA run stands (`QA_STAGE_STATES`). */
+  qaStageState: Record<QaStageState, string>
+  /** Why a due stage waits (`QA_WAIT_REASONS`): a word for the mark on the list, and the sentence for the table and the Now box. */
+  qaWait: Record<QaWaitReason, { short: string; what: string }>
   /** The sentences of the QA page: the form, the list, the detail. */
   qa: {
     heading: string
@@ -69,6 +75,29 @@ export interface FactoryWords {
     colVerdict: string
     colCost: string
     colWhen: string
+    /** The marks on a list row, said to a screen reader as the five stages of the target. */
+    marks: (target: string) => string
+    /** Under the marks: the time of the newest event, start of a role or end of a role, and how long ago that was. */
+    lastMove: (time: string, ago: string) => string
+    /** The factory's own sign of life over the list and the detail: the clock time of its last round, and how long ago. */
+    lastRound: (time: string, ago: string) => string
+    lastRoundNever: string
+    /** After it, in the warning colour, when the last round is older than the backend allows (`alive` is false). */
+    maybeStopped: string
+    /** A stage that is due, about which the factory has not said yet why it waits: its next round does. */
+    waitNext: { short: string; what: string }
+    /** A reason the table has no words for; the backend's name is shown beside it. */
+    waitUnknown: { short: string; what: string }
+    /** How long a stage has waited. */
+    waitedFor: (duration: string) => string
+    /** The detail's table of stages: the columns beside the stage, the role, the verdict and the summary. */
+    colStarted: string
+    colElapsed: string
+    colAttempt: string
+    /** The Now box of the detail: the roles that run and the stages that wait, or that there is neither. */
+    nowRunning: string
+    nowWaiting: string
+    nowNothing: string
     pr: (number: number) => string
     tag: (name: string) => string
     /** Before the report: the whole run has no verdict yet. */
@@ -213,6 +242,8 @@ export interface FactoryWords {
     /** Of a run that is still going. */
     soFar: (duration: string) => string
     notYet: string
+    /** How long ago something was. */
+    ago: (duration: string) => string
   }
   list: {
     heading: string
@@ -681,6 +712,20 @@ const JA: FactoryWords = {
     page: 'この画面',
   },
   qaVerdict: { READY: 'READY（出せる）', 'NOT-READY': 'NOT-READY（出せない）' },
+  qaStageShort: { qa_function: '動くか', qa_security: '安全', qa_release: '形', qa_experience: '目', qa_acceptance: '約束' },
+  qaStageState: { not_yet: 'まだ', waiting: '待ち', starting: '開始待ち', running: '動作中', finished: '終了', failed: '失敗' },
+  qaWait: {
+    no_github: { short: 'トークン無し', what: 'GitHub のトークンが無いので、工場は何も始められません。' },
+    github_unreachable: { short: 'GitHub 不通', what: 'この見回りでは GitHub に届かなかったので、始めていません。' },
+    default_branch_mismatch: { short: 'ブランチ名', what: '既定ブランチの名前が設定と GitHub で違う間は、役を始めません。' },
+    kiro_crew_busy: { short: 'Kiro Crew 混雑', what: 'Kiro Crew が混んでいます。次の見回りでもう一度頼みます。' },
+    earlier_run_alive: { short: '前の実行', what: '前の実行がまだ生きているので、その横では始めません。' },
+    kiro_crew_unreachable: { short: 'Kiro Crew 不通', what: 'Kiro Crew に届きません。届いた最初の見回りで始めます。' },
+    no_place: { short: '空き待ち', what: '同時に動かす実行の数がいっぱいです。空くと始めます。' },
+    one_at_a_time: { short: '順番待ち', what: 'ほかの QA の実行の「動くか」が動いています。製品とブラウザは一度に 1 つです。' },
+    retry_pause: { short: '間を置く', what: '前の起動が始まらずに終わったので、少し間を置いてからやり直します。' },
+    backend_not_taking: { short: 'アプリ待ち', what: 'アプリのバックエンドが起動を受け取りませんでした。次の見回りでもう一度頼みます。' },
+  },
   qa: {
     heading: 'QA',
     intro: 'リポジトリの 1 つの commit を、キットの 5 つの役がリリースできる品質かどうか検分します。段 1 では、動くか、安全か、リリースの形かを 3 つの役が同時に見ます。段 2 では、使う人の目と約束の 2 つの役が、段 1 の報告と画面を読みます。工場が報告を 1 つにまとめ、PR にはコメント 1 つとラベルだけを書きます。code は変えず、マージも動かしません。',
@@ -699,6 +744,20 @@ const JA: FactoryWords = {
     colVerdict: '判定',
     colCost: '費用',
     colWhen: 'いつ',
+    marks: (target) => `${target} の 5 つの工程`,
+    lastMove: (time, ago) => `最後の動き: ${time}（${ago}）`,
+    lastRound: (time, ago) => `工場の最後の見回り: ${time}（${ago}）`,
+    lastRoundNever: '工場の最後の見回り: まだありません',
+    maybeStopped: '工場が止まっているかもしれません',
+    waitNext: { short: '次の見回り', what: '起動の番です。工場の次の見回りで始めるか、待つ理由が出ます。' },
+    waitUnknown: { short: '待ち', what: '待っていますが、理由はこの画面の知らない物です。' },
+    waitedFor: (duration) => `${duration}待ち`,
+    colStarted: '開始',
+    colElapsed: '経過',
+    colAttempt: '回',
+    nowRunning: '動いている役',
+    nowWaiting: '待っている工程',
+    nowNothing: '動いている役も、待っている工程もありません。工場の見回りの間です。',
     pr: (number) => `PR #${number}`,
     tag: (name) => `tag ${name}`,
     noVerdict: '判定はまだ',
@@ -951,6 +1010,7 @@ const JA: FactoryWords = {
     },
     soFar: (duration) => `${duration}経過`,
     notYet: 'まだ',
+    ago: (duration) => `${duration}前`,
   },
   list: {
     heading: '依頼の一覧',
@@ -1367,6 +1427,20 @@ const EN: FactoryWords = {
     page: 'this page',
   },
   qaVerdict: { READY: 'READY (can be released)', 'NOT-READY': 'NOT-READY (cannot be released)' },
+  qaStageShort: { qa_function: 'works', qa_security: 'safe', qa_release: 'shape', qa_experience: 'eye', qa_acceptance: 'promise' },
+  qaStageState: { not_yet: 'not yet', waiting: 'waiting', starting: 'starting', running: 'running', finished: 'done', failed: 'failed' },
+  qaWait: {
+    no_github: { short: 'no token', what: 'There is no GitHub token, so the factory can start nothing.' },
+    github_unreachable: { short: 'GitHub down', what: 'GitHub did not answer on this round, so nothing was started.' },
+    default_branch_mismatch: { short: 'branch name', what: 'While the default branch is named differently in Settings and on GitHub, no role starts.' },
+    kiro_crew_busy: { short: 'Kiro Crew busy', what: 'Kiro Crew is busy. The factory asks again on its next round.' },
+    earlier_run_alive: { short: 'earlier run', what: 'An earlier run of this stage is still alive, so no second one starts beside it.' },
+    kiro_crew_unreachable: { short: 'Kiro Crew down', what: 'Kiro Crew cannot be reached. It starts on the first round that reaches it.' },
+    no_place: { short: 'no place', what: 'Every place for a run at the same time is taken. It starts when one is free.' },
+    one_at_a_time: { short: 'other run first', what: 'Another QA run\'s "does it work" is running, and this one waits for it to end. The product and the browser run one at a time.' },
+    retry_pause: { short: 'pause', what: 'The last start ended without beginning, so the factory waits a little before it tries again.' },
+    backend_not_taking: { short: 'app backend', what: 'The app\'s backend did not take the start. The factory asks again on its next round.' },
+  },
   qa: {
     heading: 'QA',
     intro: "Five roles of the kit check one commit of the repository for release quality. In phase 1, three roles look at the same time: does it work, is it safe, has it the shape of a release. In phase 2, two roles, the user's eye and the promise, read the reports and the screens of phase 1. The factory composes one report and writes one comment and labels to the pull request, nothing else. It changes no code and moves no merge.",
@@ -1385,6 +1459,20 @@ const EN: FactoryWords = {
     colVerdict: 'Verdict',
     colCost: 'Cost',
     colWhen: 'When',
+    marks: (target) => `The five stages of ${target}`,
+    lastMove: (time, ago) => `Last movement: ${time} (${ago})`,
+    lastRound: (time, ago) => `Factory's last round: ${time} (${ago})`,
+    lastRoundNever: "Factory's last round: none yet",
+    maybeStopped: 'The factory may have stopped',
+    waitNext: { short: 'next round', what: "It is due. The factory's next round starts it or says why it waits." },
+    waitUnknown: { short: 'waiting', what: 'Waiting for a reason this page has no words for.' },
+    waitedFor: (duration) => `waiting ${duration}`,
+    colStarted: 'Started',
+    colElapsed: 'Elapsed',
+    colAttempt: 'Attempt',
+    nowRunning: 'Roles running',
+    nowWaiting: 'Stages waiting',
+    nowNothing: 'No role is running and no stage waits: the factory is between two rounds.',
     pr: (number) => `PR #${number}`,
     tag: (name) => `tag ${name}`,
     noVerdict: 'no verdict yet',
@@ -1637,6 +1725,7 @@ const EN: FactoryWords = {
     },
     soFar: (duration) => `${duration} so far`,
     notYet: 'not yet',
+    ago: (duration) => `${duration} ago`,
   },
   list: {
     heading: 'Requests',

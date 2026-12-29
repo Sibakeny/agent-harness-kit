@@ -25,7 +25,7 @@ from factory_contract import StoreContract
 
 from factory import disk_store
 from factory import store as factory_store
-from factory.model import Action, Malformed, Outcome, empty_state
+from factory.model import Action, Malformed, Outcome, QaWait, empty_state
 
 OTHER_PROGRAM = """
 import dataclasses, sys, time
@@ -189,6 +189,24 @@ class StateFileTest(Folder):
         for broken in ({**data, "settings": {**data["settings"], "qa_tag_pattern": 1}}, {**data, "settings": {**data["settings"], "labels": {**data["settings"]["labels"], "qa_prefix": "factory:"}}}, {**data, "qa_runs": {}}):
             self.put("state.json", json.dumps(broken))
             with self.assertRaises(disk_store.UnreadableState):
+                self.again().load()
+
+    def test_a_state_from_before_the_reasons_a_stage_waits_were_written_is_read_with_none(self):
+        """No `waits` on a QA run: none. One that is there is read, and one that is not of its form is refused."""
+        self.store.save(dataclasses.replace(sample.sample_state(), revision=1))
+        data = json.loads((self.folder / "state.json").read_bytes())
+        self.assertEqual([run.pop("waits") for run in data["qa_runs"]], [[], [], []])
+        self.put("state.json", json.dumps(data))
+        state = self.again().load()
+        self.assertEqual([run.waits for run in state.qa_runs], [(), (), ()])
+        self.assertEqual(state.qa_runs, sample.sample_state().qa_runs)
+        wait = {"stage": "qa_function", "reason": "one_at_a_time", "since": sample.T0 + 500}
+        kept = {**data, "qa_runs": [{**data["qa_runs"][0], "waits": [wait]}, *data["qa_runs"][1:]]}
+        self.put("state.json", json.dumps(kept))
+        self.assertEqual(self.again().load().qa_runs[0].waits, (QaWait("qa_function", "one_at_a_time", sample.T0 + 500),))
+        for broken in ([{**wait, "reason": "tired"}], [{**wait, "stage": "intake"}], [wait, wait], {}):
+            self.put("state.json", json.dumps({**data, "qa_runs": [{**data["qa_runs"][0], "waits": broken}, *data["qa_runs"][1:]]}))
+            with self.subTest(broken=broken), self.assertRaises(disk_store.UnreadableState):
                 self.again().load()
 
     def test_an_action_and_an_outcome_from_before_the_qa_mode_name_no_qa_run(self):

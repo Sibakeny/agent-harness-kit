@@ -84,6 +84,7 @@ from .model import (
     QA_LABEL_WORDS,
     QA_STAGE_NAMES,
     QA_STAGES,
+    QA_WAIT_REASONS,
     STAGES,
     START_WAYS,
     REQUEST_STATES,
@@ -99,6 +100,8 @@ from .model import (
     Outcome,
     QaRun,
     QaSource,
+    QaVerdict,
+    QaWait,
     Request,
     RunRef,
     Settings,
@@ -269,6 +272,8 @@ class Resident:
         self._protection: tuple[float, bool | None] | None = None
         self._goes_into: str | None = None  # the default branch as GitHub named it last
         self._one_base = False  # whether that is, in this tick, the branch the settings name
+        self._busy_wait = "kiro_crew_busy"  # why a start was refused in this tick, as the QA page names it: Kiro Crew itself, or the app's backend (`Busy.wait`)
+        self._waited: dict[tuple[str, str], QaWait] = {}  # the wait a stage started in this tick had before, given back when the start is refused for the same reason
         self._said_base: tuple[str, str] | None = None  # the two names the log has
         self._two_bases_at = self.now  # when the two were last seen to differ; before this process nobody knows. Until then nothing could go on
         self._merged = False  # whether a merge went in in this tick, or may have
@@ -300,6 +305,8 @@ class Resident:
         self._behind = behind >= START_GRACE
         # A request may stand still for as long. The page's words for this code send a person to the log, which has the reason.
         self._warnings = self._always | self._late | ({"request_step_failed"} if self._behind else set())
+        self._busy_wait = "kiro_crew_busy"
+        self._waited = {}
         self._late = set()
         self._notes = {}
         self._heard = set()
@@ -1146,7 +1153,22 @@ class Resident:
         elif run.stage != "prepare_pr":
             for name in outputs:
                 runner.mark_as_data(self._folder(request) / name, self._write)
+        if isinstance(request, QaRun):
+            request = self._with_verdict(request, run.stage)  # on the record from now, not only when the phase closes
         self._save(self._with(request, run, status="finished", ended_at=self.now, outputs=outputs, note=note or "ended with its outputs in form"))
+
+    def _with_verdict(self, run: QaRun, stage: str) -> QaRun:
+        """The QA run with the verdict and summary of the report a stage just left in form, in place of the stage's earlier one, so the
+        page says READY or NOT-READY while the phase's other stages still run. The phase-close event reads the reports again and
+        replaces the phase's entries (`machine._verdicts`)."""
+        folder = self._left_in(run, stage)
+        try:
+            summary = self.redact.line(runner.summary(stage, folder), runner.SUMMARY_LIMIT)
+            given = QaVerdict(stage, runner.verdict(stage, folder, None), summary or "(no summary)")
+        except NotInForm:
+            return run  # `_check` passed, so this does not happen; the phase close reads the report again anyway
+        kept = {one.stage: one for one in run.verdicts if one.stage != stage} | {stage: given}
+        return dataclasses.replace(run, verdicts=tuple(kept[one] for one in QA_STAGES if one in kept))
 
     def _keep_answer(self, request: Tracked, run: StageRun) -> None:
         """What a role without a pen answered, as the file its stage leaves."""
@@ -1596,14 +1618,24 @@ class Resident:
         running alone; a QA run under its own limits (`_timeout`, `_ceiling`), and with `qa_function`, which starts the product and drives its
         screens, alive once across all the QA runs."""
         if self.github is None or not self._one_base or _of_before(request):
-            return  # without GitHub nothing could be finished (the status says there is no token)
+            # Without GitHub nothing could be finished (the status says there is no token). A QA run writes down why its stages wait: no
+            # token, GitHub not answering, or the two names of the default branch. A look at the branch that failed for another reason
+            # (`request_step_failed`) is none of these, and leaves what was written before.
+            reason = "no_github" if self.github is None else "github_unreachable" if "github_unreachable" in self._warnings else "default_branch_mismatch" if "default_branch_mismatch" in self._warnings else None
+            if reason is not None:
+                self._wait(request, None, reason)
+            return
         if isinstance(request, Request) and request.approval is None and request.input is None:
             return  # without a snapshot there is nothing to read
         for stage, unit_id in machine.stages_due(request):
             if "kiro_crew_busy" in self._warnings:
+                self._wait(request, None, self._busy_wait)  # the reason the refused start gave, not the warning's name for it
                 return  # it said so in this tick, and would say it again
             request = self._request(request.id)
-            if (stage, unit_id) not in machine.stages_due(request) or self._blocked(request, unit_id):
+            if (stage, unit_id) not in machine.stages_due(request):
+                return
+            if self._blocked(request, unit_id):
+                self._wait(request, None, "earlier_run_alive")
                 return
             if self.launcher.asks_the_gateway and not self._board.reachable:
                 # Right after login, launchd may start the factory before Kiro Crew is up. A start now would be answered by nothing,
@@ -1614,14 +1646,17 @@ class Resident:
                 if not self._waits_for_gateway:
                     self._say("no role is started while Kiro Crew does not answer: the factory waits for it")
                     self._waits_for_gateway = True
+                self._wait(request, None, "kiro_crew_unreachable")
                 return
             if self._alive_runs() >= self.settings.max_parallel_runs:
+                self._wait(request, None, "no_place")
                 return
             cost, ceiling = self.cost_of(request, self.now), self._ceiling(request)
             if cost.cost + cost.estimated >= ceiling:
                 self._save(self._apply(request, "cost_ceiling_reached", "factory", detail=f"{cost.cost + cost.estimated:.2f} of {ceiling:.2f} US dollars are spent", ceiling=ceiling))
                 return
             if stage == "qa_function" and self._qa_function_lives(request.id):
+                self._wait(request, stage, "one_at_a_time")
                 continue  # the product's port and the browser are one run's at a time; the other stages of the phase go on
             role = STAGES[stage]["role"]
             model, _can_write, shell = self._role(role)
@@ -1634,8 +1669,12 @@ class Resident:
             run = StageRun(f"{unit_id or '-'}:{stage}:{attempt}", stage, role, model, unit_id, attempt, "starting", None, self.now, None, (), "", effort=self._effort(role))
             lost = machine.uncounted_ends(request, unit_id, run.id)
             if lost and self.now - lost[-1] < (len(lost) - 1) * START_GRACE:
+                self._wait(request, stage, "retry_pause")
                 continue  # the first is made up for at once; what is in the way of the others may need a person, so each wait is longer
             request = dataclasses.replace(request, runs=(*request.runs, run))
+            if isinstance(request, QaRun):  # it waits no more; should the start be refused, `_begin` writes the reason, with the time it had for the same one
+                self._waited.update({(request.id, stage): one for one in request.waits if one.stage == stage})
+                request = dataclasses.replace(request, waits=tuple(one for one in request.waits if one.stage != stage))
             self._save(request)
             self._spawn(request, run)
 
@@ -1651,6 +1690,23 @@ class Resident:
     def _qa_function_lives(self, but: str) -> bool:
         """Whether a `qa_function` run of another QA run is starting or running."""
         return any(one.stage == "qa_function" and one.status in LIVE for run in self.state.qa_runs if run.id != but for one in run.runs)
+
+    def _wait(self, request: Tracked, stage: str | None, reason: str, since: float | None = None) -> None:
+        """Write down why a due stage of a QA run (`stage`, or every due stage with None) is not started in this tick, for the QA page
+        (`QaRun.waits`, one of `QA_WAIT_REASONS`). Saved only when the reason is new or another: the same one, round after round, keeps
+        its first time (`since`, when a caller knows it, else now). A request's stages have no such record yet."""
+        if not isinstance(request, QaRun):
+            return
+        assert reason in QA_WAIT_REASONS, reason
+        request = self._request(request.id)
+        stages = [stage] if stage is not None else [due for due, _unit in machine.stages_due(request)]
+        waits = {one.stage: one for one in request.waits}
+        if all(stage in waits and waits[stage].reason == reason for stage in stages):
+            return
+        for stage in stages:
+            if stage not in waits or waits[stage].reason != reason:
+                waits[stage] = QaWait(stage, reason, self.now if since is None else since)
+        self._save(dataclasses.replace(request, waits=tuple(waits[one] for one in QA_STAGES if one in waits)))
 
     def _see_waits(self) -> None:
         """Whether a run that was started in this tick waits for a person, written down before the issue and the status are.
@@ -1698,7 +1754,10 @@ class Resident:
         except Busy as error:
             # Nothing began, so the run goes off the record again: no attempt, no failure, and the stage is due in the next tick.
             self._warnings.add("kiro_crew_busy")
+            self._busy_wait = error.wait  # the stages after this one in the tick wait for the same
             self._save(dataclasses.replace(request, runs=tuple(one for one in request.runs if one.id != run.id)))
+            had = self._waited.pop((request.id, run.stage), None)  # a QA run's page says why: Kiro Crew itself, or the app's backend not taking the start
+            self._wait(request, run.stage, error.wait, since=had.since if had is not None and had.reason == error.wait else None)
             self._say(f"{request.id}: {run.id} waits for Kiro Crew: {error}")
             return
         except Unsure as error:
@@ -2010,7 +2069,7 @@ class Resident:
                 verdicts.append({"stage": stage, "verdict": runner.verdict(stage, folder, None), "summary": summary or "(no summary)"})
             except NotInForm as problem:
                 # What a finished stage left was changed or taken away since. The stage is done again, and it counts as a failure.
-                spoiled = self._with(run, last, status="failed", note=str(problem))
+                spoiled = dataclasses.replace(self._with(run, last, status="failed", note=str(problem)), verdicts=tuple(one for one in run.verdicts if one.stage != stage))
                 self._save(self._apply(spoiled, "run_failed", "factory", detail=f"{stage}, attempt {last.attempt}: {problem}", run=last.id))
                 return
         after = self._apply(run, "checking_done" if run.state == "checking" else "judging_done", "factory", verdicts=verdicts)

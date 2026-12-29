@@ -113,6 +113,9 @@ class DiskStore(Store):
                         data["settings"]["labels"].setdefault(name, value)
             if isinstance(data, dict):
                 data.setdefault("qa_runs", [])  # a file from before the QA mode has no QA runs
+                for run in data["qa_runs"] if isinstance(data["qa_runs"], list) else ():
+                    if isinstance(run, dict):
+                        run.setdefault("waits", [])  # a file from before the reasons a stage waits were written down has none
             state = from_json(FactoryState, data)
         except FileNotFoundError:
             return empty_state()

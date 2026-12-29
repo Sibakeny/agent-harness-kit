@@ -58,6 +58,23 @@ QA_STATES = (
     "cancelled",  # a person stopped it, or the pull request was closed without a merge
 )
 TERMINAL_QA_STATES = ("reported", "cancelled")
+# Why the resident process did not start a QA stage that was due, in the order it decides (`resident._start`). Written on the run
+# (`QaRun.waits`) the moment it decides so, and taken off when the stage starts; the page says each beside the stage.
+QA_WAIT_REASONS = (
+    "no_github",  # the factory has no GitHub token, so nothing could be finished
+    "github_unreachable",  # GitHub did not answer in this round, so the default branch could not be confirmed
+    "default_branch_mismatch",  # the settings name another default branch than GitHub does
+    "kiro_crew_busy",  # Kiro Crew said it was busy, or a start was not taken, in this round
+    "earlier_run_alive",  # a run of this QA run that no longer counts still lives, and nothing starts beside it
+    "kiro_crew_unreachable",  # Kiro Crew does not answer, so no start is sent
+    "no_place",  # every place under `max_parallel_runs` is taken; the requests' stages come first
+    "one_at_a_time",  # another QA run's `qa_function` lives: the product and the browser are one run's at a time
+    "retry_pause",  # a start of this stage ended without an answer; each start after the first waits a while longer
+    "backend_not_taking",  # the app's backend did not take the start in time (`--start-with app`)
+)
+# Where one of the five stages of a QA run stands, as the page draws it (`api._board`): nothing yet, due and not started, a run
+# that waits for its start or works, a run that finished, or one that failed and is not due again.
+QA_STAGE_STATES = ("not_yet", "waiting", "starting", "running", "finished", "failed")
 
 UNIT_STATES = (
     "queued",  # waits for its turn and for the units it depends on
@@ -850,6 +867,21 @@ class QaVerdict:
 
 
 @dataclass(frozen=True)
+class QaWait:
+    """Why a due stage of a QA run was not started, written by the resident process when it decides so and taken off when the
+    stage starts. `since` is when the reason was first written; the same reason in the next rounds leaves it as it is."""
+
+    stage: str
+    reason: str
+    since: float
+
+    def __post_init__(self):
+        _one_of(self.stage, QA_STAGES, "wait.stage")
+        _one_of(self.reason, QA_WAIT_REASONS, "wait.reason")
+        _time(self.since, "wait.since")
+
+
+@dataclass(frozen=True)
 class QaRun:
     """One QA run: one target, one head, five stage runs in two phases, and a report. `machine.apply_qa` moves it.
 
@@ -869,12 +901,13 @@ class QaRun:
     recipe: bool | None  # whether the default branch had `.factory/qa.md` when the worktree was made; None before that
     runs: tuple[StageRun, ...]
     events: tuple[Event, ...]
-    verdicts: tuple[QaVerdict, ...]  # one per stage whose report met its form, in board order
+    verdicts: tuple[QaVerdict, ...]  # one per stage whose last run left its report in form, in board order: written as the run ends, replaced as the phase closes
     verdict: str | None  # the whole run's: READY only when all five are; set when the run is reported
     attention: Attention | None
     stage_failures: int  # like a request's
     resume_to: str | None  # the QA state `needs_attention` came from
     state_since: float  # when the run entered its state; a stage run counts only from then on
+    waits: tuple[QaWait, ...] = ()  # why each due stage is not started yet, one per stage; a file from before them is read with none
 
     def __post_init__(self):
         _matches(self.id, _QA_RUN_ID, "qa.id")
@@ -910,6 +943,9 @@ class QaRun:
             raise Malformed("qa.stage_failures is a count")
         if self.resume_to is not None:
             _one_of(self.resume_to, QA_STATES, "qa.resume_to")
+        waiting = [one.stage for one in self.waits]
+        if len(set(waiting)) != len(waiting):
+            raise Malformed("qa.waits holds one reason per stage")
 
     def verdict_of(self, stage: str) -> QaVerdict | None:
         for one in self.verdicts:
@@ -1137,16 +1173,58 @@ class RequestText:
 
 
 @dataclass(frozen=True)
+class QaStage:
+    """One of the five stages of a QA run as the page shows it (`api._board`): where it stands, its verdict once its report met its
+    form, its last run's attempt, status and times, and for a due stage the resident process did not start, why and since when."""
+
+    stage: str
+    state: str
+    verdict: str | None
+    attempt: int  # how many runs of the stage are on record; 0 before the first
+    status: str | None  # the last run's `StageRun.status`, None before the first
+    started_at: float | None  # of the last run
+    ended_at: float | None
+    waiting: str | None  # one of QA_WAIT_REASONS while `state` is `waiting` and the resident process wrote one; None otherwise
+    waiting_since: float | None
+
+    def __post_init__(self):
+        _one_of(self.stage, QA_STAGES, "stage.stage")
+        _one_of(self.state, QA_STAGE_STATES, "stage.state")
+        if self.verdict is not None:
+            _one_of(self.verdict, QA_VERDICTS, "stage.verdict")
+        if isinstance(self.attempt, bool) or not isinstance(self.attempt, int) or self.attempt < 0:
+            raise Malformed("stage.attempt is a count")
+        if self.status is not None:
+            _one_of(self.status, RUN_STATUSES, "stage.status")
+        if (self.attempt == 0) != (self.status is None) or (self.status is None) != (self.started_at is None):
+            raise Malformed("a stage has its last run's status and start from its first run on, and neither before")
+        if self.started_at is not None:
+            _time(self.started_at, "stage.started_at")
+        if self.ended_at is not None:
+            _time(self.ended_at, "stage.ended_at")
+        if self.waiting is not None:
+            _one_of(self.waiting, QA_WAIT_REASONS, "stage.waiting")
+        if (self.waiting is None) != (self.waiting_since is None):
+            raise Malformed("a reason to wait comes with its time, and neither otherwise")
+        if self.waiting is not None and self.state != "waiting":
+            raise Malformed("only a waiting stage has a reason to wait")
+        if self.waiting_since is not None:
+            _time(self.waiting_since, "stage.waiting_since")
+
+
+@dataclass(frozen=True)
 class QaRow:
-    """One line of the QA list: the run, what it cost, and the stages its state runs now."""
+    """One line of the QA list: the run, what it cost, the stages its state runs now, and where each of the five stands."""
 
     run: QaRun
     cost: Cost
     stages: tuple[str, ...]  # `machine.stages_of(run)`, stage names only
+    board: tuple[QaStage, ...]  # the five stages in board order (`api._board`)
 
     def __post_init__(self):
         for stage in self.stages:
             _one_of(stage, QA_STAGES, "row.stages[]")
+        _board(self.board, "row.board")
 
 
 @dataclass(frozen=True)
@@ -1170,6 +1248,7 @@ class QaDetail:
     outcomes: tuple[Outcome, ...]  # of the person's actions on this run, newest first
     report: str | None  # `mirror.json`'s `report`: one of QA_REPORT_STATES while the report of a tag's run is sent, or null
     report_error: str | None  # with `failed`: what GitHub answered the last time, redacted
+    board: tuple[QaStage, ...]  # as in `QaRow`
 
     def __post_init__(self):
         for stage in self.stages:
@@ -1178,6 +1257,13 @@ class QaDetail:
             _one_of(self.report, QA_REPORT_STATES, "detail.report")
         if self.report_error is not None:
             _text(self.report_error, "detail.report_error")
+        _board(self.board, "detail.board")
+
+
+def _board(board: tuple[QaStage, ...], where: str) -> None:
+    """The five stages, each once, in board order."""
+    if tuple(one.stage for one in board) != QA_STAGES:
+        raise Malformed(f"{where} has the five QA stages in board order")
 
 
 QA_TEXTS = ("report", "pr")  # what a `QaText` can be of: the composed report, or the pull request's title and body (a tag's message)
