@@ -1,14 +1,15 @@
 // Every QA run in one table, one row each: the target and what started it,
-// the head it is pinned to, its state and why it stopped if it did, the
-// whole run's verdict, what it cost, and when it last moved. The order is the
-// backend's: the runs that need a person first, then the newest. A row opens
-// the run.
+// the five stages as marks that say where each stands and why a due one waits,
+// when the run last moved, the head it is pinned to, its state and why it
+// stopped if it did, the whole run's verdict, what it cost, and when it was
+// last written. The order is the backend's: the runs that need a person first,
+// then the newest. A row opens the run.
 
 import type { QaList as QaListAnswer } from '../factoryTypes'
 import { Empty } from '../Screen'
 import type { Words } from '../words'
 import { at, costText, Detail, Outward, qaTone, saysMore, StateBadge } from './parts'
-import { shortHead, targetOf, verdictOf } from './qaParts'
+import { boardOf, LastMove, QaMarks, shortHead, targetOf, verdictOf } from './qaParts'
 import { nameOf, type FactoryWords } from './words'
 
 export interface QaListProps {
@@ -44,7 +45,8 @@ export function QaList({ list, words, base, qaLabel, onOpen }: QaListProps) {
           </tr>
         </thead>
         <tbody>
-          {rows.map(({ run, cost }, index) => {
+          {rows.map((row, index) => {
+            const { run, cost } = row
             const attention = run.attention
             const known = attention && Object.hasOwn(words.attention, attention.reason) ? words.attention[attention.reason] : null
             const verdict = verdictOf(run, words)
@@ -70,6 +72,8 @@ export function QaList({ list, words, base, qaLabel, onOpen }: QaListProps) {
                       </>
                     ) : null}
                   </div>
+                  <QaMarks run={run} board={boardOf(run, row.board, row.stages)} now={list.now} words={words} testId={`factory-qa-marks-${run.id}`} />
+                  <LastMove run={run} now={list.now} words={words} base={base} testId={`factory-qa-moved-${run.id}`} />
                 </td>
                 <td className="ahk-mono ahk-nowrap" title={run.head} data-testid={`factory-qa-head-${run.id}`}>
                   {shortHead(run.head)}

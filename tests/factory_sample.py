@@ -11,7 +11,7 @@ import hashlib
 import backend_path  # noqa: F401
 
 from factory import machine
-from factory.model import QA_STAGES, ROLE_EFFORTS, STAGES, Action, Event, FactoryState, FrozenInput, Outcome, QaRun, QaSource, Request, Settings, Source, StageRun, RunRef, empty_state
+from factory.model import QA_STAGES, ROLE_EFFORTS, STAGES, Action, Event, FactoryState, FrozenInput, Outcome, QaRun, QaSource, QaVerdict, QaWait, Request, Settings, Source, StageRun, RunRef, empty_state
 
 T0 = 1798000000.0  # 2026-12-23T04:26:40Z
 HASH_A = "a" * 64
@@ -296,13 +296,37 @@ def qa_to_reported(run: QaRun, not_ready: tuple[str, ...] = (), settings: Settin
     return machine.apply_qa(run, event("judging_done", "factory", t + 604, verdicts=qa_verdicts(QA_STAGES[3:], not_ready)), settings)
 
 
+def qa_half_done(run: QaRun, now: float, settings: Settings = SETTINGS) -> QaRun:
+    """The run in its first phase for a while, as the record has it at `now`: `qa_security` and `qa_release` finished (twenty-one and
+    twenty minutes before `now`, five minutes each), `qa_function` still running since nine minutes before `now`. The first run of
+    the phase; the two finished stages have their verdicts on record (READY, written as each run ended), the run itself none yet,
+    since the phase closes only when the three are in."""
+    run = qa_to_checking(run, settings)
+    assert now - 1260 >= run.state_since, "the runs count for the state only from when it was entered"
+    runs = (qa_stage_run(run, "qa_function", now - 540, "running"), qa_stage_run(run, "qa_security", now - 1260, "finished"), qa_stage_run(run, "qa_release", now - 1200, "finished"))
+    verdicts = tuple(QaVerdict(**one) for one in qa_verdicts(("qa_security", "qa_release")))
+    return dataclasses.replace(run, runs=runs, verdicts=verdicts, updated_at=now - 540)
+
+
+def qa_waiting(run: QaRun, now: float, settings: Settings = SETTINGS) -> QaRun:
+    """The run in its first phase while another QA run's `qa_function` lives and the two places of `max_parallel_runs` are taken,
+    as the resident process records it (docs/factory.md, section 17.15): `qa_security` running since three minutes before `now`,
+    `qa_function` waiting for the other run's to end, `qa_release` waiting for a place, both since the same round."""
+    run = qa_to_checking(run, settings)
+    assert now - 180 >= run.state_since
+    return dataclasses.replace(
+        run, runs=(qa_stage_run(run, "qa_security", now - 180, "running"),), waits=(QaWait("qa_function", "one_at_a_time", now - 180), QaWait("qa_release", "no_place", now - 180)), updated_at=now - 180,
+    )
+
+
 def qa_stopped_for_cost(run: QaRun, settings: Settings = SETTINGS) -> QaRun:
-    """The run stopped in its first phase: the ceiling of `qa_cost_ceiling_usd` was reached, and a person has to raise it or cancel."""
+    """The run stopped in its first phase: the ceiling of `qa_cost_ceiling_usd` was reached, and a person has to raise it or cancel.
+    The three stages had ended, READY each, with their verdicts on record; the stop came before the phase closed."""
     run = qa_to_checking(run, settings)
     t = run.state_since
     ceiling = settings.qa_cost_ceiling_usd
     runs = tuple(dataclasses.replace(one, status="finished", ended_at=t + 301, outputs=qa_stage_run(run, one.stage, one.started_at, "finished").outputs) for one in run.runs)
-    run = dataclasses.replace(run, runs=runs)
+    run = dataclasses.replace(run, runs=runs, verdicts=tuple(QaVerdict(**one) for one in qa_verdicts(QA_STAGES[:3])))
     return machine.apply_qa(run, event("cost_ceiling_reached", "factory", t + 400, detail=f"{ceiling + 0.42:.2f} of {ceiling:.2f} US dollars are spent", ceiling=ceiling), settings)
 
 

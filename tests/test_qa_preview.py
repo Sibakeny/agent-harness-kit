@@ -36,6 +36,8 @@ API = "/apps/agent-harness-kit/api"
 VIEWS = ["now", "factory", "factory-detail", "factory-attention", "factory-create", "factory-qa", "factory-qa-detail", "factory-settings", "factory-status", "agents", "agent-edit", "spend", "kit", "install"]
 # The QA runs the made-up record holds (qa/preview/serve.py, from tests/factory_sample.py).
 QA_READY, QA_NOT_READY, QA_STOPPED, QA_CHECKING = "qa-e81f4494ea4f", "qa-453ca434311f", "qa-21e6dbf2940d", "qa-040a8f57395a"
+# The page run in its first phase with one stage running and two waiting, each for a reason the factory wrote down (docs/factory.md, section 17.15).
+QA_WAITING = "qa-f9b2013183b1"
 
 
 def clean_env() -> dict:
@@ -158,13 +160,21 @@ class PreviewServerTest(unittest.TestCase):
         status, _kind, body = self.get(f"{API}/factory/qa")
         self.assertEqual(status, 200, body)
         rows = {row["run"]["id"]: row for row in json.loads(body)["runs"]}
-        self.assertEqual(list(rows), [QA_STOPPED, QA_CHECKING, QA_NOT_READY, QA_READY])  # the one that needs a person first, then the newest
+        self.assertEqual(list(rows), [QA_STOPPED, QA_WAITING, QA_CHECKING, QA_NOT_READY, QA_READY])  # the one that needs a person first, then the newest
         self.assertEqual({run_id: (row["run"]["source"]["kind"], row["run"]["state"], row["run"]["verdict"]) for run_id, row in rows.items()}, {
             QA_READY: ("pull_request", "reported", "READY"),
             QA_NOT_READY: ("tag", "reported", "NOT-READY"),
             QA_STOPPED: ("page", "needs_attention", None),
             QA_CHECKING: ("label", "checking", None),
+            QA_WAITING: ("page", "checking", None),
         })
+        # Where each stage stands, for the marks on the list: two done and one running on the label run; one running and two waiting, with
+        # the reason the factory wrote down, on the page run.
+        board = lambda run_id: [(one["stage"], one["state"], one["waiting"]) for one in rows[run_id]["board"]]
+        self.assertEqual(board(QA_CHECKING), [("qa_function", "running", None), ("qa_security", "finished", None), ("qa_release", "finished", None), ("qa_experience", "not_yet", None), ("qa_acceptance", "not_yet", None)])
+        self.assertEqual(board(QA_WAITING), [("qa_function", "waiting", "one_at_a_time"), ("qa_security", "running", None), ("qa_release", "waiting", "no_place"), ("qa_experience", "not_yet", None), ("qa_acceptance", "not_yet", None)])
+        self.assertEqual([one["state"] for one in rows[QA_READY]["board"]], ["finished"] * 5)
+        self.assertEqual([(one["stage"], one["reason"]) for one in rows[QA_WAITING]["run"]["waits"]], [("qa_function", "one_at_a_time"), ("qa_release", "no_place")])
         self.assertEqual(rows[QA_STOPPED]["run"]["attention"]["reason"], "cost_ceiling")
         self.assertEqual(rows[QA_STOPPED]["cost"]["cost"], 10.42)  # the amount its stop names, from the usage rows
         self.assertEqual([one["verdict"] for one in rows[QA_NOT_READY]["run"]["verdicts"]], ["READY", "READY", "NOT-READY", "READY", "READY"])
@@ -172,7 +182,7 @@ class PreviewServerTest(unittest.TestCase):
         slots = [one["ref"]["id"] for row in rows.values() for one in row["run"]["runs"] if one["ref"]]
         self.assertEqual(len(slots), len(set(slots)))
 
-        for run_id, has_report in ((QA_READY, True), (QA_NOT_READY, True), (QA_STOPPED, False), (QA_CHECKING, False)):
+        for run_id, has_report in ((QA_READY, True), (QA_NOT_READY, True), (QA_STOPPED, False), (QA_CHECKING, False), (QA_WAITING, False)):
             status, _kind, body = self.get(f"{API}/factory/qa/detail?id={run_id}")
             self.assertEqual(status, 200, body)
             self.assertEqual(json.loads(body)["has_report"], has_report, run_id)
@@ -522,7 +532,7 @@ class DriverTest(unittest.TestCase):
         self.assertIn("default branch", first)
         self.assertIn("installed app never reads or runs it", first)
         self.assertIn("Twenty-eight pictures", text)  # fourteen views, light and dark
-        for run_id in (QA_READY, QA_NOT_READY, QA_STOPPED, QA_CHECKING):
+        for run_id in (QA_READY, QA_NOT_READY, QA_STOPPED, QA_CHECKING, QA_WAITING):
             self.assertIn(run_id, text)
 
     def test_the_browser_driver_is_valid_javascript(self):

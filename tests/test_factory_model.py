@@ -249,6 +249,18 @@ class ExamplesTest(unittest.TestCase):
                 model.from_json(model.QaDetail, {**self.read("qa-detail.json"), **change})
         self.assertEqual([one.stage for one in detail.run.verdicts], list(model.QA_STAGES))
         self.assertEqual([one.status for one in detail.run.runs], ["finished"] * 5)
+        # Where each of the five stages stands, for the marks on the list and the detail: the reported run has five finished stages
+        # with their verdicts; the one at work three running and two to come; the stopped one three finished without a verdict yet.
+        self.assertEqual([(one.stage, one.state, one.verdict, one.attempt, one.status) for one in detail.board], [(stage, "finished", "READY", 1, "finished") for stage in model.QA_STAGES])
+        boards = {row.run.state: [(one.state, one.waiting) for one in row.board] for row in listed.runs}
+        self.assertEqual(boards["checking"], [("running", None)] * 3 + [("not_yet", None)] * 2)
+        self.assertEqual(boards["needs_attention"], [("finished", None)] * 3 + [("not_yet", None)] * 2)
+        for row in listed.runs:
+            self.assertEqual([one.stage for one in row.board], list(model.QA_STAGES))
+            self.assertEqual(row.run.waits, ())
+        for change in ({"board": []}, {"board": model.to_json(detail.board)[1:]}, {"board": [{**model.to_json(detail.board[0]), "waiting": "no_place"}]}):
+            with self.subTest(change=change), self.assertRaises(model.Malformed):
+                model.from_json(model.QaDetail, {**self.read("qa-detail.json"), **change})
         self.assertTrue(detail.folder_path.endswith(detail.run.folder))
         self.assertTrue(detail.outcomes)
         self.assertEqual({outcome.qa_run_id for outcome in detail.outcomes}, {detail.run.id})
@@ -373,6 +385,8 @@ class TypeScriptTest(unittest.TestCase):
         self.assertEqual(consts["QA_VERDICTS"], list(model.QA_VERDICTS))
         self.assertEqual(consts["QA_TEXTS"], list(model.QA_TEXTS))
         self.assertEqual(consts["QA_REPORT_STATES"], list(model.QA_REPORT_STATES))
+        self.assertEqual(consts["QA_WAIT_REASONS"], list(model.QA_WAIT_REASONS))
+        self.assertEqual(consts["QA_STAGE_STATES"], list(model.QA_STAGE_STATES))
 
     def test_the_default_effort_of_every_role_is_the_same_in_the_typescript_file(self):
         text = TYPESCRIPT.read_text(encoding="utf-8")
@@ -386,7 +400,7 @@ class TypeScriptTest(unittest.TestCase):
             model.Settings, model.Labels, model.Source, model.FrozenInput, model.Approval, model.RunRef, model.StageRun, model.UnitSpec, model.PullRequest, model.Unit,
             model.Attention, model.Event, model.Request, model.Action, model.Outcome, model.FactoryStatus, model.Cost,
             model.Current, model.RequestRow, model.RequestList, model.RequestDetail, model.RequestText, model.ActionAccepted, model.ActionList, model.FactoryError,
-            model.QaSource, model.QaVerdict, model.QaRun, model.QaRow, model.QaList, model.QaDetail, model.QaText,
+            model.QaSource, model.QaVerdict, model.QaWait, model.QaRun, model.QaStage, model.QaRow, model.QaList, model.QaDetail, model.QaText,
         ):
             block = re.search(rf"export interface {kind.__name__} \{{(.*?)\n\}}", text, re.S)
             self.assertIsNotNone(block, kind.__name__)
@@ -417,7 +431,7 @@ class DesignDocumentTest(unittest.TestCase):
 
     def test_every_name_in_the_code_is_in_the_document(self):
         text = DESIGN.read_text(encoding="utf-8")
-        for group in (model.REQUEST_STATES, model.UNIT_STATES, tuple(model.STAGES), model.EVENT_KINDS, model.ATTENTION_REASONS, model.ROLES, model.WARNINGS, model.OUTCOME_CODES, model.QA_STATES, model.QA_SOURCE_KINDS):
+        for group in (model.REQUEST_STATES, model.UNIT_STATES, tuple(model.STAGES), model.EVENT_KINDS, model.ATTENTION_REASONS, model.ROLES, model.WARNINGS, model.OUTCOME_CODES, model.QA_STATES, model.QA_SOURCE_KINDS, model.QA_WAIT_REASONS, model.QA_STAGE_STATES):
             for name in group:
                 self.assertIn(f"`{name}`", text, name)
         labels = model.Labels()

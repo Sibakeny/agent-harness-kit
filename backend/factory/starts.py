@@ -43,6 +43,13 @@ from .model import EFFORTS, MODEL_NAME, STAGES
 from .runner import Board, Busy, Execute, NotInForm, NotStarted, SpawnLauncher, Unsure, read_json
 from .worktree import in_place
 
+class BackendNotTaking(Busy):
+    """Nothing was started because the app's backend, which starts the roles this way, gave no sign of life or did not take the
+    start in time. Passes by itself like any `Busy`; the QA page names it apart from Kiro Crew being busy."""
+
+    wait = "backend_not_taking"
+
+
 FOLDER = "starts"
 ROLES_STARTED = tuple(dict.fromkeys(stage["role"] for stage in STAGES.values()))  # the ten that do the stages; `ahk-crew` does none
 WAIT = 15.0  # seconds the resident process waits for the word on a start before it takes the ask back
@@ -215,7 +222,7 @@ class AppLauncher(SpawnLauncher):
 
     def _ask(self, name: str, role: str, model: str, task: str, effort: str) -> Answer:
         if not self._backend_lives():
-            raise Busy("the app's backend gives no sign of life: Kiro Crew does not run, or the app is turned off or is an older version")
+            raise BackendNotTaking("the app's backend gives no sign of life: Kiro Crew does not run, or the app is turned off or is an older version")
         try:
             # Written beside its place and renamed into it, so the backend never sees half an ask.
             app_store.write_json(
@@ -229,7 +236,7 @@ class AppLauncher(SpawnLauncher):
                 return answer
             self._sleep(LOOK_EVERY)
         if self._take_back(name):
-            raise Busy("the app's backend did not take the start in time")
+            raise BackendNotTaking("the app's backend did not take the start in time")
         answer = self._answer(name)  # it may have come in the last moment
         if answer is None:
             raise Unsure("the app's backend took the start and has not said yet what came of it")

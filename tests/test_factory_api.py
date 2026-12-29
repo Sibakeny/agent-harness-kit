@@ -131,6 +131,46 @@ class ReadingTest(Refusals):
             with self.subTest(run_id=run_id):
                 self.refused(404, "not_found", api.qa_detail, store, FOLDER, run_id, zero_cost, NOW)
 
+    def test_the_board_says_where_each_stage_stands_and_why_a_due_one_waits(self):
+        """Read from the record alone (docs/factory.md, section 17.15): the stages of the state that have no finished run are
+        waiting, with the reason the resident process wrote down if it did; a live run is starting or running; a finished one
+        is finished, with its verdict once the phase closed; a run that failed and is not due again is failed; the rest not yet."""
+        def board(run):
+            return [(one.state, one.verdict, one.attempt, one.status, one.waiting, one.waiting_since) for one in api.list_qa(store_with(qa_runs=(run,)), zero_cost, NOW).runs[0].board]
+
+        received = sample.qa_run()
+        self.assertEqual(board(received), [("not_yet", None, 0, None, None, None)] * 5)
+        # The first phase due and nothing started: waiting, without a reason until the resident process writes one.
+        checking = machine.apply_qa(received, sample.event("qa_started", "factory", NOW - 600), sample.SETTINGS)
+        self.assertEqual(board(checking), [("waiting", None, 0, None, None, None)] * 3 + [("not_yet", None, 0, None, None, None)] * 2)
+        waits = (model.QaWait("qa_function", "one_at_a_time", NOW - 540), model.QaWait("qa_release", "no_place", NOW - 540))
+        self.assertEqual(board(dataclasses.replace(checking, waits=waits))[:3], [("waiting", None, 0, None, "one_at_a_time", NOW - 540), ("waiting", None, 0, None, None, None), ("waiting", None, 0, None, "no_place", NOW - 540)])
+        # Two finished with their verdicts on record, one running; a reason written for a stage that is not due any more is not shown.
+        half = sample.qa_half_done(dataclasses.replace(received, waits=(model.QaWait("qa_security", "no_place", NOW - 1300),)), NOW)
+        self.assertEqual(board(half), [("running", None, 1, "running", None, None), ("finished", "READY", 1, "finished", None, None), ("finished", "READY", 1, "finished", None, None), ("not_yet", None, 0, None, None, None), ("not_yet", None, 0, None, None, None)])
+        self.assertEqual([(one.started_at, one.ended_at) for one in api.list_qa(store_with(qa_runs=(half,)), zero_cost, NOW).runs[0].board[:3]], [(NOW - 540, None), (NOW - 1260, NOW - 960), (NOW - 1200, NOW - 900)])
+        # A stage done again shows no verdict beside its redo, whatever the record still holds of the run before.
+        redo = dataclasses.replace(half, runs=half.runs[:2] + (sample.qa_stage_run(half, "qa_release", NOW - 600, "failed", attempt=2),))
+        self.assertEqual(board(redo)[2], ("waiting", None, 2, "failed", None, None))
+        # A run that waits for its start approval is starting; a phase closed gives its verdicts and makes the next phase due.
+        starting = dataclasses.replace(checking, runs=(sample.qa_stage_run(checking, "qa_function", NOW - 100, "starting"),))
+        self.assertEqual(board(starting)[0], ("starting", None, 1, "starting", None, None))
+        judging = sample.qa_to_reported(received)
+        judging = dataclasses.replace(judging, state="judging", verdict=None, verdicts=judging.verdicts[:3], runs=judging.runs[:3], events=judging.events[:-1], state_since=judging.runs[0].ended_at + 1)
+        self.assertEqual(board(judging), [("finished", "READY", 1, "finished", None, None)] * 3 + [("waiting", None, 0, None, None, None)] * 2)
+        # A stage that failed while the run went on is due again, so it waits; once the run stopped it is failed; a stop for cost
+        # leaves the finished stages finished and the others not yet.
+        failed = sample.qa_stage_run(checking, "qa_function", NOW - 300, "failed")
+        again = machine.apply_qa(dataclasses.replace(checking, runs=(failed,)), sample.event("run_failed", "factory", NOW - 200, run=failed.id, detail="it broke"), sample.SETTINGS)
+        self.assertEqual(board(again)[0], ("waiting", None, 1, "failed", None, None))
+        stopped = again
+        for at in (NOW - 150, NOW - 100):
+            stopped = machine.apply_qa(stopped, sample.event("run_failed", "factory", at, run=failed.id, detail="it broke"), sample.SETTINGS)
+        self.assertEqual((stopped.state, board(stopped)[0]), ("needs_attention", ("failed", None, 1, "failed", None, None)))
+        self.assertEqual(board(sample.qa_stopped_for_cost(received)), [("finished", "READY", 1, "finished", None, None)] * 3 + [("not_yet", None, 0, None, None, None)] * 2)
+        self.assertEqual(board(sample.qa_to_reported(received)), [("finished", "READY", 1, "finished", None, None)] * 5)
+        self.assertEqual(board(sample.qa_to_reported(received, not_ready=("qa_release",)))[2], ("finished", "NOT-READY", 1, "finished", None, None))
+
     def test_the_detail_names_the_folder_of_the_request_as_a_whole_path(self):
         request = sample.issue_request()
         for given in (FOLDER, Path("factory")):  # a relative one is made whole too

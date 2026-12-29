@@ -23,9 +23,9 @@ from unittest import mock
 import backend_path  # noqa: F401
 
 import kit
-from factory import api, machine, resident, runner, texts
+from factory import api, machine, resident, runner, starts, texts
 from factory.disk_store import DiskStore
-from factory.model import QA_STAGE_NAMES, STAGES, Action, Cost, Settings, empty_state
+from factory.model import QA_STAGE_NAMES, STAGES, Action, Cost, QaVerdict, QaWait, Settings, empty_state
 from factory.ports import MIRROR_WRITES, STATE_MOVING_WRITES, BranchProtection, FakeGitHub, GitHubError, WriteBudget, WriteDeferred, zero_cost
 from factory.redact import Redactor
 from factory.store import RECORD, MemoryStore, StaleState
@@ -980,6 +980,124 @@ class QaTests(unittest.TestCase):
         self.assertEqual(running.count("-/qa_function/1"), 1)
         self.assertEqual(sorted(running), ["-/qa_function/1", "-/qa_release/1", "-/qa_release/1", "-/qa_security/1", "-/qa_security/1"])
         self.assertEqual({run.state for run in world.store.load().qa_runs}, {"checking"})
+
+    def test_a_start_the_apps_backend_did_not_take_is_said_so_on_every_stage_and_keeps_its_time(self):
+        """A start refused by `starts.BackendNotTaking` (`--start-with app`): the stage it was for and the stages after it in the same round
+        wait for `backend_not_taking`, not for the warning's `kiro_crew_busy`, and the time stands over the rounds."""
+        world = self.ready()
+        world.process.launcher.start = mock.Mock(side_effect=starts.BackendNotTaking("the app's backend did not take the start in time"))
+        world.open_pr()
+        rounds = []
+        for _ in range(3):
+            rounds.append(world.now)
+            world.tick(work=False)
+            self.assertEqual([(one.stage, one.reason, one.since) for one in world.qa.waits], [(stage, "backend_not_taking", rounds[0]) for stage in ("qa_function", "qa_security", "qa_release")])
+            self.assertEqual((world.qa.runs, "kiro_crew_busy" in world.status.warnings), ((), True))
+        board = api.list_qa(world.store, zero_cost, world.now).runs[0].board
+        self.assertEqual([(one.state, one.waiting, one.waiting_since) for one in board[:3]], [("waiting", "backend_not_taking", rounds[0])] * 3)
+
+    def test_a_finished_stage_has_its_verdict_on_record_before_its_phase_closes(self):
+        """A stage's verdict and summary go on the record as its run ends in form, so the marks and the table say READY or NOT-READY
+        while the phase's other stages still run. The board gives a verdict only beside a finished run; a report found spoiled when
+        the phase closes takes the stage's verdict off the record with the failure."""
+        world = self.ready(max_parallel_runs=1)
+        world.open_pr()
+        world.tick(work=False)  # `qa_function` takes the one place
+        world.host.work()  # and ends, READY
+        world.tick(work=False)  # collected; `qa_security` takes the place
+        run = world.qa
+        self.assertEqual((run.state, run.verdict), ("checking", None))
+        self.assertEqual(run.verdicts, (QaVerdict("qa_function", "READY", "SUMMARY-OF-qa_function"),))
+        board = [(one.stage, one.state, one.verdict) for one in api._board(run)]
+        self.assertEqual((board[0], board[2:]), (("qa_function", "finished", "READY"), [("qa_release", "waiting", None), ("qa_experience", "not_yet", None), ("qa_acceptance", "not_yet", None)]))
+        self.assertIn(board[1], [("qa_security", "starting", None), ("qa_security", "running", None)])
+        # The last report of the phase ends in form, but takes the first one away: the phase cannot close, the first stage is done again.
+        report = world.root / "qa" / run.id / runner.outputs_of("qa_function", None)[0]
+        world.host.scripts["-/qa_release"] = [lambda run_id: (world.host.complete(run_id, world.play(run_id)), report.unlink())]
+        world.until(lambda: any(one.stage == "qa_function" and one.status == "failed" for one in world.qa.runs))
+        self.assertEqual([(one.stage, one.verdict) for one in world.qa.verdicts], [("qa_security", "READY"), ("qa_release", "READY")])
+        self.assertIn(api._board(world.qa)[0].state, ("waiting", "starting", "running"))
+        world.until_qa("reported")
+        self.assertEqual([(one.stage, one.verdict) for one in world.qa.verdicts], [(stage, "READY") for stage in runner.OUTPUTS if STAGES[stage]["qa"]])
+        self.assertEqual([one.state for one in api._board(world.qa)], ["finished"] * 5)
+
+    def test_a_look_at_the_default_branch_that_failed_is_no_mismatch_on_the_qa_page(self):
+        """Only the two names of the default branch are `default_branch_mismatch`; GitHub not answering is `github_unreachable`; a look that
+        failed for another reason (`request_step_failed`) writes nothing and leaves the reasons of the round before."""
+        world = self.ready(max_parallel_runs=1)
+        world.open_pr()
+        world.tick(work=False)  # `qa_function` takes the one place, the two others wait for it
+        before = world.qa.waits
+        self.assertEqual([(one.stage, one.reason) for one in before], [("qa_security", "no_place"), ("qa_release", "no_place")])
+        world.hub.default_branch = mock.Mock(side_effect=RuntimeError("boom"))
+        world.tick(work=False)
+        self.assertEqual((world.qa.waits, "request_step_failed" in world.status.warnings, "default_branch_mismatch" in world.status.warnings), (before, True, False))
+        world.hub.default_branch = mock.Mock(side_effect=GitHubError("HTTP 502"))
+        world.tick(work=False)
+        self.assertEqual([(one.stage, one.reason) for one in world.qa.waits], [("qa_security", "github_unreachable"), ("qa_release", "github_unreachable")])
+        world.hub.default_branch = mock.Mock(return_value="master")
+        world.tick(work=False)
+        self.assertEqual([(one.stage, one.reason) for one in world.qa.waits], [("qa_security", "default_branch_mismatch"), ("qa_release", "default_branch_mismatch")])
+        self.assertIn("default_branch_mismatch", world.status.warnings)
+        del world.hub.default_branch
+        world.tick(work=False)
+        self.assertEqual([(one.stage, one.reason) for one in world.qa.waits], [("qa_security", "no_place"), ("qa_release", "no_place")])
+
+    def test_why_a_due_stage_waits_is_written_down_once_and_taken_off_when_it_starts(self):
+        """The QA page says beside each stage what it waits for (docs/factory.md, section 17.15), from what the resident process writes
+        down the moment it decides not to start it: no place, another run's `qa_function`, Kiro Crew busy. The same reason round after
+        round keeps its first time, and the stage that starts loses its entry."""
+        # One place: the first stage of the phase takes it, the two others wait for a place from the round it was taken.
+        world = self.ready(max_parallel_runs=1)
+        world.open_pr()
+        rounds = []  # the run is received and its first stage started in the first round, the next sees it running
+        for _ in range(6):
+            rounds.append(world.now)
+            world.tick(work=False)
+            if world.store.load().qa_runs and any(one.status == "running" for one in world.qa.runs):
+                break
+        run = world.qa
+        since = rounds[0]
+        self.assertEqual([(one.stage, one.status) for one in run.runs], [("qa_function", "running")])
+        self.assertEqual(run.waits, (QaWait("qa_security", "no_place", since), QaWait("qa_release", "no_place", since)))
+        world.tick(work=False)
+        self.assertEqual(world.qa, run)  # the same reasons again: nothing new to say, the run is left as it was
+        world.tick()  # `qa_function` ends, `qa_security` takes the place, `qa_release` waits on
+        world.until(lambda: any(one.stage == "qa_security" for one in world.qa.runs))
+        self.assertEqual(world.qa.waits, (QaWait("qa_release", "no_place", since),))
+        world.until_qa("reported")
+        self.assertEqual(world.qa.waits, ())
+        # Places enough, and another run's `qa_function` alive: this run's waits for it alone, and the other two stages go on.
+        world = self.ready(max_parallel_runs=6)
+        world.host.scripts["-/qa_function"] = ["hang"]
+        world.open_pr(number=7, head=HEAD_A)
+        world.open_pr(number=8, head=HEAD_B)
+        rounds = []
+        for _ in range(3):
+            rounds.append(world.now)
+            world.tick(work=False)
+        first, second = world.store.load().qa_runs
+        self.assertEqual(sorted((one.stage, one.status) for one in first.runs), [("qa_function", "running"), ("qa_release", "running"), ("qa_security", "running")])
+        self.assertEqual(sorted((one.stage, one.status) for one in second.runs), [("qa_release", "running"), ("qa_security", "running")])
+        (wait,) = second.waits
+        self.assertEqual((wait.stage, wait.reason), ("qa_function", "one_at_a_time"))
+        self.assertEqual(wait.since, rounds[0])  # the round the other two were started in
+        self.assertEqual(first.waits, ())
+        hanging = next(run_id for run_id, one in world.host.runs.items() if world.host.label(run_id) == "-/qa_function/1" and one["state"] == "running")
+        world.host.complete(hanging, world.play(hanging))
+        world.tick(work=False)
+        second = world.store.load().qa_runs[1]
+        self.assertEqual((second.waits, sorted(one.stage for one in second.runs)), ((), ["qa_function", "qa_release", "qa_security"]))
+        # Kiro Crew busy: the stage whose start it refused and the rest of the phase wait for it, and the warning says so too.
+        world = self.ready()
+        world.open_pr()
+        world.host.unanswered = (1, "", "Error: capacity reached (3 of 3 subagents)\n")
+        world.until(lambda: world.store.load().qa_runs and world.qa.waits)
+        self.assertEqual([(one.stage, one.reason) for one in world.qa.waits], [(stage, "kiro_crew_busy") for stage in ("qa_function", "qa_security", "qa_release")])
+        self.assertEqual((world.qa.runs, "kiro_crew_busy" in world.status.warnings), ((), True))
+        world.host.unanswered = None
+        world.until_qa("reported")
+        self.assertEqual(world.qa.waits, ())
 
     def test_a_worktree_that_cannot_be_made_fails_the_stage_and_not_the_factory(self):
         world = self.ready(stage_retries=1)

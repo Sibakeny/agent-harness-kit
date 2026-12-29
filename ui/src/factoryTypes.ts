@@ -112,6 +112,12 @@ export type QaReportState = (typeof QA_REPORT_STATES)[number]
 /** What a `QaText` can be of: the composed report, or the text of the pull request (a tag's message) the run is of. */
 export const QA_TEXTS = ['report', 'pr'] as const
 export type QaTextOf = (typeof QA_TEXTS)[number]
+/** Why the factory did not start a QA stage that was due, in the order it decides (docs/factory.md, section 17.15); the page has a word and a sentence for each. */
+export const QA_WAIT_REASONS = ['no_github', 'github_unreachable', 'default_branch_mismatch', 'kiro_crew_busy', 'earlier_run_alive', 'kiro_crew_unreachable', 'no_place', 'one_at_a_time', 'retry_pause', 'backend_not_taking'] as const
+export type QaWaitReason = (typeof QA_WAIT_REASONS)[number]
+/** Where one of the five stages of a QA run stands: nothing yet, due and not started, a run waiting for its start or at work, finished, or failed and not due again. */
+export const QA_STAGE_STATES = ['not_yet', 'waiting', 'starting', 'running', 'finished', 'failed'] as const
+export type QaStageState = (typeof QA_STAGE_STATES)[number]
 
 /** Epoch seconds, as the state file keeps every time. `now` in an answer is ISO 8601 UTC like the other routes. */
 export type Epoch = number
@@ -421,6 +427,14 @@ export interface QaVerdict {
   summary: string
 }
 
+/** Why a due stage of a QA run is not started yet, as the factory wrote it down; taken off when the stage starts. */
+export interface QaWait {
+  stage: Stage
+  reason: QaWaitReason
+  /** When the reason was first written; the same reason in later rounds keeps it. */
+  since: Epoch
+}
+
 /** One QA run: one target, one head, five stage runs in two phases, and a report. Pinned to `head`: a push after it changes nothing here. */
 export interface QaRun {
   /** `qa-<12 hex>`. */
@@ -449,13 +463,34 @@ export interface QaRun {
   stage_failures: number
   resume_to: QaState | null
   state_since: Epoch
+  /** Why each due stage is not started yet, one per stage. Missing in an answer from a backend from before it was written down. */
+  waits?: QaWait[]
 }
 
-/** One line of the QA list: the run, what it cost, and the stages its state runs now. */
+/** One of the five stages of a QA run as the page draws it: where it stands, its verdict, its last run, and why it waits if it does (docs/factory.md, section 17.15). */
+export interface QaStage {
+  stage: Stage
+  state: QaStageState
+  /** Once the stage's report met its form. */
+  verdict: QaVerdictWord | null
+  /** How many runs of the stage are on record; 0 before the first. */
+  attempt: number
+  /** The last run's status; null before the first. */
+  status: RunStatus | null
+  started_at: Epoch | null
+  ended_at: Epoch | null
+  /** While `state` is `waiting` and the factory wrote down why; null otherwise. */
+  waiting: QaWaitReason | null
+  waiting_since: Epoch | null
+}
+
+/** One line of the QA list: the run, what it cost, the stages its state runs now, and where each of the five stands. */
 export interface QaRow {
   run: QaRun
   cost: Cost
   stages: Stage[]
+  /** The five stages in board order. Missing in an answer from a backend from before it. */
+  board?: QaStage[]
 }
 
 /** GET /api/factory/qa: the runs that need a person first, then the newest first. */
@@ -480,6 +515,8 @@ export interface QaDetail {
   report: QaReportState | null
   /** With `failed`: what GitHub answered the last time, redacted. */
   report_error: string | null
+  /** As in `QaRow`. */
+  board?: QaStage[]
 }
 
 /** GET /api/factory/qa/text?id=&of=: the whole report, or the text of the pull request or tag the run is of, hidden characters marked. */

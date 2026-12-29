@@ -1,10 +1,12 @@
 // One QA run whole, what a person needs first at the top: the whole run's
-// verdict, what it is doing now and why it stopped if it did, with the
-// buttons to resume or cancel; then each stage's verdict and its one-line
-// summary, the report the factory composed, the pull request's text, what it
-// cost, and the history: every run, every event, and the results of the
-// buttons pressed here. Read again every five seconds. The run is pinned to
-// one commit, and the page says which.
+// verdict, what it is doing now (the roles that run and for how long, the
+// stages that wait and why), the factory's own sign of life, and why it
+// stopped if it did, with the buttons to resume or cancel; then each stage's
+// state, start, time, attempt, verdict and one-line summary, the report the
+// factory composed, the pull request's text, what it cost, and the history:
+// every run, every event, and the results of the buttons pressed here. Read
+// again every five seconds. The run is pinned to one commit, and the page says
+// which.
 
 import { Btn } from '@kirocrew/app-sdk/ui'
 import { useEffect, useRef, useState } from 'react'
@@ -14,7 +16,7 @@ import { dollars, type Words } from '../words'
 import type { FactoryClient } from './api'
 import type { ApprovalsClient } from './approvals'
 import { at, costNotes, costText, Detail, Each, eventTone, IN_FORM, isLive, NotRunning, Outward, qaTone, said, saysMore, short, STAGE_ROLE, StateBadge, useEvery, useInOrder, useStatus, Waiting, whoSaid } from './parts'
-import { filledQa, QA_BOARD, qaNowOf, QaWholeText, shortHead, targetOf, useQaText, verdictOf } from './qaParts'
+import { boardOf, elapsedText, FactoryPulse, filledQa, liveSays, placeTone, QA_BOARD, QaWholeText, secondsOf, shortHead, startedText, targetOf, useQaText, verdictOf, waitSays } from './qaParts'
 import { StartApprovals } from './StartApprovals'
 import { nameOf, README_BEFORE, type FactoryWords } from './words'
 
@@ -133,7 +135,7 @@ export function QaDetail({ client, approvals = null, words, base, id, shown, onB
   const ofPull = source.pr_number !== null
   // A backend from before an update does not say the whole path: then the one inside the app's data stands.
   const folder = detail.folder_path || run.folder
-  const nowSeconds = Date.parse(detail.now) / 1000
+  const nowSeconds = secondsOf(detail.now)
   const seconds = (started: number, ended: number | null) => (ended ?? nowSeconds) - started
   // How long the run has been in its state; a stop is counted from the stop.
   const since = run.state === 'needs_attention' ? (attention?.since ?? run.state_since) : run.state_since
@@ -143,6 +145,10 @@ export function QaDetail({ client, approvals = null, words, base, id, shown, onB
   const board: readonly string[] = [...QA_BOARD, ...run.verdicts.map((one) => one.stage).filter((stage) => !(QA_BOARD as readonly string[]).includes(stage))]
   /** The last run of a stage, for its role and its state while there is no verdict yet. */
   const lastRun = (stage: string) => run.runs.filter((one) => one.stage === stage).at(-1)
+  /** Where each of the five stands (section 17.15), by stage. */
+  const places = new Map(boardOf(run, detail.board, stages).map((place) => [place.stage as string, place]))
+  const live = run.runs.filter(isLive)
+  const waiting = [...places.values()].filter((place) => place.state === 'waiting')
 
   return (
     <div className="ahk-f-stack" data-testid="factory-qa-detail">
@@ -176,17 +182,55 @@ export function QaDetail({ client, approvals = null, words, base, id, shown, onB
         <p className="ahk-f-big" data-tone={verdict.tone === 'muted' ? undefined : verdict.tone} data-verdict={run.verdict ?? undefined} data-testid="factory-qa-detail-verdict">
           {verdict.text}
         </p>
+        {over ? null : (
+          <div className="ahk-f-now" data-testid="factory-qa-detail-now">
+            <h3>{words.list.now}</h3>
+            {run.state === 'needs_attention' ? <p className="ahk-muted">{words.now.stopped}</p> : null}
+            {run.state === 'received' ? <p className="ahk-muted">{words.now.received}</p> : null}
+            {live.length ? (
+              <>
+                <p className="ahk-f-sub">{words.qa.nowRunning}</p>
+                <ul data-testid="factory-qa-detail-now-running">
+                  {live.map((one) => (
+                    <li key={one.id} data-testid={`factory-qa-detail-now-run-${one.stage}`}>
+                      {liveSays(one, words, nowSeconds, status)}
+                    </li>
+                  ))}
+                </ul>
+              </>
+            ) : null}
+            {waiting.length ? (
+              <>
+                <p className="ahk-f-sub">{words.qa.nowWaiting}</p>
+                <ul data-testid="factory-qa-detail-now-waiting">
+                  {waiting.map((place) => {
+                    const why = waitSays(place, words)
+                    const waited = elapsedText(place, nowSeconds, words)
+                    return (
+                      <li key={place.stage} data-reason={place.waiting ?? undefined} data-testid={`factory-qa-detail-now-wait-${place.stage}`}>
+                        <strong>{nameOf(words.stage, place.stage)}</strong>: {why.what}
+                        {why.unknown ? <span className="ahk-mono"> {place.waiting}</span> : null}
+                        {waited ? <span className="ahk-f-sub"> ({waited})</span> : null}
+                      </li>
+                    )
+                  })}
+                </ul>
+              </>
+            ) : null}
+            {!live.length && !waiting.length && run.state !== 'needs_attention' && run.state !== 'received' ? (
+              <p className="ahk-muted" data-testid="factory-qa-detail-now-nothing">
+                {words.qa.nowNothing}
+              </p>
+            ) : null}
+          </div>
+        )}
         <div className="ahk-f-nowline">
-          {over ? null : (
-            <p className="ahk-muted" data-testid="factory-qa-detail-now">
-              {words.list.now}: {qaNowOf(run, stages, words, detail.now, status)}
-            </p>
-          )}
           {inState ? (
             <p className="ahk-muted" data-testid="factory-qa-detail-since">
               {inState}
             </p>
           ) : null}
+          <FactoryPulse status={status} now={detail.now} words={words} base={base} testId="factory-qa-detail-pulse" banner={free} />
         </div>
         <p className="ahk-note" data-testid="factory-qa-detail-pinned">
           {ofPull ? words.qa.pinned(shortHead(run.head)) : words.qa.checked(shortHead(run.head))} <span className="ahk-mono" title={run.head}>{run.head}</span>
@@ -266,30 +310,62 @@ export function QaDetail({ client, approvals = null, words, base, id, shown, onB
               <tr>
                 <th scope="col">{words.qa.colStage}</th>
                 <th scope="col">{words.qa.colRole}</th>
+                <th scope="col">{words.qa.colState}</th>
+                <th scope="col">{words.qa.colStarted}</th>
+                <th scope="col">{words.qa.colElapsed}</th>
+                <th scope="col">{words.qa.colAttempt}</th>
                 <th scope="col">{words.qa.colVerdict}</th>
                 <th scope="col">{words.qa.colSummary}</th>
               </tr>
             </thead>
             <tbody>
               {board.map((stage) => {
-                const said = verdictsBy.get(stage)
                 const last = lastRun(stage)
                 const role = last?.role ?? (Object.hasOwn(STAGE_ROLE, stage) ? STAGE_ROLE[stage as Stage] : '')
+                const place = places.get(stage)
+                // The verdict on record is of a run that finished; a stage done again has none to show beside its redo.
+                const said = place === undefined || place.state === 'finished' ? verdictsBy.get(stage) : undefined
+                const why = place?.state === 'waiting' ? waitSays(place, words) : null
+                const elapsed = place ? elapsedText(place, nowSeconds, words) : null
                 return (
-                  <tr key={stage} data-testid={`factory-qa-stage-${stage}`}>
+                  <tr key={stage} data-state={place?.state} data-testid={`factory-qa-stage-${stage}`}>
                     <td className="ahk-nowrap" data-label={words.qa.colStage}>
                       {nameOf(words.stage, stage)}
                     </td>
                     <td className="ahk-mono ahk-f-cell-name" data-label={words.qa.colRole}>
                       {role || words.now.nothing}
                     </td>
+                    <td className="ahk-f-cell-now" data-label={words.qa.colState}>
+                      {place ? (
+                        <>
+                          <StateBadge name={place.state} table={words.qaStageState} tone={placeTone(place.state)} testId={`factory-qa-stage-state-${stage}`} />
+                          {/* How the last run ended, where the state's one word does not say it: timed out, lost, not allowed to start. */}
+                          {place.state === 'failed' && place.status && place.status !== 'failed' ? <div className="ahk-f-sub">{nameOf(words.runStatus, place.status)}</div> : null}
+                          {why ? (
+                            <div className="ahk-f-why" data-reason={place.waiting ?? undefined} data-testid={`factory-qa-stage-why-${stage}`}>
+                              {why.what}
+                              {why.unknown ? <div className="ahk-mono">{place.waiting}</div> : null}
+                            </div>
+                          ) : null}
+                        </>
+                      ) : (
+                        <span className="ahk-f-sub">{words.now.nothing}</span>
+                      )}
+                    </td>
+                    <td className="ahk-f-cell-when" data-label={words.qa.colStarted} data-testid={`factory-qa-stage-started-${stage}`}>
+                      {(place && startedText(place, base)) ?? words.now.nothing}
+                    </td>
+                    <td className="ahk-nowrap" data-label={words.qa.colElapsed} data-testid={`factory-qa-stage-elapsed-${stage}`}>
+                      {elapsed ?? words.now.nothing}
+                    </td>
+                    <td className="ahk-nowrap" data-label={words.qa.colAttempt} data-testid={`factory-qa-stage-attempt-${stage}`}>
+                      {place && place.attempt > 0 ? String(place.attempt) : words.now.nothing}
+                    </td>
                     <td className="ahk-nowrap" data-label={words.qa.colVerdict}>
                       {said ? (
                         <span className="ahk-f-state" data-tone={said.verdict === 'READY' ? 'ok' : 'warn'} data-verdict={said.verdict} data-testid={`factory-qa-stage-verdict-${stage}`}>
                           {nameOf(words.qaVerdict, said.verdict)}
                         </span>
-                      ) : last ? (
-                        <StateBadge name={last.status} table={words.runStatus} tone={isLive(last) ? 'aim' : last.status === 'finished' ? 'ok' : 'warn'} testId={`factory-qa-stage-verdict-${stage}`} />
                       ) : (
                         <span className="ahk-f-sub" data-testid={`factory-qa-stage-verdict-${stage}`}>
                           {words.qa.noSummary}
