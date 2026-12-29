@@ -505,7 +505,7 @@ cd <app>/backend && python3 -m factory.resident --data <app>/data --repo owner/n
 | `max_parallel_runs` | 1 | 同時に動かす実行の数。メモリを使いすぎないように 1。2 以上にすると、並んだ依頼が互いを遅らせ、`branch_behind_repeatedly` で止まる依頼が出うる（§9） |
 | `max_parallel_units` | 2 | 1 つの依頼で同時に進める unit の数（1〜12 の整数）。進行中とは `queued` でも `merged`・`failed` でもない unit で、GitHub や人を待つ unit も数える（§2.2）。1 で以前どおり 1 つずつ。増やすほど、同じ依頼の中でも取り込みとやり直しが増える（§9）。実行の総数は `max_parallel_runs` が抑えたまま。前の版の設定ファイルに無ければ 2 として読む。次の tick から効く |
 | `merge_method` | `merge` | このリポジトリの main の作法に合わせた。`squash` も選べる |
-| `language` | `ja` | 工場が書く言葉。GitHub に書く文（状態のコメント、計画の案内、報告、QA の報告と状態、作るラベルの説明。`backend/factory/wording.py`）と、役に頼む文の最後の指示（PR の題と本文、commit の文、計画、報告など人が読む文。`briefs.LANGUAGE_LINE`）に効く。`en` で英語。工場が読む見出し・キー・判定の語（`READY` など）と、コード・パス・コマンド・名前は、どちらでも変わらない。前の版の設定ファイルに無ければ `ja` として読む。次の tick から効き、もう在るラベルの説明は書き換えない |
+| `language` | `ja` | 工場が書く言葉。GitHub に書く文（状態のコメント、計画の案内、報告、QA の報告と状態、作るラベルの説明。`backend/factory/wording.py`）と、役に頼む文の最後の指示（PR の題と本文、commit の文、計画、報告など人が読む文。`briefs.LANGUAGE_LINE`）に効く。`en` で英語。工場が読む見出し・キー・判定の語（`READY` など）と、コード・パス・コマンド・名前は、どちらでも変わらない。理由の後に引く詳細（使った額、工程の名前と回など出来事の `detail`）は記録の行そのもので、どちらでも英語のまま。前の版の設定ファイルに無ければ `ja` として読む。次の tick から効き、もう在るラベルの説明は書き換えない |
 | `labels` | §3 | |
 | `role_models` | `{}` | 役ごとのモデルの上書き。Kiro Crew 0.16.1 の `--model` が受ける形の名前: `claude-opus-5.5[1m]`、`provider/org/model:tag`、Bedrock のモデルの ARN など、256 字まで。ARN の中の AWS のアカウント番号は、GitHub に書く文では伏せる |
 | `role_efforts` | `{}` | 役ごとの effort（reasoning effort）の上書き。値は `low` / `medium` / `high` / `xhigh` / `max` のどれか。無い役はキットの既定（§6 の表）。空の値は受け付けず、既定に戻すには役を外す。効くのは `--start-with app` で始めた工場だけ（§6） |

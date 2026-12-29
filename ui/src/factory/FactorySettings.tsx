@@ -78,6 +78,7 @@ const QA_LABEL_KEYS: LabelKey[] = [
 /** The ids that tie a heading to its group, and a field that is wrong to the sentence that says how. */
 const REPO = 'ahk-f-settings-repo'
 const LABELS = 'ahk-f-settings-labels'
+const LANGUAGE_NOTE = 'ahk-f-settings-language-note'
 const LIMITS = 'ahk-f-settings-limits'
 const QA = 'ahk-f-settings-qa'
 const MODELS = 'ahk-f-settings-models'
@@ -326,16 +327,17 @@ export function FactorySettings({ client, words, base, shown = true, onStatus }:
                   ))}
                 </select>
               </label>
+              {/* The note is tied to the select by aria-describedby, not put in its name: a screen reader says the short name, then the note once. */}
               <label className="ahk-field">
                 {words.settings.language}
-                <select value={draft.language} onChange={(event) => set((before) => ({ ...before, language: event.target.value }))} data-testid="factory-settings-language">
+                <select value={draft.language} onChange={(event) => set((before) => ({ ...before, language: event.target.value }))} aria-describedby={LANGUAGE_NOTE} data-testid="factory-settings-language">
                   {WRITING_LANGUAGES.map((language) => (
                     <option key={language} value={language}>
                       {words.writingLanguage[language]}
                     </option>
                   ))}
                 </select>
-                <span className="ahk-note" data-testid="factory-settings-language-note">
+                <span className="ahk-note" id={LANGUAGE_NOTE} data-testid="factory-settings-language-note">
                   {words.settings.languageNote}
                 </span>
               </label>

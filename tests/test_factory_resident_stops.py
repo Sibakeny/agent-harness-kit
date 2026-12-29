@@ -514,6 +514,7 @@ class ClosingWordsTests(Case):
         for title, wanted in (
             ("Fixes #42: add the thing", "Refs #42: add the thing"), ("closes: #42", "Refs: #42"), ("Resolve example-org/example-app#42 at last", "Refs example-org/example-app#42 at last"),
             ("Add the thing (fix #42)", "Add the thing (Refs #42)"), ("Closed GH-42", "Refs GH-42"), ("Fix the 42nd row", "Fix the 42nd row"), ("Close the dialog", "Close the dialog"),
+            ("修正Fixes #42", "修正Refs #42"), ("これは fixes #42 の直し", "これは Refs #42 の直し"),  # a Japanese letter touching the word is no word edge
         ):
             with self.subTest(title):
                 world = self.building()

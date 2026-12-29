@@ -5900,5 +5900,37 @@ class JapaneseTests(unittest.TestCase):
             self.assertIn(resident.briefs.LANGUAGE_LINE["ja"], run["task"])
 
 
+class EnglishSettingTests(unittest.TestCase):
+    """`language: en` reaches the roles, not only the factory's own text. A QA round found the roles still told to write Japanese
+    while the factory's comments were English, because the resident did not pass the setting on: so these read every task a
+    request and a QA run hand out, under the English setting `World` asks for."""
+
+    def test_the_roles_of_a_request_are_told_to_write_english(self):
+        world = World(self, language="en")
+        world.ask()
+        world.until_state("awaiting_approval")
+        world.approve()
+        world.until_state("done")
+        self.assertTrue(status_comment(world).startswith("Written by the Agent Harness Kit software factory.\n"))
+        tasks = [run["task"] for run in world.host.runs.values()]
+        self.assertGreater(len(tasks), 5)
+        for task in tasks:
+            self.assertIn(resident.briefs.LANGUAGE_LINE["en"], task)
+            self.assertNotIn(resident.briefs.LANGUAGE_LINE["ja"], task)
+
+    def test_the_roles_of_a_qa_run_are_told_to_write_english(self):
+        world = World(self, language="en")
+        world.tick()
+        world.hub.set_checks(HEAD_A, "green", total=2)
+        world.open_pr()
+        world.until_qa("reported")
+        self.assertTrue(world.qa_comment().startswith("Written by the Agent Harness Kit software factory.\n"))
+        tasks = [run["task"] for run in world.host.runs.values()]
+        self.assertEqual(len(tasks), 5)
+        for task in tasks:
+            self.assertIn(resident.briefs.LANGUAGE_LINE["en"], task)
+            self.assertNotIn(resident.briefs.LANGUAGE_LINE["ja"], task)
+
+
 if __name__ == "__main__":
     unittest.main()

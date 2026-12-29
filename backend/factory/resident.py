@@ -1784,7 +1784,7 @@ class Resident:
         for name in runner.outputs_of(run.stage, unit_id):
             self._clear(self._left_in(request, run.stage) / name)  # what is there after the run is this run's
         can_write = self._role(run.role)[1]
-        return briefs.task(run.stage, self._label(request, run), folder, kept, unit_id, can_write, trees.clone, worktree, branch, self.settings.default_branch, head, taken)
+        return briefs.task(run.stage, self._label(request, run), folder, kept, unit_id, can_write, trees.clone, worktree, branch, self.settings.default_branch, head, taken, language=self.settings.language)
 
     @staticmethod
     def _goes_on(request: Request, run: StageRun) -> bool:
@@ -2176,7 +2176,7 @@ class Resident:
             self._clear(self._left_in(run, stage.stage) / name)  # what is there after the run is this run's
         never = self._never_of(kept / "recipe.md") if run.recipe else ""
         can_write = self._role(stage.role)[1]
-        return briefs.task(stage.stage, self._label(run, stage), folder, kept, None, can_write, trees.clone, worktree, "", self.settings.default_branch, run.head, True, never)
+        return briefs.task(stage.stage, self._label(run, stage), folder, kept, None, can_write, trees.clone, worktree, "", self.settings.default_branch, run.head, True, never, language=self.settings.language)
 
     def _materials(self, run: QaRun) -> QaRun:
         """Once per run, before its first role: the worktree at the head, and under `record/qa/<id>/` what the roles read and cannot
@@ -2725,7 +2725,8 @@ def _many(count: int, one: str, more: str) -> str:
     return f"{count} {one if count == 1 else more}"
 
 
-_CLOSING = re.compile(r"(?i)\b(?:fix(?:e[sd])?|close[sd]?|resolve[sd]?)(:?\s+)(?=(?:[\w.-]+/[\w.-]+)?#\d|https?://\S+/issues/\d|GH-\d)")
+# The edge before the word is ASCII-only: `\b` would let the word pass when a Japanese letter touches it (`修正Fixes #42`).
+_CLOSING = re.compile(r"(?i)(?<![A-Za-z0-9])(?:fix(?:e[sd])?|close[sd]?|resolve[sd]?)(:?\s+)(?=(?:[\w.-]+/[\w.-]+)?#\d|https?://\S+/issues/\d|GH-\d)")
 
 
 _HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@")
