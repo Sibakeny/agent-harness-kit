@@ -23,8 +23,11 @@ in it. Its files are compared with that commit by the settings of the copy.
 What was pushed is asked of GitHub.
 
 `git` runs with an argument list, never through a shell; every id and branch
-name is checked before it becomes a path or an argument. One thing here pushes,
-`catch_up`: the unit's own branch, forward, with the default branch merged in.
+name is checked before it becomes a path or an argument. Two things here push,
+and nothing else does, no role either: `push`, the unit's own branch at the
+commit the role that gets the pull request ready left, and `catch_up`, that
+branch forward with the default branch merged in. Both go from the factory's
+own repositories to the unit's branch alone, and neither is forced.
 
 This is about git. A machine without Kiro Crew's sandbox has no closed folder,
 and what else a role can change in the owner's home is not looked at here.
@@ -67,6 +70,7 @@ _NOTHING_RUNS = (
     "-c", "gc.autoDetach=false", "-c", "maintenance.autoDetach=false",
 )
 _NO_LOGIN = re.compile(r"could not read (?:Username|Password)|Authentication failed for")  # `gh` gave none, half of one, or one that was refused
+_REJECTED = re.compile(r"\[rejected\]|non-fast-forward|fetch first|stale info")  # git's words when GitHub's branch holds commits the pushed one does not
 _NO_TIDYING = ("-c", "gc.auto=0", "-c", "maintenance.auto=false")  # in a folder that is handed out: nothing may still work there then
 OLDEST_GIT = (2, 32)  # the first that knows GIT_CONFIG_GLOBAL; one before it reads the home's settings and does not say so
 MAX_SETTINGS_BYTES = 1024 * 1024  # of one file of the owner's git settings, and of their list of ignored files
@@ -276,6 +280,34 @@ class Worktrees:
             return None
         self._take_away(aside)
         return merged
+
+    def push(self, request_id: str, unit_id: str, branch: str, head: str) -> str | None:
+        """The unit's branch on GitHub at `head`, the commit the worktree's branch points at, put there by the factory: no role pushes.
+        The push goes from the factory's copy to that one branch, forward and never forced; the same head twice changes nothing. The
+        answer is None when GitHub's branch points at `head` now, else what a role has to do over, in our own words: `head` is not the
+        worktree's commit, or GitHub's branch holds commits that `head` does not, so git left it where it was. Anything else that keeps
+        the push from going through is a `WorktreeError`, as with every git of the factory."""
+        path = self.path(request_id, unit_id)
+        self._check_branch(request_id, unit_id, branch)
+        if not _SHA.match(head):
+            raise WorktreeError("the head is not a commit")
+        self.existing(request_id, unit_id, branch)
+        if self._bring(path, branch) != head:
+            return "pr.json does not name the commit the worktree's branch points at"
+        if self.pushed_head(branch) == head:
+            return None
+        try:
+            self._git(
+                *_NO_TIDYING, "push", "--quiet", "--", self._remote, f"{head}:refs/heads/{branch}",
+                failed="GitHub did not take the unit's branch", error=NotPushed, transport=self._transport,
+            )
+        except NotPushed as refused:
+            if _REJECTED.search(refused.note):
+                return "the branch on GitHub holds commits that the worktree does not: they have to be merged in first"
+            raise
+        if self.pushed_head(branch) != head:
+            raise NotPushed("GitHub did not take the unit's branch", "it does not point the branch at the pushed commit")
+        return None
 
     def work_problem(self, request_id: str, unit_id: str, branch: str) -> str | None:
         """What keeps the unit's worktree from being a finished piece of work, in our own words, or None. It needs no GitHub once the

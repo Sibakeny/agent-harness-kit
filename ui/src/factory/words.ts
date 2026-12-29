@@ -658,6 +658,7 @@ const JA: FactoryWords = {
     intake_started: '取り込みを始めた',
     intake_done: '要件ができた',
     plan_done: '計画ができた',
+    plan_empty: '計画に、作る物が 1 つも無かった',
     plan_check_ready: '計画の審査が READY',
     plan_check_not_ready: '計画の審査が NOT-READY',
     approved: '計画が承認された',
@@ -816,6 +817,11 @@ const JA: FactoryWords = {
       what: '計画が審査に何度も通りませんでした。',
       before: '指摘は下の「実行」の表の出力ファイルにあります。issue の文を直してから「再開」を押すと、新しい文で計画を作り直します。',
       beforeFromPage: '指摘は下の「実行」の表の出力ファイルにあります。「再開」で計画を作り直します。依頼の文を変えたい時は、取り消して、出し直します。',
+    },
+    plan_has_no_units: {
+      what: '計画に、工場が作る物が 1 つもありませんでした。',
+      before: '理由は下の「実行」の表の、split の出力ファイル（plan.md）にあります。GitHub の設定など、人がする事だけの依頼なら、取り消します。issue の文を直してから「再開」を押すと、新しい文で計画を作り直します。そのまま「再開」すると、同じ文でもう一度計画します。',
+      beforeFromPage: '理由は下の「実行」の表の、split の出力ファイル（plan.md）にあります。人がする事だけの依頼なら、取り消します。「再開」で、同じ文でもう一度計画します。依頼の文を変えたい時は、取り消して、出し直します。',
     },
     verify_failed_repeatedly: {
       what: 'できた物が、完了の条件を何度も満たせませんでした。',
@@ -1367,6 +1373,7 @@ const EN: FactoryWords = {
     intake_started: 'Intake started',
     intake_done: 'Requirements written',
     plan_done: 'Plan written',
+    plan_empty: 'Plan found nothing to build',
     plan_check_ready: 'Plan check READY',
     plan_check_not_ready: 'Plan check NOT-READY',
     approved: 'Plan approved',
@@ -1525,6 +1532,11 @@ const EN: FactoryWords = {
       what: 'The plan kept failing its check.',
       before: 'The findings are in the output files under Runs. Change the issue text, then press Resume: the factory plans again from the new text.',
       beforeFromPage: 'The findings are in the output files under Runs. Press Resume to plan again. To change the request text, cancel and send a new one.',
+    },
+    plan_has_no_units: {
+      what: 'The plan found nothing for the factory to build.',
+      before: 'The reason is in plan.md, the output file of split under Runs. When the request is work for a person alone (a setting on GitHub, for example), cancel it. Change the issue text, then press Resume: the factory plans again from the new text. Resume as it is plans the same text once more.',
+      beforeFromPage: 'The reason is in plan.md, the output file of split under Runs. When the request is work for a person alone, cancel it. Press Resume to plan the same text once more. To change the request text, cancel and send a new one.',
     },
     verify_failed_repeatedly: {
       what: 'The work kept missing its "done when" conditions.',

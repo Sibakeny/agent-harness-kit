@@ -664,10 +664,13 @@ def read_json(path: Path) -> dict:
 
 
 def read_plan(folder: Path) -> list[dict]:
-    """The units of `units.json` as the event carries them, checked the way `plan_done` will check them."""
+    """The units of `units.json` as the event carries them, checked the way `plan_done` will check them. An empty list when the plan
+    says there is nothing to build: the resident process makes that `plan_empty`, and a person decides."""
     units = read_json(folder / "units.json").get("units")
-    if not isinstance(units, list) or not 1 <= len(units) <= MAX_UNITS:
-        raise NotInForm(f"units.json lists 1 to {MAX_UNITS} units")
+    if not isinstance(units, list) or len(units) > MAX_UNITS:
+        raise NotInForm(f"units.json lists at most {MAX_UNITS} units")
+    if not units:
+        return []
     try:
         specs = tuple(from_json(UnitSpec, one) for one in units)
     except (Malformed, TypeError):

@@ -1,6 +1,6 @@
 {
   "name": "agent-harness-kit",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "displayName": "Agent Harness Kit",
   "description": "A starter kit of eleven software-team agents for Kiro Crew and a page that shows your agents, plus an experimental software factory you start yourself, used so far only on this app's own repository. One of the agents is a coordinator you talk to: it has the shell, file writing, web reading and Kiro Crew's own spawn, memory, learning and scheduling tools, with nothing approved in advance. Install the kit into your own agents folder after a preview, see which agents are defined, running or dormant and what each one cost, read and edit what each one can do, and watch a live animated graph of sessions and the subagents they spawn. The factory is a second program: it takes a request from a GitHub issue or the page to merged pull requests, after you approve the plan.",
   "author": "Sibakeny",

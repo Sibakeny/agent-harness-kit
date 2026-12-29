@@ -1034,19 +1034,22 @@ var ne = s(function({ rows: e, problems: n, project: r, selected: i, onSelect: a
 							"aria-selected": v(e),
 							"data-testid": `agent-row-${e.name}`,
 							children: [
-								/* @__PURE__ */ _("td", {
-									className: "ahk-nowrap",
-									children: [/* @__PURE__ */ g(O, {
-										name: e.name,
-										size: "small"
-									}), /* @__PURE__ */ g("button", {
-										type: "button",
-										className: "ahk-rowbtn",
-										onClick: () => a(e),
-										"aria-current": v(e) ? "true" : void 0,
-										"data-testid": `agent-open-${e.name}`,
-										children: e.name
-									})]
+								/* @__PURE__ */ g("td", {
+									className: "ahk-name",
+									children: /* @__PURE__ */ _("span", {
+										className: "ahk-named",
+										children: [/* @__PURE__ */ g(O, {
+											name: e.name,
+											size: "small"
+										}), /* @__PURE__ */ g("button", {
+											type: "button",
+											className: "ahk-rowbtn",
+											onClick: () => a(e),
+											"aria-current": v(e) ? "true" : void 0,
+											"data-testid": `agent-open-${e.name}`,
+											children: e.name
+										})]
+									})
 								}),
 								/* @__PURE__ */ g("td", {
 									className: "ahk-nowrap",
@@ -1683,6 +1686,7 @@ var lt = "~/.kiro/crew/apps/agent-harness-kit", ut = "https://github.com/Sibaken
 			intake_started: "取り込みを始めた",
 			intake_done: "要件ができた",
 			plan_done: "計画ができた",
+			plan_empty: "計画に、作る物が 1 つも無かった",
 			plan_check_ready: "計画の審査が READY",
 			plan_check_not_ready: "計画の審査が NOT-READY",
 			approved: "計画が承認された",
@@ -1902,6 +1906,11 @@ var lt = "~/.kiro/crew/apps/agent-harness-kit", ut = "https://github.com/Sibaken
 				what: "計画が審査に何度も通りませんでした。",
 				before: "指摘は下の「実行」の表の出力ファイルにあります。issue の文を直してから「再開」を押すと、新しい文で計画を作り直します。",
 				beforeFromPage: "指摘は下の「実行」の表の出力ファイルにあります。「再開」で計画を作り直します。依頼の文を変えたい時は、取り消して、出し直します。"
+			},
+			plan_has_no_units: {
+				what: "計画に、工場が作る物が 1 つもありませんでした。",
+				before: "理由は下の「実行」の表の、split の出力ファイル（plan.md）にあります。GitHub の設定など、人がする事だけの依頼なら、取り消します。issue の文を直してから「再開」を押すと、新しい文で計画を作り直します。そのまま「再開」すると、同じ文でもう一度計画します。",
+				beforeFromPage: "理由は下の「実行」の表の、split の出力ファイル（plan.md）にあります。人がする事だけの依頼なら、取り消します。「再開」で、同じ文でもう一度計画します。依頼の文を変えたい時は、取り消して、出し直します。"
 			},
 			verify_failed_repeatedly: {
 				what: "できた物が、完了の条件を何度も満たせませんでした。",
@@ -2495,6 +2504,7 @@ var lt = "~/.kiro/crew/apps/agent-harness-kit", ut = "https://github.com/Sibaken
 			intake_started: "Intake started",
 			intake_done: "Requirements written",
 			plan_done: "Plan written",
+			plan_empty: "Plan found nothing to build",
 			plan_check_ready: "Plan check READY",
 			plan_check_not_ready: "Plan check NOT-READY",
 			approved: "Plan approved",
@@ -2714,6 +2724,11 @@ var lt = "~/.kiro/crew/apps/agent-harness-kit", ut = "https://github.com/Sibaken
 				what: "The plan kept failing its check.",
 				before: "The findings are in the output files under Runs. Change the issue text, then press Resume: the factory plans again from the new text.",
 				beforeFromPage: "The findings are in the output files under Runs. Press Resume to plan again. To change the request text, cancel and send a new one."
+			},
+			plan_has_no_units: {
+				what: "The plan found nothing for the factory to build.",
+				before: "The reason is in plan.md, the output file of split under Runs. When the request is work for a person alone (a setting on GitHub, for example), cancel it. Change the issue text, then press Resume: the factory plans again from the new text. Resume as it is plans the same text once more.",
+				beforeFromPage: "The reason is in plan.md, the output file of split under Runs. When the request is work for a person alone, cancel it. Press Resume to plan the same text once more. To change the request text, cancel and send a new one."
 			},
 			verify_failed_repeatedly: {
 				what: "The work kept missing its \"done when\" conditions.",
@@ -4315,6 +4330,7 @@ function el({ box: { run: e, question: t, says: r, http: i, button: a }, place: 
 var tl = 2, nl = ({ units: e, plan_units: t }) => e?.length ? e.map((e) => e.spec) : t ?? [], rl = {
 	review_not_ready_twice: ["review"],
 	plan_not_ready_twice: ["plan_check_product", "plan_check_architecture"],
+	plan_has_no_units: ["split"],
 	verify_failed_repeatedly: ["verify", "security"]
 };
 function il({ attention: e, runs: t }) {
@@ -9180,7 +9196,7 @@ var t1 = "var(--text-strong, var(--text))", n1 = {
 .ahk-empty-icon { display: grid; place-items: center; width: 40px; height: 40px; border: 1px solid var(--ahk-line); border-radius: 999px; background: var(--ahk-card); color: var(--ahk-quiet); }
 .ahk-card .ahk-empty-icon { background: var(--ahk-inset); color: var(--ahk-quiet); }
 .ahk-layout { display: grid; grid-template-columns: minmax(0, 3fr) minmax(260px, 2fr); gap: 16px; align-items: start; }
-.ahk-agents { grid-template-columns: minmax(0, 3fr) minmax(260px, 1.5fr); }
+.ahk-agents { grid-template-columns: minmax(0, 3fr) minmax(260px, 1.25fr); }
 .ahk-agents > .ahk-card:only-child { grid-column: 1 / -1; }
 .ahk-agents:has(> .ahk-agentpane > .ahk-empty) { grid-template-columns: minmax(0, 1fr) minmax(200px, 260px); }
 .ahk-agentpane { position: sticky; top: 0; min-width: 0; }
@@ -9192,7 +9208,7 @@ var t1 = "var(--text-strong, var(--text))", n1 = {
 .ahk-card .ahk-agenthead h2:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .ahk-agents-hint { display: none; }
 .ahk-table { border-collapse: collapse; width: 100%; font-size: 13px; }
-.ahk-table th, .ahk-table td { text-align: left; padding: 9px 14px 9px 0; border-bottom: 1px solid var(--ahk-line); vertical-align: top; }
+.ahk-table th, .ahk-table td { text-align: left; padding: 9px 12px 9px 0; border-bottom: 1px solid var(--ahk-line); vertical-align: top; }
 .ahk-table th { padding-top: 6px; padding-bottom: 7px; font-weight: 600; color: var(--ahk-quiet); font-size: 11px; letter-spacing: 0.04em; }
 .ahk-table tbody td { transition: background-color 0.12s ease; }
 .ahk-table tbody tr:not([aria-selected="true"]):not([data-attention="true"]):hover td { background-color: var(--ahk-inset); }
@@ -9203,6 +9219,10 @@ var t1 = "var(--text-strong, var(--text))", n1 = {
 .ahk-table td, .ahk-card dd { overflow-wrap: anywhere; }
 .ahk-table th, .ahk-nowrap { white-space: nowrap; }
 .ahk-table td.ahk-nowrap { overflow-wrap: normal; }
+/* An agent's name breaks between its words only (after a hyphen), never inside one, so that the table fits its frame beside the open pane where it can. */
+.ahk-table td.ahk-name { overflow-wrap: normal; word-break: normal; }
+.ahk-named { display: inline-flex; align-items: flex-start; gap: 8px; max-width: 100%; }
+.ahk-named .ahk-rowbtn { min-width: 0; overflow-wrap: normal; padding-top: 2px; }
 .ahk-scroll { overflow-x: auto; background-image: linear-gradient(to right, var(--ahk-card) 40%, transparent), linear-gradient(to left, var(--ahk-card) 40%, transparent), linear-gradient(to right, color-mix(in srgb, var(--text-strong, var(--text)) 18%, transparent), transparent), linear-gradient(to left, color-mix(in srgb, var(--text-strong, var(--text)) 18%, transparent), transparent); background-position: left center, right center, left center, right center; background-size: 48px 100%, 48px 100%, 16px 100%, 16px 100%; background-repeat: no-repeat; background-attachment: local, local, scroll, scroll; }
 .ahk-scroll:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .ahk-table th.ahk-num, .ahk-table td.ahk-num { text-align: right; padding-right: 16px; white-space: nowrap; overflow-wrap: normal; font-variant-numeric: tabular-nums; }

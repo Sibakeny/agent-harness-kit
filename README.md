@@ -221,7 +221,8 @@ outside Kiro Crew's sandbox and does start others.
   and it is removed after 30 days, but not once the app is disabled or
   uninstalled with its data kept: then it stays.
 - **It answers only you.** An agent, a cron job or another app that asks the
-  backend through Kiro Crew is refused. An agent that can write files can still
+  backend through Kiro Crew is refused. On a Shared Crew, a teammate signed in
+  to your dashboard counts as you. An agent that can write files can still
   write to most of the app's data folder.
 - **The three permissions reach further than the factory.** `/api/approvals` and
   `/api/approvals/*/approve` would let the page read and approve every question
@@ -255,8 +256,9 @@ what you can do ([every step](docs/running-the-factory.md#what-happens)).
   reviewer role says READY. No person looks at them in between.
 - **It works with your rights.** The roles run on your machine as you. All of
   them can read your other files, all but the two reviewers can change them, and
-  a role with a shell can push with your git login. Their instructions tell them
-  not to stray; nothing on the machine stops them. See
+  a role with a shell could push with your git login, though none is asked to:
+  the factory itself pushes a unit's branch. Their instructions tell them not
+  to stray; nothing on the machine stops them. See
   [what a role can do](docs/running-the-factory.md#what-a-role-can-do-on-your-machine)
   and the ruleset on GitHub that limits it.
 - **It costs money.** Each request has a ceiling, 20 US dollars unless you

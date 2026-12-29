@@ -1701,6 +1701,72 @@ class TakeInTests(WorktreeCase):
                     self.trees.remove(REQUEST, "u1")
 
 
+class PushTests(WorktreeCase):
+    """A unit's branch put on GitHub by the factory, at the commit the role that got the pull request ready left in the worktree. A
+    role's own push is refused on a machine that keeps agents from publishing, so no role pushes; whatever cannot go leaves GitHub as
+    it was."""
+
+    def on_github(self) -> dict[str, str]:
+        return dict(line.split("\t")[::-1] for line in self.git(self.origin, "show-ref").replace(" ", "\t").splitlines())
+
+    def test_the_branch_is_pushed_at_the_worktrees_commit_and_the_same_commit_twice_changes_nothing(self):
+        path = self.trees.fresh(REQUEST, "u1", BRANCH)
+        head, main = self.commit(path, "work.txt"), self.git(self.origin, "rev-parse", "main")
+        self.assertIsNone(self.trees.pushed_head(BRANCH))
+        self.assertIsNone(self.trees.push(REQUEST, "u1", BRANCH, head))
+        self.assertEqual(self.on_github(), {"refs/heads/main": main, f"refs/heads/{BRANCH}": head})  # the unit's branch alone, and nothing else
+        self.assertIsNone(self.trees.push(REQUEST, "u1", BRANCH, head))
+        self.assertEqual(self.on_github(), {"refs/heads/main": main, f"refs/heads/{BRANCH}": head})
+        more = self.commit(path, "more.txt")  # the next commit goes the same way, forward
+        self.assertIsNone(self.trees.push(REQUEST, "u1", BRANCH, more))
+        self.assertEqual((self.trees.pushed_head(BRANCH), self.git(self.origin, "cat-file", "-t", more)), (more, "commit"))
+        self.assertEqual(self.warned, [])
+
+    def test_a_head_that_is_not_the_worktrees_is_said_and_nothing_is_pushed(self):
+        path = self.trees.fresh(REQUEST, "u1", BRANCH)
+        self.commit(path, "work.txt")
+        github, why = self.on_github(), "pr.json does not name the commit the worktree's branch points at"
+        self.assertEqual(self.trees.push(REQUEST, "u1", BRANCH, "d" * 40), why)
+        self.assertEqual(self.trees.push(REQUEST, "u1", BRANCH, self.git(path, "rev-parse", "HEAD~1")), why)  # a commit the copy has, but not the branch's
+        self.assertEqual((self.on_github(), self.trees.pushed_head(BRANCH)), (github, None))
+
+    def test_a_branch_that_moved_on_github_is_not_moved_back_and_is_said(self):
+        path, head = self.pushed_unit()
+        self.git(self.side, "fetch", "--quiet", "origin", BRANCH)
+        other = self.git(self.side, "commit-tree", "-p", "FETCH_HEAD", "-m", "somebody's commit", "FETCH_HEAD^{tree}")
+        self.git(self.side, "push", "--quiet", "origin", f"{other}:refs/heads/{BRANCH}")
+        mine, github = self.commit(path, "mine.txt"), self.on_github()
+        self.assertEqual(self.trees.push(REQUEST, "u1", BRANCH, mine), "the branch on GitHub holds commits that the worktree does not: they have to be merged in first")
+        self.assertEqual((self.on_github(), self.trees.pushed_head(BRANCH)), (github, other))
+        self.git(path, "fetch", "--quiet", "origin")  # the role takes them in, as its task says, and the stage runs again
+        self.git(path, "merge", "--quiet", "-m", "take it in", f"origin/{BRANCH}")
+        merged = self.git(path, "rev-parse", "HEAD")
+        self.assertIsNone(self.trees.push(REQUEST, "u1", BRANCH, merged))
+        self.assertEqual(self.trees.pushed_head(BRANCH), merged)
+
+    def test_only_the_units_own_branch_at_a_commit_is_pushed(self):
+        path = self.trees.fresh(REQUEST, "u1", BRANCH)
+        head = self.commit(path, "work.txt")
+        for branch, named in (("main", head), (BRANCH, "HEAD"), (f"factory/{REQUEST}-u2-page", head), (BRANCH, f"{head}:refs/heads/main")):
+            with self.subTest(branch=branch, head=named), self.assertRaises(WorktreeError):
+                self.trees.push(REQUEST, "u1", branch, named)
+        self.assertEqual(self.on_github(), {"refs/heads/main": self.git(self.origin, "rev-parse", "main")})
+
+    def test_a_push_github_refuses_is_an_error_and_leaves_github_as_it_was(self):
+        path = self.trees.fresh(REQUEST, "u1", BRANCH)
+        head = self.commit(path, "work.txt")
+        refs = self.origin / "refs/heads"
+        refs.chmod(0o500)
+        self.addCleanup(refs.chmod, 0o700)
+        with self.assertRaises(WorktreeError) as caught:
+            self.trees.push(REQUEST, "u1", BRANCH, head)
+        self.assertEqual(str(caught.exception), "GitHub did not take the unit's branch")
+        self.assertIsNone(self.trees.pushed_head(BRANCH))
+        refs.chmod(0o700)
+        self.assertIsNone(self.trees.push(REQUEST, "u1", BRANCH, head))
+        self.assertEqual(self.trees.pushed_head(BRANCH), head)
+
+
 class CatchUpTests(WorktreeCase):
     """The newest default branch merged into a reviewed unit's branch and pushed by the factory itself; whatever cannot go so leaves
     the worktree and the branch on GitHub as they were."""

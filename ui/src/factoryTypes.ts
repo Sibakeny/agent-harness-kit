@@ -37,7 +37,7 @@ export const ROLE_EFFORTS: Record<Role, Effort> = {
 }
 
 export const EVENT_KINDS = [
-  'created', 'intake_started', 'intake_done', 'plan_done', 'plan_check_ready', 'plan_check_not_ready', 'approved', 'input_changed', 'cancelled', 'cost_ceiling_reached', 'resumed',
+  'created', 'intake_started', 'intake_done', 'plan_done', 'plan_empty', 'plan_check_ready', 'plan_check_not_ready', 'approved', 'input_changed', 'cancelled', 'cost_ceiling_reached', 'resumed',
   'run_failed', 'run_timed_out', 'run_blocked_on_approval', 'unattended_not_possible', 'model_unavailable',
   'unit_started', 'design_done', 'implement_done', 'fix_done', 'verify_passed', 'verify_failed', 'pr_ready', 'ci_green', 'ci_red', 'review_ready', 'review_not_ready', 'merged', 'merge_failed',
   'branch_behind', 'caught_up', 'review_holds', 'pr_closed_by_person',
@@ -45,7 +45,7 @@ export const EVENT_KINDS = [
 ] as const
 export type EventKind = (typeof EVENT_KINDS)[number]
 
-export const ATTENTION_REASONS = ['ci_red_repeatedly', 'review_not_ready_twice', 'plan_not_ready_twice', 'verify_failed_repeatedly', 'run_failed_repeatedly', 'awaiting_tool_approval', 'unattended_not_possible', 'cost_ceiling', 'merge_failed_repeatedly', 'branch_behind_repeatedly', 'pr_closed_by_person', 'model_unavailable'] as const
+export const ATTENTION_REASONS = ['ci_red_repeatedly', 'review_not_ready_twice', 'plan_not_ready_twice', 'plan_has_no_units', 'verify_failed_repeatedly', 'run_failed_repeatedly', 'awaiting_tool_approval', 'unattended_not_possible', 'cost_ceiling', 'merge_failed_repeatedly', 'branch_behind_repeatedly', 'pr_closed_by_person', 'model_unavailable'] as const
 export type AttentionReason = (typeof ATTENTION_REASONS)[number]
 
 export const ATTENTION_ACTIONS = ['resume', 'cancel'] as const

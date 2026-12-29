@@ -166,6 +166,8 @@ BEFORE_RESUMING = {
     "ci_red_repeatedly": "Read the checks of the pull request. You can add a commit to its branch before you resume.",
     "review_not_ready_twice": "Read the review's findings. When the plan is the problem, cancel and write a new request.",
     "plan_not_ready_twice": "Read the findings on the plan, then make the issue's text clearer.",
+    "plan_has_no_units": "Read plan.md: the plan found nothing for the factory to build. When that is right, cancel. To have it planned again, "
+    "change the issue's text first, or resume as it is.",
     "verify_failed_repeatedly": "Read the verification report.",
     "run_failed_repeatedly": "Check on the factory's status page that Kiro Crew runs and that the kit is installed.",
     "awaiting_tool_approval": "A role was not given permission to start. This is not the approval of the plan. The factory asked again as often as `start_retries` in its settings allows. "
@@ -1201,9 +1203,15 @@ class Resident:
             if problem is not None:
                 raise NotInForm(problem)
         if run.stage == "prepare_pr":
+            # The factory pushes the branch, at the commit the role named: a role's own push is refused on a machine that keeps
+            # agents from publishing. The push is not forced, so it goes wrong only when GitHub's branch holds commits the worktree
+            # does not, and taking those in is the role's work to do over.
             named = runner.read_json(folder / f"units/{unit_id}/pr.json")
-            if named["branch"] != unit.branch or trees.pushed_head(unit.branch) != named["head"]:
-                raise NotInForm("pr.json does not name the commit the pushed branch points at")
+            if named["branch"] != unit.branch:
+                raise NotInForm("pr.json does not name the unit's branch")
+            problem = trees.push(request.id, unit_id, unit.branch, named["head"])
+            if problem is not None:
+                raise NotInForm(problem)
 
     def _form(self, request: Tracked, run: StageRun) -> None:
         """The part of `_check` that needs the files alone. The unit it reads for a review is a request's."""
@@ -1345,7 +1353,10 @@ class Resident:
         if request.state == "intake":
             return self._apply(request, "intake_done", "role:ahk-product")
         if request.state == "planning":
-            return self._apply(request, "plan_done", "role:ahk-delivery", units=runner.read_plan(folder), plan_hash=plan_hash(self._plan(folder)))
+            units = runner.read_plan(folder)
+            if not units:  # the plan found nothing to build: a person reads plan.md and decides, and no role runs again by itself
+                return self._apply(request, "plan_empty", "factory", detail="split: units.json lists no unit, so there is nothing to build; plan.md says why")
+            return self._apply(request, "plan_done", "role:ahk-delivery", units=units, plan_hash=plan_hash(self._plan(folder)))
         if request.state == "plan_check":
             verdicts = [runner.verdict(stage, kept, None) for stage, _unit in stages]
             if verdicts == ["READY", "READY"]:

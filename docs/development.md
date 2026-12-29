@@ -177,8 +177,10 @@ committed server does not give yet.
 *The server.* It listens on `127.0.0.1` only and serves one HTML page, the
 committed `ui/dist/index.mjs`, `fakeBackend` from `ui/test/sample.ts` (Node's
 `stripTypeScriptTypes` makes it plain JavaScript), and the dashboard's own files
-from `kiro_crew/static/dist` of an installed Kiro Crew (it was 0.16.1). The HTML
-page
+from `kiro_crew/static/dist` of an installed Kiro Crew (0.16.1 at first, 0.17.0 on
+2026-12-28; the folder is under `KiroCrew.app/Contents/Resources/backend-dist/`,
+and `index.html` does not name the `shared-modules` file, so find it in
+`assets/`). The HTML page
 
 1. has the stylesheets and the import map of the dashboard's `index.html`, and
    none of its scripts,
@@ -186,9 +188,14 @@ page
    so that the menu's ground reaches the lower edge,
 3. sets `mc-lang` to `en` in `localStorage`, then imports
    `assets/shared-modules-*.js`. That fills `window.__kirocrew_modules` with the
-   dashboard's React, SDK and components, which the import map leads to. React
-   says once that a container is missing: that is the dashboard's own start,
-   which has no place on this page,
+   dashboard's React, SDK and components, which the import map leads to. The
+   dashboard's own start comes with it and has no place on this page. With
+   0.16.1 it only made React say once that a container was missing. With 0.17.0
+   it goes further: it asks the dashboard's own routes (a 404 for each is
+   harmless), writes its colour theme `kiro-light` over `data-theme`, and puts
+   a notification region and an overlay root into the body, whose guide pill
+   says "not found" once its fetch has failed. Right before each picture, set
+   `data-theme` back to `light` and take everything but `#root` out of the body,
 4. replaces two parts of `@kirocrew/app-sdk` there: `useAppApi` answers from
    `fakeBackend`, with the data below given by path, and `useAppInfo` says the
    app's name and version. `ProjectPicker` stays the real one, closed,
@@ -212,8 +219,8 @@ nothing but this page with it.
 | Picture | Press, in this order | Ready when | Height, PNG |
 |---|---|---|---|
 | `live` | `tab-live`, then the card `[aria-label="Select ahk-developer: Subagent, Running"]` | `live-detail` says "Implement the CSV export" | 972, 864 |
-| `agents` | `tab-agents`, `agent-open-ahk-developer` | `agent-detail` shows the start of the prompt | 972, 864 |
-| `spend` | `tab-spend`, the `summary` in `spend-row-ahk-developer` | `spend-table` is there and the breakdown is open | 1008, 896 |
+| `agents` | `tab-agents`, `agent-open-ahk-developer` | `agent-detail` shows the start of the prompt | 1089, 968 |
+| `spend` | `tab-spend`, the `summary` in `spend-row-ahk-developer` | `spend-table` is there and the breakdown is open | 1098, 976 |
 | `edit` | `tab-agents`, `agent-open-ahk-developer`, `agent-edit` | `agent-form` is there | 1080, 960 |
 | `kit` | `tab-kit`, `kit-select-missing` | `kit-plan-ahk-quality` is there, `kit-install` can be pressed | 1008, 896 |
 | `install` | `tab-kit`, `kit-select-missing`, `kit-see-files` | as for `kit` | 972, 864 |
@@ -226,7 +233,9 @@ follow it), which comes later than the page, and until the fonts are in
 
 *Right before each picture:*
 
-1. Scroll `.ahk-page` to its top, except for `install`.
+1. Scroll `.ahk-page` to its top, except for `install`. With 0.17.0, first put
+   `data-theme` back to `light` and take the dashboard's own elements out of the
+   body (step 3 above), and again before the dark one.
 2. Take the focus off (`document.activeElement.blur()`), set `scrollLeft` of every
    `input` to 0 (the form opens with its first field scrolled to the end), and
    move the mouse to the lower left corner.
@@ -308,7 +317,10 @@ its name, description and tools, the state `missing`, `exists` false, and the
 file's own text as `content`.
 
 `/factory/requests` and `/factory/status`: those of the two pictures of the
-factory, steps 2 and 3 below. They give the 2 in the menu.
+factory, steps 2 and 3 below. They give the 2 in the menu. The page also asks
+`/factory/qa` for that number and the dashboard's `/api/approvals`; it copes
+when they throw, and an empty list for each (`{now, runs: []}` and `[]`) keeps
+the console quiet.
 
 *Afterwards* look at all twelve, and check that
 
@@ -333,7 +345,8 @@ take them again:
 
 1. Serve the committed `ui/dist/index.mjs` from a small server on `127.0.0.1`,
    with the styles, fonts and components of an installed Kiro Crew, read from
-   its own files (it was 0.16.1). The server used for these is not kept here;
+   its own files (0.16.1, then 0.17.0 with the two steps above for its start).
+   The server used for these is not kept here;
    `qa/preview/serve.py` does the same today with a theme sheet and SDK stand-in
    of its own and the backend's answers. Ask no running app for anything.
 2. Answer the page's calls with `fakeBackend` in `ui/test/sample.ts` and the

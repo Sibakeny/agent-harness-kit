@@ -170,6 +170,7 @@ EVENT_KINDS = (
     "intake_started",
     "intake_done",
     "plan_done",
+    "plan_empty",  # the plan lists no unit: nothing to build, and a person decides
     "plan_check_ready",
     "plan_check_not_ready",
     "approved",
@@ -216,6 +217,7 @@ ATTENTION_REASONS = (
     "ci_red_repeatedly",
     "review_not_ready_twice",
     "plan_not_ready_twice",
+    "plan_has_no_units",
     "verify_failed_repeatedly",
     "run_failed_repeatedly",
     "awaiting_tool_approval",

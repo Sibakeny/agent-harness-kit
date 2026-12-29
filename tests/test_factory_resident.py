@@ -178,6 +178,7 @@ class Trees:
         self.made: list[tuple[str, str]] = []
         self.there: set[tuple[str, str]] = set()
         self.heads: dict[str, str] = {}  # what is pushed
+        self.local: dict[str, str] = {}  # what each unit's worktree is at, as the role that gets the pull request ready leaves it
         self.problem: str | None = None
         self.catches_up = True  # whether the factory's own merge of the default branch goes through, or a role has to do it
         self.pushes_nothing_new = False  # a role's push that leaves the branch where it was
@@ -256,7 +257,7 @@ class Trees:
     def catch_up(self, request_id: str, unit_id: str, branch: str, head: str) -> str | None:
         if not self.catches_up or self.heads.get(branch) != head:
             return None
-        new = self.push(request_id, unit_id, branch)
+        new = self.heads[branch] = self.local[branch] = f"{len(self.world.pushes) + 1:040x}"  # the merge commit, pushed
         self.world.pushed_by_the_factory(branch, new)
         self.caught.append((unit_id, head, new))
         return new
@@ -283,10 +284,25 @@ class Trees:
     def commit(self, request_id: str, unit_id: str, branch: str, stage: str) -> None:
         pass
 
-    def push(self, request_id: str, unit_id: str, branch: str) -> str:
-        if not (self.pushes_nothing_new and branch in self.heads):
-            self.heads[branch] = f"{len(self.world.pushes) + 1:040x}"
-        return self.heads[branch]
+    def prepared(self, request_id: str, unit_id: str, branch: str) -> str:
+        """The commit the role that gets the pull request ready leaves the worktree's branch at: a new one, or the pushed one when the
+        role found nothing to take in or build."""
+        if self.pushes_nothing_new and branch in self.heads:
+            self.local[branch] = self.heads[branch]
+        else:
+            self.local[branch] = f"{len(self.world.pushes) + 1:040x}"  # the name the next push gets, as the tests count on
+        return self.local[branch]
+
+    def push(self, request_id: str, unit_id: str, branch: str, head: str) -> str | None:
+        """The factory's push of the unit's branch, at the commit `pr.json` names: GitHub takes it when it is the worktree's."""
+        if head != self.local.get(branch):
+            return "pr.json does not name the commit the worktree's branch points at"
+        if self.heads.get(branch) == head:  # nothing new: GitHub's branch stays where it is, and its checks say what the world says now
+            self.world.checks_run(branch, head)
+            return None
+        self.heads[branch] = head
+        self.world.pushed_by_the_factory(branch, head)
+        return None
 
 
 class Store(MemoryStore):
@@ -350,6 +366,7 @@ class World:
         self.points: list[str] = []
         self.die_at: int | None = None
         self.checks = "green"
+        self.checks_of: dict[str, str] = {}  # what the checks of one branch's heads say, when not what `checks` says
         self.pushes: list[tuple[str, str]] = []
         self.logged: list[str] = []
         self.cost_of = zero_cost
@@ -492,10 +509,15 @@ class World:
     def outcome(self, action_id: str):
         return next((outcome for outcome in self.store.outcomes() if outcome.action_id == action_id), None)
 
+    def checks_run(self, branch: str, head: str) -> None:
+        """What the checks of a head say once they ran: what the world says of the branch, or of every branch."""
+        verdict = self.checks_of.get(branch, self.checks)
+        self.hub.set_checks(head, verdict, ("unit tests",) if verdict == "red" else (), total=2)
+
     def pushed_by_the_factory(self, branch: str, head: str) -> None:
         """What GitHub does when the factory pushes a unit's branch: the pull request's head follows at once, and the checks run."""
         self.pushes.append((branch, head))
-        self.hub.set_checks(head, self.checks, ("unit tests",) if self.checks == "red" else (), total=2)
+        self.checks_run(branch, head)
         for number, named in self.hub.pr_branches.items():
             if named == branch and self.hub.prs[number].merged_sha is None:
                 self.hub.push(number, head)
@@ -532,12 +554,9 @@ class World:
         }[stage]
         if stage in ("implement", "fix"):
             self.trees.commit(request_id, unit_id, self._branch(request_id, unit_id), stage)
-        if stage == "prepare_pr":
+        if stage == "prepare_pr":  # the role leaves the branch at a commit and names it; the factory pushes it once the run is in form
             branch = self._branch(request_id, unit_id)
-            head = self.trees.push(request_id, unit_id, branch)
-            self.pushes.append((branch, head))
-            self.hub.set_checks(head, self.checks, ("unit tests",) if self.checks == "red" else (), total=2)
-            files[f"units/{unit_id}/pr.json"] = {"branch": branch, "head": head}
+            files[f"units/{unit_id}/pr.json"] = {"branch": branch, "head": self.trees.prepared(request_id, unit_id, branch)}
         assert here.is_dir() or unit_id == "-"
         for name, content in files.items():
             (home / name).write_text(content if isinstance(content, str) else json.dumps(content), encoding="utf-8")
@@ -2037,6 +2056,25 @@ class AttentionTests(unittest.TestCase):
         for _ in range(3):
             world.tick()
         self.assertEqual(len(world.host.runs), started)  # nothing goes on before the person says so
+
+    def test_a_plan_with_no_unit_stops_at_once_and_is_planned_again_on_resume(self):
+        """A request that asks for nothing in the repository: the planner leaves no unit, and no retry would find one. A person reads
+        plan.md and cancels, or changes the issue and resumes; resuming plans again from the design on, with the same text too."""
+        world = World(self, units=[])
+        world.ask()
+        self.stopped(world, "plan_has_no_units", None)
+        stages = lambda: [label.rsplit("/", 1)[0] for label in world.host.labels()]  # noqa: E731
+        self.assertEqual(stages(), ["-/intake", "-/design_plan", "-/split"])  # once each, no retry
+        self.assertEqual((world.request.resume_to, world.request.stage_failures, world.kinds()[-1]), ("planning", 0, "plan_empty"))
+        self.assertIn("units.json lists no unit", world.request.attention.detail)
+        world.press("resume", world.request.id)
+        world.until_state("planning")  # planned again, from the design on, and the same text stops it the same way
+        self.stopped(world, "plan_has_no_units", None)
+        self.assertEqual(stages(), ["-/intake", "-/design_plan", "-/split", "-/design_plan", "-/split"])
+        world.units = UNITS
+        world.press("resume", world.request.id)
+        world.until_state("awaiting_approval")
+        self.assertEqual(len(world.request.plan_units), len(UNITS))
 
     def test_checks_that_stay_red(self):
         world = self.building(max_ci_red=2)
@@ -3894,8 +3932,8 @@ class MergeTests(unittest.TestCase):
 
                 world.host.scripts["u1/prepare_pr"] = [another]
                 world.until_state("needs_attention")
-                self.assertIn("pr.json does not name the commit", world.request.attention.detail)
-                self.assertEqual(world.hub.prs, {})
+                self.assertIn("pr.json does not name", world.request.attention.detail)
+                self.assertEqual((world.hub.prs, world.pushes), ({}, []))  # and nothing was pushed for it
 
 
 class ChecksTests(unittest.TestCase):
@@ -4757,13 +4795,9 @@ class OnceATickTests(unittest.TestCase):
         each head's checks are read once, by `_checks` or by `_merge`."""
         world = self.approved()
         counted = self.counting(world)
+        world.checks_of[f"factory/{world.request.id}-u1-store"] = "pending"  # the head the factory pushes for u1 gets pending checks, u2's green
         for _ in range(80):
-            now = self.states(world)
-            if now.get("u1") == "verifying":
-                world.checks = "pending"  # the head u1 pushes next gets pending checks
-            if now.get("u2") == "verifying":
-                world.checks = "green"
-            if now == {"u1": "awaiting_ci", "u2": "reviewing"}:
+            if self.states(world) == {"u1": "awaiting_ci", "u2": "reviewing"}:
                 break
             world.tick()
         self.assertEqual(self.states(world), {"u1": "awaiting_ci", "u2": "reviewing"})
@@ -5771,10 +5805,15 @@ class GitTrees(Worktrees):
         self.git(tree, "add", f"{unit_id}.txt")
         self.git(tree, "commit", "--quiet", "-m", unit_id)
 
-    def push(self, request_id: str, unit_id: str, branch: str) -> str:
-        tree = self.path(request_id, unit_id)
-        self.git(tree, "push", "--quiet", "origin", branch)
-        return self.git(tree, "rev-parse", "HEAD")
+    def prepared(self, request_id: str, unit_id: str, branch: str) -> str:
+        """The commit the role that gets the pull request ready leaves the worktree at; it does not push, the factory does."""
+        return self.git(self.path(request_id, unit_id), "rev-parse", "HEAD")
+
+    def push(self, request_id: str, unit_id: str, branch: str, head: str) -> str | None:
+        problem = super().push(request_id, unit_id, branch, head)
+        if problem is None and (branch, head) not in self.world.pushes:
+            self.world.pushed_by_the_factory(branch, head)
+        return problem
 
     def catch_up(self, request_id: str, unit_id: str, branch: str, head: str) -> str | None:
         new = super().catch_up(request_id, unit_id, branch, head)

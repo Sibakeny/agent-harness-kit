@@ -134,6 +134,16 @@ class SessionsTest(unittest.TestCase):
     def test_a_number_no_process_id_can_be_is_not_alive(self):
         self.assertFalse(activity.pid_alive(10**30))
 
+    def test_on_windows_no_process_is_probed_and_every_id_counts_as_alive(self):
+        # `os.kill(pid, 0)` ends the process on Windows, so the question is not asked there (the store's review of 0.1.0).
+        def never(pid, sig):
+            raise AssertionError("os.kill was called")
+
+        with mock.patch.object(activity, "WINDOWS", True), mock.patch.object(activity.os, "kill", never):
+            self.assertTrue(activity.pid_alive(4242))
+            self.assertFalse(activity.pid_alive(0))
+            self.assertFalse(activity.pid_alive(-1))
+
     def test_kinds_and_parent_keys(self):
         self.assertEqual(activity.kind_of("cron_230dc771_0a8bccdb"), "cron")
         self.assertEqual(activity.kind_of("dashboard_member-mate.memory"), "other")

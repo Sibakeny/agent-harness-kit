@@ -100,11 +100,13 @@ export const AgentList = forwardRef<HTMLDivElement, AgentListProps>(function Age
                 const state = stateOf(row, words)
                 return (
                   <tr key={`${row.origin}:${row.name}`} aria-selected={isSelected(row)} data-testid={`agent-row-${row.name}`}>
-                    <td className="ahk-nowrap">
-                      <Avatar name={row.name} size="small" />
-                      <button type="button" className="ahk-rowbtn" onClick={() => onSelect(row)} aria-current={isSelected(row) ? 'true' : undefined} data-testid={`agent-open-${row.name}`}>
-                        {row.name}
-                      </button>
+                    <td className="ahk-name">
+                      <span className="ahk-named">
+                        <Avatar name={row.name} size="small" />
+                        <button type="button" className="ahk-rowbtn" onClick={() => onSelect(row)} aria-current={isSelected(row) ? 'true' : undefined} data-testid={`agent-open-${row.name}`}>
+                          {row.name}
+                        </button>
+                      </span>
                     </td>
                     <td className="ahk-nowrap">
                       <Badge variant={state.variant} data-testid={`agent-state-${row.name}`}>
@@ -112,7 +114,7 @@ export const AgentList = forwardRef<HTMLDivElement, AgentListProps>(function Age
                       </Badge>
                     </td>
                     <td className="ahk-origin">{words.origin[row.origin] ?? row.origin}</td>
-                    {/* A name stays whole: a long one breaks between its words only (at a hyphen), and the table scrolls in its frame when it must. */}
+                    {/* A model's name stays whole; an agent's name (above) breaks after a hyphen when the table must fit, and the table scrolls in its frame when even that is not enough. */}
                     <td className="ahk-model">{row.model ? <span className="ahk-chip ahk-mono">{row.model}</span> : null}</td>
                     <td className="ahk-nowrap">{when(row.last_active, words)}</td>
                     <td className="ahk-num">{row.run_count}</td>

@@ -102,12 +102,18 @@ class BriefTests(unittest.TestCase):
             self.assertIn("The last line is the word of the first line once more, and nothing else. Write nothing after it: a report that can be read in two ways is thrown away.", text_of(stage))
         self.assertIn(f"The second line of the report is `Head: {'1' * 40}`, the commit you were handed; the last line is still the verdict alone.", text_of("review"))
 
-    def test_who_works_on_code_is_kept_in_the_worktree_and_away_from_the_default_branch(self):
+    def test_who_works_on_code_is_kept_in_the_worktree_and_nobody_pushes(self):
+        # A role's own push is refused on a machine that keeps agents from publishing, so the factory pushes the unit's branch itself.
         for stage in ("implement", "fix", "verify", "security", "prepare_pr"):
             self.assertIn(f"Work only inside the worktree {TREE}.", text_of(stage))
-            self.assertIn("never push to main", text_of(stage))
-        self.assertIn(f"git push origin {BRANCH}", text_of("prepare_pr"))
-        self.assertIn("Never force a push", text_of("prepare_pr"))
+            self.assertIn("do not push: the factory pushes a unit's branch itself, and nothing reaches main but a merged pull request", text_of(stage))
+        text = text_of("prepare_pr")
+        self.assertIn("The factory pushes the branch, opens the pull request and merges it; you do none of these.", text)
+        self.assertIn(f"3. Commit everything: `git status` is clean at the end, and the worktree is still on {BRANCH}. The factory pushes that branch at your last commit once this stage ends; do not push it yourself.", text)
+        self.assertIn(f"Never rewrite a commit that origin/{BRANCH} holds: the factory's push is not forced, and GitHub would refuse it.", text)
+        for stage in STAGES:
+            with self.subTest(stage):
+                self.assertNotIn("git push", text_of(stage))
 
     def test_every_role_is_told_that_this_text_is_the_whole_task_and_who_merges(self):
         for stage in STAGES:
@@ -116,7 +122,7 @@ class BriefTests(unittest.TestCase):
                     text = text_of(stage, writes)
                     self.assertIn("This text is the whole of your task.", text)
                     self.assertIn("a memory or a lesson you were given says something else, follow this text", text)
-                    self.assertIn("Never open a pull request, never merge one, and never push to main", text)
+                    self.assertIn("Never push, never open a pull request and never merge one: pushing, opening and merging are the factory's own work", text)
 
     def test_who_commits_writes_no_word_that_closes_an_issue(self):
         for stage in STAGES:
@@ -137,14 +143,14 @@ class BriefTests(unittest.TestCase):
         for old in ("one after the other", "on top of the merged ones"):
             self.assertNotIn(old, text)
 
-    def test_the_default_branch_is_merged_in_and_a_red_check_is_pushed(self):
+    def test_the_default_branch_is_merged_in_and_a_red_check_goes_on_all_the_same(self):
         text = text_of("prepare_pr")
         self.assertIn("then merge origin/main", text)
         self.assertIn(
             "When the rebase or a merge has conflicts, resolve them so that both changes stay. "
             "Say in pr-body.md that there were conflicts, in which files, and how you resolved them.\n", text,
         )
-        self.assertIn("When a test fails, push all the same and say in pr-body.md which one fails", text)
+        self.assertIn("When a test fails, go on all the same and say in pr-body.md which one fails", text)
 
     def test_all_of_the_checks_run_once_in_verify_and_the_ci_runs_them_again(self):
         # Before, implement, verify, prepare_pr and CI each ran all of the project's checks, and fix once more: 5 to 7 minutes each time.
@@ -166,12 +172,12 @@ class BriefTests(unittest.TestCase):
                 self.assertEqual("run it yourself" in text_of(stage), stage == "verify")  # the one run of all of them
         self.assertIn("passed is true only when everything passed", text_of("verify"))  # what sends a unit whose checks fail to fixing
         text = text_of("prepare_pr")
-        self.assertIn("2. Do not run the project's checks: verification.md has their result, and the pull request's CI runs them again on what you push.", text)
+        self.assertIn("2. Do not run the project's checks: verification.md has their result, and the pull request's CI runs them again on what the factory pushes.", text)
         self.assertNotRegex(text, r"[Rr]un the project's checks as")
         self.assertIn("Build and commit what the project keeps built in the repository, if anything", text)
         self.assertIn("Only when you resolved a conflict, run the tests that cover the files you resolved.", text)
         self.assertIn("1. When `git status` shows files that an earlier stage built and did not commit, commit them first; do not drop them. Then `git fetch origin`.", text)
-        self.assertIn("When the build fails, push all the same and say in pr-body.md that it failed and what it printed: CI catches it.", text)
+        self.assertIn("When the build fails, go on all the same and say in pr-body.md that it failed and what it printed: CI catches it.", text)
 
     def test_the_reviewer_reads_whether_the_checks_pass_from_ci_and_the_verification(self):
         for name in ("units/u1/pr-body.md", "units/u1/verification.md"):
@@ -180,7 +186,7 @@ class BriefTests(unittest.TestCase):
         text = text_of("review")
         self.assertIn(f"- {FOLDER}/units/u1/pr-body.md", text)
         self.assertIn("Whether the checks pass, read from ci.txt and verification.md.", text)
-        self.assertIn("the role that took it in and pushed ran no checks, and CI is what checked what it pushed", text)
+        self.assertIn("the role that took it in ran no checks, and CI is what checked what the factory pushed", text)
         self.assertIn("When ci.txt is green and verification.md says that all passed, the checks are no finding.", text)
         self.assertIn("When ci.txt is red, when verification.md has a failure, or when pr-body.md says that a test failed after a conflict was resolved or that the build failed, the verdict is NOT-READY", text)
         self.assertNotIn("ran the checks again", text)
