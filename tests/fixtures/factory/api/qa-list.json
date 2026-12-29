@@ -114,7 +114,23 @@
             }
           }
         ],
-        "verdicts": [],
+        "verdicts": [
+          {
+            "stage": "qa_function",
+            "verdict": "READY",
+            "summary": "All checks pass; the three flows of the recipe were driven and passed."
+          },
+          {
+            "stage": "qa_security",
+            "verdict": "READY",
+            "summary": "No secret in the tree or in the commits; the audit is clean; no permission changed."
+          },
+          {
+            "stage": "qa_release",
+            "verdict": "READY",
+            "summary": "Version, release notes and the built files agree with the change; the checks of the head are green."
+          }
+        ],
         "verdict": null,
         "attention": {
           "reason": "cost_ceiling",
@@ -146,7 +162,7 @@
         {
           "stage": "qa_function",
           "state": "finished",
-          "verdict": null,
+          "verdict": "READY",
           "attempt": 1,
           "status": "finished",
           "started_at": 1798000122.0,
@@ -157,7 +173,7 @@
         {
           "stage": "qa_security",
           "state": "finished",
-          "verdict": null,
+          "verdict": "READY",
           "attempt": 1,
           "status": "finished",
           "started_at": 1798000122.0,
@@ -168,7 +184,7 @@
         {
           "stage": "qa_release",
           "state": "finished",
-          "verdict": null,
+          "verdict": "READY",
           "attempt": 1,
           "status": "finished",
           "started_at": 1798000122.0,

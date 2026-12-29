@@ -100,6 +100,7 @@ from .model import (
     Outcome,
     QaRun,
     QaSource,
+    QaVerdict,
     QaWait,
     Request,
     RunRef,
@@ -1150,7 +1151,22 @@ class Resident:
         elif run.stage != "prepare_pr":
             for name in outputs:
                 runner.mark_as_data(self._folder(request) / name, self._write)
+        if isinstance(request, QaRun):
+            request = self._with_verdict(request, run.stage)  # on the record from now, not only when the phase closes
         self._save(self._with(request, run, status="finished", ended_at=self.now, outputs=outputs, note=note or "ended with its outputs in form"))
+
+    def _with_verdict(self, run: QaRun, stage: str) -> QaRun:
+        """The QA run with the verdict and summary of the report a stage just left in form, in place of the stage's earlier one, so the
+        page says READY or NOT-READY while the phase's other stages still run. The phase-close event reads the reports again and
+        replaces the phase's entries (`machine._verdicts`)."""
+        folder = self._left_in(run, stage)
+        try:
+            summary = self.redact.line(runner.summary(stage, folder), runner.SUMMARY_LIMIT)
+            given = QaVerdict(stage, runner.verdict(stage, folder, None), summary or "(no summary)")
+        except NotInForm:
+            return run  # `_check` passed, so this does not happen; the phase close reads the report again anyway
+        kept = {one.stage: one for one in run.verdicts if one.stage != stage} | {stage: given}
+        return dataclasses.replace(run, verdicts=tuple(kept[one] for one in QA_STAGES if one in kept))
 
     def _keep_answer(self, request: Tracked, run: StageRun) -> None:
         """What a role without a pen answered, as the file its stage leaves."""
@@ -2042,7 +2058,7 @@ class Resident:
                 verdicts.append({"stage": stage, "verdict": runner.verdict(stage, folder, None), "summary": summary or "(no summary)"})
             except NotInForm as problem:
                 # What a finished stage left was changed or taken away since. The stage is done again, and it counts as a failure.
-                spoiled = self._with(run, last, status="failed", note=str(problem))
+                spoiled = dataclasses.replace(self._with(run, last, status="failed", note=str(problem)), verdicts=tuple(one for one in run.verdicts if one.stage != stage))
                 self._save(self._apply(spoiled, "run_failed", "factory", detail=f"{stage}, attempt {last.attempt}: {problem}", run=last.id))
                 return
         after = self._apply(run, "checking_done" if run.state == "checking" else "judging_done", "factory", verdicts=verdicts)

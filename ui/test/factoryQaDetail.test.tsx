@@ -346,7 +346,7 @@ describe('QaDetail', () => {
     const now = Date.parse(detail.now) / 1000
     const at = (stage: QaStage['stage'], over: Partial<QaStage>): QaStage => ({ stage, state: 'not_yet', verdict: null, attempt: 0, status: null, started_at: null, ended_at: null, waiting: null, waiting_since: null, ...over })
     const running = example<QaDetailAnswer>('qa-detail.json')
-    running.run = { ...detail.run, id: 'qa-000000000009', state: 'checking', verdict: null, attention: null, verdicts: [{ stage: 'qa_security', verdict: 'READY', summary: 'Nothing leaks.' }] }
+    running.run = { ...detail.run, id: 'qa-000000000009', state: 'checking', verdict: null, attention: null, verdicts: [{ stage: 'qa_security', verdict: 'READY', summary: 'Nothing leaks.' }, { stage: 'qa_acceptance', verdict: 'NOT-READY', summary: 'Of the run before.' }] }
     running.run.runs = detail.run.runs.slice(0, 1).map((one) => ({ ...one, status: 'running', ended_at: null, started_at: now - 540 }))
     running.has_report = false
     running.board = [
@@ -369,6 +369,10 @@ describe('QaDetail', () => {
     expect(screen.queryByTestId('factory-qa-stage-why-qa_function')).toBeNull()
     expect(screen.getByTestId('factory-qa-stage-qa_acceptance').textContent).toContain(ja.runStatus.timed_out) // how it ended, beside the one word
     expect(text('factory-qa-stage-verdict-qa_security')).toBe('READY（出せる）')
+    expect(text('factory-qa-stage-summary-qa_security')).toBe('Nothing leaks.')
+    // A verdict on record beside a stage that is not finished (done again after a failure) is not shown.
+    expect(text('factory-qa-stage-verdict-qa_acceptance')).toBe(ja.qa.noSummary)
+    expect(text('factory-qa-stage-summary-qa_acceptance')).toBe(ja.qa.noSummary)
     // The Now box: the role that runs with its time, the two stages that wait with their reasons.
     expect(screen.getByTestId('factory-qa-detail-now-running').querySelectorAll('li')).toHaveLength(1)
     expect(text('factory-qa-detail-now-run-qa_function')).toBe('QA: 動くか（ahk-quality、始めてから 9 分）')

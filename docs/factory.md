@@ -831,7 +831,7 @@ cd <app>/backend && python3 -m factory.resident --data <app>/data --repo owner/n
 
 - コードは `backend/factory/machine.py` の `QA_TRANSITIONS`。`apply_qa(run, event, settings)` が `apply` と同じ決まりで 1 つの出来事を当てる（表に無い組み合わせ、条件の成り立たない行、起こす者の違う出来事は `IllegalTransition`）。`state_since`、`stage_failures`、`stages_due`、`run_started`、再開で数を 0 に戻す規則は、依頼の物をそのまま使う（§2.3、§2.4）。
 - **head に固定。** PR に新しい push が来ても、実行は止まらず、変わらない。報告は検分した head を名指す。新しい head を見るのは、人がラベルを付け直した時だけ。
-- 足す出来事は 4 つ: `qa_started`、`checking_done`、`judging_done`、`qa_cancelled`（人と GitHub）。`checking_done` と `judging_done` は、その段の判定を `data.verdicts`（`[{stage, verdict, summary}]`。工場が 5 つの報告から読む）に持ち、`apply_qa` がそれを `QaRun.verdicts` に写して、2 つ目で総合の判定を決める。GitHub の `qa_cancelled` は `data.merged: false` を持つ（条件 `pr_closed_unmerged`）。ほかは依頼と共通: `run_failed`、`run_timed_out`、`run_blocked_on_approval`、`unattended_not_possible`、`model_unavailable`、`cost_ceiling_reached`、`resumed`。止まる理由も共通で、新しい物は無い: `run_failed_repeatedly`、`awaiting_tool_approval`、`unattended_not_possible`、`model_unavailable`、`cost_ceiling`。人ができる事は §2.4 の表のまま（「再開」「取り消し」）。
+- 足す出来事は 4 つ: `qa_started`、`checking_done`、`judging_done`、`qa_cancelled`（人と GitHub）。`checking_done` と `judging_done` は、その段の判定を `data.verdicts`（`[{stage, verdict, summary}]`。工場が 5 つの報告から読む）に持ち、`apply_qa` がそれを `QaRun.verdicts` に写して、2 つ目で総合の判定を決める。常駐プロセスは、工程の実行が形どおりに終わった時にも、その報告の判定と要約を `QaRun.verdicts` に書く（`resident._with_verdict`。§17.15）ので、段が閉じる前から盤と詳細に出る。段の出来事は、閉じる時に読み直した物でその段の分を置き換える。GitHub の `qa_cancelled` は `data.merged: false` を持つ（条件 `pr_closed_unmerged`）。ほかは依頼と共通: `run_failed`、`run_timed_out`、`run_blocked_on_approval`、`unattended_not_possible`、`model_unavailable`、`cost_ceiling_reached`、`resumed`。止まる理由も共通で、新しい物は無い: `run_failed_repeatedly`、`awaiting_tool_approval`、`unattended_not_possible`、`model_unavailable`、`cost_ceiling`。人ができる事は §2.4 の表のまま（「再開」「取り消し」）。
 - 数え方は §2.3 と同じ: `stage_retries`、`start_retries`、`machine.MAX_UNCOUNTED`、役のせいでない終わり。時間の上限は `qa_stage_timeout_seconds`、費用の上限は `qa_cost_ceiling_usd`（§17.8）。
 - `qa_cancelled` は、人からでも GitHub からでも、その実行の生きている役を、止められる始め方（`Launcher.stops_runs`）なら Kiro Crew に止めるよう頼む。依頼の取り消しと同じ: 先に記録、次に `_stop`（§7 手順 4）。止まるまで `cursor` の `watch` で見張り、その間は `timed_out_run_still_alive` を出す。
 
@@ -1006,9 +1006,9 @@ worktree が作れなかった回（GitHub が答えない、commit が取れな
 
 一覧と詳細が「本当に動いているか」を一目で言えるようにする。盤の 5 工程それぞれに、どこまで来たか、動いているなら何分、待っているなら何を待っているかを出し、工場自身が生きているかを同じ画面で言う。
 
-**記録。** 常駐プロセスは、起動すべき工程（`stages_due`）を起動しなかった時、その理由を実行に書く: `QaRun.waits`（工程ごとに 1 つの `QaWait(stage, reason, since)`。§17.9 手順 5 の判断の場所で書く）。同じ理由が続く間は `since` を動かさず、保存もしない。工程を起動した時（`StageRun` を書く時）に、その工程の分を消す。状態が変わった時（段が閉じた、要注意になった、取り消し・報告済みの終端）は全部消す（`machine.apply_qa`）: 待っていたのは前の状態の工程で、再開や次の段では新しく書く。起動を断られた理由（`Busy.wait`: Kiro Crew 自身か、アプリのバックエンド）は tick の間覚えておき、同じ tick の後の工程にも同じ理由を書く。既定ブランチを見る手順が GitHub 以外の理由で失敗した tick（警告 `request_step_failed`）には何も書かず、前の理由が残る。これより前の `state.json` は `waits` 無しで読める（`disk_store._load` が空を補う）。依頼の工程には、まだ書かない。
+**記録。** 常駐プロセスは、起動すべき工程（`stages_due`）を起動しなかった時、その理由を実行に書く: `QaRun.waits`（工程ごとに 1 つの `QaWait(stage, reason, since)`。§17.9 手順 5 の判断の場所で書く）。同じ理由が続く間は `since` を動かさず、保存もしない。工程を起動した時（`StageRun` を書く時）に、その工程の分を消す。状態が変わった時（段が閉じた、要注意になった、取り消し・報告済みの終端）は全部消す（`machine.apply_qa`）: 待っていたのは前の状態の工程で、再開や次の段では新しく書く。起動を断られた理由（`Busy.wait`: Kiro Crew 自身か、アプリのバックエンド）は tick の間覚えておき、同じ tick の後の工程にも同じ理由を書く。既定ブランチを見る手順が GitHub 以外の理由で失敗した tick（警告 `request_step_failed`）には何も書かず、前の理由が残る。これより前の `state.json` は `waits` 無しで読める（`disk_store._load` が空を補う）。依頼の工程には、まだ書かない。判定も段を待たずに書く: 工程の実行が形どおりに終わった時（`_ended`）、報告の判定と要約を `QaRun.verdicts` に置く（§17.4）。段を閉じる時に報告が形を失っていた工程は、`run_failed` と共に判定を外す。
 
-**口。** `QaRow` と `QaDetail` に `board`（`QaStage` の 5 つ、盤の順）を足す: `stage`、`state`（下の表）、`verdict`（報告が形を満たした時から）、`attempt`（記録にある実行の数。無ければ 0）、`status`（最後の実行の `StageRun.status`）、`started_at`、`ended_at`（最後の実行の）、`waiting`（待つ理由。`state` が `waiting` で、常駐プロセスが書いた時だけ）、`waiting_since`。`api._board` が記録だけから出す。TypeScript は `QaStage`、`QaWait`、`QA_STAGE_STATES`、`QA_WAIT_REASONS`。
+**口。** `QaRow` と `QaDetail` に `board`（`QaStage` の 5 つ、盤の順）を足す: `stage`、`state`（下の表）、`verdict`（実行が形どおりに終わった時から。段が閉じるのを待たない。最後の実行が `finished` の時だけ出し、やり直しの横に古い判定を出さない）、`attempt`（記録にある実行の数。無ければ 0）、`status`（最後の実行の `StageRun.status`）、`started_at`、`ended_at`（最後の実行の）、`waiting`（待つ理由。`state` が `waiting` で、常駐プロセスが書いた時だけ）、`waiting_since`。`api._board` が記録だけから出す。TypeScript は `QaStage`、`QaWait`、`QA_STAGE_STATES`、`QA_WAIT_REASONS`。
 
 | `state` | いつ | 画面の印 |
 |---|---|---|
@@ -1016,7 +1016,7 @@ worktree が作れなかった回（GitHub が答えない、commit が取れな
 | `waiting` | 今の状態の工程で、`state_since` 以降に `finished` の実行が無く、生きている実行も無い | 白抜きの印と、待つ理由の一語（理由が無ければ「次の見回りで」） |
 | `starting` | 最後の実行が `starting`（Kiro Crew に頼み、開始の許可か空きを待つ） | 塗った印と「開始待ち」 |
 | `running` | 最後の実行が `running` | 塗った印と、始めてからの時間（5 秒ごとに読み直す） |
-| `finished` | 判定が在る、または最後の実行が `state_since` 以降に `finished` | 判定の言葉。判定がまだなら「終了」 |
+| `finished` | 最後の実行が `finished` で、判定が在るか、`state_since` 以降に始まった | 判定の言葉（READY か NOT-READY）。判定が記録に無ければ「終了」（この版より前の記録だけ） |
 | `failed` | 最後の実行が失敗・時間切れなどで終わり、工程がもう起動すべきでない（実行が要注意か終端） | 危険色の印と、実行の状態の言葉 |
 
 待つ理由は、コードが見分けている物だけ。判断の順に:

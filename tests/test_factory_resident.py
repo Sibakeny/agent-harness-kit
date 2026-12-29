@@ -25,7 +25,7 @@ import backend_path  # noqa: F401
 import kit
 from factory import api, machine, resident, runner, starts, texts
 from factory.disk_store import DiskStore
-from factory.model import QA_STAGE_NAMES, STAGES, Action, Cost, QaWait, Settings, empty_state
+from factory.model import QA_STAGE_NAMES, STAGES, Action, Cost, QaVerdict, QaWait, Settings, empty_state
 from factory.ports import MIRROR_WRITES, STATE_MOVING_WRITES, BranchProtection, FakeGitHub, GitHubError, WriteBudget, WriteDeferred, zero_cost
 from factory.redact import Redactor
 from factory.store import RECORD, MemoryStore, StaleState
@@ -976,6 +976,31 @@ class QaTests(unittest.TestCase):
             self.assertEqual((world.qa.runs, "kiro_crew_busy" in world.status.warnings), ((), True))
         board = api.list_qa(world.store, zero_cost, world.now).runs[0].board
         self.assertEqual([(one.state, one.waiting, one.waiting_since) for one in board[:3]], [("waiting", "backend_not_taking", rounds[0])] * 3)
+
+    def test_a_finished_stage_has_its_verdict_on_record_before_its_phase_closes(self):
+        """A stage's verdict and summary go on the record as its run ends in form, so the marks and the table say READY or NOT-READY
+        while the phase's other stages still run. The board gives a verdict only beside a finished run; a report found spoiled when
+        the phase closes takes the stage's verdict off the record with the failure."""
+        world = self.ready(max_parallel_runs=1)
+        world.open_pr()
+        world.tick(work=False)  # `qa_function` takes the one place
+        world.host.work()  # and ends, READY
+        world.tick(work=False)  # collected; `qa_security` takes the place
+        run = world.qa
+        self.assertEqual((run.state, run.verdict), ("checking", None))
+        self.assertEqual(run.verdicts, (QaVerdict("qa_function", "READY", "SUMMARY-OF-qa_function"),))
+        board = [(one.stage, one.state, one.verdict) for one in api._board(run)]
+        self.assertEqual((board[0], board[2:]), (("qa_function", "finished", "READY"), [("qa_release", "waiting", None), ("qa_experience", "not_yet", None), ("qa_acceptance", "not_yet", None)]))
+        self.assertIn(board[1], [("qa_security", "starting", None), ("qa_security", "running", None)])
+        # The last report of the phase ends in form, but takes the first one away: the phase cannot close, the first stage is done again.
+        report = world.root / "qa" / run.id / runner.outputs_of("qa_function", None)[0]
+        world.host.scripts["-/qa_release"] = [lambda run_id: (world.host.complete(run_id, world.play(run_id)), report.unlink())]
+        world.until(lambda: any(one.stage == "qa_function" and one.status == "failed" for one in world.qa.runs))
+        self.assertEqual([(one.stage, one.verdict) for one in world.qa.verdicts], [("qa_security", "READY"), ("qa_release", "READY")])
+        self.assertIn(api._board(world.qa)[0].state, ("waiting", "starting", "running"))
+        world.until_qa("reported")
+        self.assertEqual([(one.stage, one.verdict) for one in world.qa.verdicts], [(stage, "READY") for stage in runner.OUTPUTS if STAGES[stage]["qa"]])
+        self.assertEqual([one.state for one in api._board(world.qa)], ["finished"] * 5)
 
     def test_a_look_at_the_default_branch_that_failed_is_no_mismatch_on_the_qa_page(self):
         """Only the two names of the default branch are `default_branch_mismatch`; GitHub not answering is `github_unreachable`; a look that

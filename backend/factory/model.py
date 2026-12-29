@@ -899,7 +899,7 @@ class QaRun:
     recipe: bool | None  # whether the default branch had `.factory/qa.md` when the worktree was made; None before that
     runs: tuple[StageRun, ...]
     events: tuple[Event, ...]
-    verdicts: tuple[QaVerdict, ...]  # one per stage whose report met its form, in board order
+    verdicts: tuple[QaVerdict, ...]  # one per stage whose last run left its report in form, in board order: written as the run ends, replaced as the phase closes
     verdict: str | None  # the whole run's: READY only when all five are; set when the run is reported
     attention: Attention | None
     stage_failures: int  # like a request's

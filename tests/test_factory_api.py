@@ -145,10 +145,13 @@ class ReadingTest(Refusals):
         self.assertEqual(board(checking), [("waiting", None, 0, None, None, None)] * 3 + [("not_yet", None, 0, None, None, None)] * 2)
         waits = (model.QaWait("qa_function", "one_at_a_time", NOW - 540), model.QaWait("qa_release", "no_place", NOW - 540))
         self.assertEqual(board(dataclasses.replace(checking, waits=waits))[:3], [("waiting", None, 0, None, "one_at_a_time", NOW - 540), ("waiting", None, 0, None, None, None), ("waiting", None, 0, None, "no_place", NOW - 540)])
-        # Two finished, one running; a reason written for a stage that is not due any more is not shown.
+        # Two finished with their verdicts on record, one running; a reason written for a stage that is not due any more is not shown.
         half = sample.qa_half_done(dataclasses.replace(received, waits=(model.QaWait("qa_security", "no_place", NOW - 1300),)), NOW)
-        self.assertEqual(board(half), [("running", None, 1, "running", None, None), ("finished", None, 1, "finished", None, None), ("finished", None, 1, "finished", None, None), ("not_yet", None, 0, None, None, None), ("not_yet", None, 0, None, None, None)])
+        self.assertEqual(board(half), [("running", None, 1, "running", None, None), ("finished", "READY", 1, "finished", None, None), ("finished", "READY", 1, "finished", None, None), ("not_yet", None, 0, None, None, None), ("not_yet", None, 0, None, None, None)])
         self.assertEqual([(one.started_at, one.ended_at) for one in api.list_qa(store_with(qa_runs=(half,)), zero_cost, NOW).runs[0].board[:3]], [(NOW - 540, None), (NOW - 1260, NOW - 960), (NOW - 1200, NOW - 900)])
+        # A stage done again shows no verdict beside its redo, whatever the record still holds of the run before.
+        redo = dataclasses.replace(half, runs=half.runs[:2] + (sample.qa_stage_run(half, "qa_release", NOW - 600, "failed", attempt=2),))
+        self.assertEqual(board(redo)[2], ("waiting", None, 2, "failed", None, None))
         # A run that waits for its start approval is starting; a phase closed gives its verdicts and makes the next phase due.
         starting = dataclasses.replace(checking, runs=(sample.qa_stage_run(checking, "qa_function", NOW - 100, "starting"),))
         self.assertEqual(board(starting)[0], ("starting", None, 1, "starting", None, None))
@@ -164,7 +167,7 @@ class ReadingTest(Refusals):
         for at in (NOW - 150, NOW - 100):
             stopped = machine.apply_qa(stopped, sample.event("run_failed", "factory", at, run=failed.id, detail="it broke"), sample.SETTINGS)
         self.assertEqual((stopped.state, board(stopped)[0]), ("needs_attention", ("failed", None, 1, "failed", None, None)))
-        self.assertEqual(board(sample.qa_stopped_for_cost(received)), [("finished", None, 1, "finished", None, None)] * 3 + [("not_yet", None, 0, None, None, None)] * 2)
+        self.assertEqual(board(sample.qa_stopped_for_cost(received)), [("finished", "READY", 1, "finished", None, None)] * 3 + [("not_yet", None, 0, None, None, None)] * 2)
         self.assertEqual(board(sample.qa_to_reported(received)), [("finished", "READY", 1, "finished", None, None)] * 5)
         self.assertEqual(board(sample.qa_to_reported(received, not_ready=("qa_release",)))[2], ("finished", "NOT-READY", 1, "finished", None, None))
 

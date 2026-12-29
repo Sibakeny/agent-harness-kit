@@ -1430,7 +1430,7 @@ const EN: FactoryWords = {
     earlier_run_alive: { short: 'earlier run', what: 'An earlier run of this stage is still alive, so no second one starts beside it.' },
     kiro_crew_unreachable: { short: 'Kiro Crew down', what: 'Kiro Crew cannot be reached. It starts on the first round that reaches it.' },
     no_place: { short: 'no place', what: 'Every place for a run at the same time is taken. It starts when one is free.' },
-    one_at_a_time: { short: 'its turn', what: 'Another QA run\'s "does it work" is running. The product and the browser run one at a time.' },
+    one_at_a_time: { short: 'other run first', what: 'Another QA run\'s "does it work" is running, and this one waits for it to end. The product and the browser run one at a time.' },
     retry_pause: { short: 'pause', what: 'The last start ended without beginning, so the factory waits a little before it tries again.' },
     backend_not_taking: { short: 'app backend', what: 'The app\'s backend did not take the start. The factory asks again on its next round.' },
   },

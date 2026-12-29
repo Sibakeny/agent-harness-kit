@@ -277,8 +277,8 @@ def _stages(run: QaRun) -> tuple[str, ...]:
 
 
 def _board(run: QaRun) -> tuple[QaStage, ...]:
-    """Where each of the five stages stands, read from the record alone: a live run is `starting` or `running`; a stage with a
-    verdict, or whose last run finished since the run entered its state, is `finished`; a stage the state runs and nothing finished
+    """Where each of the five stages stands, read from the record alone: a live run is `starting` or `running`; a stage whose last
+    run finished, with a verdict on record or since the run entered its state, is `finished`; a stage the state runs and nothing finished
     yet is `waiting`, with the reason the resident process wrote down, if it did; a stage whose last run ended otherwise and that is
     not due again (the run stopped, or is over) is `failed`; the rest is `not_yet`."""
     due = {stage for stage, _unit in machine.stages_due(run)}
@@ -287,7 +287,7 @@ def _board(run: QaRun) -> tuple[QaStage, ...]:
     for stage in QA_STAGES:
         runs = [one for one in run.runs if one.stage == stage]
         last = runs[-1] if runs else None
-        verdict = run.verdict_of(stage)
+        verdict = run.verdict_of(stage) if last is not None and last.status == "finished" else None  # none beside a redo of the stage
         if last is not None and last.status in ("starting", "running"):
             state = last.status
         elif verdict is not None or (last is not None and last.status == "finished" and last.started_at >= run.state_since):

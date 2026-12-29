@@ -320,10 +320,11 @@ export function QaDetail({ client, approvals = null, words, base, id, shown, onB
             </thead>
             <tbody>
               {board.map((stage) => {
-                const said = verdictsBy.get(stage)
                 const last = lastRun(stage)
                 const role = last?.role ?? (Object.hasOwn(STAGE_ROLE, stage) ? STAGE_ROLE[stage as Stage] : '')
                 const place = places.get(stage)
+                // The verdict on record is of a run that finished; a stage done again has none to show beside its redo.
+                const said = place === undefined || place.state === 'finished' ? verdictsBy.get(stage) : undefined
                 const why = place?.state === 'waiting' ? waitSays(place, words) : null
                 const elapsed = place ? elapsedText(place, nowSeconds, words) : null
                 return (
