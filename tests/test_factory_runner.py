@@ -1095,6 +1095,30 @@ class RedactTests(unittest.TestCase):
                 self.assertEqual(redact(f"値は{secret}です"), f"値は{MASK}です")
                 self.assertEqual(redact(f"値は{secret}"), f"値は{MASK}")
         self.assertEqual(redact("道は/Users/someone/x/です。道は/private/var/folders/zz/T/x です"), "道は~/x/です。道は<path> です")
+        # A flag and a scheme word too. The value has digits, as letters alone can read as a word.
+        value = "aB3dE6gH" * 3
+        touched = ("引数に--token Sを付けて実行した", "コマンドは--password S", "サーバー--token S", "引数は-u admin:S", "引数は--user admin:S", "認証はBearer Sです", "値Basic S")
+        apart = ("run with --token S now", "curl -u admin:S https://x.test", "header Bearer S sent")
+        for text in (*touched, *apart):
+            with self.subTest(text):
+                self.assertEqual(redact(_filled(text, value)), _filled(text, MASK))
+        for text in (
+            "引数は--tokenです", "次は--verbose を付ける", "基本はBasic認証です", "Bearer tokens are sent", "the --token flag takes a value", "use -u to name the user",
+            "値は--token を渡す", "引数は--password を付ける", "容器は-u 1000:1000 で動かす",
+        ):
+            with self.subTest(text):
+                self.assertEqual(redact(text), text)
+        # A match that starts at the touched flag would use up the flag in front of the secret, if the rules with the narrow edge did not go first.
+        for text in (
+            "引数は--password-stdin --token S", "引数は--password-stdin \\\n  --token S", "引数は--password hunt3r2x9\\\n  --token S", "値Bearer some-Basic S", "引数は-u a:-u b:S",
+        ):
+            with self.subTest(text):
+                self.assertNotIn(value, redact(_filled(text, value)))
+                self.assertIn(MASK, redact(_filled(text, value)))
+        # The wider rules are the last step: in front of the folders and the addresses they would leave the rest of one.
+        for text, wanted in (("引数は--token /Users/山田太郎/x", f"引数は--token {MASK}"), ("値Bearer someone1@example.com", f"値Bearer {MASK}")):
+            with self.subTest(text):
+                self.assertEqual(redact(text), wanted)
 
     def test_a_value_that_holds_another_is_taken_whole(self):
         redact = Redactor({"A_TOKEN": "abcdefgh", "B_TOKEN": "abcdefgh-ijklmnop", "C_SECRET": "xx-abcdefgh"})
@@ -1193,7 +1217,7 @@ class RedactTests(unittest.TestCase):
     def test_a_long_text_made_to_be_slow_ends_soon(self):
         redact = Redactor({"USER": "kentaro"}, (("/Users/kentaro", "~"),))
         pieces = (
-            "a", "a.", "x@", "a@a.", "%40", "-", "--token ", "eyJ-", "eyJ", "://", "x://a", "-----BEGIN ", "\\", 'token=\\"', "token", "token=", "token: ", "token:\n", "token: |\n x\n", 'token="', "token='\"", 'token="x\n',
+            "a", "a.", "x@", "a@a.", "%40", "-", "--token ", "は--token ", "は-u a", "値Bearer ", "eyJ-", "eyJ", "://", "x://a", "-----BEGIN ", "\\", 'token=\\"', "token", "token=", "token: ", "token:\n", "token: |\n x\n", 'token="', "token='\"", 'token="x\n',
             "token='''", "token=None,", "token" + " " * 50, "token: str ", "x-token-", "password: a ", "?a", "?token=", "<token>", "bearer ", "/private/var/", "-Users-", "/home/a", "\n", " ", "9",
             "eyJaaaaaaaaaa-", "eyJaaaaaaaaaa.", "://a:", "://a:b/", "x://a:b@", "Authorization: Digest ", "Authorization: Digest =", "kentaro", "ya29.",
             "token: " + "a" * 60 + "aX ", "token: " + "A" * 60 + "aXy ", "token: " + "Ab" * 30 + "X ",

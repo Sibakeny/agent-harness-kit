@@ -80,13 +80,22 @@ _NAMED = re.compile(
     re.DOTALL,
 )
 _REST = re.compile(rf"{_BARE}*")
-_FLAG = re.compile(rf"(?<![\w-])--?[A-Za-z0-9-]{{0,40}}?(?P<word>{_WORD})(?P<rest>[A-Za-z0-9-]{{0,40}})(?P<sign>[ \t]{{1,8}}){_VALUE}", re.DOTALL)
+# The left edges of `_FLAG`, `_CURL_USER` and `_SCHEME_ALONE` are ASCII-only as well: `\w` and `\b` count a kana or a kanji as a word letter.
+_FLAG = re.compile(rf"(?<![A-Za-z0-9_-])--?[A-Za-z0-9-]{{0,40}}?(?P<word>{_WORD})(?P<rest>[A-Za-z0-9-]{{0,40}})(?P<sign>[ \t]{{1,8}}){_VALUE}", re.DOTALL)
 # A header whose scheme takes several values (`Digest username="...", response="..."`): the rest of its line.
 _HEADER = re.compile(r"(?i)(authorization[\"']?[ \t]{0,8}[:=][ \t]{0,8}[\"']?(?:digest|aws4-[a-z0-9-]{1,40}|oauth|hawk|signature|mac)[ \t])(?=[^\r\n]{0,300}=)[^\r\n]+")
 _IN_A_URL = re.compile(rf"([?&][\w.-]{{0,40}}?(?:{_WORD}|(?i:signature|sig))[\w.-]{{0,40}}=)(?!\[redacted\])[^&#\s\"'`<>)\]]+")
 _XML = re.compile(rf"(<[\w.-]{{0,40}}?{_WORD}[\w.-]{{0,40}}>)(?!\[redacted\])[^<\s]+(?=</)")
-_CURL_USER = re.compile(r"(?<![\w-])((?:-u|--user)[ \t=]{1,8}[\"']?[^\s:\"']{1,100}:)(?!\d+\b|\[redacted\]|\$)[^\s\"']+")
-_SCHEME_ALONE = re.compile(r"\b((?i:bearer|basic)[ \t]+)([A-Za-z0-9._~+/=-]{8,})")
+_CURL_USER = re.compile(r"(?<![A-Za-z0-9_-])((?:-u|--user)[ \t=]{1,8}[\"']?[^\s:\"']{1,100}:)(?!\d+\b|\[redacted\]|\$)[^\s\"']+")
+_SCHEME_ALONE = re.compile(r"(?<![A-Za-z0-9_])((?i:bearer|basic)[ \t]+)([A-Za-z0-9._~+/=-]{8,})")
+
+
+def _apart(pattern: re.Pattern) -> re.Pattern:
+    """The same rule, only where no letter of any script touches it from the left."""
+    return re.compile(r"(?<!\w)" + pattern.pattern, pattern.flags)
+
+
+_FLAG_APART, _CURL_USER_APART, _SCHEME_APART = map(_apart, (_FLAG, _CURL_USER, _SCHEME_ALONE))
 
 _NOT_VALUES = frozenset(
     "str string int integer number bool boolean bytes float any object none null nil undefined true false yes no on off "
@@ -138,12 +147,17 @@ class Redactor:
         text = _HEADER.sub(rf"\g<1>{MASK}", text)
         text = _IN_A_URL.sub(rf"\g<1>{MASK}", text)
         text = _XML.sub(rf"\g<1>{MASK}", text)
-        text = _CURL_USER.sub(rf"\g<1>{MASK}", text)
+        text = _CURL_USER_APART.sub(rf"\g<1>{MASK}", text)
         text = _values_after(_NAMED, text)
-        text = _values_after(_FLAG, text)
-        text = _SCHEME_ALONE.sub(lambda found: found[0] if _is_a_word(found[2], 16) else found[1] + MASK, text)
+        text = _values_after(_FLAG_APART, text)
+        text = _SCHEME_APART.sub(_scheme_masked, text)
         text = without_paths(_EMAIL.sub(MASK, text), self._folders)
-        return self._account.sub(MASK, text) if self._account else text
+        text = self._account.sub(MASK, text) if self._account else text
+        # Once more where a Japanese letter touches the flag or the word. Last, and on top of the rules above: a match that
+        # starts earlier can use up the flag in front of a secret, so in their place it would show what they mask.
+        text = _CURL_USER.sub(rf"\g<1>{MASK}", text)
+        text = _values_after(_FLAG, text)
+        return _SCHEME_ALONE.sub(_scheme_masked, text)
 
     def line(self, text: str, limit: int = 300) -> str:
         """The text as one short line without secrets or control characters. Redacted before it is cut, so a cut never
@@ -175,6 +189,11 @@ def _values_after(pattern: re.Pattern, text: str) -> str:
         out += [text[done:start], MASK, "\n" if kind == "block" else ""]
         at = done = end
     return "".join([*out, text[done:]])
+
+
+def _scheme_masked(found: re.Match) -> str:
+    """`Bearer` or `Basic` with what stands after it masked, unless that reads as words."""
+    return found[0] if _is_a_word(found[2], 16) else found[1] + MASK
 
 
 def _is_no_secret(found: re.Match, kind: str) -> bool:
