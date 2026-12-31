@@ -49,13 +49,21 @@ _SHAPES = re.compile(
 _USERINFO = re.compile(r"(?<=://)(?!git@)(?:[^/\s\"'`<>]+|[^/:\s\"'`<>@]{0,100}:(?!\d{1,5}/)[^\s\"'`<>]{1,300})(?=@)")
 _EMAIL = re.compile(r"(?<![\w.%+-])(?!git@)[\w.%+-]+(?:@|%40)(?!v?\d+\.\d+\.\d|(?:\d\.)?\dx\.(?:png|jpe?g|webp|gif|svg|avif|bmp|ico|pdf|json)\b)(?:[A-Za-z0-9-]{1,63}\.){1,8}[A-Za-z]{2,24}(?![A-Za-z0-9])")
 
+# The words that make a `key` a secret one, for `_WORD` and for `_LATER_WORDS`.
+_KEY_OF = r"access|private|secret|session|signing|encryption|master|account|storage|deploy|auth"
 # A word that says a value is secret, wherever it stands in a name (`AWS_SECRET_ACCESS_KEY`, `clientSecret`, `db_pwd`), and
 # not as the start of another word (`tokenizer`, `secretary`).
 _WORD = (
     r"(?:(?i:token|password|passwd|passphrase|secret|credential|authorization"
-    r"|(?:api[ _-]?|(?:access|private|secret|session|signing|encryption|master|account|storage|deploy|auth)[_-]?)key"
+    rf"|(?:api[ _-]?|(?:{_KEY_OF})[_-]?)key"
     r"|(?<=[\"'_-])pwd|(?<=_)(?:auth|pass))[sS]?(?![a-z]|I[SZ])"
     r"|パスワード|(?<!デザイン)トークン|(?i:api) ?キー)"
+)
+# Names that are looked for last, on top of every other rule, and in this order: a match that starts earlier can take the
+# next name for its value (`認証情報: SMTP_PASS: ...`), and would show what the other rules mask.
+_LATER_WORDS = (
+    rf"(?i:(?:{_KEY_OF}) key)[sS]?(?![a-z]|I[SZ])",
+    r"シークレット(?:キー)?|秘密(?:鍵|キー)|アクセスキー|パスフレーズ|認証情報|資格情報|暗証番号",
 )
 _QUOTE = r"(?:\\{0,3}[\"'`])"
 _SCHEME = r"(?:(?i:bearer|basic|token|digest|apikey|negotiate)[ \t]+)?"
@@ -70,15 +78,23 @@ _VALUE = (
     rf"|(?P<open>[\"'`])(?P<in_open>(?:[^\s\"'`]*\r?\n[ \t]*)+[^\s\"'`]*(?=[\"'`])|[^\n]+))"  # over lines, or never closed
     rf"|{_SCHEME}(?P<bare>{_BARE}{{1,200}}))"
 )
-_NAMED = re.compile(
-    rf"(?P<word>{_WORD})(?P<rest>[A-Za-z0-9_-]{{0,40}})"
-    rf"(?P<sign>{_QUOTE}?(?:\*\*)?\]?[?!]?[ \t]{{0,8}}"
-    # `=` and its kind: the value is on the same line, or on an indented or continued next one; after a colon on any next line.
-    r"(?:(?::[ \t]{0,4}(?:str|bytes|string|String|SecretStr|Optional\[str\])(?:[ \t]?\|[ \t]?(?:None|null))?[ \t]?=|:=|=>|={1,3}|!=)"
-    r"[ \t]{0,40}(?:\\\r?\n[ \t]*|\r?\n[ \t]+)?"
-    rf"|[:：](?:\*\*)?[ \t]{{0,40}}(?:\\?\r?\n[ \t\r\n]{{0,80}}(?:-[ \t]+)?)?)){_VALUE}",
-    re.DOTALL,
-)
+
+
+def _named(word: str) -> re.Pattern:
+    """A value after `word` and a sign such as `:` or `=`."""
+    return re.compile(
+        rf"(?P<word>{word})(?P<rest>[A-Za-z0-9_-]{{0,40}})"
+        rf"(?P<sign>{_QUOTE}?(?:\*\*)?\]?[?!]?[ \t]{{0,8}}"
+        # `=` and its kind: the value is on the same line, or on an indented or continued next one; after a colon on any next line.
+        r"(?:(?::[ \t]{0,4}(?:str|bytes|string|String|SecretStr|Optional\[str\])(?:[ \t]?\|[ \t]?(?:None|null))?[ \t]?=|:=|=>|={1,3}|!=)"
+        r"[ \t]{0,40}(?:\\\r?\n[ \t]*|\r?\n[ \t]+)?"
+        rf"|[:：](?:\*\*)?[ \t]{{0,40}}(?:\\?\r?\n[ \t\r\n]{{0,80}}(?:-[ \t]+)?)?)){_VALUE}",
+        re.DOTALL,
+    )
+
+
+_NAMED = _named(_WORD)
+_NAMED_LATER = tuple(map(_named, _LATER_WORDS))
 _REST = re.compile(rf"{_BARE}*")
 # The left edges of `_FLAG`, `_CURL_USER` and `_SCHEME_ALONE` are ASCII-only as well: `\w` and `\b` count a kana or a kanji as a word letter.
 _FLAG = re.compile(rf"(?<![A-Za-z0-9_-])--?[A-Za-z0-9-]{{0,40}}?(?P<word>{_WORD})(?P<rest>[A-Za-z0-9-]{{0,40}})(?P<sign>[ \t]{{1,8}}){_VALUE}", re.DOTALL)
@@ -157,7 +173,10 @@ class Redactor:
         # starts earlier can use up the flag in front of a secret, so in their place it would show what they mask.
         text = _CURL_USER.sub(rf"\g<1>{MASK}", text)
         text = _values_after(_FLAG, text)
-        return _SCHEME_ALONE.sub(_scheme_masked, text)
+        text = _SCHEME_ALONE.sub(_scheme_masked, text)
+        for pattern in _NAMED_LATER:
+            text = _values_after(pattern, text)
+        return text
 
     def line(self, text: str, limit: int = 300) -> str:
         """The text as one short line without secrets or control characters. Redacted before it is cut, so a cut never
