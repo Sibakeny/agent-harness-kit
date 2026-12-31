@@ -11,7 +11,10 @@ of tokens, or the next word of a sentence. When it can be either, it is taken ou
 
 shortcut: a secret in the middle of a sentence, with no known shape and no sign between it and its name ("the password
 is hunter2"), stays. Nothing here can tell it from a word; the roles are told not to write one. An account's name that is
-short or an ordinary word ("dev", "admin") stays outside of a folder for the same reason.
+short or an ordinary word ("dev", "admin") stays outside of a folder for the same reason. An unquoted secret that looks
+like a flag (`--password --abc123`), or whose part after a continued line does, stays: it is read as the next flag. A flag
+with one dash is read as a value, so in `--password-stdin -token x` the `x` stays. A short plain word after a token flag
+stays in front of a continued line too, as it does on one line.
 
 The other half, `seen`, `block` and `literal`, is for the text a person approves on GitHub: nothing in it may be drawn as
 nothing, or work as Markdown or HTML, which can hide a sentence from the person and not from the roles.
@@ -59,7 +62,11 @@ _WORD = (
 )
 _QUOTE = r"(?:\\{0,3}[\"'`])"
 _SCHEME = r"(?:(?i:bearer|basic|token|digest|apikey|negotiate)[ \t]+)?"
-_BARE = r"(?:\\\r?\n[ \t]*|[^\s\"'`\u3000-\u9fff\uff00-\uffef])"  # not Japanese: there a sentence goes on without a space
+_PLAIN = r"[^\s\"'`\u3000-\u9fff\uff00-\uffef]"  # not Japanese: there a sentence goes on without a space
+_FLAG_WORD = r"--[A-Za-z][A-Za-z0-9_-]*+"
+# One character of a value, or the continued lines inside it. In front of a flag they are no part of the value.
+_BARE = rf"(?:(?:\\\r?\n[ \t]*)++(?!{_FLAG_WORD}(?:=|(?!{_PLAIN})))|(?!\\\r?\n){_PLAIN})"
+_NEXT_FLAG = re.compile(rf"{_FLAG_WORD}(?:=|(?!{_BARE}))")  # the whole value is a flag, or it starts with `--name=`
 _VALUE = (
     rf"(?:(?P<block>[|>][+-]?[ \t]*\r?\n(?:[ \t]+[^\n]*(?:\n|\Z))+)"  # a YAML block
     rf"|[\[(](?P<listed>[^\[\]()\n]+)[\])]"
@@ -203,6 +210,8 @@ def _is_no_secret(found: re.Match, kind: str) -> bool:
         return not re.search(r"[\"'][^\"']{6,}[\"']|[A-Za-z]\d|\d[A-Za-z]", value)
     if not re.search(r"[A-Za-z0-9]", value):  # `...`, `***`, nothing, or Japanese
         return len(value) < _MIN_VALUE or len(set(value)) < 3 or re.search(r"[^\W_]", value) is not None
+    if bare and found["sign"].isspace() and _NEXT_FLAG.match(found.string, found.start("bare")):
+        return True  # `--password-stdin --token x`: the next flag, and no value
     if bare and found["sign"].strip() in ("==", "===", "!="):
         return True
     value = re.sub(r"\A(?i:bearer|basic|token)\s+(?=\S)", "", value)
