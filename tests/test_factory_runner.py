@@ -1166,6 +1166,38 @@ class RedactTests(unittest.TestCase):
                 with self.subTest(text, end=end):
                     self.assertEqual(redact(_filled(text.replace("\n", end), value)), re.sub(r"\bM\b", MASK, wanted.replace("\n", end)))
 
+    def test_a_value_behind_a_full_width_or_a_no_break_blank_does_not_get_through(self):
+        redact, value = Redactor({}), "aB3dE6gH" * 3
+        for text in (
+            "パスワード：\u3000S", "トークン：\u3000S", "token:\u3000S", "TOKEN=\u3000S", "run --token\u3000S", "auth Bearer\u3000S", "curl -u\u3000admin:S",
+            "token:\u00a0S", "TOKEN=\u00a0S", "run --token\u00a0S", "auth Bearer\u00a0S", "curl -u\u00a0admin:S",
+            "シークレット：\u3000S", "秘密鍵:\u00a0S", "secret key:\u3000S",
+        ):
+            with self.subTest(ascii(text)):
+                self.assertEqual(redact(_filled(text, value)), _filled(text, MASK))
+        for text in ("トークン：\u3000未設定", "値は--token\u3000を渡す", "認証はBearer\u3000トークンを使う"):
+            with self.subTest(ascii(text)):
+                self.assertEqual(redact(text), text)
+
+    def test_a_wide_blank_uncovers_no_secret_that_another_rule_masks(self):
+        """A match over a wide blank can use up the flag or the word in front of a secret: so the wide rules run last."""
+        redact, value = Redactor({}), "aB3dE6gH" * 3
+        for text in (
+            # In place of the rules for a space or a tab, or in front of one of them, a wide rule would show these.
+            "トークン：\u3000--token S", "run --password-stdin\u3000--token S", "curl -u\u3000a:-u b:S", "auth Bearer\u3000some-Basic S",
+            "引数は-u\u3000user:pass、または--token S", "引数は-u\u3000a:値Bearer S", "curl -u\u3000a:は-u b:S", "run --password-stdin\u3000é--token S",
+            # And these in another order among the wide rules.
+            "引数は-u\u3000user:pass、または--token\u3000S", "トークン：\u3000--token\u3000S", "Bearer\u3000a.b.c.d/--token\u3000S",
+            # The names that are looked for last, with the same two dangers.
+            "認証情報：\u3000SMTP_PASS: S", "認証情報：\u3000--token\u3000S", "認証情報：\u3000signing key: S",
+        ):
+            for shape in (text, text.replace("\u3000", "\u00a0")):
+                with self.subTest(ascii(shape)):
+                    self.assertNotIn(value, redact(_filled(shape, value)))
+                    self.assertIn(MASK, redact(_filled(shape, value)))
+        # A value without a wide blank in front of it is not handled a second time, which would eat a bracket of the finished text.
+        self.assertEqual(redact(f'TOKEN=["{value}"]\u3000です'), f"TOKEN=[{MASK}]\u3000です")
+
     def test_a_value_that_holds_another_is_taken_whole(self):
         redact = Redactor({"A_TOKEN": "abcdefgh", "B_TOKEN": "abcdefgh-ijklmnop", "C_SECRET": "xx-abcdefgh"})
         self.assertEqual(redact("abcdefgh-ijklmnop and xx-abcdefgh and abcdefgh"), f"{MASK} and {MASK} and {MASK}")
@@ -1288,10 +1320,12 @@ class RedactTests(unittest.TestCase):
             "token: " + "a" * 60 + "aX ", "token: " + "A" * 60 + "aXy ", "token: " + "Ab" * 30 + "X ",
             "シークレット", "シークレット: ", 'シークレット="', "secret key", "secret key: ",
             "\\\n", "\\\n  ", "a\\\n", "--a\\\n", "--token\\\n", "--token \\\n", "--token a\\\n", "--token --a",
+            "token:\u3000", "--token\u3000", "は-u\u3000a", "値Bearer\u3000",
         )
         letters = [(piece, "token: ", "1") for piece in ("a", "A", "Ab", "aab", "AAb", "_a", "Key")]
+        letters += [(piece, "", "\u3000") for piece in ("--token ", "は-u a", "値Bearer ", "token: ", 'token="')]  # one wide blank, so that the rules for it run too
         for piece, lead, tail in [*((piece, lead, "") for piece in pieces for lead in ("", 'token="')), *letters]:
-            with self.subTest(piece, lead=lead):
+            with self.subTest(piece, lead=lead, tail=tail):
                 text = lead + piece * (60_000 // len(piece)) + tail
                 before = time.process_time()
                 without_paths(redact(text), ())

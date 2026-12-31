@@ -94,8 +94,8 @@ def _named(word: str) -> re.Pattern:
         rf"(?P<sign>{_QUOTE}?(?:\*\*)?\]?[?!]?[ \t]{{0,8}}"
         # `=` and its kind: the value is on the same line, or on an indented or continued next one; after a colon on any next line.
         r"(?:(?::[ \t]{0,4}(?:str|bytes|string|String|SecretStr|Optional\[str\])(?:[ \t]?\|[ \t]?(?:None|null))?[ \t]?=|:=|=>|={1,3}|!=)"
-        r"[ \t]{0,40}(?:\\\r?\n[ \t]*|\r?\n[ \t]+)?"
-        rf"|[:：](?:\*\*)?[ \t]{{0,40}}(?:\\?\r?\n[ \t\r\n]{{0,80}}(?:-[ \t]+)?)?)){_VALUE}",
+        r"[ \t\u3000\u00a0]{0,40}(?:\\\r?\n[ \t]*|\r?\n[ \t]+)?"
+        rf"|[:：](?:\*\*)?[ \t\u3000\u00a0]{{0,40}}(?:\\?\r?\n[ \t\r\n]{{0,80}}(?:-[ \t]+)?)?)){_VALUE}",
         re.DOTALL,
     )
 
@@ -104,13 +104,14 @@ _NAMED = _named(_WORD)
 _NAMED_LATER = tuple(map(_named, _LATER_WORDS))
 _REST = re.compile(rf"{_BARE}*")
 # The left edges of `_FLAG`, `_CURL_USER` and `_SCHEME_ALONE` are ASCII-only as well: `\w` and `\b` count a kana or a kanji as a word letter.
-_FLAG = re.compile(rf"(?<![A-Za-z0-9_-])--?[A-Za-z0-9-]{{0,40}}?(?P<word>{_WORD})(?P<rest>[A-Za-z0-9-]{{0,40}})(?P<sign>[ \t]{{1,8}}){_VALUE}", re.DOTALL)
+# The blanks in front of a value, here and in `_NAMED`, include the full-width (U+3000) and the no-break one (U+00A0).
+_FLAG = re.compile(rf"(?<![A-Za-z0-9_-])--?[A-Za-z0-9-]{{0,40}}?(?P<word>{_WORD})(?P<rest>[A-Za-z0-9-]{{0,40}})(?P<sign>[ \t\u3000\u00a0]{{1,8}}){_VALUE}", re.DOTALL)
 # A header whose scheme takes several values (`Digest username="...", response="..."`): the rest of its line.
 _HEADER = re.compile(r"(?i)(authorization[\"']?[ \t]{0,8}[:=][ \t]{0,8}[\"']?(?:digest|aws4-[a-z0-9-]{1,40}|oauth|hawk|signature|mac)[ \t])(?=[^\r\n]{0,300}=)[^\r\n]+")
 _IN_A_URL = re.compile(rf"([?&][\w.-]{{0,40}}?(?:{_WORD}|(?i:signature|sig))[\w.-]{{0,40}}=)(?!\[redacted\])[^&#\s\"'`<>)\]]+")
 _XML = re.compile(rf"(<[\w.-]{{0,40}}?{_WORD}[\w.-]{{0,40}}>)(?!\[redacted\])[^<\s]+(?=</)")
-_CURL_USER = re.compile(r"(?<![A-Za-z0-9_-])((?:-u|--user)[ \t=]{1,8}[\"']?[^\s:\"']{1,100}:)(?!\d+\b|\[redacted\]|\$)[^\s\"']+")
-_SCHEME_ALONE = re.compile(r"(?<![A-Za-z0-9_])((?i:bearer|basic)[ \t]+)([A-Za-z0-9._~+/=-]{8,})")
+_CURL_USER = re.compile(r"(?<![A-Za-z0-9_-])((?:-u|--user)[ \t=\u3000\u00a0]{1,8}[\"']?[^\s:\"']{1,100}:)(?!\d+\b|\[redacted\]|\$)[^\s\"']+")
+_SCHEME_ALONE = re.compile(r"(?<![A-Za-z0-9_])((?i:bearer|basic)[ \t\u3000\u00a0]+)([A-Za-z0-9._~+/=-]{8,})")
 
 
 def _apart(pattern: re.Pattern) -> re.Pattern:
@@ -118,7 +119,17 @@ def _apart(pattern: re.Pattern) -> re.Pattern:
     return re.compile(r"(?<!\w)" + pattern.pattern, pattern.flags)
 
 
-_FLAG_APART, _CURL_USER_APART, _SCHEME_APART = map(_apart, (_FLAG, _CURL_USER, _SCHEME_ALONE))
+_WIDE_BLANK = re.compile(r"[\u3000\u00a0]")
+
+
+def _narrow(pattern: re.Pattern) -> re.Pattern:
+    """The same rule, only with a space or a tab as the blank in front of the value."""
+    return re.compile(pattern.pattern.replace(r"\u3000\u00a0", ""), pattern.flags)
+
+
+_NAMED_NARROW, _FLAG_NARROW, _CURL_USER_NARROW, _SCHEME_NARROW = map(_narrow, (_NAMED, _FLAG, _CURL_USER, _SCHEME_ALONE))
+_NAMED_LATER_NARROW = tuple(map(_narrow, _NAMED_LATER))
+_FLAG_APART, _CURL_USER_APART, _SCHEME_APART = map(_apart, (_FLAG_NARROW, _CURL_USER_NARROW, _SCHEME_NARROW))
 
 _NOT_VALUES = frozenset(
     "str string int integer number bool boolean bytes float any object none null nil undefined true false yes no on off "
@@ -171,18 +182,28 @@ class Redactor:
         text = _IN_A_URL.sub(rf"\g<1>{MASK}", text)
         text = _XML.sub(rf"\g<1>{MASK}", text)
         text = _CURL_USER_APART.sub(rf"\g<1>{MASK}", text)
-        text = _values_after(_NAMED, text)
+        text = _values_after(_NAMED_NARROW, text)
         text = _values_after(_FLAG_APART, text)
         text = _SCHEME_APART.sub(_scheme_masked, text)
         text = without_paths(_EMAIL.sub(MASK, text), self._folders)
         text = self._account.sub(MASK, text) if self._account else text
         # Once more where a Japanese letter touches the flag or the word. Last, and on top of the rules above: a match that
         # starts earlier can use up the flag in front of a secret, so in their place it would show what they mask.
-        text = _CURL_USER.sub(rf"\g<1>{MASK}", text)
-        text = _values_after(_FLAG, text)
-        text = _SCHEME_ALONE.sub(_scheme_masked, text)
-        for pattern in _NAMED_LATER:
+        text = _CURL_USER_NARROW.sub(rf"\g<1>{MASK}", text)
+        text = _values_after(_FLAG_NARROW, text)
+        text = _SCHEME_NARROW.sub(_scheme_masked, text)
+        for pattern in _NAMED_LATER_NARROW:
             text = _values_after(pattern, text)
+        if not _WIDE_BLANK.search(text):
+            return text
+        # The same rules where a full-width or a no-break blank stands in front of the value. After all the others, for the
+        # same reason: a wider match can use up the flag or the word in front of a secret that they mask.
+        text = _values_after(_FLAG, text, wide=True)
+        text = _SCHEME_ALONE.sub(_scheme_masked, text)
+        text = _CURL_USER.sub(rf"\g<1>{MASK}", text)
+        text = _values_after(_NAMED, text, wide=True)
+        for pattern in _NAMED_LATER:
+            text = _values_after(pattern, text, wide=True)
         return text
 
     def line(self, text: str, limit: int = 300) -> str:
@@ -200,13 +221,14 @@ def without_paths(text: str, known: Iterable[tuple[str, str]]) -> str:
     return _HOMES.sub("~", _FOLDERS.sub("<path>", text))
 
 
-def _values_after(pattern: re.Pattern, text: str) -> str:
-    """The text with every value `pattern` finds after a secret name masked, its quotes kept."""
+def _values_after(pattern: re.Pattern, text: str, wide: bool = False) -> str:
+    """The text with every value `pattern` finds after a secret name masked, its quotes kept. With `wide`, only a value with
+    a full-width or a no-break blank in front of it: the others were judged before, and a second time would spoil a mask."""
     out, done, at = [], 0, 0
     while found := pattern.search(text, at):
         kind = next(kind for kind in ("block", "listed", "in_three", "in_slashed", "in_quote", "in_open", "bare") if found[kind] is not None)
         start, end = found.span(kind)
-        if _is_no_secret(found, kind):
+        if (wide and not _WIDE_BLANK.search(found["sign"])) or _is_no_secret(found, kind):
             at = start  # not past the value: another name may stand in it
             continue
         if kind == "bare":
