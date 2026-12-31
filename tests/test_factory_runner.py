@@ -929,6 +929,12 @@ icon@2x.png, assets/logo@3x.webp, ![x](img/a@1.5x.png), url("bg@2x.jpg"), docs/l
 test_pass: 12/12, multi_pass: 3, last_pass: 0.5, デザイントークン: color-primary
 first_pass: parse the tree, the API key is read from the environment
 トークン: 4096, トークンは 1 時間で切れます, APIキーは要りません
+シークレットは環境変数に置く
+秘密鍵: 未設定
+アクセスキー: なし
+認証情報: 環境変数から読む
+The secret key: it is read once and never written.
+Access keys: none are kept.
 commit 510729b35e92da9f1fec2cbc3bbf37749c2879c1 of owner/name
 actions/checkout@v4, react@18.2.0-rc.next, @types/node@20.1.0, @app.route("/x")
 Head: 510729b35e92da9f1fec2cbc3bbf37749c2879c1
@@ -1216,6 +1222,25 @@ class RedactTests(unittest.TestCase):
                 self.assertNotIn(secret, redact(text))
         self.assertEqual(redact("a?token=abc123&page=2, then password: 'x1', then more"), f"a?token={MASK}&page=2, then password: '{MASK}', then more")
 
+    def test_a_value_after_a_japanese_or_a_two_word_name_does_not_get_through(self):
+        """The names are written out here and not read from `redact.py`, so one that is dropped there is noticed."""
+        redact, value = Redactor({}), "aB3dE6gH" * 3  # no known shape
+        japanese = ("シークレット", "シークレットキー", "クライアントシークレット", "秘密鍵", "秘密キー", "アクセスキー", "パスフレーズ", "認証情報", "資格情報", "暗証番号")
+        key_of = ("access", "private", "secret", "session", "signing", "encryption", "master", "account", "storage", "deploy", "auth")
+        two_words = [case(f"{word} key") for word in key_of for case in (str.lower, str.title, str.upper)]
+        known = ("api key", "API key", "secret_key", "secret-key", "secretKey", "パスワード", "トークン", "APIキー")
+        for name, sign in [*((name, sign) for name in japanese for sign in (": ", "：")), *((name, ": ") for name in (*two_words, *known))]:
+            with self.subTest(name + sign):
+                self.assertEqual(redact(name + sign + value), name + sign + MASK)
+        # The new names are looked for last, the English ones first: a name on the left would take the next name for its value.
+        for text in (
+            "認証情報: Authorization: token S", "認証情報:\n- SMTP_PASS: S", "signing key: --token S", "--access key --token S",
+            "認証情報:\n- encryption key: S",
+        ):
+            with self.subTest(text):
+                self.assertNotIn(value, redact(_filled(text, value)))
+                self.assertIn(MASK, redact(_filled(text, value)))
+
     def test_an_e_mail_address_does_not_get_through(self):
         redact = Redactor({})
         for text in ("someone.real+x@mail.example.com", "Someone <someone@example.co.jp>", "mailto:someone@example.io?subject=x", "someone%40example.com", "someone@2x.example.com", "someone@3x.example", "\u5b9b\u5148someone@example.com\u3002"):
@@ -1261,6 +1286,7 @@ class RedactTests(unittest.TestCase):
             "token='''", "token=None,", "token" + " " * 50, "token: str ", "x-token-", "password: a ", "?a", "?token=", "<token>", "bearer ", "/private/var/", "-Users-", "/home/a", "\n", " ", "9",
             "eyJaaaaaaaaaa-", "eyJaaaaaaaaaa.", "://a:", "://a:b/", "x://a:b@", "Authorization: Digest ", "Authorization: Digest =", "kentaro", "ya29.",
             "token: " + "a" * 60 + "aX ", "token: " + "A" * 60 + "aXy ", "token: " + "Ab" * 30 + "X ",
+            "シークレット", "シークレット: ", 'シークレット="', "secret key", "secret key: ",
             "\\\n", "\\\n  ", "a\\\n", "--a\\\n", "--token\\\n", "--token \\\n", "--token a\\\n", "--token --a",
         )
         letters = [(piece, "token: ", "1") for piece in ("a", "A", "Ab", "aab", "AAb", "_a", "Key")]
