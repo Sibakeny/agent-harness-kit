@@ -1120,6 +1120,46 @@ class RedactTests(unittest.TestCase):
             with self.subTest(text):
                 self.assertEqual(redact(text), wanted)
 
+    def test_a_secret_flag_with_no_value_leaves_the_next_flag_alone(self):
+        """`S` is the secret and `M` the mask. A flag taken as the value of the one in front of it would show the secret behind it."""
+        redact, value = Redactor({}), "aB3dE6gH" * 3
+        for text, wanted in (
+            ("run --password-stdin --token S", "run --password-stdin --token M"),
+            ("helm repo add r https://x.test --pass-credentials --password S --username u", "helm repo add r https://x.test --pass-credentials --password M --username u"),
+            ("tool --no-password --api-key S", "tool --no-password --api-key M"),
+            ("run --password-stdin --username alice", "run --password-stdin --username alice"),
+            ("run --password-stdin --token=S", "run --password-stdin --token=M"),
+            ("`run --password-stdin --username` is used", "`run --password-stdin --username` is used"),
+            ("引数は--password-stdin --token S", "引数は--password-stdin --token M"),
+            # The value ends in front of a continued line with a flag on it, and there may be no value at all.
+            ("run --password hunt3r2x9\\\n  --token S", "run --password M\\\n  --token M"),
+            ("run --password hunt3r2x9\\\n--token S", "run --password M\\\n--token M"),
+            ("run --password hunt3r2x9\\\n  \\\n  --token S", "run --password M\\\n  \\\n  --token M"),
+            ("run --password hunt3r2x9 \\\n  --token S", "run --password M \\\n  --token M"),
+            ("run --password hunt3r2x9\\\n  --token=S", "run --password M\\\n  --token=M"),
+            ("PASSWORD=hunt3r2x9\\\n  --token S", "PASSWORD=M\\\n  --token M"),
+            ("run --password-stdin \\\n  --token S", "run --password-stdin \\\n  --token M"),
+            ("run --password-stdin " + "\\\n  " * 4 + "--token S", "run --password-stdin " + "\\\n  " * 4 + "--token M"),
+            ("run --password-stdin\\\n  -token S", "run --password-stdin\\\n  -token M"),
+            ("run --token deploy\\\n  --password S", "run --token deploy\\\n  --password M"),  # a plain word, as on one line
+            # The value of a flag with a continued line right behind it is not found, so such a flag stays a part of the value.
+            ("run --password-stdin --token\\\n  S", "run --password-stdin M"),
+            ("run --password hunt3r2x9\\\n  --token\\\n  S", "run --password M"),
+            ("run --password-stdin --username\\\n  --token S", "run --password-stdin --username\\\n  --token M"),
+            # What is no flag is a value, as before.
+            ("run --token S --password S", "run --token M --password M"),
+            ('run --password "--S"', 'run --password "M"'),
+            ("password=--S", "password=M"),
+            ("run --password -S", "run --password M"),
+            ("run --password --S!", "run --password M"),
+            ("run --password --9S", "run --password M"),
+            ("run --password br--S", "run --password M"),
+            ("run --password hunt3r2x9\\\n  S", "run --password M"),
+        ):
+            for end in ("\n", "\r\n") if "\n" in text else ("\n",):
+                with self.subTest(text, end=end):
+                    self.assertEqual(redact(_filled(text.replace("\n", end), value)), re.sub(r"\bM\b", MASK, wanted.replace("\n", end)))
+
     def test_a_value_behind_a_full_width_or_a_no_break_blank_does_not_get_through(self):
         redact, value = Redactor({}), "aB3dE6gH" * 3
         for text in (
@@ -1250,6 +1290,7 @@ class RedactTests(unittest.TestCase):
             "token='''", "token=None,", "token" + " " * 50, "token: str ", "x-token-", "password: a ", "?a", "?token=", "<token>", "bearer ", "/private/var/", "-Users-", "/home/a", "\n", " ", "9",
             "eyJaaaaaaaaaa-", "eyJaaaaaaaaaa.", "://a:", "://a:b/", "x://a:b@", "Authorization: Digest ", "Authorization: Digest =", "kentaro", "ya29.",
             "token: " + "a" * 60 + "aX ", "token: " + "A" * 60 + "aXy ", "token: " + "Ab" * 30 + "X ",
+            "\\\n", "\\\n  ", "a\\\n", "--a\\\n", "--token\\\n", "--token \\\n", "--token a\\\n", "--token --a",
             "token:\u3000", "--token\u3000", "は-u\u3000a", "値Bearer\u3000",
         )
         letters = [(piece, "token: ", "1") for piece in ("a", "A", "Ab", "aab", "AAb", "_a", "Key")]
